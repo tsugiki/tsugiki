@@ -10,6 +10,7 @@ import IssueDetail from "./IssueDetail.svelte";
 
 const core = vi.hoisted(() => ({
   issue: vi.fn(),
+  postComment: vi.fn(),
   openIssue: vi.fn(),
   openOnGithub: vi.fn(),
   openLink: vi.fn(),
@@ -21,6 +22,7 @@ vi.mock("$lib/data/bindings", async () => {
   return {
     commands: {
       issue: core.issue,
+      postComment: core.postComment,
       openIssue: core.openIssue,
       ...itemMoves(),
       openOnGithub: core.openOnGithub,
@@ -150,6 +152,16 @@ it("shows the title and author, the description and the recent comments", async 
   const headers = [...document.querySelectorAll("article > header")].map((header) => header.textContent);
   expect(headers).toEqual(["some-reviewer · 2h ago", "deleted user · 1h ago"]);
   expect(screen.getByText("3 earlier comments are on GitHub.")).toBeTruthy();
+});
+
+it("sends a comment to the Issue in the pane", async () => {
+  await shown(view);
+  core.postComment.mockResolvedValueOnce(done);
+  const draft = screen.getByRole("textbox", { name: "Comment" });
+  await fireEvent.input(draft, { target: { value: "Issue comment" } });
+  await fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+  expect(core.postComment).toHaveBeenCalledExactlyOnceWith("python/cpython", 7, "Issue comment");
 });
 
 it("names a deleted author on the byline where the login is gone", async () => {

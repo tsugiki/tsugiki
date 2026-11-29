@@ -48,7 +48,7 @@ use crate::error::{Error, ErrorKind};
 use crate::facts::activity::{ActivityFacts, ItemActivity, ItemKey, ShowMuted};
 use crate::facts::filters::FilterResults;
 use crate::facts::inbox_search::InboxSearch;
-use crate::facts::issue_content::IssueContent;
+use crate::facts::issue_content::{IssueComment, IssueContent};
 use crate::facts::issues::{IssueFacts, IssuePlace, IssueState};
 use crate::facts::patch_ids::{CommitPatches, Findings, LastCheck, ReviewFacts, UncheckedCommit};
 use crate::facts::pull_request_content::PullRequestContent;
@@ -541,6 +541,20 @@ impl Store {
         let saved =
             self.call(move |connection| failed_checks::save(connection, &repository, &read))?;
         saved.map_err(saying(CANT_WRITE))
+    }
+
+    /// Keeps a comment GitHub accepted on an Issue or PR, in one transaction.
+    pub(crate) fn save_accepted_comment(
+        &self,
+        repository: &RepositoryName,
+        number: u32,
+        comment: IssueComment,
+    ) -> Result<(), Error> {
+        let repository = repository.clone();
+        let save = move |connection: &mut Connection| {
+            issue_content::save_accepted_comment(connection, &repository, number, &comment)
+        };
+        self.call(save)?.map_err(saying(CANT_WRITE))
     }
 
     /// Replaces what's kept of what Issue `number` says.
@@ -1287,7 +1301,7 @@ impl Snapshot<'_> {
 }
 
 /// Asks the read-only connection, from any thread. A question asked before the database opens waits for it.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) struct StoreReader {
     jobs: Weak<Sender<Job>>,
 }

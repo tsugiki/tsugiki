@@ -15,6 +15,28 @@ fn head(number: u32) -> PrHead {
 }
 
 #[test]
+fn a_comment_distinguishes_a_closed_session_from_a_lost_reply() {
+    let (fetching, incoming, _heard) = handle();
+    let post = || {
+        fetching
+            .post_comment(cpython(), 7, "Thanks".to_owned())
+            .unwrap_err()
+            .kind
+    };
+    std::thread::scope(|scope| {
+        let command = scope.spawn(post);
+        let received = incoming
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(named(received), "comment");
+        assert_eq!(command.join().unwrap(), ErrorKind::WriteOutcomeUnknown);
+    });
+    drop(incoming);
+
+    assert_eq!(post(), ErrorKind::Offline);
+}
+
+#[test]
 fn a_pr_whose_conversation_named_no_head_twice_has_a_head_again_after_one_demand() {
     let (fetching, _incoming, _heard, headless) = handle_with_headless();
     let pr = |number| Item {

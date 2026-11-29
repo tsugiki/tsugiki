@@ -428,6 +428,22 @@ impl Calls {
         settings.map(|view| view.loaded)
     }
 
+    /// Posts a Conversation comment and waits until the Store has kept GitHub's answer.
+    pub fn post_comment(
+        &self,
+        repository: RepositoryName,
+        number: u32,
+        body: String,
+    ) -> Result<(), Error> {
+        if body.trim().is_empty() {
+            return Err(Error::new(
+                ErrorKind::QueryRefused,
+                "Write a comment before sending.",
+            ));
+        }
+        self.fetching.post_comment(repository, number, body)
+    }
+
     /// Refreshes the open Repository now.
     pub fn refresh(&self) {
         self.fetching.refresh();

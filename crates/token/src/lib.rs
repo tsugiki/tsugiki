@@ -552,13 +552,14 @@ pub struct Reply {
     pub token_expiration: Option<String>,
 }
 
-/// The request didn't reach GitHub. Each kind carries the whole cause, for the log: a proxy that inspects
-/// TLS, for example.
+/// A request failed before GitHub answered. Each kind carries the cause for the log.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unreachable {
     /// No network, no answer in time, an address that isn't GitHub's, or a connection that failed some other
     /// way, a certificate that failed for a reason other than its dates among them.
     Offline(String),
+    /// A write may have reached GitHub before its answer was lost.
+    WriteOutcomeUnknown(String),
     /// The crate refused to send the request, which would fail the same way each time it was asked: a
     /// GraphQL body that isn't a read, or a write's selection that could add to the write.
     Refused(String),

@@ -100,6 +100,7 @@ fn latest(ask: &mut AskPublic) -> Result<Version, String> {
     let path = RestPath::parse(&latest).ok_or(format!("{latest} isn't a path"))?;
     let reply = ask(&path).map_err(|failure| match failure {
         Unreachable::Offline(cause)
+        | Unreachable::WriteOutcomeUnknown(cause)
         | Unreachable::CertificateDates(cause)
         | Unreachable::Refused(cause) => cause,
     })?;

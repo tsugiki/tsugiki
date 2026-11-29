@@ -5,13 +5,16 @@
 use serde::de::DeserializeOwned;
 
 use crate::error::{Error, ErrorKind};
+use crate::fetching::Item;
+use crate::github::in_flight::Asking;
+use crate::github::issue_content::{ADDED_COMMENT, AddedComment};
 use crate::github::{GitHub, Selection, ToItem};
 use crate::latest::LatestReader;
 use crate::read_only::{ReadOnly, Unwritable, WritableRepository};
 use crate::repository::RepositoryName;
 use crate::repository_settings::RepositorySettings;
 use crate::settings::SettingsView;
-use crate::store::StoreReader;
+use crate::store::{Store, StoreReader};
 
 /// A write to item `number` of `repository`, whose payload asks for `selection`.
 pub struct ItemWrite<'a> {
@@ -40,19 +43,13 @@ pub(crate) fn read_only_reasons(
 /// from `settings` and its mark from `reader` as it sends, so a choice or a mark made since a control showed
 /// Send counts. A Read-only Repository refuses the write before anything goes, as GitHub refuses one, so the
 /// text stays in the composer with the reason. So does an item whose ID the store doesn't hold yet.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the first write, #393's comment, goes through this"
-    )
-)]
 pub(crate) fn send<D: DeserializeOwned>(
     github: &GitHub,
     settings: &LatestReader<SettingsView>,
     reader: &StoreReader,
     item_write: ItemWrite<'_>,
 ) -> Result<D, Error> {
+    github.space_writes();
     let ItemWrite {
         repository,
         number,
@@ -77,6 +74,41 @@ pub(crate) fn send<D: DeserializeOwned>(
     github.write(writable, write, selection)
 }
 
+/// Sends a Conversation comment, and acknowledges it after the Store has kept GitHub's answer.
+pub(super) fn post_comment(
+    github: &GitHub,
+    settings: &LatestReader<SettingsView>,
+    (store, reader): (&Store, &StoreReader),
+    (item, body): (&Item, String),
+) -> Result<(), Error> {
+    let Item { repository, number } = item;
+    let asked = Asking::Comment {
+        repository: repository.clone(),
+        number: *number,
+    };
+    let added: AddedComment = github.asking(asked, || {
+        send(
+            github,
+            settings,
+            reader,
+            ItemWrite {
+                repository: repository.clone(),
+                number: *number,
+                write: ToItem::AddComment { body },
+                selection: ADDED_COMMENT,
+            },
+        )
+    })?;
+    store
+        .save_accepted_comment(repository, *number, added.comment()?)
+        .map_err(|problem| {
+            Error::new(
+                ErrorKind::WriteOutcomeUnknown,
+                &format!("GitHub accepted the comment. {}", problem.message),
+            )
+        })
+}
+
 /// The error of a write to item `number` of `repository` that Tsugiki didn't send, for `why`.
 fn refused(why: Unwritable, repository: &RepositoryName, number: u32) -> Error {
     let (kind, why) = match why {
@@ -98,6 +130,37 @@ fn refused(why: Unwritable, repository: &RepositoryName, number: u32) -> Error {
         ),
     };
     Error::new(kind, &format!("Tsugiki sent nothing, as {why}."))
+}
+
+/// Records a comment through the live write path on the repository's dedicated fixture PR.
+#[cfg(any(test, feature = "testing"))]
+pub fn record_fixture_comment(github: &GitHub, path: &std::path::Path) -> Result<(), Error> {
+    const FIXTURE_PR: u32 = 1173;
+    let repository = RepositoryName::parse("tsugiki/tsugiki")?;
+    let item = Item {
+        repository,
+        number: FIXTURE_PR,
+    };
+    let content = github
+        .pull_request_content(&item.repository, item.number)?
+        .content;
+    let store = Store::open(path)?;
+    let (to_open, reader) = crate::store::reader();
+    let open = to_open.open(path)?;
+    let settings = crate::testing::listed(Vec::new());
+    let result = store
+        .save_issue_content(&item.repository, item.number, content.conversation)
+        .and_then(|()| {
+            post_comment(
+                github,
+                &settings,
+                (&store, &reader),
+                (&item, "Conversation write fixture.".to_owned()),
+            )
+        });
+    open.close();
+    store.close();
+    result
 }
 
 #[cfg(test)]

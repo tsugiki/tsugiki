@@ -12,6 +12,7 @@ import PrDetail from "./PrDetail.svelte";
 
 const core = vi.hoisted(() => ({
   pullRequest: vi.fn(),
+  postComment: vi.fn(),
   openPullRequest: vi.fn(),
   openOnGithub: vi.fn(),
   openLink: vi.fn(),
@@ -30,6 +31,7 @@ vi.mock("$lib/data/bindings", async () => {
   return {
     commands: {
       pullRequest: core.pullRequest,
+      postComment: core.postComment,
       openPullRequest: core.openPullRequest,
       ...itemMoves(),
       openOnGithub: core.openOnGithub,
@@ -99,6 +101,16 @@ it("gives the header's update its date and time in a tooltip", async () => {
 
   expect(header.textContent).toBe("into main · updated 1h ago");
   expect(header.getAttribute("title")).toBe(`Updated ${stampOf(UPDATED)}`);
+});
+
+it("sends a comment to the PR in the pane", async () => {
+  await shown(view, undefined);
+  core.postComment.mockResolvedValueOnce(done);
+  const draft = screen.getByRole("textbox", { name: "Comment" });
+  await fireEvent.input(draft, { target: { value: "PR comment" } });
+  await fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+  expect(core.postComment).toHaveBeenCalledExactlyOnceWith("python/cpython", 11, "PR comment");
 });
 
 it("says the time since with a clock a day on", async () => {

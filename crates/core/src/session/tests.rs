@@ -60,6 +60,7 @@ use time::OffsetDateTime;
 use tsugiki_test_git::{pass_on, wait_for_message};
 use tsugiki_token::testing::NO_GH;
 
+mod comment;
 mod held;
 mod in_flight;
 mod no_token;
@@ -2061,6 +2062,7 @@ fn named_for_github(message: GitHubMessage) -> String {
         GitHubMessage::Check { name, reply } => SessionMessage::Check { name, reply },
         GitHubMessage::Sync { repository } => SessionMessage::Sync { repository },
         GitHubMessage::Refresh => SessionMessage::Refresh,
+        GitHubMessage::Comment(ask, _) => SessionMessage::Comment(ask),
         GitHubMessage::Fetch(fetched) => SessionMessage::Fetch(fetched),
         GitHubMessage::Screen(moved) => SessionMessage::Screen(moved),
         GitHubMessage::FetchUnstored { item, reply } => {

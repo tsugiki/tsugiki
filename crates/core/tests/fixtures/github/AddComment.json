@@ -1,0 +1,23 @@
+{
+  "body": {
+    "data": {
+      "addComment": {
+        "commentEdge": {
+          "node": {
+            "author": {
+              "login": "octocat"
+            },
+            "bodyHTML": "Lorem ipsum dolor sit amet, consectetur adipi",
+            "createdAt": "2026-11-29T06:32:28Z",
+            "fullDatabaseId": "7251916634",
+            "isMinimized": false,
+            "minimizedReason": null
+          }
+        }
+      }
+    }
+  },
+  "query": "mutation AddComment($input: AddCommentInput!) { addComment(input: $input) { commentEdge { node { ...ConversationComment } } } } fragment ConversationComment on IssueComment { fullDatabaseId author { login } createdAt bodyHTML isMinimized minimizedReason }",
+  "reset": 1795935732,
+  "status": 200
+}

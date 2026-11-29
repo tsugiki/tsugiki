@@ -122,6 +122,30 @@ test("an Issue opens in the Detail pane and stops looking unread", async ({ page
   await expect(page.getByRole("button", { name: "#7 Issue 7" }).locator("strong")).toHaveCount(0);
 });
 
+test("a posted comment appears in the Issue after the Store announces the change", async ({ page }) => {
+  const description = "<p>It crashes</p>";
+  await mockCore(page, { ...answers(description), postComment: done });
+  await page.goto("/");
+  await page.getByRole("button", { name: "#7 Issue 7" }).click();
+
+  const pane = page.getByRole("region", { name: "Issue view" });
+  const comment = pane.getByRole("textbox", { name: "Comment" });
+  await comment.fill("Thanks for checking.");
+
+  await changeAnswer(page, "issue", ok(view(description, "<p>Extra details</p>")));
+  await emitFromCore(page, "changed", { repository: "python/cpython", items: [7] });
+  await expect(pane.getByText("Extra details")).toBeVisible();
+  await expect(comment).toHaveValue("Thanks for checking.");
+
+  await pane.getByRole("button", { name: "Send" }).click();
+
+  await expect(comment).toHaveValue("");
+  expect(await callsOf(page, "postComment")).toBe(1);
+  await changeAnswer(page, "issue", ok(view(description, "<p>Thanks for checking.</p>")));
+  await emitFromCore(page, "changed", { repository: "python/cpython", items: [7] });
+  await expect(pane.getByText("Thanks for checking.")).toBeVisible();
+});
+
 test("an Issue's events show between the comments, naming what they point at", async ({ page }) => {
   const withEvents: IssueView = {
     ...view("<p>It crashes</p>"),

@@ -11,7 +11,7 @@ use super::issues::StateReason;
 use super::labels::LabelWire;
 use super::pull_requests::{Person, RateLimit};
 use super::references::NamedRepository;
-use super::{GitHub, RATE_LIMIT_FIELDS, Request};
+use super::{GitHub, RATE_LIMIT_FIELDS, Request, Selection};
 use crate::error::{Error, ErrorKind};
 use crate::facts::issue_content::{
     Comment, CommentId, CommitReference, HiddenReason, IssueComment, IssueContent, IssueEvent,
@@ -62,7 +62,7 @@ impl Thread {
         format!(
             "query {}($owner: String!, $name: String!, $number: Int!) {{ \
              repository(owner: $owner, name: $name) {{ {}(number: $number) {{ {CONVERSATION_FIELDS}{} }} }} \
-             {RATE_LIMIT_FIELDS} }}",
+             {RATE_LIMIT_FIELDS} }} {COMMENT_FRAGMENT}",
             self.operation(),
             self.field(),
             self.more_fields(),
@@ -73,8 +73,43 @@ impl Thread {
 /// The fields an Issue and a PR share: its ID, which a write names it by, the description, when it was
 /// opened, and the last 30 comments.
 pub(super) const CONVERSATION_FIELDS: &str = "id bodyHTML createdAt comments(last: 30) { totalCount \
-                                              nodes { fullDatabaseId author { login } createdAt bodyHTML \
-                                              isMinimized minimizedReason } }";
+                                              nodes { ...ConversationComment } }";
+
+const COMMENT_FRAGMENT: &str = "fragment ConversationComment on IssueComment { fullDatabaseId \
+    author { login } createdAt bodyHTML isMinimized minimizedReason }";
+
+pub(crate) const ADDED_COMMENT: Selection<'_> = Selection {
+    payload: "{ commentEdge { node { ...ConversationComment } } }",
+    fragments: COMMENT_FRAGMENT,
+};
+
+/// GitHub can answer the mutation with a null payload, edge or node.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AddedComment {
+    add_comment: Option<CommentPayload>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CommentPayload {
+    comment_edge: Option<CommentEdge>,
+}
+
+#[derive(Deserialize)]
+struct CommentEdge {
+    node: Option<CommentWire>,
+}
+
+impl AddedComment {
+    pub(crate) fn comment(self) -> Result<IssueComment, Error> {
+        self.add_comment
+            .and_then(|payload| payload.comment_edge)
+            .and_then(|edge| edge.node)
+            .map(IssueComment::from)
+            .ok_or_else(|| Error::new(ErrorKind::QueryRefused, "GitHub returned no comment."))
+    }
+}
 
 /// The events the Issue view shows, the last 30 of the kinds it draws, in time order (#1067). They come from
 /// `timelineItems`, whose own connection keeps the count of the older ones GitHub still holds.
@@ -162,6 +197,20 @@ struct CommentWire {
     body_html: String,
     #[serde(flatten)]
     minimized: MinimizedWire,
+}
+
+impl From<CommentWire> for IssueComment {
+    fn from(wire: CommentWire) -> Self {
+        Self {
+            id: wire.full_database_id.map(CommentId::new),
+            comment: Comment {
+                author: wire.author.map(|person| person.login),
+                created_at: wire.created_at,
+                body_html: wire.body_html,
+                hidden: wire.minimized.reason(),
+            },
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -460,15 +509,7 @@ impl From<IssueWire> for IssueContent {
             .nodes
             .into_iter()
             .flatten()
-            .map(|comment| IssueComment {
-                id: comment.full_database_id.map(CommentId::new),
-                comment: Comment {
-                    author: comment.author.map(|person| person.login),
-                    created_at: comment.created_at,
-                    body_html: comment.body_html,
-                    hidden: comment.minimized.reason(),
-                },
-            })
+            .map(IssueComment::from)
             .collect();
         let held = u32::try_from(comments.len()).unwrap_or(u32::MAX);
         // A referenced event whose commit GitHub no longer has is dropped, but it was still one of the

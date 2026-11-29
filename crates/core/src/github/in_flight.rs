@@ -34,6 +34,11 @@ pub enum Asking {
         repository: RepositoryName,
         number: u32,
     },
+    /// A comment sent to an Issue or a PR.
+    Comment {
+        repository: RepositoryName,
+        number: u32,
+    },
     /// A search typed in the Inbox, which GitHub answers (#465).
     Search { repository: RepositoryName },
     /// Add repository's check of a Repository.

@@ -85,7 +85,7 @@ export function unmergedReason(
   return undefined;
 }
 
-/** The lines of a failed `just check`'s log worth printing: its last 30, then the recipes that failed. */
+/** The lines from a failed `just quick` run: its last 30, then the recipes that failed. */
 export function failureSummary(log: string): string {
   const lines = log.trimEnd().split(/\r?\n/);
   const failed = lines.filter((line) => /recipe `[\w-]+` failed/.test(line));

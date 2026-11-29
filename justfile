@@ -8,6 +8,9 @@
 # PowerShell. Keep every recipe a single command with no shell-specific syntax, so it works under both shells.
 set windows-shell := ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "RemoteSigned", "-Command"]
 
+rust_gates := "clippy rust-coverage deny machete"
+quick_gates := "rustfmt prettier doc-width dupes typos"
+
 # Someone is working on this computer while the checks run, so they leave cores free. Nextest starts a
 # process per test, and `tsugiki-core`'s tests take 62 seconds on four threads where two take 103 (#1099).
 export CARGO_BUILD_JOBS := env("CARGO_BUILD_JOBS", "4")
@@ -90,8 +93,8 @@ fmt:
 # workspace has none. `smoke` isn't one: it opens a window and presses real keys.
 # Like CI, it skips the Rust gates on a branch that changes only `ui/` and docs, and the Playwright specs on
 # one that changes only scripts and docs
-check: lint doc-width dupes svelte-check vitest rust-gates release-check
-    node scripts/gates.ts e2e
+check:
+    @node scripts/report-gates.ts check lint doc-width dupes svelte-check vitest {{rust_gates}} release-check e2e
 
 # The fastest gates go first. The Vitest and Rust tests run in full: their coverage gates count every file,
 # so a change can fail them in a file it never touched.
@@ -100,13 +103,14 @@ check: lint doc-width dupes svelte-check vitest rust-gates release-check
 # besides typos: zizmor, actionlint and the workflow and Dependabot schema checks. Those read only
 # `.github/`: a PR that changes its workflows ships with `just ship --check`, and CI checks the rest.
 # Run the gates a first push most often fails on, one at a time, and stop at the first that fails
-preflight: quick svelte-check vitest
-    node scripts/gates.ts clippy rust-coverage
+preflight:
+    @node scripts/report-gates.ts preflight {{quick_gates}} svelte-check vitest clippy rust-coverage
 
 # `just ship` runs it before each push. Each of these failed CI on its own often enough to be worth seconds.
 # typos runs through pre-commit, which CONTRIBUTING.md says how to install. Its first run downloads the hook.
 # Run the gates that take seconds: Rust and Prettier formatting, line width, copied code and spelling
-quick: rustfmt prettier doc-width dupes typos
+quick:
+    @just {{quick_gates}}
 
 # Check the formatting, lint with ESLint, and run the pre-commit hooks on the workflows and the spelling
 lint:
@@ -152,7 +156,7 @@ clippy:
 
 # Run Clippy, `rust-coverage`, `deny` and `machete`, unless the branch changes only `ui/` and docs
 rust-gates:
-    node scripts/gates.ts clippy rust-coverage deny machete
+    node scripts/gates.ts {{rust_gates}}
 
 # Run the Vitest and Rust tests, and check the generated bindings
 test: vitest cargo-test stale-bindings

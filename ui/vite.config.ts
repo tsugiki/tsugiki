@@ -37,6 +37,10 @@ export default defineConfig({
         "../scripts/changes.ts",
         // coverage: runs the real gates or skips them, with its logic in scope.ts.
         "../scripts/gates.ts",
+        // coverage: runs the gate recipes and captures their output on disk.
+        "../scripts/report-gates.ts",
+        // coverage: gives each real subprocess its own on-disk capture.
+        "../scripts/command-log.ts",
         // coverage: asks GitHub about a real PR and deletes a real branch, which no unit test can do.
         "../scripts/merged.ts",
         // coverage: makes and deletes a real worktree and runs npm ci, with its logic in worktrees.ts.

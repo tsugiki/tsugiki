@@ -1,28 +1,20 @@
 import { spawnSync } from "node:child_process";
-import { closeSync, createReadStream, mkdirSync, mkdtempSync, openSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
+import { captureLog } from "./command-log.ts";
 import { crateTestSummary } from "./crate-test-summary.ts";
 
 const [crate, ...args] = process.argv.slice(2);
 if (crate === undefined) throw new Error("Usage: just test-crate <crate> [args]");
-const scratch = resolve(".temp/scratchpad");
-mkdirSync(scratch, { recursive: true });
-const log = join(mkdtempSync(join(scratch, "test-crate-")), "output.log");
-const fd = openSync(log, "w");
-const started = performance.now();
-const run = (() => {
-  try {
-    return spawnSync(
-      process.execPath,
-      ["scripts/test-servers.ts", "cargo", "nextest", "run", "-p", crate, ...args],
-      { stdio: ["inherit", fd, fd] },
-    );
-  } finally {
-    closeSync(fd);
-  }
-})();
-const seconds = ((performance.now() - started) / 1000).toFixed(1);
+const {
+  log,
+  seconds,
+  result: run,
+} = captureLog("test-crate", (fd) =>
+  spawnSync(process.execPath, ["scripts/test-servers.ts", "cargo", "nextest", "run", "-p", crate, ...args], {
+    stdio: ["inherit", fd, fd],
+  }),
+);
 const exitCode = run.status ?? 1;
 process.exitCode = exitCode;
 console.log(

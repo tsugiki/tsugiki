@@ -1,8 +1,7 @@
 // `just ship` pushes the branch and opens the PR, or says which PR the push updated. The branch's first
 // commit gives the PR its title and, without `just ship body.md`, its body.
 // Before each push it runs `just quick`, the gates that take seconds, and `just ship --check` runs
-// `just check` instead. Either writes to .temp/<recipe>.log, and ship prints only its outcome and, on a
-// failure, the failed recipe and the log's tail, so an agent reads a few lines of a long run.
+// `just check` instead. Check reports its own result and log. Ship captures quick's output itself.
 // Ship a PR without `--check` and let CI run the gates, unless it changes the gates (AGENTS.md).
 // `just ship --release` is the only way it pushes a `release/` branch, since that push rehearses the release
 // on CI: ask the user first. It refuses unless the branch names Cargo.toml's version and `just release-check`
@@ -31,17 +30,23 @@ if (release) {
 }
 mkdirSync(".temp", { recursive: true });
 
-const logPath = `.temp/${gates}.log`;
-const started = Date.now();
-const log = openSync(logPath, "w");
-const result = spawnSync("just", [gates], { stdio: ["ignore", log, log] });
-closeSync(log);
-const minutes = ((Date.now() - started) / 60_000).toFixed(1);
-if (result.status !== 0) {
-  console.error(failureSummary(readFileSync(logPath, "utf8")));
-  stop(`\`just ${gates}\` failed after ${minutes} min; the whole log is in ${logPath}. Fix it and commit.`);
+if (gates === "check") {
+  const result = spawnSync("just", [gates], { stdio: ["ignore", "inherit", "inherit"] });
+  if (result.error) stop(result.error.message);
+  if (result.status !== 0) process.exit(result.status ?? 1);
+} else {
+  const logPath = `.temp/${gates}.log`;
+  const started = Date.now();
+  const log = openSync(logPath, "w");
+  const result = spawnSync("just", [gates], { stdio: ["ignore", log, log] });
+  closeSync(log);
+  const minutes = ((Date.now() - started) / 60_000).toFixed(1);
+  if (result.status !== 0) {
+    console.error(failureSummary(readFileSync(logPath, "utf8")));
+    stop(`\`just ${gates}\` failed after ${minutes} min; the whole log is in ${logPath}. Fix it and commit.`);
+  }
+  console.log(`\`just ${gates}\` passed in ${minutes} min.`);
 }
-console.log(`\`just ${gates}\` passed in ${minutes} min.`);
 
 run(
   "git push failed. If you rewrote the branch, ask the user before a force push.",

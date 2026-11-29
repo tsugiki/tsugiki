@@ -18,12 +18,6 @@ const JOB_OF: Record<string, Job> = {
   e2e: "e2e",
 };
 
-const GATES = process.argv.slice(2);
-if (GATES.length === 0) {
-  console.error("Name the recipes to run: `node scripts/gates.ts clippy e2e`.");
-  process.exit(1);
-}
-
 /** The jobs the branch needs since it left origin/main, or every job on main or when git can't say. */
 function branchJobs(): readonly Job[] {
   try {
@@ -36,15 +30,27 @@ function branchJobs(): readonly Job[] {
   }
 }
 
-const needed = branchJobs();
-const gates = GATES.filter((gate) => {
-  const job = JOB_OF[gate];
-  return job === undefined || needed.includes(job);
-});
-const skipped = GATES.filter((gate) => !gates.includes(gate));
-if (skipped.length > 0) {
-  console.log(`Skipped ${skipped.join(", ")}: this branch doesn't change what CI's job for it reads.`);
+export function gateSelection() {
+  let needed: readonly Job[] | undefined;
+  return (gate: string) => {
+    const job = JOB_OF[gate];
+    return job === undefined || (needed ??= branchJobs()).includes(job);
+  };
 }
-if (gates.length > 0) {
-  process.exit(spawnSync("just", gates, { stdio: "inherit" }).status ?? 1);
+
+if (import.meta.main) {
+  const requested = process.argv.slice(2);
+  if (requested.length === 0) {
+    console.error("Name the recipes to run: `node scripts/gates.ts clippy e2e`.");
+    process.exit(1);
+  }
+  const selected = gateSelection();
+  const gates = requested.filter(selected);
+  const skipped = requested.filter((gate) => !selected(gate));
+  if (skipped.length > 0) {
+    console.log(`Skipped ${skipped.join(", ")}: this branch doesn't change what CI's job for it reads.`);
+  }
+  if (gates.length > 0) {
+    process.exitCode = spawnSync("just", gates, { stdio: "inherit" }).status ?? 1;
+  }
 }

@@ -444,6 +444,10 @@ fn a_read_back_error_preserves_uncertainty_until_the_session_stops() {
 
     waiting.recv_timeout(WAIT).unwrap();
     assert!(!send.is_finished());
+    let duplicate = session
+        .fetching()
+        .post_comment(gcmon(), 7, "Thanks".to_owned());
+    assert_eq!(duplicate.unwrap_err().kind, ErrorKind::WriteOutcomeUnknown);
     session.stop(PLENTY);
     assert_eq!(
         send.join().unwrap().unwrap_err().kind,

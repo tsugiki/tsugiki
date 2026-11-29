@@ -382,6 +382,25 @@ fn a_fetch_of_an_item_the_database_lacks_goes_to_the_session_and_back() {
 }
 
 #[test]
+fn a_conversation_write_goes_to_the_session_and_back_with_its_error() {
+    let (folders, _root) = temp_folders("wired-post-comment");
+    let wired = Wired::start(Ok(folders), no_network());
+
+    let answer = wired.ask(
+        "post_comment",
+        json!({ "repository": CPYTHON, "number": 12, "body": "Thanks" }),
+    );
+    let empty = wired.ask(
+        "post_comment",
+        json!({ "repository": CPYTHON, "number": 12, "body": "  " }),
+    );
+    drop(wired.stop());
+
+    assert_eq!(answer.unwrap_err()["kind"], "conflict");
+    assert_eq!(empty.unwrap_err()["kind"], "query_refused");
+}
+
+#[test]
 fn the_add_dialogs_check_goes_to_the_session_and_back() {
     let (folders, _root) = temp_folders("wired-check");
     let wired = Wired::start(Ok(folders), no_network());

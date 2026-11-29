@@ -17,8 +17,8 @@ use crate::error::{Error, ErrorKind};
 use crate::facts::issue_content::IssueContent;
 use crate::facts::pull_request_content::PullRequestContent;
 use crate::fetching::{
-    Fetched, Fetching, Headless, InboxSearchAsk, Item, ItemFetch, ItemUnfetched, NoHead,
-    PLACEHOLDER_BATCH, ScreenMove,
+    CommentAsk, Fetched, Fetching, Headless, InboxSearchAsk, Item, ItemFetch, ItemUnfetched,
+    NoHead, PLACEHOLDER_BATCH, ScreenMove,
 };
 use crate::filters::FilterQuery;
 use crate::github::in_flight::{self, AnnounceInFlight, Asking};
@@ -31,13 +31,13 @@ use crate::settings::SettingsView;
 use crate::status::{
     Account, Change, FailedRead, ItemUnread, LastSync, ReadFailure, Status, StatusBoard,
 };
-use crate::store::{ConversationSaved, HeadKept, Store};
+use crate::store::{ConversationSaved, HeadKept, Store, StoreReader};
 use crate::sync::{Progress, Syncs};
 use crate::token::TokenReads;
 
 use super::on_screen::OnScreen;
 use super::read_only::{ThreadParts, WriteJudge};
-use super::{Intervals, stopped_checking, unstored};
+use super::{Intervals, stopped_checking, unstored, write};
 
 /// What the GitHub thread is asked. The session passes it each demand on GitHub, and the Mirror worker asks
 /// it a Repository's size. It takes each between two sync steps, so the user's demands go ahead of the sync's
@@ -58,6 +58,7 @@ pub(super) enum GitHubMessage {
     },
     /// The user asked to refresh the open Repository now.
     Refresh,
+    Comment(CommentAsk, StoreReader),
     /// The user saved the Filter that searches `query` in `repository`, whose first whole search runs ahead
     /// of the sync's next step (#471).
     FilterSearch {
@@ -245,6 +246,7 @@ pub(super) enum Turn {
     RefreshRepository,
     /// The user asked to refresh the open Repository.
     RefreshNow,
+    Comment(CommentAsk, StoreReader),
     /// The window opened this Repository, so it needs to know when its last sync was.
     Opened(RepositoryName),
     /// An Issue or a PR on screen needs its conversation read from GitHub.
@@ -336,6 +338,26 @@ impl Refreshes {
     pub(super) fn next_message(&self, wait: Duration) -> Result<GitHubMessage, RecvTimeoutError> {
         let first = self.backlog.borrow_mut().pop_front();
         first.map_or_else(|| self.incoming.recv_timeout(wait), Ok)
+    }
+
+    /// Pulls the oldest waiting write ahead of reads and sync work. At a wake, include the message
+    /// that woke the thread and any others already waiting, while keeping their order within each class.
+    fn next_turn_message(&self, wait: Duration) -> Result<GitHubMessage, RecvTimeoutError> {
+        let mut backlog = self.backlog.borrow_mut();
+        if backlog.is_empty() {
+            backlog.push_back(self.incoming.recv_timeout(wait)?);
+        }
+        backlog.extend(self.incoming.try_iter());
+        let first = backlog
+            .iter()
+            .take_while(|message| {
+                !matches!(message, GitHubMessage::Stop | GitHubMessage::Stopped(_))
+            })
+            .position(|message| matches!(message, GitHubMessage::Comment(..)));
+        first
+            .and_then(|index| backlog.remove(index))
+            .or_else(|| backlog.pop_front())
+            .ok_or(RecvTimeoutError::Disconnected)
     }
 
     /// The read `fetched` ended, so each demand for the same read that came while it waited or ran shares
@@ -430,6 +452,13 @@ impl Refreshes {
                     | GitHubMessage::FetchUnstored { .. }
                     | GitHubMessage::Size { .. },
                 ) => {}
+                Ok(GitHubMessage::Comment(ask, _)) => answer(
+                    &ask.reply,
+                    Err(Error::new(
+                        ErrorKind::NoToken,
+                        "Tsugiki needs a GitHub token to send a comment.",
+                    )),
+                ),
                 Ok(GitHubMessage::Search(ask)) => answer(
                     &ask.reply,
                     Err(Error::new(
@@ -460,12 +489,13 @@ impl Refreshes {
                 .into_iter()
                 .flatten()
                 .fold(next_refresh, Ord::min);
-            match self.next_message(wake.saturating_duration_since(Instant::now())) {
+            match self.next_turn_message(wake.saturating_duration_since(Instant::now())) {
                 Ok(GitHubMessage::Sync { repository }) => {
                     syncs.add(repository.clone());
                     return Turn::Opened(repository);
                 }
                 Ok(GitHubMessage::Refresh) => return Turn::RefreshNow,
+                Ok(GitHubMessage::Comment(ask, reader)) => return Turn::Comment(ask, reader),
                 Ok(GitHubMessage::Fetch(fetched)) => return Turn::Fetch(fetched),
                 Ok(GitHubMessage::FetchUnstored { item, reply }) => {
                     return Turn::FetchUnstored(item, reply);
@@ -677,6 +707,23 @@ pub(super) fn watch(
                 if let Some(answer) = asked {
                     board.set(answer);
                 }
+            }
+            Turn::Comment(ask, reader) => {
+                let CommentAsk { item, body, reply } = ask;
+                let result =
+                    write::post_comment(&github, &refreshes.settings, &reader, store, &item, body);
+                match &result {
+                    Ok(()) => board.changed(&Change {
+                        repository: item.repository,
+                        items: vec![item.number],
+                    }),
+                    Err(problem) if problem.kind.speaks_for_all_of_github() => {
+                        syncs.after_fetch_failure(problem, due.status);
+                        tell_problem(board, problem.clone(), store);
+                    }
+                    Err(_) => {}
+                }
+                answer(&reply, result);
             }
             Turn::Opened(repository) => show_last_sync(board, store, repository),
             Turn::Problem(problem) => board.problem(problem),
@@ -1285,6 +1332,7 @@ fn status_after(problem: Error, store: &Store, account: &Account) -> Status {
         },
         ErrorKind::QueryRefused
         | ErrorKind::WriteRefused
+        | ErrorKind::WriteOutcomeUnknown
         | ErrorKind::RateLimited { .. }
         | ErrorKind::NotFound
         | ErrorKind::Conflict

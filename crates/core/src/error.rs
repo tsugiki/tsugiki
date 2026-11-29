@@ -16,6 +16,8 @@ pub enum ErrorKind {
     /// GitHub refused the token.
     Unauthorized,
     WriteRefused,
+    /// A write might have reached GitHub, which didn't confirm its outcome.
+    WriteOutcomeUnknown,
     RateLimited {
         /// The time Tsugiki can ask GitHub again, by this computer's clock, in seconds since the Unix epoch,
         /// if known.
@@ -39,6 +41,7 @@ impl ErrorKind {
             | Self::NoToken
             | Self::Unauthorized => true,
             Self::WriteRefused
+            | Self::WriteOutcomeUnknown
             | Self::NotFound
             | Self::Conflict
             | Self::QueryRefused
@@ -56,6 +59,13 @@ pub struct Error {
 }
 
 impl Error {
+    pub(crate) fn write_outcome_unknown() -> Self {
+        Self::new(
+            ErrorKind::WriteOutcomeUnknown,
+            "Tsugiki couldn't confirm whether GitHub accepted the write.",
+        )
+    }
+
     pub fn new(kind: ErrorKind, message: &str) -> Self {
         Self {
             kind,

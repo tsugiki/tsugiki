@@ -74,6 +74,19 @@ pub(crate) async fn fetch_item(
     check_aside(move || crate::fetch_unstored(&repository, number, &calls)).await
 }
 
+/// Posts a comment on an Issue or PR and waits for GitHub and the Store off the window's thread.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn post_comment(
+    repository: String,
+    number: u32,
+    body: String,
+    calls: State<'_, Calls>,
+) -> Result<(), Error> {
+    let calls = calls.inner().clone();
+    check_aside(move || calls.post_comment(RepositoryName::parse(&repository)?, number, body)).await
+}
+
 /// Sends the Inbox search to GitHub ahead of the sync's next step (#465). Returns why it failed (#1109).
 /// A blank text sends nothing.
 #[tauri::command]

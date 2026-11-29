@@ -511,6 +511,22 @@ fn a_refused_selection_is_refused_not_offline_and_says_why() {
 }
 
 #[test]
+fn a_write_distinguishes_a_refused_connection_from_a_dropped_one() {
+    use crate::live::write_unreachable;
+    let refused = std::io::Error::from(std::io::ErrorKind::ConnectionRefused);
+    let dropped = std::io::Error::from(std::io::ErrorKind::ConnectionReset);
+
+    assert!(matches!(
+        write_unreachable(&ureq::Error::Io(refused)),
+        Unreachable::Offline(_)
+    ));
+    assert!(matches!(
+        write_unreachable(&ureq::Error::Io(dropped)),
+        Unreachable::WriteOutcomeUnknown(_)
+    ));
+}
+
+#[test]
 fn a_write_doesnt_pass_as_a_read() {
     let body = write_body(&a_comment(), asking("{ clientMutationId }")).unwrap();
     assert_eq!(checked_read(&body), Err(NotARead::Mutation));

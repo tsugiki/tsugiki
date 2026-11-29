@@ -772,6 +772,7 @@ fn hold_after(problem: &Error, next_refresh: Instant) -> Hold {
         | ErrorKind::NoToken
         | ErrorKind::Unauthorized
         | ErrorKind::WriteRefused
+        | ErrorKind::WriteOutcomeUnknown
         | ErrorKind::NotFound
         | ErrorKind::Conflict
         | ErrorKind::QueryRefused
@@ -787,6 +788,7 @@ fn counts_toward_tries(kind: ErrorKind) -> bool {
         ErrorKind::NoToken
         | ErrorKind::Unauthorized
         | ErrorKind::WriteRefused
+        | ErrorKind::WriteOutcomeUnknown
         | ErrorKind::NotFound
         | ErrorKind::Conflict
         | ErrorKind::QueryRefused

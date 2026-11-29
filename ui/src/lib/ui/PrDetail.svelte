@@ -12,6 +12,7 @@
   import { RAIL_TABS, type RailTab, railTabLabel, type RailTabId } from "$lib/state/rail.svelte";
   import type { RepositoryState } from "$lib/state/repository-state.svelte";
   import Conversation from "./Conversation.svelte";
+  import ConversationComposer from "./ConversationComposer.svelte";
   import FilesTab from "./FilesTab.svelte";
   import { focusBesideRail } from "./focus";
   import HideButtons from "./HideButtons.svelte";
@@ -299,6 +300,9 @@
                 pr.openThread(id);
               }}
             />
+            {#key [repository, pr.number]}
+              <ConversationComposer {repository} number={pr.number} />
+            {/key}
           {:else}
             <p class="byline">{PR_UNREAD[pr.failedRead ?? "reading"]}</p>
           {/if}

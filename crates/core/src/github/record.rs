@@ -44,6 +44,9 @@ fn scrub(text: &str, token: &Token) -> String {
 /// answer. A description off that branch loses the lines that credit a person, and a commit message keeps
 /// only its cherry-pick lines.
 fn keep_only_what_is_read(body: &mut Value) {
+    if let Some(node) = body.pointer_mut("/data/addComment/commentEdge/node") {
+        keep_what_a_timeline_item_reads(node);
+    }
     if let Some(Value::Array(nodes)) = body.pointer_mut("/data/nodes") {
         nodes.iter_mut().for_each(keep_what_a_pr_reads);
     }
@@ -59,8 +62,12 @@ fn keep_only_what_is_read(body: &mut Value) {
 /// to spot an App, and a person's can be their real name.
 fn keep_what_a_timeline_item_reads(item: &mut Value) {
     let from_a_bot = item.pointer("/author/__typename") == Some(&json!("Bot"));
-    if !from_a_bot && let Some(Value::String(text)) = item.get_mut("bodyText") {
-        *text = FILLER.chars().cycle().take(text.chars().count()).collect();
+    if !from_a_bot {
+        for field in ["bodyText", "bodyHTML"] {
+            if let Some(Value::String(text)) = item.get_mut(field) {
+                *text = FILLER.chars().cycle().take(text.chars().count()).collect();
+            }
+        }
     }
     for actor in ["/commit/author/name", "/commit/committer/name"] {
         if let Some(name) = item.pointer_mut(actor)
@@ -254,6 +261,7 @@ pub struct Recorder {
     /// Later answers name the viewer as an author or a reviewer, with nothing to show that it's them, so
     /// the answer that says who they are adds them here.
     stand_ins: RefCell<StandIns>,
+    writes_only: bool,
 }
 
 impl Recorder {
@@ -262,7 +270,15 @@ impl Recorder {
             inner,
             dir,
             stand_ins: RefCell::default(),
+            writes_only: false,
         }
+    }
+    /// Records only writes, replacing the viewer's login the same way as a recorded Viewer read.
+    pub fn writes_only(inner: Box<dyn Transport>, dir: PathBuf, login: &str) -> Self {
+        let mut recorder = Self::new(inner, dir);
+        recorder.writes_only = true;
+        recorder.stand_ins.get_mut().add_viewer(login);
+        recorder
     }
 }
 
@@ -282,7 +298,9 @@ impl Transport for Recorder {
             operation: request.operation,
             query: &request.query,
         };
-        self.record(token, asked, &reply);
+        if !self.writes_only {
+            self.record(token, asked, &reply);
+        }
         Ok(reply)
     }
 

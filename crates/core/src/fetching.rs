@@ -63,6 +63,14 @@ pub struct MirrorWant {
     pub patches: Vec<PatchesOf>,
 }
 
+/// Sends a comment to an Issue or PR and replies after the Store commits it.
+#[derive(Debug)]
+pub(crate) struct CommentAsk {
+    pub(crate) item: Item,
+    pub(crate) body: String,
+    pub(crate) reply: Sender<Result<(), Error>>,
+}
+
 /// An Issue or a PR of a Repository, in a message to the session's thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Item {
@@ -257,6 +265,7 @@ pub(crate) enum SessionMessage {
     },
     /// The user asked to refresh the open Repository now.
     Refresh,
+    Comment(CommentAsk),
     /// The user saved the Filter that searches `query` in `repository`, whose first whole search runs ahead
     /// of the sync's next step (#471).
     FilterSearch {
@@ -649,6 +658,26 @@ impl Fetching {
             numbers,
             reply,
         })
+    }
+
+    pub(crate) fn post_comment(
+        &self,
+        repository: RepositoryName,
+        number: u32,
+        body: String,
+    ) -> Result<(), Error> {
+        let (reply, answer) = mpsc::channel();
+        self.session
+            .send(SessionMessage::Comment(CommentAsk {
+                item: Item { repository, number },
+                body,
+                reply,
+            }))
+            .map_err(|_| Error::new(ErrorKind::Offline, NOT_CONNECTED))?;
+        // Once the session took the request, a lost reply cannot prove GitHub did not accept the write.
+        answer
+            .recv()
+            .unwrap_or_else(|_| Err(Error::write_outcome_unknown()))
     }
 
     /// Fetches Issue or PR `number` of `repository`, which the database lacks, and waits for the answer.

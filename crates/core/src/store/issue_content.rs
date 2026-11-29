@@ -84,6 +84,30 @@ pub(super) fn save_in(
     Ok(())
 }
 
+/// Appends a confirmed comment if the same GitHub comment wasn't already kept.
+pub(super) fn save_accepted_comment(
+    connection: &mut Connection,
+    repository: &RepositoryName,
+    number: u32,
+    comment: &IssueComment,
+) -> rusqlite::Result<()> {
+    let transaction = connection.transaction()?;
+    let position: Option<u32> = transaction
+        .query_row(
+            "SELECT COALESCE(MAX(position) + 1, 0)
+         FROM issue_comments
+         WHERE repository = :repository AND number = :number
+         HAVING COUNT(CASE WHEN database_id = :id THEN 1 END) = 0",
+            named_params! { ":repository": repository, ":number": number, ":id": comment.id },
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(position) = position {
+        save_comment(&transaction, repository, (number, position), comment)?;
+    }
+    transaction.commit()
+}
+
 fn save_body(
     connection: &Connection,
     repository: &RepositoryName,

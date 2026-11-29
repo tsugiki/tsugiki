@@ -349,6 +349,8 @@ export const commands = {
 	 *  whether it was an Issue or a PR, which the database now holds, or why nothing came (#981).
 	 */
 	fetchItem: (repository: string, number: number) => typedError<ItemFetch, Error_Serialize>(__TAURI_INVOKE("fetch_item", { repository, number })),
+	/**  Posts a comment on an Issue or PR and waits for GitHub and the Store off the window's thread. */
+	postComment: (repository: string, number: number, body: string) => typedError<null, Error_Serialize>(__TAURI_INVOKE("post_comment", { repository, number, body })),
 	/**
 	 *  Where the picked word is defined, which the Definition peek shows (#438). It waits on ty, which reads the
 	 *  Lookup checkout, and on ty's start if it hasn't started, and never on GitHub, so it works offline at any
@@ -699,6 +701,8 @@ export type Asking =
 { kind: "read"; repository: RepositoryName; number: number } | 
 /**  An Issue or a PR the database lacks, which quick open fetches by its number. */
 { kind: "fetch"; repository: RepositoryName; number: number } | 
+/**  A comment sent to an Issue or a PR. */
+{ kind: "comment"; repository: RepositoryName; number: number } | 
 /**  A search typed in the Inbox, which GitHub answers (#465). */
 { kind: "search"; repository: RepositoryName } | 
 /**  Add repository's check of a Repository. */
@@ -1226,7 +1230,9 @@ export type ErrorKind_Deserialize = { kind: "offline" } |
  */
 { kind: "no_token" } | 
 /**  GitHub refused the token. */
-{ kind: "unauthorized" } | { kind: "write_refused" } | { kind: "rate_limited"; 
+{ kind: "unauthorized" } | { kind: "write_refused" } | 
+/**  A write might have reached GitHub, which didn't confirm its outcome. */
+{ kind: "write_outcome_unknown" } | { kind: "rate_limited"; 
 /**
  *  The time Tsugiki can ask GitHub again, by this computer's clock, in seconds since the Unix epoch,
  *  if known.
@@ -1248,7 +1254,9 @@ export type ErrorKind_Serialize = { kind: "offline" } |
  */
 { kind: "no_token" } | 
 /**  GitHub refused the token. */
-{ kind: "unauthorized" } | { kind: "write_refused" } | { kind: "rate_limited"; 
+{ kind: "unauthorized" } | { kind: "write_refused" } | 
+/**  A write might have reached GitHub, which didn't confirm its outcome. */
+{ kind: "write_outcome_unknown" } | { kind: "rate_limited"; 
 /**
  *  The time Tsugiki can ask GitHub again, by this computer's clock, in seconds since the Unix epoch,
  *  if known.

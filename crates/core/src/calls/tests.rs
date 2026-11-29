@@ -85,6 +85,7 @@ impl Setup {
                 | SessionMessage::ShowMuted { .. }
                 | SessionMessage::Sync { .. }
                 | SessionMessage::Refresh
+                | SessionMessage::Comment(_)
                 | SessionMessage::SettingsChanged(..)
                 | SessionMessage::Mark { .. }
                 | SessionMessage::Patched(..)
@@ -218,6 +219,7 @@ fn synced_and_saved(messages: &Receiver<SessionMessage>) -> Vec<String> {
             | SessionMessage::FilterSearch { .. }
             | SessionMessage::ShowMuted { .. }
             | SessionMessage::Refresh
+            | SessionMessage::Comment(_)
             | SessionMessage::Mark { .. }
             | SessionMessage::Patched(..)
             | SessionMessage::Saved(_) => None,

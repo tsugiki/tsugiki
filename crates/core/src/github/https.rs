@@ -105,6 +105,7 @@ pub(super) fn conditional_reply(
 fn unreachable(asked: &dyn fmt::Display, failure: NotSent) -> Unreachable {
     let (cause, unreachable) = match failure {
         NotSent::Offline(cause) => (cause, Unreachable::Offline),
+        NotSent::WriteOutcomeUnknown(cause) => (cause, Unreachable::WriteOutcomeUnknown),
         NotSent::CertificateDates(cause) => (cause, Unreachable::CertificateDates),
         NotSent::Refused(cause) => {
             log::warn!("Tsugiki refused to send {asked} to GitHub: {cause}");

@@ -32,6 +32,29 @@ fn content(body_html: &str, comments: Vec<IssueComment>) -> IssueContent {
 }
 
 #[test]
+fn an_accepted_comment_joins_the_conversation_once() {
+    let db = OpenStore::new("accepted-comment");
+    let original = comment(Some(1), "<p>Original</p>");
+    let added = comment(Some(2), "<p>Reply</p>");
+    db.store
+        .save_issue_content(
+            &cpython(),
+            1,
+            content("<p>Issue</p>", vec![original.clone()]),
+        )
+        .unwrap();
+    for _ in 0..2 {
+        db.store
+            .save_accepted_comment(&cpython(), 1, added.clone())
+            .unwrap();
+    }
+
+    let saved = db.reader.issue_content(&cpython(), 1).unwrap().unwrap();
+    assert_eq!(saved.comments, vec![original, added]);
+    db.close();
+}
+
+#[test]
 fn each_event_comes_back_in_order_with_what_it_names() {
     let db = OpenStore::new("issue-content-events");
     let at = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();

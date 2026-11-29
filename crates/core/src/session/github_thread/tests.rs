@@ -71,6 +71,70 @@ fn an_answer_to_a_search_typed_past_changes_nothing() {
 }
 
 #[test]
+fn waiting_writes_go_ahead_of_refresh_and_conversation_reads_in_order() {
+    let db = OpenStore::new("github-thread-comment-priority");
+    let (to_github, incoming) = mpsc::channel();
+    let fetching = Fetching::new(
+        mpsc::channel().0,
+        HeardRequests::new().0,
+        Headless::default(),
+    );
+    let (refreshes, _) = Refreshes::new(
+        Intervals {
+            status: AN_HOUR,
+            repository: AN_HOUR,
+            on_screen: AN_HOUR,
+        },
+        incoming,
+        fetching,
+        listed(vec![]),
+    );
+    let item = |number| Item {
+        repository: cpython(),
+        number,
+    };
+    let reply = || mpsc::channel().0;
+    to_github.send(GitHubMessage::Refresh).unwrap();
+    to_github
+        .send(GitHubMessage::FetchUnstored {
+            item: item(1),
+            reply: mpsc::channel().0,
+        })
+        .unwrap();
+    for number in [2, 3] {
+        let comment = CommentAsk {
+            item: item(number),
+            body: "Thanks".to_owned(),
+            reply: reply(),
+        };
+        to_github
+            .send(GitHubMessage::Comment(comment, db.reader.clone()))
+            .unwrap();
+    }
+    let (script, _) = Scripted::new(Vec::new());
+    let github = github(script);
+    let mut syncs = Syncs::default();
+    let due = Due::starting_at(Instant::now(), refreshes.intervals);
+    let mut turn = || refreshes.next_turn(&github, &mut syncs, due);
+
+    assert!(matches!(turn(), Turn::Comment(ask, _) if ask.item.number == 2));
+    assert!(matches!(turn(), Turn::Comment(ask, _) if ask.item.number == 3));
+    assert!(matches!(turn(), Turn::RefreshNow));
+    assert!(matches!(turn(), Turn::FetchUnstored(item, _) if item.number == 1));
+    to_github.send(GitHubMessage::Stop).unwrap();
+    let late = CommentAsk {
+        item: item(4),
+        body: "Thanks".to_owned(),
+        reply: reply(),
+    };
+    to_github
+        .send(GitHubMessage::Comment(late, db.reader.clone()))
+        .unwrap();
+    assert!(matches!(turn(), Turn::Stop));
+    db.close();
+}
+
+#[test]
 fn a_saved_filter_s_search_queues_between_turns() {
     let db = OpenStore::new("github-thread-filter-search");
     let (to_github, incoming) = mpsc::channel();

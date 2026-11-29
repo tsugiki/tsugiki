@@ -183,6 +183,10 @@ test-servers:
 stale-bindings:
     npm run stale-bindings
 
+# Post one comment to the dedicated test PR and record GitHub's scrubbed response
+record-conversation-comment:
+    npm run record -- conversation-comment
+
 # Regenerate the bindings
 bindings:
     npm run bindings

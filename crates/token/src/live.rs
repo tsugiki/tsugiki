@@ -19,7 +19,7 @@ use ureq::{Agent, Body, RequestBuilder};
 
 use crate::{
     API_HOST, GH_TOKEN, GRAPHQL, GhOutput, Reply, RestPath, Selection, Token, Unreachable, Write,
-    WriteScope, checked_read, unreachable, write_body,
+    WriteScope, checked_read, is_outside_certificate_dates, unreachable, write_body,
 };
 
 /// How long one request gets, from connecting to its last byte. GitHub ends a GraphQL query itself after
@@ -61,7 +61,10 @@ impl Https {
     /// isn't a read reaches no network.
     pub fn post_graphql(&self, token: &Token, body: &str) -> Result<Reply, Unreachable> {
         let body = checked_read(body)?;
-        self.send_graphql(token, body)
+        let response = self
+            .send_graphql(token, body)
+            .map_err(|cause| unreachable(&cause))?;
+        with_body(response, unreachable)
     }
 
     /// Sends `write`, its payload asked for `selection`, with `token`. The crate writes the mutation, and a
@@ -73,19 +76,21 @@ impl Https {
         selection: Selection<'_>,
     ) -> Result<Reply, Unreachable> {
         let body = write_body(write, selection)?;
-        self.send_graphql(token, body)
+        let response = self
+            .send_graphql(token, body)
+            .map_err(|cause| write_unreachable(&cause))?;
+        with_body(response, |cause| {
+            Unreachable::WriteOutcomeUnknown(cause.to_string())
+        })
     }
 
     /// Sends `body`, which `post_graphql` or `post_write` checked, to GitHub's GraphQL endpoint.
-    fn send_graphql(&self, token: &Token, body: String) -> Result<Reply, Unreachable> {
-        let response = self
-            .agent
+    fn send_graphql(&self, token: &Token, body: String) -> Result<Response<Body>, ureq::Error> {
+        self.agent
             .post(GRAPHQL)
             .header("Authorization", token.bearer())
             .content_type("application/json")
             .send(body)
-            .map_err(|cause| unreachable(&cause))?;
-        with_body(response)
     }
 
     /// Asks for `path` with `token`. With `etag`, GitHub answers 304 if nothing changed since that answer.
@@ -113,7 +118,7 @@ impl Https {
             .public_request(path)?
             .call()
             .map_err(|cause| unreachable(&cause))?;
-        with_body(response)
+        with_body(response, unreachable)
     }
 
     /// A GET of `path` on `api.github.com`, with no token yet. `get_rest` adds one, and `get_public` sends it
@@ -136,14 +141,43 @@ impl Default for Https {
     }
 }
 
+/// Classifies a failed write conservatively. Only failures known to precede sending can be retried.
+pub(crate) fn write_unreachable(cause: &ureq::Error) -> Unreachable {
+    match cause {
+        ureq::Error::HostNotFound
+        | ureq::Error::ConnectionFailed
+        | ureq::Error::ConnectProxyFailed(_)
+        | ureq::Error::Tls(_)
+        | ureq::Error::Rustls(_)
+        | ureq::Error::Timeout(ureq::Timeout::Resolve | ureq::Timeout::Connect) => {
+            unreachable(cause)
+        }
+        ureq::Error::Io(io)
+            if matches!(
+                io.kind(),
+                io::ErrorKind::ConnectionRefused
+                    | io::ErrorKind::NetworkDown
+                    | io::ErrorKind::NetworkUnreachable
+                    | io::ErrorKind::HostUnreachable
+            ) || is_outside_certificate_dates(cause) =>
+        {
+            unreachable(cause)
+        }
+        _ => Unreachable::WriteOutcomeUnknown(cause.to_string()),
+    }
+}
+
 /// The status, the headers the core reads and the body of `response`.
-fn with_body(mut response: Response<Body>) -> Result<Reply, Unreachable> {
+fn with_body(
+    mut response: Response<Body>,
+    failed: fn(&ureq::Error) -> Unreachable,
+) -> Result<Reply, Unreachable> {
     let reply = headers(&response);
     Ok(Reply {
         body: response
             .body_mut()
             .read_to_string()
-            .map_err(|cause| unreachable(&cause))?,
+            .map_err(|cause| failed(&cause))?,
         ..reply
     })
 }

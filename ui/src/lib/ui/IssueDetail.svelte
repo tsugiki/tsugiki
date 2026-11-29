@@ -7,6 +7,7 @@
   import type { RepositoryState } from "$lib/state/repository-state.svelte";
   import { isMuted, treeRows, type TreeEntry } from "$lib/state/workbench.svelte";
   import Conversation from "./Conversation.svelte";
+  import ConversationComposer from "./ConversationComposer.svelte";
   import HideButtons from "./HideButtons.svelte";
   import MarkButton from "./MarkButton.svelte";
   import { issueIcon, prIcon, type Octicon } from "./octicons";
@@ -285,6 +286,9 @@
           {onperson}
           onlink={(address) => void links.openLink(address)}
         />
+        {#key [repository, issue.number]}
+          <ConversationComposer {repository} number={issue.number} />
+        {/key}
       {:else}
         <p class="byline">{UNREAD[issue.failedRead ?? "reading"]}</p>
       {/if}

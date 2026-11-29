@@ -455,15 +455,25 @@
   let repositoryHome = $state<Screen | null>();
   /** Quick open's row for `item`: its number and title, with what it is and its state beside them. It keeps
    * out of the palette's history, which holds commands. */
-  const foundRow = (item: QuickOpenItem): PaletteCommand => ({
-    title: headline(item),
+  const itemRow = (
+    item: Pick<QuickOpenItem, "kind" | "number">,
+    title: string,
+    note: string,
+  ): PaletteCommand => ({
+    title,
     key: `item ${String(item.number)}`,
-    note: item.kind === "issue" ? (issueIcon(item.state)?.label ?? "Issue") : prIcon(item).label,
+    note,
     history: false,
     run: () => {
       repositoryHome?.openFound(item.kind, item.number);
     },
   });
+  const foundRow = (item: QuickOpenItem) =>
+    itemRow(
+      item,
+      headline(item),
+      item.kind === "issue" ? (issueIcon(item.state)?.label ?? "Issue") : prIcon(item).label,
+    );
   /** Quick open's row for `number`, which names nothing the database holds: Enter on it fetches the Issue or
    * PR from GitHub into the Detail pane (#981). */
   const fetchRow = (number: number): PaletteCommand => ({
@@ -509,7 +519,15 @@
   const foundRows = $derived.by((): QuickOpenRows | undefined => {
     const search = quickOpen;
     const answer = search?.answer;
-    if (search === undefined || answer === undefined) return undefined;
+    const screen = repositoryHome;
+    if (!screen || search === undefined || answer === undefined) return undefined;
+    if ("recent" in answer) {
+      const recent = screen.recentItems();
+      return {
+        typed: answer.typed,
+        rows: recent.map(({ stop, title }) => itemRow(stop, title, stop.kind === "issue" ? "Issue" : "PR")),
+      };
+    }
     const files = fileRows(search.files, answer.typed);
     if ("problem" in answer) return { typed: answer.typed, ...files, problem: answer.problem };
     const { named, others, unstored } = answer.found;

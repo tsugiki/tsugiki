@@ -153,13 +153,6 @@ fn a_comment_without_a_token_reports_why_nothing_was_sent() {
 #[test]
 fn refused_or_uncertain_writes_leave_the_cached_conversation_as_it_was() {
     let (folders, _folder) = seeded("comment-refused");
-    rusqlite::Connection::open(folders.database())
-        .unwrap()
-        .execute_batch(
-            "CREATE TRIGGER reject_comment BEFORE INSERT ON issue_comments
-             BEGIN SELECT RAISE(ABORT, 'test store failure'); END;",
-        )
-        .unwrap();
     let replies = vec![
         signed_in(),
         Err(Unreachable::Offline),
@@ -168,7 +161,6 @@ fn refused_or_uncertain_writes_leave_the_cached_conversation_as_it_was() {
         reply_ok(r#"{"errors":[{"type":"FORBIDDEN","message":"Read-only"}]}"#),
         replied(403, "Forbidden"),
         replied(502, "Bad Gateway"),
-        accepted("21"),
         reply_ok(r#"{"errors":[{"type":"RATE_LIMITED","message":"rate limit"}]}"#),
     ];
     let (script, asked) = Scripted::new(replies);
@@ -186,26 +178,38 @@ fn refused_or_uncertain_writes_leave_the_cached_conversation_as_it_was() {
     assert_eq!(post().message, "GitHub said: Read-only");
     assert_eq!(post().kind, ErrorKind::WriteRefused);
     assert_eq!(post().kind, ErrorKind::WriteOutcomeUnknown);
-    let store_failure = post();
-    assert_eq!(store_failure.kind, ErrorKind::WriteOutcomeUnknown);
-    assert!(
-        store_failure
-            .message
-            .starts_with("GitHub accepted the comment.")
-    );
     let limited = post();
     assert!(matches!(
         limited.kind,
         ErrorKind::RateLimited { resets_at: Some(_) }
     ));
     assert_eq!(post(), limited);
-    assert_eq!(asked.try_iter().count(), 9);
+    assert_eq!(asked.try_iter().count(), 8);
     let content = session
         .reader()
         .issue_content(&gcmon(), 7)
         .unwrap()
         .unwrap();
     assert!(content.comments.is_empty());
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_comment_accepted_by_github_without_a_store_commit_cannot_be_retried() {
+    let (folders, _folder) = seeded("comment-store-failed");
+    let store = Store::open(&folders.database()).unwrap();
+    crate::store::testing::refuse_new_comments(&store);
+    store.close();
+    let (script, _) = Scripted::new(vec![signed_in(), accepted("21")]);
+    let session = Session::start(quiet_board(), Ok(folders), reaching(access(script)), HOURLY);
+
+    let problem = session
+        .fetching()
+        .post_comment(gcmon(), 7, "Thanks".to_owned())
+        .unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
+    assert!(problem.message.starts_with("GitHub accepted the comment."));
     session.stop(PLENTY);
 }
 

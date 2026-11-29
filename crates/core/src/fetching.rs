@@ -673,7 +673,7 @@ impl Fetching {
                 body,
                 reply,
             }))
-            .map_err(|_| Error::new(ErrorKind::Offline, NOT_CONNECTED))?;
+            .map_err(|_closed| Error::new(ErrorKind::Offline, NOT_CONNECTED))?;
         // Once the session took the request, a lost reply cannot prove GitHub did not accept the write.
         answer
             .recv()

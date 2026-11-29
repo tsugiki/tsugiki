@@ -300,7 +300,7 @@
                 pr.openThread(id);
               }}
             />
-            {#key [repository, pr.number]}
+            {#key `${repository}#${String(pr.number)}`}
               <ConversationComposer {repository} number={pr.number} />
             {/key}
           {:else}

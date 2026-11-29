@@ -643,6 +643,31 @@ fn until_connected(
     }
 }
 
+fn post_comment(
+    ThreadParts {
+        board,
+        store,
+        github,
+    }: ThreadParts<'_>,
+    (settings, reader): (&LatestReader<SettingsView>, &StoreReader),
+    (syncs, status_due): (&mut Syncs, Instant),
+    CommentAsk { item, body, reply }: CommentAsk,
+) {
+    let result = write::post_comment(github, settings, (store, reader), (&item, body));
+    match &result {
+        Ok(()) => board.changed(&Change {
+            repository: item.repository,
+            items: vec![item.number],
+        }),
+        Err(problem) if problem.kind.speaks_for_all_of_github() => {
+            syncs.after_fetch_failure(problem, status_due);
+            tell_problem(board, problem.clone(), store);
+        }
+        Err(_) => {}
+    }
+    answer(&reply, result);
+}
+
 /// Connects, then refreshes and runs the syncs the app asks for, until the session stops it. With no token
 /// `board` shows why, and the thread reads it again as `until_connected` says.
 pub(super) fn watch(
@@ -709,21 +734,16 @@ pub(super) fn watch(
                 }
             }
             Turn::Comment(ask, reader) => {
-                let CommentAsk { item, body, reply } = ask;
-                let result =
-                    write::post_comment(&github, &refreshes.settings, &reader, store, &item, body);
-                match &result {
-                    Ok(()) => board.changed(&Change {
-                        repository: item.repository,
-                        items: vec![item.number],
-                    }),
-                    Err(problem) if problem.kind.speaks_for_all_of_github() => {
-                        syncs.after_fetch_failure(problem, due.status);
-                        tell_problem(board, problem.clone(), store);
-                    }
-                    Err(_) => {}
-                }
-                answer(&reply, result);
+                post_comment(
+                    ThreadParts {
+                        board,
+                        store,
+                        github: &github,
+                    },
+                    (&refreshes.settings, &reader),
+                    (&mut syncs, due.status),
+                    ask,
+                );
             }
             Turn::Opened(repository) => show_last_sync(board, store, repository),
             Turn::Problem(problem) => board.problem(problem),

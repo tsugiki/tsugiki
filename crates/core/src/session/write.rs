@@ -78,10 +78,8 @@ pub(crate) fn send<D: DeserializeOwned>(
 pub(super) fn post_comment(
     github: &GitHub,
     settings: &LatestReader<SettingsView>,
-    reader: &StoreReader,
-    store: &Store,
-    item: &Item,
-    body: String,
+    (store, reader): (&Store, &StoreReader),
+    (item, body): (&Item, String),
 ) -> Result<(), Error> {
     let Item { repository, number } = item;
     let asked = Asking::Comment {
@@ -156,10 +154,8 @@ pub fn record_fixture_comment(github: &GitHub, path: &std::path::Path) -> Result
             post_comment(
                 github,
                 &settings,
-                &reader,
-                &store,
-                &item,
-                "Conversation write fixture.".to_owned(),
+                (&store, &reader),
+                (&item, "Conversation write fixture.".to_owned()),
             )
         });
     open.close();

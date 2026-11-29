@@ -143,27 +143,28 @@ impl Default for Https {
 
 /// Classifies a failed write conservatively. Only failures known to precede sending can be retried.
 pub(crate) fn write_unreachable(cause: &ureq::Error) -> Unreachable {
-    match cause {
+    let connecting = matches!(
+        cause,
         ureq::Error::HostNotFound
-        | ureq::Error::ConnectionFailed
-        | ureq::Error::ConnectProxyFailed(_)
-        | ureq::Error::Tls(_)
-        | ureq::Error::Rustls(_)
-        | ureq::Error::Timeout(ureq::Timeout::Resolve | ureq::Timeout::Connect) => {
-            unreachable(cause)
-        }
-        ureq::Error::Io(io)
-            if matches!(
-                io.kind(),
-                io::ErrorKind::ConnectionRefused
-                    | io::ErrorKind::NetworkDown
-                    | io::ErrorKind::NetworkUnreachable
-                    | io::ErrorKind::HostUnreachable
-            ) || is_outside_certificate_dates(cause) =>
-        {
-            unreachable(cause)
-        }
-        _ => Unreachable::WriteOutcomeUnknown(cause.to_string()),
+            | ureq::Error::ConnectionFailed
+            | ureq::Error::ConnectProxyFailed(_)
+            | ureq::Error::Tls(_)
+            | ureq::Error::Rustls(_)
+            | ureq::Error::Timeout(ureq::Timeout::Resolve | ureq::Timeout::Connect)
+    ) || matches!(
+        cause,
+        ureq::Error::Io(io) if matches!(
+            io.kind(),
+            io::ErrorKind::ConnectionRefused
+                | io::ErrorKind::NetworkDown
+                | io::ErrorKind::NetworkUnreachable
+                | io::ErrorKind::HostUnreachable
+        ) || is_outside_certificate_dates(cause)
+    );
+    if connecting {
+        unreachable(cause)
+    } else {
+        Unreachable::WriteOutcomeUnknown(cause.to_string())
     }
 }
 

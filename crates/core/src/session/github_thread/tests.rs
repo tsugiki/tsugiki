@@ -117,10 +117,19 @@ fn waiting_writes_go_ahead_of_refresh_and_conversation_reads_in_order() {
     let due = Due::starting_at(Instant::now(), refreshes.intervals);
     let mut turn = || refreshes.next_turn(&github, &mut syncs, due);
 
-    assert!(matches!(turn(), Turn::Comment(ask, _) if ask.item.number == 2));
-    assert!(matches!(turn(), Turn::Comment(ask, _) if ask.item.number == 3));
-    assert!(matches!(turn(), Turn::RefreshNow));
-    assert!(matches!(turn(), Turn::FetchUnstored(item, _) if item.number == 1));
+    let [
+        Turn::Comment(first, _),
+        Turn::Comment(second, _),
+        Turn::RefreshNow,
+        Turn::FetchUnstored(read, _),
+    ] = [turn(), turn(), turn(), turn()]
+    else {
+        panic!("expected the writes first, then refresh, then read");
+    };
+    assert_eq!(
+        [first.item.number, second.item.number, read.number],
+        [2, 3, 1]
+    );
     to_github.send(GitHubMessage::Stop).unwrap();
     let late = CommentAsk {
         item: item(4),

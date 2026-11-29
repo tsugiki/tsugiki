@@ -3,11 +3,10 @@
 The GitHub thread owns the queue of requests to GitHub. See
 [ADR 0022](0022-the-users-demands-and-the-rules-wants-go-through-one-handle-to-two-queues.md). It sends one
 request at a time, so a write waits for the request in flight. It then takes the oldest waiting write before
-queued reads,
-refreshes and sync steps. Writes start at least one second apart. After any wait, the thread checks the
-item's Repository against the settings and the token's Read-only mark, and resolves the item's stored node
-ID. A write can pass the points floor. Once GitHub refuses requests for its rate limit, Tsugiki refuses
-writes until the reset.
+queued reads, refreshes and sync steps. Writes start at least one second apart. After any wait, the thread
+checks the item's Repository against the settings and the token's Read-only mark, and resolves the item's
+stored node ID. A write can pass the points floor. Once GitHub refuses requests for its rate limit,
+Tsugiki refuses writes until the reset.
 
 A write asks GitHub for what changed, using the same selection and parser as a read where it can. The Store
 commits the accepted result, and the GitHub thread announces the change before replying to the window.

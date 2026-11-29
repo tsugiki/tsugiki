@@ -286,7 +286,7 @@
           {onperson}
           onlink={(address) => void links.openLink(address)}
         />
-        {#key [repository, issue.number]}
+        {#key `${repository}#${String(issue.number)}`}
           <ConversationComposer {repository} number={issue.number} />
         {/key}
       {:else}

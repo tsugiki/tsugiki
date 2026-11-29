@@ -439,7 +439,15 @@ impl GitHub {
                 Error::new(ErrorKind::WriteRefused, &problem.message)
             }
             ErrorKind::Internal => Error::write_outcome_unknown(),
-            _ => problem,
+            ErrorKind::Offline
+            | ErrorKind::CertificateDates
+            | ErrorKind::NoToken
+            | ErrorKind::Unauthorized
+            | ErrorKind::WriteRefused
+            | ErrorKind::WriteOutcomeUnknown
+            | ErrorKind::NotFound
+            | ErrorKind::Conflict
+            | ErrorKind::QueryRefused => problem,
         })
     }
 

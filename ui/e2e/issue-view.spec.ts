@@ -131,6 +131,12 @@ test("a posted comment appears in the Issue after the Store announces the change
   const pane = page.getByRole("region", { name: "Issue view" });
   const comment = pane.getByRole("textbox", { name: "Comment" });
   await comment.fill("Thanks for checking.");
+
+  await changeAnswer(page, "issue", ok(view(description, "<p>Extra details</p>")));
+  await emitFromCore(page, "changed", { repository: "python/cpython", items: [7] });
+  await expect(pane.getByText("Extra details")).toBeVisible();
+  await expect(comment).toHaveValue("Thanks for checking.");
+
   await pane.getByRole("button", { name: "Send" }).click();
 
   await expect(comment).toHaveValue("");

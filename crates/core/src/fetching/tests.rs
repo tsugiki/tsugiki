@@ -25,11 +25,10 @@ fn a_comment_distinguishes_a_closed_session_from_a_lost_reply() {
     };
     std::thread::scope(|scope| {
         let command = scope.spawn(post);
-        drop(
-            incoming
-                .recv_timeout(std::time::Duration::from_secs(5))
-                .unwrap(),
-        );
+        let received = incoming
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(named(received), "comment");
         assert_eq!(command.join().unwrap(), ErrorKind::WriteOutcomeUnknown);
     });
     drop(incoming);

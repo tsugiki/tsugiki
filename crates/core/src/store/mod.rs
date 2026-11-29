@@ -551,10 +551,10 @@ impl Store {
         comment: IssueComment,
     ) -> Result<(), Error> {
         let repository = repository.clone();
-        let saved = self.call(move |connection| {
+        let save = move |connection: &mut Connection| {
             issue_content::save_accepted_comment(connection, &repository, number, &comment)
-        })?;
-        saved.map_err(saying(CANT_WRITE))
+        };
+        self.call(save)?.map_err(saying(CANT_WRITE))
     }
 
     /// Replaces what's kept of what Issue `number` says.

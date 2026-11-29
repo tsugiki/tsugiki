@@ -55,6 +55,13 @@ fn a_tag_reads_as_v_and_a_version() {
 fn a_failed_check_says_why() {
     assert_eq!(ask_once(offline()).unwrap_err(), "no network");
     assert_eq!(
+        ask_once(Err(Unreachable::WriteOutcomeUnknown(
+            "answer lost".to_owned()
+        )))
+        .unwrap_err(),
+        "answer lost"
+    );
+    assert_eq!(
         ask_once(Err(Unreachable::CertificateDates("expired".to_owned()))).unwrap_err(),
         "expired"
     );

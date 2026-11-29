@@ -519,9 +519,10 @@
   const foundRows = $derived.by((): QuickOpenRows | undefined => {
     const search = quickOpen;
     const answer = search?.answer;
-    if (search === undefined || answer === undefined) return undefined;
+    const screen = repositoryHome;
+    if (!screen || search === undefined || answer === undefined) return undefined;
     if ("recent" in answer) {
-      const recent = repositoryHome?.recentItems() ?? [];
+      const recent = screen.recentItems();
       return {
         typed: answer.typed,
         rows: recent.map(({ stop, title }) => itemRow(stop, title, stop.kind === "issue" ? "Issue" : "PR")),

@@ -69,6 +69,18 @@ pub(crate) struct CommentAsk {
     pub(crate) item: Item,
     pub(crate) body: String,
     pub(crate) reply: Sender<Result<(), Error>>,
+    pub(crate) sent_at: OffsetDateTime,
+    pub(crate) checking: CheckingComment,
+}
+
+/// Tells the caller an unresolved send is waiting for a read-back.
+#[derive(Default)]
+pub(crate) struct CheckingComment(pub(crate) Option<Box<dyn FnOnce() + Send>>);
+
+impl std::fmt::Debug for CheckingComment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CheckingComment").finish_non_exhaustive()
+    }
 }
 
 /// An Issue or a PR of a Repository, in a message to the session's thread.
@@ -660,11 +672,21 @@ impl Fetching {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn post_comment(
         &self,
         repository: RepositoryName,
         number: u32,
         body: String,
+    ) -> Result<(), Error> {
+        self.send_comment((repository, number), body, None)
+    }
+
+    pub(crate) fn send_comment(
+        &self,
+        (repository, number): (RepositoryName, u32),
+        body: String,
+        checking: Option<Box<dyn FnOnce() + Send>>,
     ) -> Result<(), Error> {
         let (reply, answer) = mpsc::channel();
         self.session
@@ -672,6 +694,8 @@ impl Fetching {
                 item: Item { repository, number },
                 body,
                 reply,
+                sent_at: OffsetDateTime::now_utc(),
+                checking: CheckingComment(checking),
             }))
             .map_err(|_closed| Error::new(ErrorKind::Offline, NOT_CONNECTED))?;
         // Once the session took the request, a lost reply cannot prove GitHub did not accept the write.

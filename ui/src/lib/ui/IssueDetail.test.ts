@@ -32,6 +32,8 @@ vi.mock("$lib/data/bindings", async () => {
   };
 });
 
+vi.mock("$lib/data/channel", () => ({ Channel: class {} }));
+
 /** PR `number`'s row, merged and reviewed. */
 const row = (number: number) =>
   workbenchRow(number, { author: "some-author", state: "MERGED", your_review: { kind: "reviewed" } });
@@ -161,7 +163,10 @@ it("sends a comment to the Issue in the pane", async () => {
   await fireEvent.input(draft, { target: { value: "Issue comment" } });
   await fireEvent.click(screen.getByRole("button", { name: "Send" }));
 
-  expect(core.postComment).toHaveBeenCalledExactlyOnceWith("python/cpython", 7, "Issue comment");
+  expect(core.postComment).toHaveBeenCalledExactlyOnceWith(
+    { repository: "python/cpython", number: 7, body: "Issue comment" },
+    expect.anything(),
+  );
 });
 
 it("names a deleted author on the byline where the login is gone", async () => {

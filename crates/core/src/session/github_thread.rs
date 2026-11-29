@@ -643,29 +643,170 @@ fn until_connected(
     }
 }
 
+struct PendingWrite {
+    ask: CommentAsk,
+    read_back: ReadBack,
+}
+
+enum ReadBack {
+    Comment {
+        subject: crate::facts::pull_requests::NodeId,
+        since: OffsetDateTime,
+    },
+}
+
+impl PendingWrite {
+    fn check(&self, github: &GitHub, store: &Store) -> Result<Result<(), Error>, Error> {
+        let comment = match &self.read_back {
+            ReadBack::Comment { subject, since } => {
+                github.find_posted_comment(subject, &self.ask.body, *since)?
+            }
+        };
+        Ok(match comment {
+            Some(comment) => write::save_comment(store, &self.ask.item, comment),
+            None => Err(Error::new(ErrorKind::WriteRefused, "Not sent")),
+        })
+    }
+
+    fn checking(&mut self) {
+        if let Some(tell) = self.ask.checking.0.take() {
+            tell();
+        }
+    }
+}
+
+#[derive(Default)]
+struct ReadBackQueue {
+    writes: VecDeque<PendingWrite>,
+    retry_at: Option<Instant>,
+}
+
+impl ReadBackQueue {
+    fn post_comment(
+        &mut self,
+        parts: ThreadParts<'_>,
+        context: CommentContext<'_>,
+        ask: CommentAsk,
+    ) {
+        if self.writes.iter().any(|check| {
+            let item = &check.ask.item;
+            item.number == ask.item.number && item.repository.is_same(&ask.item.repository)
+        }) {
+            answer(&ask.reply, Err(Error::write_outcome_unknown()));
+        } else if let Some(check) = post_comment(parts, context, ask) {
+            self.writes.push_back(check);
+        }
+    }
+
+    /// Checks the oldest write before taking the next turn. A finished check makes the next one eligible.
+    fn check_next(
+        &mut self,
+        ThreadParts {
+            board,
+            store,
+            github,
+        }: ThreadParts<'_>,
+        (syncs, status_due): (&mut Syncs, Instant),
+        status_interval: Duration,
+    ) -> bool {
+        let Some(mut check) = self.writes.pop_front() else {
+            return false;
+        };
+        let waiting = board.is_offline()
+            || github.points_back().is_some()
+            || self.retry_at.is_some_and(|at| Instant::now() < at);
+        if waiting {
+            self.writes.push_front(check);
+            for check in &mut self.writes {
+                check.checking();
+            }
+            return false;
+        }
+        match check.check(github, store) {
+            Ok(result) => {
+                finish_comment(board, check.ask, result);
+                board.hour_points(github.hour_points());
+                board.points_back(github.points_back());
+                self.retry_at = None;
+                true
+            }
+            Err(problem) => {
+                check.checking();
+                self.writes.push_front(check);
+                board.hour_points(github.hour_points());
+                board.points_back(github.points_back());
+                syncs.after_fetch_failure(&problem, status_due);
+                self.retry_at = if matches!(
+                    problem.kind,
+                    ErrorKind::Offline | ErrorKind::RateLimited { .. }
+                ) {
+                    None
+                } else {
+                    Some(Instant::now() + status_interval)
+                };
+                if problem.kind.speaks_for_all_of_github() {
+                    tell_problem(board, problem, store);
+                }
+                false
+            }
+        }
+    }
+}
+
+fn finish_comment(board: &mut StatusBoard, ask: CommentAsk, result: Result<(), Error>) {
+    let CommentAsk { item, reply, .. } = ask;
+    if result.is_ok() {
+        board.changed(&Change {
+            repository: item.repository,
+            items: vec![item.number],
+        });
+    }
+    answer(&reply, result);
+}
+
+struct CommentContext<'a> {
+    settings: &'a LatestReader<SettingsView>,
+    reader: &'a StoreReader,
+    syncs: &'a mut Syncs,
+    status_due: Instant,
+}
+
 fn post_comment(
     ThreadParts {
         board,
         store,
         github,
     }: ThreadParts<'_>,
-    (settings, reader): (&LatestReader<SettingsView>, &StoreReader),
-    (syncs, status_due): (&mut Syncs, Instant),
-    CommentAsk { item, body, reply }: CommentAsk,
-) {
-    let result = write::post_comment(github, settings, (store, reader), (&item, body));
-    match &result {
-        Ok(()) => board.changed(&Change {
-            repository: item.repository,
-            items: vec![item.number],
-        }),
-        Err(problem) if problem.kind.speaks_for_all_of_github() => {
-            syncs.after_fetch_failure(problem, status_due);
-            tell_problem(board, problem.clone(), store);
+    CommentContext {
+        settings,
+        reader,
+        syncs,
+        status_due,
+    }: CommentContext<'_>,
+    ask: CommentAsk,
+) -> Option<PendingWrite> {
+    let sent_at = github.clock().at(ask.sent_at);
+    let result = match write::post_comment(github, settings, reader, (&ask.item, &ask.body)) {
+        Ok(comment) => write::save_comment(store, &ask.item, comment),
+        Err(write::SendFailure::Unconfirmed { subject, began }) => {
+            // GitHub reports creation times at whole-second precision.
+            let began = began.max(sent_at);
+            let since = began.replace_nanosecond(0).unwrap_or(began);
+            return Some(PendingWrite {
+                ask,
+                read_back: ReadBack::Comment { subject, since },
+            });
         }
-        Err(_) => {}
-    }
-    answer(&reply, result);
+        Err(write::SendFailure::Failed(problem)) => {
+            if problem.kind.speaks_for_all_of_github() {
+                syncs.after_fetch_failure(&problem, status_due);
+                tell_problem(board, problem.clone(), store);
+            }
+            Err(problem)
+        }
+    };
+    finish_comment(board, ask, result);
+    None
 }
 
 /// Connects, then refreshes and runs the syncs the app asks for, until the session stops it. With no token
@@ -684,16 +825,28 @@ pub(super) fn watch(
     let intervals = refreshes.intervals;
     // A visibility GitHub couldn't answer waits as long as the next status check, which shows it back.
     let mut writes = WriteJudge::new(intervals.status);
-    writes.follow(
-        ThreadParts {
-            board,
-            store,
-            github: &github,
-        },
-        &refreshes.listed(),
-    );
     let mut due = Due::starting_at(Instant::now(), intervals);
+    let mut pending = ReadBackQueue::default();
     loop {
+        if pending.check_next(
+            ThreadParts {
+                board,
+                store,
+                github: &github,
+            },
+            (&mut syncs, due.status),
+            intervals.status,
+        ) {
+            continue;
+        }
+        writes.follow(
+            ThreadParts {
+                board,
+                store,
+                github: &github,
+            },
+            &refreshes.listed(),
+        );
         match refreshes.next_turn(&github, &mut syncs, due) {
             Turn::Stop => return,
             Turn::Stopped(problem) => {
@@ -733,18 +886,20 @@ pub(super) fn watch(
                     board.set(answer);
                 }
             }
-            Turn::Comment(ask, reader) => {
-                post_comment(
-                    ThreadParts {
-                        board,
-                        store,
-                        github: &github,
-                    },
-                    (&refreshes.settings, &reader),
-                    (&mut syncs, due.status),
-                    ask,
-                );
-            }
+            Turn::Comment(ask, reader) => pending.post_comment(
+                ThreadParts {
+                    board,
+                    store,
+                    github: &github,
+                },
+                CommentContext {
+                    settings: &refreshes.settings,
+                    reader: &reader,
+                    syncs: &mut syncs,
+                    status_due: due.status,
+                },
+                ask,
+            ),
             Turn::Opened(repository) => show_last_sync(board, store, repository),
             Turn::Problem(problem) => board.problem(problem),
             // The board hears of it below, as after each turn.
@@ -851,14 +1006,6 @@ pub(super) fn watch(
         // Whichever turn asked GitHub, a sync, a read of what's on screen or the status, counts.
         board.hour_points(github.hour_points());
         board.points_back(github.points_back());
-        writes.follow(
-            ThreadParts {
-                board,
-                store,
-                github: &github,
-            },
-            &refreshes.listed(),
-        );
     }
 }
 

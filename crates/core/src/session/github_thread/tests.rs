@@ -106,6 +106,8 @@ fn waiting_writes_go_ahead_of_refresh_and_conversation_reads_in_order() {
             item: item(number),
             body: "Thanks".to_owned(),
             reply: reply(),
+            sent_at: OffsetDateTime::now_utc(),
+            checking: Default::default(),
         };
         to_github
             .send(GitHubMessage::Comment(comment, db.reader.clone()))
@@ -135,6 +137,8 @@ fn waiting_writes_go_ahead_of_refresh_and_conversation_reads_in_order() {
         item: item(4),
         body: "Thanks".to_owned(),
         reply: reply(),
+        sent_at: OffsetDateTime::now_utc(),
+        checking: Default::default(),
     };
     to_github
         .send(GitHubMessage::Comment(late, db.reader.clone()))

@@ -350,7 +350,7 @@ export const commands = {
 	 */
 	fetchItem: (repository: string, number: number) => typedError<ItemFetch, Error_Serialize>(__TAURI_INVOKE("fetch_item", { repository, number })),
 	/**  Posts a comment on an Issue or PR and waits for GitHub and the Store off the window's thread. */
-	postComment: (repository: string, number: number, body: string) => typedError<null, Error_Serialize>(__TAURI_INVOKE("post_comment", { repository, number, body })),
+	postComment: (input: CommentInput, checking: Channel<boolean>) => typedError<null, Error_Serialize>(__TAURI_INVOKE("post_comment", { input, checking })),
 	/**
 	 *  Where the picked word is defined, which the Definition peek shows (#438). It waits on ty, which reads the
 	 *  Lookup checkout, and on ty's start if it hasn't started, and never on GitHub, so it works offline at any
@@ -885,6 +885,12 @@ export type Comment = Comment_Serialize | Comment_Deserialize;
  *  `#issuecomment-`. The window gets it as a number, which holds it exactly up to 2^53.
  */
 export type CommentId = number;
+
+export type CommentInput = {
+	repository: string,
+	number: number,
+	body: string,
+};
 
 /**  What a comment says and who wrote it when, on an Issue, in a PR's Conversation or in a review thread. */
 export type Comment_Deserialize = {

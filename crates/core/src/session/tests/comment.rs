@@ -151,16 +151,13 @@ fn a_comment_without_a_token_reports_why_nothing_was_sent() {
 }
 
 #[test]
-fn refused_or_uncertain_writes_leave_the_cached_conversation_as_it_was() {
+fn the_refusals_leave_the_cached_conversation_as_it_was() {
     let (folders, _folder) = seeded("comment-refused");
     let replies = vec![
         signed_in(),
-        Err(Unreachable::Offline),
-        Err(Unreachable::WriteOutcomeUnknown),
         reply_ok(r#"{"data":{"addComment":{"commentEdge":{"node":null}}}}"#),
         reply_ok(r#"{"errors":[{"type":"FORBIDDEN","message":"Read-only"}]}"#),
         replied(403, "Forbidden"),
-        replied(502, "Bad Gateway"),
         reply_ok(r#"{"errors":[{"type":"RATE_LIMITED","message":"rate limit"}]}"#),
     ];
     let (script, asked) = Scripted::new(replies);
@@ -172,19 +169,59 @@ fn refused_or_uncertain_writes_leave_the_cached_conversation_as_it_was() {
             .unwrap_err()
     };
 
-    assert_eq!(post().kind, ErrorKind::Offline);
-    assert_eq!(post().kind, ErrorKind::WriteOutcomeUnknown);
     assert_eq!(post().message, "GitHub returned no comment.");
     assert_eq!(post().message, "GitHub said: Read-only");
     assert_eq!(post().kind, ErrorKind::WriteRefused);
-    assert_eq!(post().kind, ErrorKind::WriteOutcomeUnknown);
     let limited = post();
     assert!(matches!(
         limited.kind,
         ErrorKind::RateLimited { resets_at: Some(_) }
     ));
     assert_eq!(post(), limited);
-    assert_eq!(asked.try_iter().count(), 8);
+    assert_eq!(asked.try_iter().count(), 5);
+    let content = session
+        .reader()
+        .issue_content(&gcmon(), 7)
+        .unwrap()
+        .unwrap();
+    assert!(content.comments.is_empty());
+    session.stop(PLENTY);
+}
+
+#[test]
+fn gateway_errors_read_back_without_counting_a_comment_that_predates_the_send() {
+    let (folders, _folder) = seeded("comment-unmatched");
+    let older = candidate(
+        "20",
+        "Thanks",
+        "viewer",
+        OffsetDateTime::now_utc() - time::Duration::minutes(1),
+    );
+    let (script, asked) = Scripted::new(vec![
+        signed_in(),
+        replied(502, "Bad Gateway"),
+        read_back(&[older]),
+        replied(504, "Gateway Timeout"),
+        read_back(&[]),
+    ]);
+    let session = Session::start(quiet_board(), Ok(folders), reaching(access(script)), HOURLY);
+
+    for _ in 0..2 {
+        let result = session
+            .fetching()
+            .post_comment(gcmon(), 7, "Thanks".to_owned());
+        assert_eq!(result.unwrap_err().message, "Not sent");
+    }
+    let operations: Vec<_> = asked.try_iter().map(|(operation, _)| operation).collect();
+    assert_eq!(
+        &operations[1..],
+        [
+            "AddComment",
+            "ReadBackComment",
+            "AddComment",
+            "ReadBackComment"
+        ]
+    );
     let content = session
         .reader()
         .issue_content(&gcmon(), 7)
@@ -211,6 +248,213 @@ fn a_comment_accepted_by_github_without_a_store_commit_cannot_be_retried() {
     assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
     assert!(problem.message.starts_with("GitHub accepted the comment."));
     session.stop(PLENTY);
+}
+
+#[test]
+fn a_connection_refused_before_the_send_does_not_read_back() {
+    let (folders, _folder) = seeded("comment-connection-refused");
+    let (script, asked) = Scripted::new(vec![signed_in(), Err(Unreachable::Offline)]);
+    let session = Session::start(quiet_board(), Ok(folders), reaching(access(script)), HOURLY);
+
+    let problem = session
+        .fetching()
+        .post_comment(gcmon(), 7, "Thanks".to_owned())
+        .unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::Offline);
+    let operations: Vec<_> = asked.try_iter().map(|(operation, _)| operation).collect();
+    assert_eq!(&operations[1..], ["AddComment"]);
+    session.stop(PLENTY);
+}
+
+#[test]
+fn waits_for_the_rate_floor_to_lift_before_reading_back() {
+    let (folders, _folder) = seeded("comment-read-back-held");
+    let reset = OffsetDateTime::now_utc() + time::Duration::milliseconds(1500);
+    let (script, asked) = Scripted::new(vec![
+        rate_limit::signed_in_below_the_floor(reset),
+        replied(504, "Gateway Timeout"),
+        read_back(&[]),
+    ]);
+    let session = Session::start(quiet_board(), Ok(folders), reaching(access(script)), HOURLY);
+    let fetching = session.fetching();
+    let (checking, waiting) = mpsc::channel();
+    let send = std::thread::spawn(move || {
+        fetching.send_comment(
+            (gcmon(), 7),
+            "Thanks".to_owned(),
+            Some(Box::new(move || checking.send(()).unwrap())),
+        )
+    });
+
+    waiting.recv_timeout(WAIT).unwrap();
+    let operations: Vec<_> = asked.try_iter().map(|(operation, _)| operation).collect();
+    assert_eq!(&operations[1..], ["AddComment"]);
+    assert_eq!(send.join().unwrap().unwrap_err().message, "Not sent");
+    assert_eq!(asked.recv_timeout(WAIT).unwrap().0, "ReadBackComment");
+    assert!(asked.try_recv().is_err());
+    session.stop(PLENTY);
+}
+
+fn candidate(id: &str, body: &str, author: &str, at: OffsetDateTime) -> Value {
+    json!({
+        "fullDatabaseId": id,
+        "author": {"login": author},
+        "createdAt": at.format(&time::format_description::well_known::Rfc3339).unwrap(),
+        "body": body,
+        "bodyHTML": "<p>Recovered</p>",
+        "viewerDidAuthor": author == "viewer",
+        "isMinimized": false
+    })
+}
+
+fn read_back(nodes: &[Value]) -> Result<Reply, Unreachable> {
+    read_back_page(nodes, None)
+}
+
+fn read_back_page(nodes: &[Value], previous: Option<&str>) -> Result<Reply, Unreachable> {
+    reply_ok(
+        &json!({
+            "data": {"node": {"comments": {
+                "nodes": nodes,
+                "pageInfo": {"hasPreviousPage": previous.is_some(), "startCursor": previous}
+            }}}
+        })
+        .to_string(),
+    )
+}
+
+#[test]
+fn recovers_a_post_after_the_connection_dropped_without_sending_again() {
+    let (folders, _folder) = seeded("comment-recovered");
+    let now = OffsetDateTime::now_utc();
+    let after_send = now + time::Duration::seconds(5);
+    let (script, asked) = Scripted::new(vec![
+        signed_in(),
+        Err(Unreachable::WriteOutcomeUnknown),
+        read_back_page(
+            &[
+                candidate("22", "Other text", "viewer", after_send),
+                Value::Null,
+                candidate("23", "Thanks", "another-reviewer", after_send),
+            ],
+            Some("previous"),
+        ),
+        read_back(&[candidate("21", "Thanks", "viewer", after_send)]),
+    ]);
+    let (board, changed) = changes_board();
+    let session = Session::start(board, Ok(folders), reaching(access(script)), HOURLY);
+
+    session
+        .fetching()
+        .post_comment(gcmon(), 7, "Thanks".to_owned())
+        .unwrap();
+
+    assert_eq!(changed.recv_timeout(WAIT).unwrap().items, vec![7]);
+    let conversation = session
+        .reader()
+        .issue_content(&gcmon(), 7)
+        .unwrap()
+        .unwrap();
+    assert_eq!(conversation.comments.len(), 1);
+    assert_eq!(
+        conversation.comments[0].id,
+        Some(crate::facts::issue_content::CommentId::new(21))
+    );
+    drop(asked.recv_timeout(WAIT).unwrap());
+    assert_eq!(asked.recv_timeout(WAIT).unwrap().0, "AddComment");
+    assert_eq!(
+        asked.recv_timeout(WAIT).unwrap(),
+        (
+            "ReadBackComment".to_owned(),
+            json!({"id": "I_7", "before": null})
+        )
+    );
+    assert_eq!(
+        asked.recv_timeout(WAIT).unwrap(),
+        (
+            "ReadBackComment".to_owned(),
+            json!({"id": "I_7", "before": "previous"})
+        )
+    );
+    assert!(asked.try_recv().is_err());
+    session.stop(PLENTY);
+}
+
+#[test]
+fn waits_offline_and_resumes_the_check_on_refresh() {
+    let (folders, _folder) = seeded("comment-read-back-offline");
+    let (script, asked) = Scripted::new(vec![
+        signed_in(),
+        Err(Unreachable::WriteOutcomeUnknown),
+        Err(Unreachable::Offline),
+        signed_in(),
+        read_back(&[]),
+    ]);
+    let session = Session::start(quiet_board(), Ok(folders), reaching(access(script)), HOURLY);
+    let fetching = session.fetching();
+    let (checking, waiting) = mpsc::channel();
+    let send = std::thread::spawn(move || {
+        fetching.send_comment(
+            (gcmon(), 7),
+            "Thanks".to_owned(),
+            Some(Box::new(move || checking.send(()).unwrap())),
+        )
+    });
+
+    waiting.recv_timeout(WAIT).unwrap();
+    let operations: Vec<_> = asked.try_iter().map(|(operation, _)| operation).collect();
+    assert_eq!(&operations[1..], ["AddComment", "ReadBackComment"]);
+    let duplicate = session
+        .fetching()
+        .post_comment(
+            RepositoryName::parse(&gcmon().to_string().to_ascii_uppercase()).unwrap(),
+            7,
+            "Thanks".to_owned(),
+        )
+        .unwrap_err();
+    assert_eq!(duplicate.kind, ErrorKind::WriteOutcomeUnknown);
+
+    session.fetching().refresh();
+    assert_eq!(send.join().unwrap().unwrap_err().message, "Not sent");
+    let operations: Vec<_> = asked.try_iter().map(|(operation, _)| operation).collect();
+    assert_eq!(operations.len(), 2);
+    assert_eq!(operations[1], "ReadBackComment");
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_read_back_error_preserves_uncertainty_until_the_session_stops() {
+    let (folders, _folder) = seeded("comment-read-back-error");
+    let (script, asked) = Scripted::new(vec![
+        signed_in(),
+        Err(Unreachable::WriteOutcomeUnknown),
+        replied(503, "Unavailable"),
+    ]);
+    let session = Session::start(quiet_board(), Ok(folders), reaching(access(script)), HOURLY);
+    let fetching = session.fetching();
+    let (checking, waiting) = mpsc::channel();
+    let send = std::thread::spawn(move || {
+        fetching.send_comment(
+            (gcmon(), 7),
+            "Thanks".to_owned(),
+            Some(Box::new(move || checking.send(()).unwrap())),
+        )
+    });
+
+    waiting.recv_timeout(WAIT).unwrap();
+    assert!(!send.is_finished());
+    let duplicate = session
+        .fetching()
+        .post_comment(gcmon(), 7, "Thanks".to_owned());
+    assert_eq!(duplicate.unwrap_err().kind, ErrorKind::WriteOutcomeUnknown);
+    session.stop(PLENTY);
+    assert_eq!(
+        send.join().unwrap().unwrap_err().kind,
+        ErrorKind::WriteOutcomeUnknown
+    );
+    let operations: Vec<_> = asked.try_iter().map(|(operation, _)| operation).collect();
+    assert_eq!(&operations[1..], ["AddComment", "ReadBackComment"]);
 }
 
 struct ReplayedComment(Replayer);

@@ -431,9 +431,9 @@ impl Calls {
     /// Posts a Conversation comment and waits until the Store has kept GitHub's answer.
     pub fn post_comment(
         &self,
-        repository: RepositoryName,
-        number: u32,
+        item: (RepositoryName, u32),
         body: String,
+        checking: Option<Box<dyn FnOnce() + Send>>,
     ) -> Result<(), Error> {
         if body.trim().is_empty() {
             return Err(Error::new(
@@ -441,7 +441,7 @@ impl Calls {
                 "Write a comment before sending.",
             ));
         }
-        self.fetching.post_comment(repository, number, body)
+        self.fetching.send_comment(item, body, checking)
     }
 
     /// Refreshes the open Repository now.

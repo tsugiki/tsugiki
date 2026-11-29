@@ -1,31 +1,45 @@
+<script module lang="ts">
+  type Status =
+    | { kind: "ready" | "sending" | "checking" }
+    | { kind: "refused"; message: string; resetsAt: string | null }
+    | { kind: "uncertain"; message: string };
+
+  type Draft = { body: string; status: Status };
+  // Issue and PR detail views are keyed by item and may be closed while a send is pending.
+  const sending = new Map<string, Draft>();
+</script>
+
 <script lang="ts">
+  import { untrack } from "svelte";
   import { pointsBackIn } from "$lib/state/answer";
   import { postComment } from "$lib/state/conversation";
   import { stampOf } from "./time";
 
   let { repository, number }: { repository: string; number: number } = $props();
-  type Status =
-    | { kind: "ready" | "sending" }
-    | { kind: "refused"; message: string; resetsAt: string | null }
-    | { kind: "uncertain"; message: string };
-
-  let body = $state("");
-  let status = $state<Status>({ kind: "ready" });
-  const locked = $derived(status.kind === "sending" || status.kind === "uncertain");
-  const cannotSend = $derived(locked || body.trim() === "");
+  const item = untrack(() => `${repository.toLowerCase()}#${String(number)}`);
+  const empty = $state<Draft>({ body: "", status: { kind: "ready" } });
+  const draft = sending.get(item) ?? empty;
+  const locked = $derived(
+    draft.status.kind === "sending" || draft.status.kind === "checking" || draft.status.kind === "uncertain",
+  );
+  const cannotSend = $derived(locked || draft.body.trim() === "");
 
   async function send(event: SubmitEvent) {
     event.preventDefault();
     if (cannotSend) return;
-    status = { kind: "sending" };
-    const answer = await postComment(repository, number, body);
+    draft.status = { kind: "sending" };
+    sending.set(item, draft);
+    const answer = await postComment(repository, number, draft.body, () => {
+      if (draft.status.kind === "sending") draft.status = { kind: "checking" };
+    });
+    sending.delete(item);
     if (answer.status === "ok") {
-      body = "";
-      status = { kind: "ready" };
+      draft.body = "";
+      draft.status = { kind: "ready" };
       return;
     }
     const { error } = answer;
-    status =
+    draft.status =
       !("kind" in error) || error.kind === "write_outcome_unknown"
         ? { kind: "uncertain", message: error.message }
         : { kind: "refused", message: error.message, resetsAt: pointsBackIn(error) };
@@ -36,21 +50,23 @@
   <label>
     Comment
     <textarea
-      bind:value={body}
+      bind:value={draft.body}
       rows="4"
       readonly={locked}
       oninput={() => {
-        if (status.kind === "refused") status = { kind: "ready" };
+        if (draft.status.kind === "refused") draft.status = { kind: "ready" };
       }}></textarea>
   </label>
   <div class="actions">
-    {#if status.kind === "sending"}
+    {#if draft.status.kind === "sending"}
       <span role="status">Sending…</span>
-    {:else if status.kind === "refused" || status.kind === "uncertain"}
+    {:else if draft.status.kind === "checking"}
+      <span role="status">May have been sent · checking when the connection is back</span>
+    {:else if draft.status.kind === "refused" || draft.status.kind === "uncertain"}
       <span role="alert">
-        <span>{status.message}</span>
-        {#if status.kind === "refused" && status.resetsAt}
-          Try again after <time datetime={status.resetsAt}>{stampOf(status.resetsAt)}</time>.
+        <span>{draft.status.message}</span>
+        {#if draft.status.kind === "refused" && draft.status.resetsAt}
+          Try again after <time datetime={draft.status.resetsAt}>{stampOf(draft.status.resetsAt)}</time>.
         {/if}
       </span>
     {/if}

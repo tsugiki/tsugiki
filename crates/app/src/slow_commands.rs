@@ -74,17 +74,42 @@ pub(crate) async fn fetch_item(
     check_aside(move || crate::fetch_unstored(&repository, number, &calls)).await
 }
 
+#[derive(serde::Deserialize, specta::Type)]
+pub(crate) struct CommentInput {
+    repository: String,
+    number: u32,
+    body: String,
+}
+
 /// Posts a comment on an Issue or PR and waits for GitHub and the Store off the window's thread.
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn post_comment(
-    repository: String,
-    number: u32,
-    body: String,
+    input: CommentInput,
+    checking: Channel<bool>,
     calls: State<'_, Calls>,
 ) -> Result<(), Error> {
+    let CommentInput {
+        repository,
+        number,
+        body,
+    } = input;
     let calls = calls.inner().clone();
-    check_aside(move || calls.post_comment(RepositoryName::parse(&repository)?, number, body)).await
+    let tell = Box::new(move || {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "the window may have closed while the request was out"
+        )]
+        let _ = checking.send(true);
+    });
+    check_aside(move || {
+        calls.post_comment(
+            (RepositoryName::parse(&repository)?, number),
+            body,
+            Some(tell),
+        )
+    })
+    .await
 }
 
 /// Sends the Inbox search to GitHub ahead of the sync's next step (#465). Returns why it failed (#1109).

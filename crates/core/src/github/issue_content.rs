@@ -535,7 +535,89 @@ impl From<IssueWire> for IssueContent {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReadBackComment {
+    #[serde(flatten)]
+    comment: CommentWire,
+    body: String,
+    viewer_did_author: bool,
+}
+
 impl GitHub {
+    /// Looks for a comment by the authenticated user with the same Markdown body.
+    pub(crate) fn find_posted_comment(
+        &self,
+        subject: &NodeId,
+        body: &str,
+        since: OffsetDateTime,
+    ) -> Result<Option<IssueComment>, Error> {
+        #[derive(Deserialize)]
+        struct Data {
+            node: Option<Subject>,
+        }
+        #[derive(Deserialize)]
+        struct Subject {
+            comments: Connection,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Connection {
+            nodes: Vec<Option<ReadBackComment>>,
+            page_info: PageInfo,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct PageInfo {
+            has_previous_page: bool,
+            start_cursor: Option<String>,
+        }
+
+        let comments = "comments(last: 30, before: $before) {
+            nodes { ...ConversationComment body viewerDidAuthor }
+            pageInfo { hasPreviousPage startCursor }
+        }";
+        let query = format!(
+            "query ReadBackComment($id: ID!, $before: String) {{ node(id: $id) {{
+                ... on Issue {{ {comments} }}
+                ... on PullRequest {{ {comments} }}
+            }} {RATE_LIMIT_FIELDS} }} {COMMENT_FRAGMENT}"
+        );
+        let mut before = None;
+        loop {
+            let Data { node } = self.query(&Request {
+                operation: "ReadBackComment",
+                query: query.as_str().into(),
+                variables: json!({ "id": subject, "before": before }),
+            })?;
+            let Some(Subject { comments }) = node else {
+                return Err(Error::new(
+                    ErrorKind::NotFound,
+                    "GitHub no longer returns the Conversation.",
+                ));
+            };
+            for candidate in comments.nodes.into_iter().rev().flatten() {
+                if candidate.comment.created_at < since {
+                    return Ok(None);
+                }
+                if candidate.viewer_did_author && candidate.body == body {
+                    return Ok(Some(candidate.comment.into()));
+                }
+            }
+            if !comments.page_info.has_previous_page {
+                return Ok(None);
+            }
+            let cursor = comments.page_info.start_cursor;
+            if cursor.is_none() || cursor == before {
+                return Err(Error::new(
+                    ErrorKind::QueryRefused,
+                    "GitHub returned no earlier comment page.",
+                ));
+            }
+            before = cursor;
+        }
+    }
+
     /// The description and recent comments of Issue `number`.
     pub fn issue_content(
         &self,

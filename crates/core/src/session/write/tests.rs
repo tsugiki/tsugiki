@@ -73,7 +73,7 @@ fn a_write_to_a_repository_the_user_chose_read_only_for_since_the_control_showed
 
     let sent = send::<Value>(&github, &view, &db.reader, thanks_to(cpython(), 7));
 
-    let problem = sent.unwrap_err();
+    let problem = sent.unwrap_err().problem();
     assert_eq!(problem.kind, ErrorKind::WriteRefused);
     assert_eq!(
         problem.message,
@@ -100,7 +100,7 @@ fn a_write_to_a_repository_the_store_marks_read_only_for_the_token_says_why_and_
         thanks_to(cpython(), 7),
     );
 
-    let problem = sent.unwrap_err();
+    let problem = sent.unwrap_err().problem();
     assert_eq!(problem.kind, ErrorKind::WriteRefused);
     assert_eq!(
         problem.message,
@@ -167,7 +167,7 @@ fn a_write_to_an_item_the_store_has_no_id_for_says_to_open_it_again_and_sends_no
             thanks_to(cpython(), number),
         );
 
-        let problem = sent.unwrap_err();
+        let problem = sent.unwrap_err().problem();
         assert_eq!(problem.kind, ErrorKind::Conflict);
         assert_eq!(
             problem.message,
@@ -179,4 +179,16 @@ fn a_write_to_an_item_the_store_has_no_id_for_says_to_open_it_again_and_sends_no
         assert!(asked.try_recv().is_err());
     }
     db.close();
+}
+
+#[test]
+fn the_fixture_recorder_reports_an_unconfirmed_write() {
+    let folder = crate::testing::temp_path("record-unconfirmed-comment");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (transport, _) = Scripted::new(vec![
+        pull_request_answer(pr_content(&json!({})), RATE_LIMIT),
+        Err(crate::github::Unreachable::WriteOutcomeUnknown),
+    ]);
+    let result = record_fixture_comment(&github(transport), &folder.join("store.db"));
+    assert_eq!(result.unwrap_err().kind, ErrorKind::WriteOutcomeUnknown);
 }

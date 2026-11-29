@@ -388,11 +388,11 @@ fn a_conversation_write_goes_to_the_session_and_back_with_its_error() {
 
     let answer = wired.ask(
         "post_comment",
-        json!({ "repository": CPYTHON, "number": 12, "body": "Thanks" }),
+        json!({ "input": {"repository": CPYTHON, "number": 12, "body": "Thanks"}, "checking": "__CHANNEL__:7" }),
     );
     let empty = wired.ask(
         "post_comment",
-        json!({ "repository": CPYTHON, "number": 12, "body": "  " }),
+        json!({ "input": {"repository": CPYTHON, "number": 12, "body": "  "}, "checking": "__CHANNEL__:8" }),
     );
     drop(wired.stop());
 

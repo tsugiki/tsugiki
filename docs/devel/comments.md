@@ -5,7 +5,10 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
 - A Conversation on an Issue or PR has a box for a comment. Send keeps the text visible and locks the box
   while the request runs. Once GitHub accepts it and the Store keeps it, the comment appears in the
   Conversation. A refused write leaves its text with the reason, including the reset time if GitHub's
-  rate limit holds. If GitHub's answer was lost, the box keeps its text and prevents another Send.
+  rate limit holds. If GitHub's answer was lost, the box keeps its text and prevents another Send while
+  Tsugiki checks for the comment. While the check has to wait, the box says “May have been sent · checking
+  when the connection is back”. If the check finds no matching comment, the box says “Not sent” and keeps
+  the text.
 - Comments can cover a single line or a range of lines within one hunk. They go into the user's GitHub
   **Pending review**, which is then submitted as Approve, Request changes, or Comment.
 - The user can reply to threads, resolve and unresolve them, post `suggestion` blocks, and leave comments on

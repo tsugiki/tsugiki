@@ -9,14 +9,14 @@ const post = vi.mocked(postComment);
 
 async function compose() {
   post.mockReset();
-  render(ConversationComposer, { repository: "owner/project", number: 42 });
+  const { unmount } = render(ConversationComposer, { repository: "owner/project", number: 42 });
   const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
   const send = screen.getByRole<HTMLButtonElement>("button", { name: "Send" });
   expect(send.disabled).toBe(true);
   await fireEvent.submit(send.form!);
   expect(post).not.toHaveBeenCalled();
   await fireEvent.input(box, { target: { value: "  Thanks\n" } });
-  return { box, send };
+  return { box, send, unmount };
 }
 
 it("locks the text during Send and clears it after GitHub's comment is saved", async () => {
@@ -25,7 +25,7 @@ it("locks the text during Send and clears it after GitHub's comment is saved", a
   post.mockReturnValueOnce(answer.promise);
 
   await fireEvent.click(send);
-  expect(post).toHaveBeenCalledWith("owner/project", 42, "  Thanks\n");
+  expect(post).toHaveBeenCalledWith("owner/project", 42, "  Thanks\n", expect.any(Function));
   expect(send.disabled).toBe(true);
   expect(box.readOnly).toBe(true);
   expect(screen.getByRole("status").textContent).toBe("Sending…");
@@ -65,6 +65,32 @@ it("keeps an ordinary refusal with no reset time", async () => {
 
   expect(screen.getByRole("alert").textContent).toContain("The repository is Read-only.");
   expect(send.disabled).toBe(false);
+});
+
+it("locks the composer while the check waits and keeps the draft when no comment is found", async () => {
+  const { unmount, send } = await compose();
+  const answer = Promise.withResolvers<Awaited<ReturnType<typeof post>>>();
+  post.mockImplementationOnce((_repository, _number, _body, checking) => {
+    checking();
+    return answer.promise;
+  });
+
+  await fireEvent.click(send);
+  expect(screen.getByRole("status").textContent).toBe(
+    "May have been sent · checking when the connection is back",
+  );
+  expect(send.disabled).toBe(true);
+  unmount();
+  render(ConversationComposer, { repository: "owner/project", number: 42 });
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
+  const reopenedSend = screen.getByRole<HTMLButtonElement>("button", { name: "Send" });
+  expect(reopenedSend.disabled).toBe(true);
+  expect(box.readOnly).toBe(true);
+
+  answer.resolve({ status: "error", error: { kind: "write_refused", message: "Not sent" } });
+  await waitFor(() => expect(screen.getByRole("alert").textContent?.trim()).toBe("Not sent"));
+  expect(box.value).toBe("  Thanks\n");
+  expect(reopenedSend.disabled).toBe(false);
 });
 
 it.each([

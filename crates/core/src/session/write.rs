@@ -3,8 +3,11 @@
 //! out, and it names the item by the ID the store keeps for that number in that Repository.
 
 use serde::de::DeserializeOwned;
+use time::OffsetDateTime;
 
 use crate::error::{Error, ErrorKind};
+use crate::facts::issue_content::IssueComment;
+use crate::facts::pull_requests::NodeId;
 use crate::fetching::Item;
 use crate::github::in_flight::Asking;
 use crate::github::issue_content::{ADDED_COMMENT, AddedComment};
@@ -39,16 +42,41 @@ pub(crate) fn read_only_reasons(
         .collect())
 }
 
+#[derive(Debug)]
+pub(super) enum SendFailure {
+    Unconfirmed {
+        subject: NodeId,
+        began: OffsetDateTime,
+    },
+    Failed(Error),
+}
+
+impl From<Error> for SendFailure {
+    fn from(problem: Error) -> Self {
+        Self::Failed(problem)
+    }
+}
+
+impl SendFailure {
+    #[cfg(any(test, feature = "testing"))]
+    fn problem(self) -> Error {
+        match self {
+            Self::Unconfirmed { .. } => Error::write_outcome_unknown(),
+            Self::Failed(problem) => problem,
+        }
+    }
+}
+
 /// Sends `item_write` through `github`, and reads its answer as a read's. It reads the Repository's settings
 /// from `settings` and its mark from `reader` as it sends, so a choice or a mark made since a control showed
 /// Send counts. A Read-only Repository refuses the write before anything goes, as GitHub refuses one, so the
 /// text stays in the composer with the reason. So does an item whose ID the store doesn't hold yet.
-pub(crate) fn send<D: DeserializeOwned>(
+fn send<D: DeserializeOwned>(
     github: &GitHub,
     settings: &LatestReader<SettingsView>,
     reader: &StoreReader,
     item_write: ItemWrite<'_>,
-) -> Result<D, Error> {
+) -> Result<D, SendFailure> {
     github.space_writes();
     let ItemWrite {
         repository,
@@ -71,16 +99,24 @@ pub(crate) fn send<D: DeserializeOwned>(
     )]
     let writable = WritableRepository::new(repository.clone(), subject, reasons);
     let writable = writable.map_err(|why| refused(why, &repository, number))?;
-    github.write(writable, write, selection)
+    let subject = writable.subject().clone();
+    let began = github.clock().now();
+    github.write(writable, write, selection).map_err(|problem| {
+        if problem.kind == ErrorKind::WriteOutcomeUnknown {
+            SendFailure::Unconfirmed { subject, began }
+        } else {
+            SendFailure::Failed(problem)
+        }
+    })
 }
 
-/// Sends a Conversation comment, and acknowledges it after the Store has kept GitHub's answer.
+/// Sends a Conversation comment and reads GitHub's answer.
 pub(super) fn post_comment(
     github: &GitHub,
     settings: &LatestReader<SettingsView>,
-    (store, reader): (&Store, &StoreReader),
-    (item, body): (&Item, String),
-) -> Result<(), Error> {
+    reader: &StoreReader,
+    (item, body): (&Item, &str),
+) -> Result<IssueComment, SendFailure> {
     let Item { repository, number } = item;
     let asked = Asking::Comment {
         repository: repository.clone(),
@@ -94,13 +130,19 @@ pub(super) fn post_comment(
             ItemWrite {
                 repository: repository.clone(),
                 number: *number,
-                write: ToItem::AddComment { body },
+                write: ToItem::AddComment {
+                    body: body.to_owned(),
+                },
                 selection: ADDED_COMMENT,
             },
         )
     })?;
+    added.comment().map_err(SendFailure::from)
+}
+
+pub(super) fn save_comment(store: &Store, item: &Item, comment: IssueComment) -> Result<(), Error> {
     store
-        .save_accepted_comment(repository, *number, added.comment()?)
+        .save_accepted_comment(&item.repository, item.number, comment)
         .map_err(|problem| {
             Error::new(
                 ErrorKind::WriteOutcomeUnknown,
@@ -154,9 +196,11 @@ pub fn record_fixture_comment(github: &GitHub, path: &std::path::Path) -> Result
             post_comment(
                 github,
                 &settings,
-                (&store, &reader),
-                (&item, "Conversation write fixture.".to_owned()),
+                &reader,
+                (&item, "Conversation write fixture."),
             )
+            .map_err(SendFailure::problem)
+            .and_then(|comment| save_comment(&store, &item, comment))
         });
     open.close();
     store.close();

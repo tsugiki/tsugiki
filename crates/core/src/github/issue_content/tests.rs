@@ -376,3 +376,36 @@ fn an_issue_query_asks_only_for_the_events_the_view_shows() {
             .contains("timelineItems(last: 30")
     );
 }
+
+#[test]
+fn a_missing_read_back_subject_cannot_confirm_that_no_comment_exists() {
+    let (script, _) = Scripted::new(vec![answer(json!({"node": null}), RATE_LIMIT)]);
+    let result = github(script).find_posted_comment(
+        &NodeId::new("I_7".to_owned()),
+        "Thanks",
+        OffsetDateTime::UNIX_EPOCH,
+    );
+    assert_eq!(result.unwrap_err().kind, ErrorKind::NotFound);
+}
+
+#[test]
+fn a_read_back_page_without_a_usable_previous_cursor_is_an_error() {
+    for cursor in [Value::Null, json!("same")] {
+        let page = || {
+            answer(
+                json!({"node": {"comments": {
+                    "nodes": [],
+                    "pageInfo": {"hasPreviousPage": true, "startCursor": cursor}
+                }}}),
+                RATE_LIMIT,
+            )
+        };
+        let (script, _) = Scripted::new(vec![page(), page()]);
+        let result = github(script).find_posted_comment(
+            &NodeId::new("I_7".to_owned()),
+            "Thanks",
+            OffsetDateTime::UNIX_EPOCH,
+        );
+        assert_eq!(result.unwrap_err().kind, ErrorKind::QueryRefused);
+    }
+}

@@ -15,8 +15,11 @@ Conversation under its GitHub identity. The window rereads from the Store throug
 
 A write that is refused or fails before it goes out leaves the text in the composer with the reason. If a
 write may have reached GitHub and its outcome is unclear, the composer keeps the text and disables Send.
-Read-back will look for the effect on GitHub before letting the user try again. Once read-back confirms the
-write, it will use the same Store transaction as a direct acknowledgement.
+The GitHub thread checks the outcome ahead of its waiting requests as soon as the connection and rate
+limit allow reads. For a Conversation comment, it searches the authenticated user's recent comments on
+that item for the same Markdown body since the request went out, using GitHub's clock. A match uses the
+same Store transaction as a direct acknowledgement. A completed check with no match lets the user send
+again.
 
 The [fixture PR](https://github.com/tsugiki/tsugiki/pull/1173) stays open for developers to record writes.
 `just record-conversation-comment` posts a fixture comment there and records the response with logins and

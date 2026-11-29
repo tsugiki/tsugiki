@@ -49,6 +49,8 @@ export default defineConfig({
         // coverage: downloads a real ty from GitHub and unpacks it, and asks rustup for rust-analyzer, which
         // no unit test can do; the Rust tests that start them run it.
         "../scripts/test-servers.ts",
+        // coverage: runs the real crate tests, with its reporting logic in crate-test-summary.ts.
+        "../scripts/test-crate.ts",
         // coverage: lists a real milestone's tickets on GitHub, with its logic in pr.ts and tickets.ts.
         "../scripts/next.ts",
         // coverage: reads the real open issues on GitHub, with its logic in tree.ts.

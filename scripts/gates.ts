@@ -60,7 +60,7 @@ if (recipe === undefined) {
 } else {
   const started = performance.now();
   const log = commandLog(recipe);
-  let failure: { gate: string; offset: number; message?: string } | undefined;
+  let failure: { gate: string; offset: number; message: string | undefined } | undefined;
   let exitCode = 0;
   try {
     for (const gate of gates) {

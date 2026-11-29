@@ -2,7 +2,8 @@
 // commit gives the PR its title and, without `just ship body.md`, its body.
 // Before each push it runs `just quick`, the gates that take seconds, and `just ship --check` runs
 // `just check` instead. Either writes to .temp/<recipe>.log, and ship prints only its outcome and, on a
-// failure, the failed recipe and the log's tail, so an agent reads a few lines of a long run.
+// failure, the gate summaries and the log's tail. Each gate keeps its full output at the path its line
+// names, so an agent reads a few lines of a long run and can go to one gate's log.
 // Ship a PR without `--check` and let CI run the gates, unless it changes the gates (AGENTS.md).
 // `just ship --release` is the only way it pushes a `release/` branch, since that push rehearses the release
 // on CI: ask the user first. It refuses unless the branch names Cargo.toml's version and `just release-check`
@@ -39,7 +40,10 @@ closeSync(log);
 const minutes = ((Date.now() - started) / 60_000).toFixed(1);
 if (result.status !== 0) {
   console.error(failureSummary(readFileSync(logPath, "utf8")));
-  stop(`\`just ${gates}\` failed after ${minutes} min; the whole log is in ${logPath}. Fix it and commit.`);
+  stop(
+    `\`just ${gates}\` failed after ${minutes} min; ${logPath} holds the gate summaries, and each gate's ` +
+      "line names its full log. Fix it and commit.",
+  );
 }
 console.log(`\`just ${gates}\` passed in ${minutes} min.`);
 

@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { tick } from "svelte";
 import { expect, it, vi } from "vitest";
 import { postComment } from "$lib/state/conversation";
 import ConversationComposer from "./ConversationComposer.svelte";
@@ -32,6 +33,10 @@ it("locks the text during Send and clears it after GitHub's comment is saved", a
 
   answer.resolve({ status: "ok", data: null });
   await waitFor(() => expect(box.value).toBe(""));
+  const onChecking = post.mock.calls[0]![3];
+  onChecking();
+  await tick();
+  expect(screen.queryByRole("status")).toBeNull();
   expect(box.readOnly).toBe(false);
 });
 

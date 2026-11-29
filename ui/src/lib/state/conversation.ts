@@ -1,5 +1,5 @@
-import { Channel } from "@tauri-apps/api/core";
 import { commands } from "$lib/data/bindings";
+import { Channel } from "$lib/data/channel";
 import { ask } from "./answer";
 
 /** Posts the draft to the selected Issue or PR, keeping an interrupted call's error for the composer. */

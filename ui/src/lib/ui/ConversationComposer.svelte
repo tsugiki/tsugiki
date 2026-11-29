@@ -1,4 +1,6 @@
 <script module lang="ts">
+  import { SvelteMap } from "svelte/reactivity";
+
   type Status =
     | { kind: "ready" | "sending" | "checking" }
     | { kind: "refused"; message: string; resetsAt: string | null }
@@ -6,7 +8,7 @@
 
   type Draft = { body: string; status: Status };
   // Issue and PR detail views are keyed by item and may be closed while a send is pending.
-  const sending = new Map<string, Draft>();
+  const sending = new SvelteMap<string, Draft>();
 </script>
 
 <script lang="ts">

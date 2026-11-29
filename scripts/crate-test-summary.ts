@@ -1,6 +1,10 @@
 import { stripVTControlCharacters } from "node:util";
 
-export async function crateTestSummary(lines: Iterable<string> | AsyncIterable<string>, failed: boolean) {
+export async function crateTestSummary(
+  lines: Iterable<string> | AsyncIterable<string>,
+  failed: boolean,
+  diagnostic = /^\s*(?:error(?:\[[^\]]+\])?:|FAIL\s+\[)/,
+) {
   const excerpt: string[] = [];
   const tail: string[] = [];
   let summary = "";
@@ -10,7 +14,7 @@ export async function crateTestSummary(lines: Iterable<string> | AsyncIterable<s
     if (/^\s*Summary\s+\[.*\].*tests? run:/.test(line)) summary = preview.trim();
     if (!failed) continue;
 
-    if (excerpt.length === 0 && /^\s*(?:error(?:\[[^\]]+\])?:|FAIL\s+\[)/.test(line)) {
+    if (excerpt.length === 0 && diagnostic.test(line)) {
       excerpt.push(...tail.slice(-2), preview);
     } else if (excerpt.length > 0 && excerpt.length < 12) {
       excerpt.push(preview);

@@ -5,6 +5,10 @@
 // Uncommitted and untracked files count, and so does each commit on the branch. On main, or when git can't
 // say what changed, every gate runs. `just rust-gates`, `just check` and `just preflight` call it.
 import { spawnSync } from "node:child_process";
+import { statSync } from "node:fs";
+
+import { commandLog, logLines } from "./command-log.ts";
+import { gateFailureExcerpt } from "./gate-report.ts";
 
 import { git, untracked } from "./run.ts";
 import { changedJobs, EVERY_JOB, type Job } from "./scope.ts";
@@ -18,7 +22,9 @@ const JOB_OF: Record<string, Job> = {
   e2e: "e2e",
 };
 
-const GATES = process.argv.slice(2);
+const args = process.argv.slice(2);
+const recipe = args[0] === "--report" ? args[1] : undefined;
+const GATES = recipe === undefined ? args : args.slice(2);
 if (GATES.length === 0) {
   console.error("Name the recipes to run: `node scripts/gates.ts clippy e2e`.");
   process.exit(1);
@@ -42,9 +48,45 @@ const gates = GATES.filter((gate) => {
   return job === undefined || needed.includes(job);
 });
 const skipped = GATES.filter((gate) => !gates.includes(gate));
+
 if (skipped.length > 0) {
   console.log(`Skipped ${skipped.join(", ")}: this branch doesn't change what CI's job for it reads.`);
 }
-if (gates.length > 0) {
-  process.exit(spawnSync("just", gates, { stdio: "inherit" }).status ?? 1);
+
+if (recipe === undefined) {
+  if (gates.length > 0) {
+    process.exitCode = spawnSync("just", gates, { stdio: "inherit" }).status ?? 1;
+  }
+} else {
+  const started = performance.now();
+  const log = commandLog(recipe);
+  let failure: { gate: string; offset: number; message?: string } | undefined;
+  let exitCode = 0;
+  try {
+    for (const gate of gates) {
+      const offset = statSync(log.path).size;
+      const result = log.run("just", [gate]);
+      exitCode = result.status ?? 1;
+      if (exitCode !== 0) {
+        failure = { gate, offset, message: result.error?.message ?? result.signal ?? undefined };
+        break;
+      }
+      console.log(`Passed ${gate}`);
+    }
+  } finally {
+    log.close();
+  }
+
+  const seconds = ((performance.now() - started) / 1000).toFixed(1);
+  console.log(
+    `Result: ${exitCode === 0 ? "passed" : "failed"} | Recipe: ${recipe} | Time: ${seconds}s | Exit: ${exitCode}`,
+  );
+  console.log(`Log: ${log.path}`);
+  if (failure) {
+    console.error(`Failed ${failure.gate}`);
+    if (failure.message) console.error(failure.message);
+    const excerpt = await gateFailureExcerpt(logLines(log.path, failure.offset));
+    if (excerpt.length > 0) console.error(excerpt.join("\n"));
+  }
+  process.exitCode = exitCode;
 }

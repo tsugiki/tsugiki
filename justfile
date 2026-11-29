@@ -96,23 +96,23 @@ RUST_GATES := "clippy rust-coverage deny machete"
 # The Rust gates `just preflight` runs: it leaves out `deny` and `machete`, which read only the manifests.
 PREFLIGHT_RUST_GATES := "clippy rust-coverage"
 
-# Run every test CI runs, once each, one at a time. The coverage gate runs the Rust tests and checks the
-# bindings, so `cargo-test` and `stale-bindings` stay out. It runs no doctests: nextest runs none, and the
-# workspace has none. `smoke` isn't one: it opens a window and presses real keys.
-# Like CI, it skips the Rust gates on a branch that changes only `ui/` and docs, and the Playwright specs on
-# one that changes only scripts and docs. Each gate's full output goes to a log, and the terminal gets one
-# line per gate, so a failure names the gate and shows its first diagnostic.
+# The coverage gate runs the Rust tests and checks the bindings, so `cargo-test` and `stale-bindings` stay
+# out. It runs no doctests: nextest runs none, and the workspace has none. `smoke` isn't one: it opens a
+# window and presses real keys. Like CI, it skips the Rust gates on a branch that changes only `ui/` and
+# docs, and the Playwright specs on one that changes only scripts and docs. Each gate's full output goes to
+# a log, and the terminal gets one line per gate.
+# Run every test CI runs, once each, and stop at the first gate that fails
 check:
     @node scripts/gates.ts lint doc-width dupes svelte-check vitest {{RUST_GATES}} release-check e2e
 
 # The fastest gates go first. The Vitest and Rust tests run in full: their coverage gates count every file,
-# so a change can fail them in a file it never touched.
-# Like `check`, it skips Clippy and `rust-coverage` on a branch that changes only `ui/` and docs. It leaves
-# out the rest of `check`: ESLint, token-deps, deny, machete, release-check, e2e and pre-commit's hooks
-# besides typos: zizmor, actionlint and the workflow and Dependabot schema checks. Those read only
-# `.github/`: a PR that changes its workflows ships with `just ship --check`, and CI checks the rest.
-# Run the gates a first push most often fails on, one at a time, and stop at the first that fails. Like
-# `check`, it keeps each gate's full output in a log and prints one line per gate.
+# so a change can fail them in a file it never touched. Like `check`, it skips Clippy and `rust-coverage` on
+# a branch that changes only `ui/` and docs. It leaves out the rest of `check`: ESLint, token-deps, deny,
+# machete, release-check, e2e and pre-commit's hooks besides typos: zizmor, actionlint and the workflow and
+# Dependabot schema checks. Those read only `.github/`: a PR that changes its workflows ships with
+# `just ship --check`, and CI checks the rest. Like `check`, it keeps each gate's full output in a log and
+# prints one line per gate.
+# Run the gates a first push most often fails on, one at a time, and stop at the first that fails
 preflight:
     @node scripts/gates.ts {{QUICK_GATES}} svelte-check vitest {{PREFLIGHT_RUST_GATES}}
 

@@ -1,6 +1,12 @@
 import { expect, test } from "vitest";
 
-import { type GateReport, gateLine, isGateDiagnostic, isGateFailureMarker } from "./gate-summary.ts";
+import {
+  type GateReport,
+  gateLine,
+  isGateDiagnostic,
+  isGateFailureMarker,
+  isJustWrapper,
+} from "./gate-summary.ts";
 
 test.each([
   "error: unused variable",
@@ -15,14 +21,28 @@ test.each([
   expect(isGateDiagnostic(line)).toBe(true);
 });
 
-test.each(["FAIL src/lib/sample.test.ts > adds", "✖ 2 problems (2 errors, 0 warnings)", "  ✘ failing"])(
+test.each(["FAIL src/lib/sample.test.ts > adds", "  ✘ failing"])(
   "recognizes %j as a reporter's failure marker",
   (line) => {
     expect(isGateFailureMarker(line)).toBe(true);
   },
 );
 
-test.each(["error: unused variable", "Error: Expected `;`"])(
+test.each(["error: recipe `dupes` failed on line 141 with exit code 1", "error: Recipe `x` failed"])(
+  "recognizes %j as just's wrapper",
+  (line) => {
+    expect(isJustWrapper(line)).toBe(true);
+  },
+);
+
+test.each(["error: unused variable", "error: Justfile does not contain recipe `nope`"])(
+  "leaves %j out of just's wrappers",
+  (line) => {
+    expect(isJustWrapper(line)).toBe(false);
+  },
+);
+
+test.each(["error: unused variable", "Error: Expected `;`", "✖ 2 problems (2 errors, 0 warnings)"])(
   "leaves the generic %j out of the reporter's markers",
   (line) => {
     expect(isGateFailureMarker(line)).toBe(false);

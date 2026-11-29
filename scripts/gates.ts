@@ -15,7 +15,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
 import { runGates } from "./gate-run.ts";
-import { isGateDiagnostic, isGateFailureMarker } from "./gate-summary.ts";
+import { isGateDiagnostic, isGateFailureMarker, isJustWrapper } from "./gate-summary.ts";
 import { LogExcerpt } from "./log-excerpt.ts";
 import { git, untracked } from "./run.ts";
 import { changedJobs, EVERY_JOB, type Job } from "./scope.ts";
@@ -51,7 +51,8 @@ function branchJobs(): readonly Job[] {
 async function failureExcerpt(log: string): Promise<string[]> {
   const excerpt = new LogExcerpt(isGateDiagnostic, isGateFailureMarker);
   const lines = createInterface({ input: createReadStream(log), crlfDelay: Infinity });
-  for await (const line of lines) excerpt.add(line);
+  // Just's wrapper names the recipe but says nothing about why it failed; the gate's own message is above.
+  for await (const line of lines) if (!isJustWrapper(line)) excerpt.add(line);
   return excerpt.lines;
 }
 

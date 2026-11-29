@@ -35,7 +35,8 @@ export default defineConfig({
         "../scripts/doc-width.ts",
         "../scripts/prose-check.ts",
         "../scripts/changes.ts",
-        // coverage: runs the real gates or skips them, with its logic in scope.ts.
+        // coverage: runs the real gates or skips them, with its decisions in gate-run.ts and its reporting in
+        // scope.ts, gate-summary.ts and log-excerpt.ts.
         "../scripts/gates.ts",
         // coverage: asks GitHub about a real PR and deletes a real branch, which no unit test can do.
         "../scripts/merged.ts",
@@ -49,7 +50,8 @@ export default defineConfig({
         // coverage: downloads a real ty from GitHub and unpacks it, and asks rustup for rust-analyzer, which
         // no unit test can do; the Rust tests that start them run it.
         "../scripts/test-servers.ts",
-        // coverage: runs the real crate tests, with its reporting logic in crate-test-summary.ts.
+        // coverage: runs the real crate tests, with its reporting logic in crate-test-summary.ts and
+        // log-excerpt.ts.
         "../scripts/test-crate.ts",
         // coverage: lists a real milestone's tickets on GitHub, with its logic in pr.ts and tickets.ts.
         "../scripts/next.ts",

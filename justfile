@@ -171,7 +171,7 @@ cargo-test:
 
 # Run one crate's tests the same way, and pass anything after the crate to nextest, as a filter or a flag
 test-crate crate *args:
-    node scripts/test-servers.ts cargo nextest run -p {{quote(crate)}} {{args}}
+    @node scripts/test-crate.ts {{quote(crate)}} {{args}}
 
 # Fetch the ty and clangd that the Rust tests start into target/tools, unless they are there, build their
 # fake server, and print the paths for TSUGIKI_TY, TSUGIKI_RUST_ANALYZER, TSUGIKI_CLANGD and

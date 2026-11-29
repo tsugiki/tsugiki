@@ -7,6 +7,46 @@ release's body, and fails without it
 
 ## WIP
 
+## Version 0.3.7 (2026-11-29)
+
+The Inbox searches the local cache as the query changes, then shows GitHub's results. Click an author's
+name to search for their open Issues and PRs. Save either search as a Filter. The Issue view shows
+timeline events, and F6 and Shift+F6 move focus between panes.
+
+### Added
+
+- Typing in the Inbox narrows the cached results. Press Enter or pause typing to search GitHub.
+  Results take GitHub's order, and uncached rows load as they scroll into view. The Inbox shows when GitHub
+  couldn't complete the search or capped the results.
+- Click an author's name in a row, header, comment or review to open an Inbox search for their open Issues
+  and PRs. Save as Filter keeps the current Inbox search in the Sidebar. New Filters start off the
+  Workbench. The Repository's Settings page can change each Filter's On the Workbench switch.
+- The Issue view shows timeline events alongside comments, including closures, reopens and label changes.
+- F6 and Shift+F6 move focus between panes. PgUp, PgDn, Home and End scroll the focused Detail pane.
+- A floating panel reports the result of actions on Issues and PRs. Standalone PRs offer Archive, Mute and
+  Mute author in the PR view.
+
+### Changed
+
+- Home marks Read-only Repositories. Link tooltips show their destinations, and links to anchors within a
+  comment scroll the pane to the target.
+- State icons line up with the first line of their titles. Clicking a row's state icon opens the row.
+  Only open PRs show the Draft badge.
+
+### Fixed
+
+- Review threads stay in their own column in the side-by-side diff. PR actions work across Sidebar views,
+  and rail shortcuts act on the open PR.
+- The Save as Filter dialog stays open until the save finishes and shows any refusal in place. A saved
+  Filter's failed first search retries, and the status bar shows the failure.
+- The performance HUD stays above the status bar when it wraps.
+
+### Database
+
+0.3.7 upgrades the database and keeps a backup as `tsugiki.db.v44.bak`. Older versions can't open the
+upgraded file. To go back, close Tsugiki and put the backup in place of `tsugiki.db`. The existing cache
+stays in place and needs no full resync.
+
 ## Version 0.3.6 (2026-11-25)
 
 Settings gains a page for each Repository, where the user edits its Filters and chooses whether it is

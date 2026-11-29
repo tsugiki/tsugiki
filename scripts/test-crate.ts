@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { closeSync, createReadStream, mkdirSync, mkdtempSync, openSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { stripVTControlCharacters } from "node:util";
+import { crateTestSummary } from "./crate-test-summary.ts";
 
 const [crate, ...args] = process.argv.slice(2);
 if (crate === undefined) throw new Error("Usage: just test-crate <crate> [args]");
@@ -32,22 +32,7 @@ console.log(`Log: ${log}`);
 if (run.error) console.log(run.error.message);
 if (run.signal) console.log(`Signal: ${run.signal}`);
 
-const excerpt: string[] = [];
-const tail: string[] = [];
-let summary = "";
-for await (const raw of createInterface({ input: createReadStream(log), crlfDelay: Infinity })) {
-  const line = stripVTControlCharacters(raw);
-  const preview = line.length > 240 ? `${line.slice(0, 240)}…` : line;
-  if (/^\s*Summary\s+\[.*\].*tests? run:/.test(line)) summary = preview.trim();
-  if (exitCode === 0) continue;
-
-  if (excerpt.length === 0 && /^\s*(?:error(?:\[[^\]]+\])?:|FAIL\s+\[)/.test(line)) {
-    excerpt.push(...tail.slice(-2), preview);
-  } else if (excerpt.length > 0 && excerpt.length < 12) {
-    excerpt.push(preview);
-  }
-  tail.push(preview);
-  if (tail.length > 12) tail.shift();
-}
+const lines = createInterface({ input: createReadStream(log), crlfDelay: Infinity });
+const { summary, excerpt } = await crateTestSummary(lines, exitCode !== 0);
 if (summary) console.log(summary);
-if (exitCode !== 0) console.log((excerpt.length > 0 ? excerpt : tail).join("\n"));
+if (excerpt.length > 0) console.log(excerpt.join("\n"));

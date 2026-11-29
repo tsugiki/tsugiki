@@ -148,11 +148,15 @@
   const workbench = $derived(
     new WorkbenchState(name, { landed: cursorLanded, order: () => panes.order, changing: listChanging }),
   );
+  const QUICK_OPEN_RECENT_LIMIT = 20;
   /** The Issues, PRs and file views the Detail pane has shown, which Alt+← and Alt+→ go back and forward
    * through. Each Repository has its own. */
   const visits = $derived.by(() => {
     void name;
-    return new Visits<HistoryPlace>(samePlace);
+    return new Visits<HistoryPlace>(samePlace, {
+      key: (place) => lineOf(place).number,
+      limit: QUICK_OPEN_RECENT_LIMIT + 1,
+    });
   });
   $effect(() => {
     // By the time this cleans up, `workbench` is already the next Repository's.
@@ -263,6 +267,17 @@
     const title = titles.get(number) ?? workbench.titleOf(number);
     return title === undefined ? `#${String(number)}` : headline({ number, title });
   };
+  /** Quick open's recent items come from the Detail pane's history. A file view counts as its PR. */
+  export function recentItems(): { stop: Stop; title: string }[] {
+    const shown = detail?.number;
+    return visits
+      .recent()
+      .map(lineOf)
+      .filter((stop) => stop.number !== shown)
+      .slice(0, QUICK_OPEN_RECENT_LIMIT)
+      .map((stop) => ({ stop, title: headlineOf(stop.number) }));
+  }
+
   /** A place's name in the history's lists: its item's headline, after the path for a file view. */
   const placeName = (place: HistoryPlace) =>
     place.kind === "file"

@@ -91,7 +91,9 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   Detail pane, on its line in the Issue list if the view on show has one. The PR on show stays on its tab.
   The item with that number comes first. Then come the items whose titles hold every word typed, in any
   case: the open ones first, each group most recently updated first. So `gh-123` also finds the PRs whose
-  titles name Issue 123. Nothing typed lists every item in that order. Quick open lists 20 at most. An
+  titles name Issue 123. With nothing typed, quick open lists the items opened most recently in the
+  Detail pane's history, newest first, once each, with the item on show left out. The list starts empty
+  after restarting or switching Repository. Quick open lists 20 at most. An
   Enter pressed before the answer to the text in the box opens the first item of that answer, unless the
   user types on or moves the pick first.
 - A number that names nothing the database holds lists one row first, "Fetch #123 from GitHub", in place

@@ -48,7 +48,7 @@
       <span role="status">Sending…</span>
     {:else if status.kind === "refused" || status.kind === "uncertain"}
       <span role="alert">
-        {status.message}
+        <span>{status.message}</span>
         {#if status.kind === "refused" && status.resetsAt}
           Try again after <time datetime={status.resetsAt}>{stampOf(status.resetsAt)}</time>.
         {/if}

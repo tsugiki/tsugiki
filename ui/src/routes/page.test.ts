@@ -921,20 +921,129 @@ describe("quick open", () => {
     core.issue.mockResolvedValue({ status: "ok", data: null });
   });
 
-  it("opens on Ctrl+P with nothing typed, and lists what the core finds in the open Repository", async () => {
+  it("lists recent items once, newest first, and opens the first on Enter", async () => {
+    core.workbench.mockResolvedValue(
+      workbenchPage([
+        listedIssue(7, { title: "It crashes" }),
+        listedIssue(8, { title: "It hangs" }),
+        listedIssue(9, { title: "It flickers" }),
+      ]),
+    );
     render(Page);
-    await screen.findByRole("button", { name: "#7 It crashes" });
+    const crash = await screen.findByRole("button", { name: "#7 It crashes" });
+    const hang = screen.getByRole("button", { name: "#8 It hangs" });
+    const flicker = screen.getByRole("button", { name: "#9 It flickers" });
+    for (const row of [crash, hang, crash, flicker]) await fireEvent.click(row);
+    core.openIssue.mockClear();
 
     await ctrlP();
-    await screen.findByRole("option", { name: /^#7 / });
 
-    expect(core.quickOpen).toHaveBeenCalledWith("some-maintainer/gcmon", "");
     expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
-      "#7 It crashes · Open issue",
-      "#70 gh-7: Fix the crash · Draft PR",
-      "#700 It crashed long ago · Issue",
+      "#7 It crashes · Issue",
+      "#8 It hangs · Issue",
     ]);
+    expect(core.quickOpen).not.toHaveBeenCalled();
     expect((box() as HTMLInputElement).value).toBe("");
+
+    await fireEvent.keyDown(box(), { key: "Enter" });
+
+    await vi.waitFor(() => {
+      expect(core.openIssue).toHaveBeenCalledWith("some-maintainer/gcmon", 7);
+    });
+  });
+
+  it("keeps the previous opening first after Back and after a new branch of history", async () => {
+    core.workbench.mockResolvedValue(
+      workbenchPage([
+        listedIssue(7, { title: "It crashes" }),
+        listedIssue(8, { title: "It hangs" }),
+        listedIssue(9, { title: "It flickers" }),
+        listedIssue(10, { title: "It freezes" }),
+      ]),
+    );
+    render(Page);
+    const crash = await screen.findByRole("button", { name: "#7 It crashes" });
+    const hang = screen.getByRole("button", { name: "#8 It hangs" });
+    const flicker = screen.getByRole("button", { name: "#9 It flickers" });
+    const freeze = screen.getByRole("button", { name: "#10 It freezes" });
+    for (const row of [crash, hang, flicker, freeze]) await fireEvent.click(row);
+    await fireEvent.keyDown(window, { key: "ArrowLeft", code: "ArrowLeft", altKey: true });
+    await fireEvent.keyDown(window, { key: "ArrowLeft", code: "ArrowLeft", altKey: true });
+
+    await ctrlP();
+    const afterBack = options();
+    await fireEvent.keyDown(window, { key: "Escape" });
+    await fireEvent.click(crash);
+    await ctrlP();
+
+    expect(afterBack).toEqual(["#9 It flickers · Issue", "#10 It freezes · Issue", "#7 It crashes · Issue"]);
+    expect(options()).toEqual(["#8 It hangs · Issue", "#9 It flickers · Issue", "#10 It freezes · Issue"]);
+  });
+
+  it("lists a PR when it was opened before the Issue on show", async () => {
+    listOnePr();
+    const key = { kind: "pull_request", number: pr.number } as const;
+    core.workbench.mockResolvedValue(
+      workbenchPage([
+        listedIssue(7, { title: "It crashes" }),
+        { kind: "standalone_pr", ...pr, key, backports: [], attention: null },
+      ]),
+    );
+    render(Page);
+    await fireEvent.click(await screen.findByRole("button", { name: "#70 gh-7: Fix the crash" }));
+    await fireEvent.click(screen.getByRole("button", { name: "#7 It crashes" }));
+
+    await ctrlP();
+
+    expect(options()).toEqual(["#70 gh-7: Fix the crash · PR"]);
+  });
+
+  it("shows recent items again when the user clears a pending search", async () => {
+    let finish: (value: unknown) => void = () => {};
+    core.quickOpen.mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    core.workbench.mockResolvedValue(
+      workbenchPage([listedIssue(7, { title: "It crashes" }), listedIssue(8, { title: "It hangs" })]),
+    );
+    render(Page);
+    await fireEvent.click(await screen.findByRole("button", { name: "#7 It crashes" }));
+    await fireEvent.click(screen.getByRole("button", { name: "#8 It hangs" }));
+    await ctrlP();
+    await fireEvent.input(box(), { target: { value: "crash" } });
+    await fireEvent.input(box(), { target: { value: "" } });
+
+    finish({ status: "ok", data: { named: null, others: found } });
+    await nextTask();
+
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "#7 It crashes · Issue",
+    ]);
+    expect(core.quickOpen.mock.calls).toEqual([["some-maintainer/gcmon", "crash"]]);
+  });
+
+  it("starts with an empty recent list when the Repository switches", async () => {
+    core.home.mockResolvedValue(gcmonAfterPeps);
+    core.openRepository.mockResolvedValue({ status: "ok", data: pepsHome });
+    core.workbench.mockImplementation(async (name) =>
+      name === gcmon.name
+        ? workbenchPage([listedIssue(7, { title: "It crashes" }), listedIssue(8, { title: "It hangs" })])
+        : workbenchPage([]),
+    );
+    render(Page);
+    await fireEvent.click(await screen.findByRole("button", { name: "#7 It crashes" }));
+    await fireEvent.click(screen.getByRole("button", { name: "#8 It hangs" }));
+    await ctrlShiftP();
+    await fireEvent.click(screen.getByRole("option", { name: "Repository: python/peps" }));
+    await screen.findByRole("button", { name: peps.name });
+
+    await ctrlP();
+
+    expect(quickOpen()).toBeTruthy();
+    expect(screen.queryAllByRole("option")).toHaveLength(0);
+    expect(core.quickOpen).not.toHaveBeenCalled();
   });
 
   it("opens the item typed on Enter, and keeps it out of the palette's history", async () => {
@@ -1165,8 +1274,7 @@ describe("quick open", () => {
 
     it("lists the files of the PR the text holds first, and opens the one picked on its Files tab", async () => {
       await openOverPr();
-      await screen.findByRole("option", { name: /^#7 / });
-      const unread = [textsOf(), core.pullRequestFiles.mock.calls.length];
+      const unread = [screen.queryAllByRole("option"), core.pullRequestFiles.mock.calls.length];
 
       await fireEvent.input(box(), { target: { value: "GC" } });
       await screen.findByRole("option", { name: /^Modules/ });
@@ -1175,14 +1283,7 @@ describe("quick open", () => {
       await fireEvent.keyDown(box(), { key: "Enter" });
 
       // Nothing typed lists no files, and reads no diff.
-      expect(unread).toEqual([
-        [
-          "#7 It crashes · Open issue",
-          "#70 gh-7: Fix the crash · Draft PR",
-          "#700 It crashed long ago · Issue",
-        ],
-        0,
-      ]);
+      expect(unread).toEqual([[], 0]);
       expect(rows).toEqual([
         "Lib/gc.py · File",
         "Modules/gcmodule.c · File",
@@ -1277,6 +1378,7 @@ describe("quick open", () => {
     await ctrlP();
 
     const dialog = await screen.findByRole("dialog", { name: "Quick open" });
+    await fireEvent.input(box(), { target: { value: "crash" } });
     expect((await within(dialog).findByRole("alert")).textContent).toBe(
       "Tsugiki can't search the Issues and PRs: gone",
     );

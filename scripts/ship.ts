@@ -1,8 +1,7 @@
 // `just ship` pushes the branch and opens the PR, or says which PR the push updated. The branch's first
 // commit gives the PR its title and, without `just ship body.md`, its body.
 // Before each push it runs `just quick`, the gates that take seconds, and `just ship --check` runs
-// `just check` instead. Either writes to .temp/<recipe>.log, and ship prints only its outcome and, on a
-// failure, the failed recipe and the log's tail, so an agent reads a few lines of a long run.
+// `just check` instead. On failure ship prints the check report or the tail of the captured output.
 // Ship a PR without `--check` and let CI run the gates, unless it changes the gates (AGENTS.md).
 // `just ship --release` is the only way it pushes a `release/` branch, since that push rehearses the release
 // on CI: ask the user first. It refuses unless the branch names Cargo.toml's version and `just release-check`
@@ -10,6 +9,8 @@
 import { spawnSync } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 
+import { commandLog, logCommand, logLines } from "./command-log.ts";
+import { gateExcerpt } from "./gate-report.ts";
 import { branchRefusal, failureSummary, shipArgs } from "./pr.ts";
 import { shipRefusal } from "./releasing.ts";
 import { attempt, run, stop } from "./run.ts";
@@ -31,15 +32,29 @@ if (release) {
 }
 mkdirSync(".temp", { recursive: true });
 
-const logPath = `.temp/${gates}.log`;
+const logPath = gates === "check" ? commandLog("ship-check") : `.temp/${gates}.log`;
 const started = Date.now();
-const log = openSync(logPath, "w");
-const result = spawnSync("just", [gates], { stdio: ["ignore", log, log] });
-closeSync(log);
+const result = gates === "check" ? logCommand(logPath, "just", [gates], "ignore") : quickCheck(logPath);
 const minutes = ((Date.now() - started) / 60_000).toFixed(1);
 if (result.status !== 0) {
-  console.error(failureSummary(readFileSync(logPath, "utf8")));
-  stop(`\`just ${gates}\` failed after ${minutes} min; the whole log is in ${logPath}. Fix it and commit.`);
+  if (gates === "quick") {
+    console.error(failureSummary(readFileSync(logPath, "utf8")));
+    stop(`\`just quick\` failed after ${minutes} min; the whole log is in ${logPath}. Fix it and commit.`);
+  }
+  const excerpt = (await gateExcerpt(logLines(logPath), false)).join("\n");
+  if (excerpt) console.error(excerpt);
+  if (result.error) console.error(result.error.message);
+  console.error(`\`just ${gates}\` failed after ${minutes} min. Command output: ${logPath}`);
+  process.exit(result.status ?? 1);
+}
+
+function quickCheck(logPath: string) {
+  const fd = openSync(logPath, "w");
+  try {
+    return spawnSync("just", ["quick"], { stdio: ["ignore", fd, fd] });
+  } finally {
+    closeSync(fd);
+  }
 }
 console.log(`\`just ${gates}\` passed in ${minutes} min.`);
 

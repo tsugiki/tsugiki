@@ -23,7 +23,11 @@ cargo run
 
 ## Run the checks
 
-`just check` runs every test CI runs. Its gates call four cargo tools besides `just`, and `just lint` calls
+`just check` runs every test CI runs. It reports each gate as it finishes: its recipe, its outcome, the
+time it took, the code it exited with and the log its whole output is in, under `.temp/scratchpad`. A gate
+that fails stops the run, and the first diagnostic of its log follows its line.
+
+Its gates call four cargo tools besides `just`, and `just lint` calls
 [pre-commit](https://pre-commit.com), which needs Python 3.11 or later. Install the versions that
 `.github/workflows/ci.yml` pins:
 

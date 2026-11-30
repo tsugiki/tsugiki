@@ -35,7 +35,7 @@ export default defineConfig({
         "../scripts/doc-width.ts",
         "../scripts/prose-check.ts",
         "../scripts/changes.ts",
-        // coverage: runs the real gates or skips them, with its logic in scope.ts.
+        // coverage: runs the real gates, with their reporting in gate-report.ts and their scope in scope.ts.
         "../scripts/gates.ts",
         // coverage: asks GitHub about a real PR and deletes a real branch, which no unit test can do.
         "../scripts/merged.ts",

@@ -1,10 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { attempt, gh, git, messageOf, run, stop, untracked } from "./run.ts";
+import { attempt, gh, git, messageOf, run, runLogged, scratchFolder, stop, untracked } from "./run.ts";
 
 const NODE = process.execPath;
 
@@ -99,5 +99,32 @@ describe("untracked", () => {
     writeFileSync(join(folder, "docs", " leading space.md"), "");
     writeFileSync(join(folder, "build.log"), "");
     expect(untracked(folder).sort()).toEqual([".gitignore", "docs/ leading space.md"]);
+  });
+});
+
+describe("runLogged", () => {
+  const log = join(mkdtempSync(join(tmpdir(), "logged-")), "output.log");
+
+  it("keeps what the command wrote in the log, and gives the code it exited with", () => {
+    const run = runLogged(NODE, ["-e", "console.log('out'); process.exit(3)"], log);
+    expect(run.exitCode).toBe(3);
+    expect(run.seconds).toBeGreaterThan(0);
+    expect(readFileSync(log, "utf8")).toContain("out");
+  });
+
+  it("gives 1 and the reason when the command never started", () => {
+    const run = runLogged("no-such-command-here", [], log);
+    expect(run.exitCode).toBe(1);
+    expect(readFileSync(log, "utf8")).toContain("no-such-command-here");
+  });
+});
+
+describe("scratchFolder", () => {
+  it("makes a folder of its own", () => {
+    const base = join(mkdtempSync(join(tmpdir(), "scratch-")), "scratchpad");
+    const first = scratchFolder(base, "gates-");
+    const second = scratchFolder(base, "gates-");
+    expect(first).not.toBe(second);
+    expect(existsSync(first)).toBe(true);
   });
 });

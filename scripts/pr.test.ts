@@ -44,6 +44,18 @@ describe("failureSummary", () => {
     expect(summary.slice(0, 30)).toEqual(lines.slice(10));
     expect(summary.slice(30)).toEqual(["", "error: recipe `lint` failed on line 59 with exit code 1"]);
   });
+
+  it("keeps the gate a run of gates failed in, with its diagnostic and its log", () => {
+    const log = [
+      "doc-width: passed in 0.7s | exit 0 | log .temp/scratchpad/gates-a/doc-width.log",
+      "clippy: failed in 45.1s | exit 1 | log .temp/scratchpad/gates-a/clippy.log",
+      "error[E0308]: mismatched types",
+      "error: recipe `check` failed on line 42 with exit code 1",
+    ].join("\n");
+    const summary = failureSummary(log);
+    expect(summary).toContain("clippy: failed in 45.1s | exit 1 | log .temp/scratchpad/gates-a/clippy.log");
+    expect(summary).toContain("error[E0308]: mismatched types");
+  });
 });
 
 describe("unmergedReason", () => {

@@ -1,5 +1,51 @@
 // The scripts' helpers for running commands, git and gh, and for stopping with a message for the maintainer.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import { closeSync, mkdirSync, mkdtempSync, openSync, writeSync } from "node:fs";
+import { join } from "node:path";
+
+/** The folder the scripts keep their scratch files in, under the repo's root. */
+export const SCRATCH = ".temp/scratchpad";
+
+/** A path as the scripts print it: with forward slashes, on every platform. */
+export function slashed(path: string): string {
+  return path.replace(/\\/g, "/");
+}
+
+/** A folder of its own under `base`, so each run's files are its own. */
+export function scratchFolder(base: string, prefix: string): string {
+  mkdirSync(base, { recursive: true });
+  return slashed(mkdtempSync(join(base, prefix)));
+}
+
+/** What a command left when it ran with its output in a log. */
+export interface LoggedRun {
+  /** The code it exited with, or 1 when it never started or a signal ended it. */
+  exitCode: number;
+  /** How long it took, in seconds. */
+  seconds: number;
+  /** The signal that ended it, or `null` when none did. */
+  signal: NodeJS.Signals | null;
+}
+
+/**
+ * Runs a command with its stdout and stderr in the file at `log`, and gives the code it exited with and the
+ * time it took. The log holds everything the command wrote, so a reader can see the whole run.
+ */
+export function runLogged(command: string, args: string[], log: string): LoggedRun {
+  const fd = openSync(log, "w");
+  const started = performance.now();
+  try {
+    const result = spawnSync(command, args, { stdio: ["inherit", fd, fd] });
+    if (result.error !== undefined) writeSync(fd, `${result.error.message}\n`);
+    return {
+      exitCode: result.status ?? 1,
+      seconds: (performance.now() - started) / 1000,
+      signal: result.signal,
+    };
+  } finally {
+    closeSync(fd);
+  }
+}
 
 /** Prints `message` and exits with 1. */
 export function stop(message: string): never {

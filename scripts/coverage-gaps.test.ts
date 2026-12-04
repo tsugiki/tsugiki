@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { filesWithGaps, hasStaleBuilds, unrunRegions } from "./coverage-gaps.ts";
+import { failedCoverageThresholds, filesWithGaps, hasStaleBuilds, unrunRegions } from "./coverage-gaps.ts";
 
 const LCOV = [
   "SF:X:\\repo\\crates\\core\\src\\whole.rs",
@@ -38,6 +38,14 @@ const REPORT = [
   "    5|      0|    never();",
   "",
 ].join("\n");
+
+it("reports aggregate counts and the required percentage for each missed threshold", () => {
+  expect(failedCoverageThresholds(LCOV, 100)).toEqual([
+    "Coverage for lines (96.6667%, 29/30) is below 100%",
+    "Coverage for functions (85.7143%, 6/7) is below 100%",
+  ]);
+  expect(failedCoverageThresholds(LCOV, 90)).toEqual(["Coverage for functions (85.7143%, 6/7) is below 90%"]);
+});
 
 describe("filesWithGaps", () => {
   it("names each file short of its lines or functions, with the counts", () => {

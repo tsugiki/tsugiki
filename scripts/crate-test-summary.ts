@@ -1,23 +1,21 @@
-import { stripVTControlCharacters } from "node:util";
+import { excerptLines, LogTail, plainLines, previewLine } from "./log-excerpt.ts";
 
 export async function crateTestSummary(lines: Iterable<string> | AsyncIterable<string>, failed: boolean) {
   const excerpt: string[] = [];
-  const tail: string[] = [];
+  const tail = new LogTail();
   let summary = "";
-  for await (const raw of lines) {
-    const line = stripVTControlCharacters(raw);
-    const preview = line.length > 240 ? `${line.slice(0, 240)}…` : line;
+  for await (const line of plainLines(lines)) {
+    const preview = previewLine(line);
     if (/^\s*Summary\s+\[.*\].*tests? run:/.test(line)) summary = preview.trim();
     if (!failed) continue;
 
     if (excerpt.length === 0 && /^\s*(?:error(?:\[[^\]]+\])?:|FAIL\s+\[)/.test(line)) {
-      excerpt.push(...tail.slice(-2), preview);
-    } else if (excerpt.length > 0 && excerpt.length < 12) {
+      excerpt.push(...tail.lines.slice(-2), preview);
+    } else if (excerpt.length > 0 && excerpt.length < excerptLines) {
       excerpt.push(preview);
     }
-    tail.push(preview);
-    if (tail.length > 12) tail.shift();
+    tail.add(line);
   }
 
-  return { summary, excerpt: excerpt.length > 0 ? excerpt : tail };
+  return { summary, excerpt: excerpt.length > 0 ? excerpt : tail.lines };
 }

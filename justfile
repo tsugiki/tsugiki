@@ -219,7 +219,7 @@ release-check tag="":
 
 # Run the Playwright tests, all of them or the specs named, whose paths are relative to ui/
 e2e *args:
-    npm run e2e -- --workers=2 {{args}}
+    @npm run e2e:local -- {{args}}
 
 # Open a real window and press real keys, which takes the foreground. `just smoke --at 3520,80` places it.
 smoke *args:

@@ -45,6 +45,16 @@ test("reports failed Rust thresholds after passing counts", async () => {
   });
 });
 
+test("keeps the name of a Rust test that aborts", async () => {
+  const aborted = "   ABORT [ 0.1s] tsugiki-core mirror::tests::quitting_stops_a_clone_under_way";
+  const result = await coverageSummary(
+    "rust-coverage",
+    [aborted, ...Array<string>(20).fill("unrelated output"), "error: test run failed"],
+    true,
+  );
+  expect(result.excerpt[0]).toBe(aborted);
+});
+
 test("keeps stale-bindings guidance after a passing Nextest summary and outside the excerpt", async () => {
   const summary = "Summary [ 1.0s] 120 tests run: 120 passed, 0 skipped";
   const failed = "    FAIL [ 0.1s] tsugiki-app::bindings key_table_bindings_are_up_to_date";

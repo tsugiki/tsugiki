@@ -3,7 +3,7 @@ import { stripVTControlCharacters } from "node:util";
 export type TestOutput = Iterable<string> | AsyncIterable<string>;
 
 export const nextestCounts = /^\s*Summary\s+\[.*\].*tests? run:/;
-export const nextestFailure = /^\s*FAIL\s+\[/;
+export const nextestFailure = /^\s*(?:FAIL|ABORT|TIMEOUT)\s+\[/;
 
 interface Reporter {
   counts: RegExp[];

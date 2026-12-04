@@ -59,3 +59,8 @@ test("bounds the failure tail for an unrecognized reporter", async () => {
     await playwrightSummary(["older output", ...Array<string>(11).fill("noise"), long + "more"], true),
   ).toEqual({ summary: "", excerpt: [...Array<string>(11).fill("noise"), long + "…"] });
 });
+
+test("keeps the log tail when the failure count has no identifiable test", async () => {
+  const output = ["  1 failed", "runner stopped before printing a test title"];
+  expect(await playwrightSummary(output, true)).toEqual({ summary: "1 failed", excerpt: output });
+});

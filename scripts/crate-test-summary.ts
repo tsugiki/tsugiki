@@ -1,4 +1,5 @@
 import { stripVTControlCharacters } from "node:util";
+import { keepLogTail, previewLine } from "./log-preview.ts";
 
 export async function crateTestSummary(lines: Iterable<string> | AsyncIterable<string>, failed: boolean) {
   const excerpt: string[] = [];
@@ -6,7 +7,7 @@ export async function crateTestSummary(lines: Iterable<string> | AsyncIterable<s
   let summary = "";
   for await (const raw of lines) {
     const line = stripVTControlCharacters(raw);
-    const preview = line.length > 240 ? `${line.slice(0, 240)}…` : line;
+    const preview = previewLine(line);
     if (/^\s*Summary\s+\[.*\].*tests? run:/.test(line)) summary = preview.trim();
     if (!failed) continue;
 
@@ -15,8 +16,7 @@ export async function crateTestSummary(lines: Iterable<string> | AsyncIterable<s
     } else if (excerpt.length > 0 && excerpt.length < 12) {
       excerpt.push(preview);
     }
-    tail.push(preview);
-    if (tail.length > 12) tail.shift();
+    keepLogTail(tail, line);
   }
 
   return { summary, excerpt: excerpt.length > 0 ? excerpt : tail };

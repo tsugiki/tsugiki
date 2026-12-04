@@ -140,15 +140,15 @@ prose-check *files:
 
 # Type check with svelte-check, and lint Rust with Clippy
 typecheck:
-    npm run check
+    @node scripts/typecheck.ts typecheck
 
 # Type check the UI with svelte-check
 svelte-check:
-    npm run svelte-check
+    @node scripts/typecheck.ts svelte-check
 
 # Lint Rust with Clippy
 clippy:
-    npm run clippy
+    @node scripts/typecheck.ts clippy
 
 # Run Clippy, `rust-coverage`, `deny` and `machete`, unless the branch changes only `ui/` and docs
 rust-gates:

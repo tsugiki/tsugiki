@@ -6,6 +6,7 @@
   import { LinkOpener } from "$lib/state/link-opener.svelte";
   import type { RepositoryState } from "$lib/state/repository-state.svelte";
   import { isMuted, treeRows, type TreeEntry } from "$lib/state/workbench.svelte";
+  import CloseItem from "./CloseItem.svelte";
   import Conversation from "./Conversation.svelte";
   import ConversationComposer from "./ConversationComposer.svelte";
   import HideButtons from "./HideButtons.svelte";
@@ -205,6 +206,16 @@
           <HideButtons {view} {onarchive} {onmute} {onmuteauthor} />
         </MarkButton>
       </div>
+
+      {#key `${repository}#${String(issue.number)}`}
+        <CloseItem
+          {repository}
+          number={issue.number}
+          kind="issue"
+          open={view.state === "OPEN"}
+          {repositoryState}
+        />
+      {/key}
 
       {#snippet tree(entries: TreeEntry[], name: string)}
         <ul role="list" aria-label={name}>

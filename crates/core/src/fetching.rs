@@ -13,7 +13,7 @@ use std::path::Path;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use specta::Type;
 use time::OffsetDateTime;
 
@@ -63,23 +63,49 @@ pub struct MirrorWant {
     pub patches: Vec<PatchesOf>,
 }
 
-/// Sends a comment to an Issue or PR and replies after the Store commits it.
+/// The close actions the Detail pane can send to GitHub.
+#[derive(Debug, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CloseAction {
+    Completed,
+    NotPlanned,
+    Duplicate {
+        repository: RepositoryName,
+        number: u32,
+    },
+    PullRequest,
+}
+
 #[derive(Debug)]
-pub(crate) struct CommentAsk {
+pub(crate) enum WriteAction {
+    Comment {
+        body: String,
+        sent_at: OffsetDateTime,
+    },
+    Close(CloseAction),
+}
+
+/// Sends a write to an Issue or PR and replies after the Store commits it.
+#[derive(Debug)]
+pub(crate) struct WriteAsk {
     pub(crate) item: Item,
-    pub(crate) body: String,
+    pub(crate) action: WriteAction,
+    pub(crate) wait: WriteWait,
+}
+
+#[derive(Debug)]
+pub(crate) struct WriteWait {
     pub(crate) reply: Sender<Result<(), Error>>,
-    pub(crate) sent_at: OffsetDateTime,
-    pub(crate) checking: CheckingComment,
+    pub(crate) checking: CheckingWrite,
 }
 
 /// Tells the caller an unresolved send is waiting for a read-back.
 #[derive(Default)]
-pub(crate) struct CheckingComment(pub(crate) Option<Box<dyn FnOnce() + Send>>);
+pub(crate) struct CheckingWrite(pub(crate) Option<Box<dyn FnOnce() + Send>>);
 
-impl std::fmt::Debug for CheckingComment {
+impl std::fmt::Debug for CheckingWrite {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("CheckingComment").finish_non_exhaustive()
+        f.debug_struct("CheckingWrite").finish_non_exhaustive()
     }
 }
 
@@ -277,7 +303,7 @@ pub(crate) enum SessionMessage {
     },
     /// The user asked to refresh the open Repository now.
     Refresh,
-    Comment(CommentAsk),
+    Write(WriteAsk),
     /// The user saved the Filter that searches `query` in `repository`, whose first whole search runs ahead
     /// of the sync's next step (#471).
     FilterSearch {
@@ -684,18 +710,35 @@ impl Fetching {
 
     pub(crate) fn send_comment(
         &self,
-        (repository, number): (RepositoryName, u32),
+        item: (RepositoryName, u32),
         body: String,
+        checking: Option<Box<dyn FnOnce() + Send>>,
+    ) -> Result<(), Error> {
+        self.write_item(
+            item,
+            WriteAction::Comment {
+                body,
+                sent_at: OffsetDateTime::now_utc(),
+            },
+            checking,
+        )
+    }
+
+    pub(crate) fn write_item(
+        &self,
+        (repository, number): (RepositoryName, u32),
+        action: WriteAction,
         checking: Option<Box<dyn FnOnce() + Send>>,
     ) -> Result<(), Error> {
         let (reply, answer) = mpsc::channel();
         self.session
-            .send(SessionMessage::Comment(CommentAsk {
+            .send(SessionMessage::Write(WriteAsk {
                 item: Item { repository, number },
-                body,
-                reply,
-                sent_at: OffsetDateTime::now_utc(),
-                checking: CheckingComment(checking),
+                action,
+                wait: WriteWait {
+                    reply,
+                    checking: CheckingWrite(checking),
+                },
             }))
             .map_err(|_closed| Error::new(ErrorKind::Offline, NOT_CONNECTED))?;
         // Once the session took the request, a lost reply cannot prove GitHub did not accept the write.

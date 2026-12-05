@@ -15,7 +15,7 @@ use std::sync::Arc;
 use tauri::State;
 use tauri::async_runtime::spawn_blocking;
 use tauri::ipc::Channel;
-use tsugiki_core::calls::{Calls, ItemFetch, OnThisMachine, PrFiles};
+use tsugiki_core::calls::{Calls, CloseAction, ItemFetch, OnThisMachine, PrFiles};
 use tsugiki_core::definitions::{Answer, Index, ServerName, Waiting};
 use tsugiki_core::diff::{DiffRow, HeadLine};
 use tsugiki_core::error::{Error, ErrorKind};
@@ -95,18 +95,47 @@ pub(crate) async fn post_comment(
         body,
     } = input;
     let calls = calls.inner().clone();
-    let tell = Box::new(move || {
+    check_aside(move || {
+        calls.post_comment(
+            (RepositoryName::parse(&repository)?, number),
+            body,
+            Some(tell_checking(checking)),
+        )
+    })
+    .await
+}
+
+fn tell_checking(checking: Channel<bool>) -> Box<dyn FnOnce() + Send> {
+    Box::new(move || {
         #[expect(
             clippy::let_underscore_must_use,
             reason = "the window may have closed while the request was out"
         )]
         let _ = checking.send(true);
-    });
+    })
+}
+
+#[derive(serde::Deserialize, specta::Type)]
+pub(crate) struct CloseInput {
+    repository: RepositoryName,
+    number: u32,
+    action: CloseAction,
+}
+
+/// Closes an Issue or PR and waits for GitHub and the Store off the window's thread.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn close_on_github(
+    input: CloseInput,
+    checking: Channel<bool>,
+    calls: State<'_, Calls>,
+) -> Result<(), Error> {
+    let calls = calls.inner().clone();
     check_aside(move || {
-        calls.post_comment(
-            (RepositoryName::parse(&repository)?, number),
-            body,
-            Some(tell),
+        calls.close_on_github(
+            (input.repository, input.number),
+            input.action,
+            Some(tell_checking(checking)),
         )
     })
     .await

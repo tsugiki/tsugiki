@@ -403,6 +403,68 @@ fn add_comment_composes_add_comment_with_the_cores_selection() {
 }
 
 #[test]
+fn close_mutations_use_githubs_close_schema() {
+    // The inputs and payloads returned by GitHub's GraphQL introspection.
+    let schema: Value = serde_json::from_str(include_str!("tests/close-schema.json")).unwrap();
+    let subject = NodeId::new("source".to_owned());
+    let canonical = NodeId::new("canonical".to_owned());
+    let issue_reasons = [
+        IssueCloseReason::Completed,
+        IssueCloseReason::NotPlanned,
+        IssueCloseReason::Duplicate {
+            canonical: canonical.clone(),
+        },
+    ];
+    let issue_selection = Selection {
+        payload: "{ issue { stateReason duplicateOf { id } } }",
+        fragments: "",
+    };
+    for (index, reason) in issue_reasons.into_iter().enumerate() {
+        let expected = if index == 2 {
+            serde_json::json!({
+                "issueId": subject, "stateReason": schema["issueReasons"][index],
+                "duplicateIssueId": canonical
+            })
+        } else {
+            serde_json::json!({ "issueId": subject, "stateReason": schema["issueReasons"][index] })
+        };
+        let write = Write::CloseIssue {
+            subject: subject.clone(),
+            reason,
+        };
+        assert_eq!(write.variables()["input"], expected);
+        for field in expected.as_object().unwrap().keys() {
+            assert!(schema["issueInput"].get(field).is_some());
+        }
+        assert_eq!(
+            write.query(issue_selection).unwrap(),
+            "mutation CloseIssue($input: CloseIssueInput!) { closeIssue(input: $input) \
+             { issue { stateReason duplicateOf { id } } } }"
+        );
+    }
+
+    let write = Write::ClosePullRequest {
+        subject: subject.clone(),
+    };
+    let variables = write.variables();
+    assert_eq!(
+        variables,
+        serde_json::json!({ "input": { "pullRequestId": subject } })
+    );
+    assert_eq!(schema["pullRequestInput"]["pullRequestId"], "ID!");
+    assert_eq!(
+        write
+            .query(Selection {
+                payload: "{ pullRequest { state } }",
+                fragments: ""
+            })
+            .unwrap(),
+        "mutation ClosePullRequest($input: ClosePullRequestInput!) { closePullRequest(input: $input) \
+         { pullRequest { state } } }"
+    );
+}
+
+#[test]
 fn a_selection_with_no_fragments_goes_out() {
     let selection = Selection {
         payload: "{ clientMutationId }",

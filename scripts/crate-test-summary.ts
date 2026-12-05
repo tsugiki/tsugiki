@@ -1,4 +1,5 @@
 import { stripVTControlCharacters } from "node:util";
+import { keepLogTail, previewLine } from "./log-preview.ts";
 
 export type TestOutput = Iterable<string> | AsyncIterable<string>;
 
@@ -18,7 +19,7 @@ export async function summarizeTestOutput(lines: TestOutput, failed: boolean, re
   const tail: string[] = [];
   for await (const raw of lines) {
     const line = stripVTControlCharacters(raw);
-    const preview = line.length > 240 ? `${line.slice(0, 240)}…` : line;
+    const preview = previewLine(line);
     const count = reporter.counts.findIndex((pattern) => pattern.test(line));
     if (count !== -1) counts[count] = preview.trim();
     if (!failed) continue;
@@ -31,8 +32,7 @@ export async function summarizeTestOutput(lines: TestOutput, failed: boolean, re
         excerpt.push(preview);
       }
     }
-    tail.push(preview);
-    if (tail.length > 12) tail.shift();
+    keepLogTail(tail, line);
   }
 
   return {

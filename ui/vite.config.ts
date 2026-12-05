@@ -51,9 +51,12 @@ export default defineConfig({
         "../scripts/test-servers.ts",
         // coverage: runs the real crate tests, with its reporting logic in crate-test-summary.ts.
         "../scripts/test-crate.ts",
-        // coverage: launches the real test runners and captures their output on disk.
+        // coverage: launches the real coverage gates.
         "../scripts/coverage-run.ts",
-        "../scripts/test-run-log.ts",
+        // coverage: captures the real commands' output on disk.
+        "../scripts/logged-command.ts",
+        // coverage: launches the real type checks.
+        "../scripts/typecheck.ts",
         // coverage: lists a real milestone's tickets on GitHub, with its logic in pr.ts and tickets.ts.
         "../scripts/next.ts",
         // coverage: reads the real open issues on GitHub, with its logic in tree.ts.

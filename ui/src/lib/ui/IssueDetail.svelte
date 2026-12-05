@@ -133,19 +133,21 @@
   /** The line the fully merged PRs fold into, which says what a click does (#588). */
   const mergedWords = (shown: boolean, count: number) =>
     `${shown ? "Hide" : "Show"} ${counted(count, "merged PR", "merged PRs")}`;
+
+  const hasView = $derived(issue.view != null);
 </script>
 
-<!-- The pane mounts afresh each time the view shows, so it goes back to where the view says it was. -->
 <section
   class="detail-pane"
   aria-label="Issue view"
   tabindex={focusable ? -1 : undefined}
   data-pane="detail"
   {@attach (pane) => {
-    pane.scrollTop = issue.scrollTop;
+    // A view loaded from the cache needs its contents before the pane can scroll.
+    if (hasView) pane.scrollTop = issue.scroll.top;
   }}
   onscroll={(e) => {
-    issue.scrollTop = e.currentTarget.scrollTop;
+    if (hasView) issue.scroll.top = e.currentTarget.scrollTop;
   }}
 >
   {@render header?.()}

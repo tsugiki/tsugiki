@@ -697,7 +697,7 @@ it("keeps how far down the user scrolled its pane", async () => {
 
   await fireEvent.scroll(pane);
 
-  expect(state.scrollTop).toBe(300);
+  expect(state.scroll.top).toBe(300);
 });
 
 it("says why it can't show the Issue", async () => {

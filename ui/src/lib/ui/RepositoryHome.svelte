@@ -149,12 +149,13 @@
     new WorkbenchState(name, { landed: cursorLanded, order: () => panes.order, changing: listChanging }),
   );
   const QUICK_OPEN_RECENT_LIMIT = 20;
+  type DetailVisit = { place: HistoryPlace; issueScroll?: IssueViewState["scroll"] };
   /** The Issues, PRs and file views the Detail pane has shown, which Alt+← and Alt+→ go back and forward
    * through. Each Repository has its own. */
   const visits = $derived.by(() => {
     void name;
-    return new Visits<HistoryPlace>(samePlace, {
-      key: (place) => lineOf(place).number,
+    return new Visits<DetailVisit>((one, other) => samePlace(one.place, other.place), {
+      key: ({ place }) => lineOf(place).number,
       limit: QUICK_OPEN_RECENT_LIMIT + 1,
     });
   });
@@ -272,14 +273,14 @@
     const shown = detail?.number;
     return visits
       .recent()
-      .map(lineOf)
+      .map(({ place }) => lineOf(place))
       .filter((stop) => stop.number !== shown)
       .slice(0, QUICK_OPEN_RECENT_LIMIT)
       .map((stop) => ({ stop, title: headlineOf(stop.number) }));
   }
 
   /** A place's name in the history's lists: its item's headline, after the path for a file view. */
-  const placeName = (place: HistoryPlace) =>
+  const placeName = ({ place }: DetailVisit) =>
     place.kind === "file"
       ? `${place.view.place.path} · ${headlineOf(place.line.number)}`
       : headlineOf(place.number);
@@ -290,8 +291,8 @@
    * nothing open once the user finished with the last item of the list, the history is still at that item,
    * so a step back opens it again (#982). */
   function goThrough(steps: number) {
-    const place = visits.go(detail === undefined && steps < 0 ? steps + 1 : steps);
-    if (place) open(place, "through");
+    const visit = visits.go(detail === undefined && steps < 0 ? steps + 1 : steps);
+    if (visit) showVisit(visit, "through");
   }
 
   /** What hears of each file view the user opens over PR `line`'s Files tab, or closes with Back or Esc,
@@ -300,7 +301,7 @@
   function fileViewMoved(line: Stop) {
     const history = visits;
     return (view: FileView | undefined) => {
-      history.visit(view ? { kind: "file", line, view } : line);
+      history.visit({ place: view ? { kind: "file", line, view } : line });
     };
   }
 
@@ -318,11 +319,19 @@
     if (e.type === "mouseup" && keysActive) goThrough(e.button === 3 ? -1 : 1);
   }
 
+  function open(place: HistoryPlace, how: "open" | "back" | "pick" = "open") {
+    const visit = visits.visit({ place });
+    if (place.kind === "issue") {
+      const resumed = how === "back" && kept?.number === place.number ? kept : undefined;
+      visit.issueScroll = { top: resumed?.scroll.top ?? 0 };
+    }
+    showVisit(visit, how);
+  }
+
   /**
    * Shows the Issue or PR on line `stop` in the Detail pane. The PR already on show switches tabs instead,
-   * and the Issue already on show reads GitHub again. Each counts as a visit, unless the history went
-   * `"through"` the visits to it. Going `"back"` to the Issue the PR on show came from, or through the
-   * visits to it, shows its view as it was and counts as no new opening. Both move the focus with the
+   * and the Issue already on show reads GitHub again. Going `"back"` to the Issue the PR on show came
+   * from, or through history to that Issue, resumes its hidden view. Both move the focus with the
    * cursor, so the row the user left doesn't look selected too, and Enter doesn't open it again. A pick
    * from the history's list can land on the item on show, which then only takes the cursor.
    *
@@ -336,10 +345,9 @@
    * A `"pick"` from quick open opens as a click does, except that the cursor takes the focus, as the palette
    * has just handed it back, and the PR on show stays on its tab.
    */
-  function open(place: HistoryPlace, how: "open" | "back" | "through" | "pick" = "open") {
+  function showVisit({ place, issueScroll }: DetailVisit, how: "open" | "back" | "through" | "pick") {
     const stop = lineOf(place);
     const fileView = place.kind === "file" ? place.view : undefined;
-    if (how !== "through") visits.visit(place);
     workbench.moveTo(stop);
     if (how !== "open" && fileView === undefined) focusCursor();
     if (stop.kind === "pull_request" && detail instanceof PrViewState && sameStop(detail.line, stop)) {
@@ -347,20 +355,20 @@
       showFileView(detail, fileView);
       return;
     }
-    if (stop.kind === "issue" && kept?.number === stop.number) {
+    if (issueScroll && kept?.number === stop.number) {
       const resumed = kept;
+      resumed.scroll = issueScroll;
       swap(resumed);
       if (how === "back" || how === "through") {
         resumed.show();
         return;
       }
-      // Opening the Issue from the list starts at the top. Going back to it leaves the user where they were.
-      resumed.scrollTop = 0;
     }
     const onShow =
       stop.kind === "issue" && detail instanceof IssueViewState && detail.number === stop.number
         ? detail
         : undefined;
+    if (onShow && issueScroll) onShow.scroll = issueScroll;
     if (how === "through" && onShow) return;
     hud.issueOpened(stop.number);
     if (onShow) {
@@ -382,6 +390,7 @@
             fileViewMoved(stop),
             () => diffPeek,
           );
+    if (next instanceof IssueViewState && issueScroll) next.scroll = issueScroll;
     swap(next);
     void next.load();
     if (next instanceof PrViewState) showFileView(next, fileView);

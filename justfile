@@ -140,15 +140,15 @@ prose-check *files:
 
 # Type check with svelte-check, and lint Rust with Clippy
 typecheck:
-    npm run check
+    @node scripts/typecheck.ts typecheck
 
 # Type check the UI with svelte-check
 svelte-check:
-    npm run svelte-check
+    @node scripts/typecheck.ts svelte-check
 
 # Lint Rust with Clippy
 clippy:
-    npm run clippy
+    @node scripts/typecheck.ts clippy
 
 # Run Clippy, `rust-coverage`, `deny` and `machete`, unless the branch changes only `ui/` and docs
 rust-gates:
@@ -159,7 +159,7 @@ test: vitest cargo-test stale-bindings
 
 # Run the Vitest tests with their coverage gate
 vitest:
-    npm run vitest -- --maxWorkers=2
+    @node scripts/coverage-run.ts vitest
 
 # Run the Vitest files named, without the coverage gate, their paths relative to ui/
 vitest-file +files:
@@ -203,7 +203,7 @@ alias coverage := rust-coverage
 
 # Run the Rust tests with their coverage gate, and check the generated bindings
 rust-coverage:
-    npm run rust-coverage
+    @node scripts/coverage-run.ts rust-coverage
 
 # Check the Rust dependencies with cargo-deny
 deny:

@@ -16,6 +16,22 @@ export interface UnrunRegion {
   whole: boolean;
 }
 
+/** Returns the aggregate line and function counts that fell below the gate's threshold. */
+export function failedCoverageThresholds(lcov: string, required: number): string[] {
+  const total = (key: string) =>
+    [...lcov.matchAll(new RegExp(`^${key}:(\\d+)$`, "gm"))].reduce((sum, match) => sum + Number(match[1]), 0);
+  const thresholds = [
+    { metric: "lines", hit: total("LH"), found: total("LF") },
+    { metric: "functions", hit: total("FNH"), found: total("FNF") },
+  ];
+  return thresholds.flatMap(({ metric, hit, found }) => {
+    const percent = (100 * hit) / found;
+    return percent < required
+      ? [`Coverage for ${metric} (${percent.toFixed(4)}%, ${hit}/${found}) is below ${required}%`]
+      : [];
+  });
+}
+
 /** Each file in an lcov report that's short of its lines or functions. */
 export function filesWithGaps(lcov: string): FileGap[] {
   return lcov.split("end_of_record").flatMap((record) => {

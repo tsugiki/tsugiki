@@ -1,5 +1,7 @@
 import { resolve } from "node:path";
-import { LogTail, plainLines, previewLine } from "./log-excerpt.ts";
+import { stripVTControlCharacters } from "node:util";
+import type { TestOutput } from "./crate-test-summary.ts";
+import { keepLogTail, previewLine } from "./log-preview.ts";
 
 type Failure = { diagnostic?: string; trace?: string };
 
@@ -7,8 +9,8 @@ type Failure = { diagnostic?: string; trace?: string };
 const testTitle = /^(?:\[.+?\] › )?.+:\d+:\d+ › .+/;
 const countLine = /^ {2}(\d+ (?:failed|interrupted|flaky|skipped|did not run|passed))(?: \([^)]+\))?$/;
 
-export async function playwrightSummary(lines: Iterable<string> | AsyncIterable<string>, failed: boolean) {
-  const tail = new LogTail();
+export async function playwrightSummary(lines: TestOutput, failed: boolean) {
+  const tail: string[] = [];
   const counts = new Map<string, string>();
   const blocks = new Map<string, Failure>();
   let block: Failure | undefined;
@@ -16,8 +18,9 @@ export async function playwrightSummary(lines: Iterable<string> | AsyncIterable<
   let firstFailed = "";
   let readFailedTitle = false;
 
-  for await (const line of plainLines(lines)) {
-    if (failed) tail.add(line);
+  for await (const raw of lines) {
+    const line = stripVTControlCharacters(raw);
+    if (failed) keepLogTail(tail, line);
     const count = countLine.exec(line)?.[1];
     if (count) {
       counts.set(count.replace(/^\d+ /, ""), count);
@@ -46,7 +49,7 @@ export async function playwrightSummary(lines: Iterable<string> | AsyncIterable<
 
   const summary = [...counts.values()].join(", ");
   if (!failed) return { summary, excerpt: [] };
-  if (!firstFailed) return { summary, excerpt: tail.lines };
+  if (!firstFailed) return { summary, excerpt: tail };
 
   const details =
     blocks.get(firstFailed) ?? [...blocks].find(([title]) => title.startsWith(`${firstFailed} › `))?.[1];

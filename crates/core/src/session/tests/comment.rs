@@ -1,7 +1,6 @@
 //! Conversation writes, through the session, GitHub transport and Store.
 
 use super::*;
-use crate::facts::pull_requests::NodeId;
 use crate::github::{Selection, Write};
 use crate::read_only::WritableRepository;
 
@@ -23,50 +22,9 @@ fn accepted(id: &str) -> Result<Reply, Unreachable> {
     )
 }
 
-fn seeded(name: &str) -> (Folders, TempPath) {
-    let (folders, folder) = temp_folders(name);
-    let db = Store::open(&folders.database()).unwrap();
-    db.save_issue_content(
-        &gcmon(),
-        7,
-        IssueContent {
-            id: Some(NodeId::new("I_7".to_owned())),
-            ..empty_conversation()
-        },
-    )
-    .unwrap();
-    db.save_pull_request_content(
-        &gcmon(),
-        8,
-        (
-            PullRequestContent {
-                conversation: IssueContent {
-                    id: Some(NodeId::new("PR_8".to_owned())),
-                    ..empty_conversation()
-                },
-                reviews: Vec::new(),
-                earlier_reviews: 0,
-                head: None,
-                pending: Vec::new(),
-            },
-            hours_ago(2),
-        ),
-    )
-    .unwrap();
-    db.close();
-    (folders, folder)
-}
-
-fn access(transport: impl Transport + 'static) -> GitHubAccess {
-    GitHubAccess {
-        transport: Box::new(transport),
-        token_from: SIGNED_IN,
-    }
-}
-
 #[test]
 fn acknowledges_a_comment_below_the_rate_floor_after_the_store_and_the_change_for_that_item() {
-    let (folders, _folder) = seeded("comment-ack");
+    let (folders, _folder) = seeded_for_writes("comment-ack");
     let below_floor = rate_limit::signed_in_below_the_floor(hours_ago(-1));
     let (script, asked) = Scripted::new(vec![below_floor, accepted("21")]);
     let (board, changed) = changes_board();
@@ -106,7 +64,7 @@ fn acknowledges_a_comment_below_the_rate_floor_after_the_store_and_the_change_fo
 
 #[test]
 fn comments_on_a_pr_are_saved_and_two_writes_are_spaced_apart() {
-    let (folders, _folder) = seeded("comment-pr");
+    let (folders, _folder) = seeded_for_writes("comment-pr");
     let (script, _) = Scripted::new(vec![signed_in(), accepted("21"), accepted("22")]);
     let session = Session::start(quiet_board(), Ok(folders), reaching(access(script)), HOURLY);
 
@@ -132,7 +90,7 @@ fn comments_on_a_pr_are_saved_and_two_writes_are_spaced_apart() {
 
 #[test]
 fn a_comment_without_a_token_reports_why_nothing_was_sent() {
-    let (folders, _folder) = seeded("comment-no-token");
+    let (folders, _folder) = seeded_for_writes("comment-no-token");
     let (script, asked) = Scripted::new(Vec::new());
     let access = GitHubAccess {
         token_from: NO_GH,
@@ -146,13 +104,22 @@ fn a_comment_without_a_token_reports_why_nothing_was_sent() {
         .unwrap_err();
 
     assert_eq!(problem.kind, ErrorKind::NoToken);
+    let close = crate::fetching::WriteAction::Close(crate::fetching::CloseAction::Completed);
+    let problem = session
+        .fetching()
+        .write_item((gcmon(), 7), close, None)
+        .unwrap_err();
+    assert_eq!(
+        problem.message,
+        "Tsugiki needs a GitHub token to close an item."
+    );
     assert!(asked.try_recv().is_err());
     session.stop(PLENTY);
 }
 
 #[test]
 fn the_refusals_leave_the_cached_conversation_as_it_was() {
-    let (folders, _folder) = seeded("comment-refused");
+    let (folders, _folder) = seeded_for_writes("comment-refused");
     let replies = vec![
         signed_in(),
         reply_ok(r#"{"data":{"addComment":{"commentEdge":{"node":null}}}}"#),
@@ -190,7 +157,7 @@ fn the_refusals_leave_the_cached_conversation_as_it_was() {
 
 #[test]
 fn gateway_errors_read_back_without_counting_a_comment_that_predates_the_send() {
-    let (folders, _folder) = seeded("comment-unmatched");
+    let (folders, _folder) = seeded_for_writes("comment-unmatched");
     let older = candidate(
         "20",
         "Thanks",
@@ -233,7 +200,7 @@ fn gateway_errors_read_back_without_counting_a_comment_that_predates_the_send() 
 
 #[test]
 fn a_comment_accepted_by_github_without_a_store_commit_cannot_be_retried() {
-    let (folders, _folder) = seeded("comment-store-failed");
+    let (folders, _folder) = seeded_for_writes("comment-store-failed");
     let store = Store::open(&folders.database()).unwrap();
     crate::store::testing::refuse_new_comments(&store);
     store.close();
@@ -252,7 +219,7 @@ fn a_comment_accepted_by_github_without_a_store_commit_cannot_be_retried() {
 
 #[test]
 fn a_connection_refused_before_the_send_does_not_read_back() {
-    let (folders, _folder) = seeded("comment-connection-refused");
+    let (folders, _folder) = seeded_for_writes("comment-connection-refused");
     let (script, asked) = Scripted::new(vec![signed_in(), Err(Unreachable::Offline)]);
     let session = Session::start(quiet_board(), Ok(folders), reaching(access(script)), HOURLY);
 
@@ -269,7 +236,7 @@ fn a_connection_refused_before_the_send_does_not_read_back() {
 
 #[test]
 fn waits_for_the_rate_floor_to_lift_before_reading_back() {
-    let (folders, _folder) = seeded("comment-read-back-held");
+    let (folders, _folder) = seeded_for_writes("comment-read-back-held");
     let reset = OffsetDateTime::now_utc() + time::Duration::milliseconds(1500);
     let (script, asked) = Scripted::new(vec![
         rate_limit::signed_in_below_the_floor(reset),
@@ -326,7 +293,7 @@ fn read_back_page(nodes: &[Value], previous: Option<&str>) -> Result<Reply, Unre
 
 #[test]
 fn recovers_a_post_after_the_connection_dropped_without_sending_again() {
-    let (folders, _folder) = seeded("comment-recovered");
+    let (folders, _folder) = seeded_for_writes("comment-recovered");
     let now = OffsetDateTime::now_utc();
     let after_send = now + time::Duration::seconds(5);
     let (script, asked) = Scripted::new(vec![
@@ -383,7 +350,7 @@ fn recovers_a_post_after_the_connection_dropped_without_sending_again() {
 
 #[test]
 fn waits_offline_and_resumes_the_check_on_refresh() {
-    let (folders, _folder) = seeded("comment-read-back-offline");
+    let (folders, _folder) = seeded_for_writes("comment-read-back-offline");
     let (script, asked) = Scripted::new(vec![
         signed_in(),
         Err(Unreachable::WriteOutcomeUnknown),
@@ -425,7 +392,7 @@ fn waits_offline_and_resumes_the_check_on_refresh() {
 
 #[test]
 fn a_read_back_error_preserves_uncertainty_until_the_session_stops() {
-    let (folders, _folder) = seeded("comment-read-back-error");
+    let (folders, _folder) = seeded_for_writes("comment-read-back-error");
     let (script, asked) = Scripted::new(vec![
         signed_in(),
         Err(Unreachable::WriteOutcomeUnknown),
@@ -476,7 +443,7 @@ impl Transport for ReplayedComment {
 
 #[test]
 fn replays_the_comment_selected_by_the_live_recording() {
-    let (folders, _folder) = seeded("comment-replay");
+    let (folders, _folder) = seeded_for_writes("comment-replay");
     let transport = ReplayedComment(Replayer::new(recordings()));
     let session = Session::start(
         quiet_board(),

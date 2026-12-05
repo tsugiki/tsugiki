@@ -1205,6 +1205,7 @@ pub fn specta_builder<R: tauri::Runtime>() -> Builder<R> {
             slow_commands::quick_open,
             slow_commands::fetch_item,
             slow_commands::post_comment,
+            slow_commands::close_on_github,
             slow_commands::definitions,
             cancel_definitions,
             language_servers,

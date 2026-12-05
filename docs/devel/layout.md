@@ -124,6 +124,11 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
     is open.
 
   - **Detail pane** (right): the selected item. That is either an **Issue view** or a **PR view**.
+    - An open Issue offers Completed, Not planned and Duplicate. For Duplicate, enter the canonical Issue
+      as `owner/repo#123` or `#123` in the same Repository. The confirmation shows its Repository and
+      number before sending. An open PR offers Close pull request.
+    - The close action follows Read-only and Offline. The pane shows GitHub's refusal. If the answer is
+      lost, the action waits for Tsugiki to check the item's state before offering another close.
     - Under the title, a button reads "Mark Seen" while the item has New activity or is Marked unseen, and
       "Mark Unseen" otherwise. The command palette's "Mark Seen" and "Mark Unseen" act on what `Q` and
       `Shift+Q` would where the focus was as it opened: the item on show from the Detail pane or with the

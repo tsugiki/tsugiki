@@ -1,0 +1,12 @@
+{
+  "issueInput": {
+    "issueId": "ID!",
+    "stateReason": "IssueClosedStateReason",
+    "duplicateIssueId": "ID"
+  },
+  "issueReasons": ["COMPLETED", "NOT_PLANNED", "DUPLICATE"],
+  "issuePayload": { "issue": "Issue" },
+  "issueReadBack": { "stateReason": "IssueStateReason", "duplicateOf": "Issue" },
+  "pullRequestInput": { "pullRequestId": "ID!" },
+  "pullRequestPayload": { "pullRequest": "PullRequest" }
+}

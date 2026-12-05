@@ -21,8 +21,8 @@ use crate::error::{Error, ErrorKind};
 use crate::facts::CommitSha;
 use crate::facts::activity::{ItemKey, ShowMuted};
 use crate::facts::pull_requests::HeadInMirror;
+pub use crate::fetching::{CloseAction, ItemFetch, ItemUnfetched, Queued};
 use crate::fetching::{Fetched, Fetching, Item, NoHead, ScreenMove};
-pub use crate::fetching::{ItemFetch, ItemUnfetched, Queued};
 use crate::filters::{Filter, FilterName, FilterQuery, OnWorkbench};
 use crate::folders::Folders;
 use crate::highlight::Span;
@@ -442,6 +442,17 @@ impl Calls {
             ));
         }
         self.fetching.send_comment(item, body, checking)
+    }
+
+    /// Closes an Issue or PR and waits until the Store has kept GitHub's answer.
+    pub fn close_on_github(
+        &self,
+        item: (RepositoryName, u32),
+        close: CloseAction,
+        checking: Option<Box<dyn FnOnce() + Send>>,
+    ) -> Result<(), Error> {
+        self.fetching
+            .write_item(item, crate::fetching::WriteAction::Close(close), checking)
     }
 
     /// Refreshes the open Repository now.

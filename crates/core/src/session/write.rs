@@ -2,16 +2,20 @@
 //! choice or the token's mark, which it works out from the settings in force and the store as the write goes
 //! out, and it names the item by the ID the store keeps for that number in that Repository.
 
+use std::collections::BTreeSet;
+
 use serde::de::DeserializeOwned;
 use time::OffsetDateTime;
 
 use crate::error::{Error, ErrorKind};
 use crate::facts::issue_content::IssueComment;
-use crate::facts::pull_requests::NodeId;
-use crate::fetching::Item;
+use crate::facts::issues::IssueState;
+use crate::facts::pull_requests::{NodeId, PrState};
+use crate::fetching::{CloseAction, Item};
+use crate::github::close::{Close, CloseAnswer, CloseFacts};
 use crate::github::in_flight::Asking;
 use crate::github::issue_content::{ADDED_COMMENT, AddedComment};
-use crate::github::{GitHub, Selection, ToItem};
+use crate::github::{GitHub, IssueCloseReason, Selection, ToItem};
 use crate::latest::LatestReader;
 use crate::read_only::{ReadOnly, Unwritable, WritableRepository};
 use crate::repository::RepositoryName;
@@ -76,7 +80,7 @@ fn send<D: DeserializeOwned>(
     settings: &LatestReader<SettingsView>,
     reader: &StoreReader,
     item_write: ItemWrite<'_>,
-) -> Result<D, SendFailure> {
+) -> Result<Sent<D>, SendFailure> {
     github.space_writes();
     let ItemWrite {
         repository,
@@ -84,11 +88,81 @@ fn send<D: DeserializeOwned>(
         write,
         selection,
     } = item_write;
+    let writable = writable(settings, reader, &repository, number)?;
+    reject_closed(reader, &repository, number, &write)?;
+    let subject = writable.subject().clone();
+    let began = github.clock().now();
+    let answer = github
+        .write(writable, write, selection)
+        .map_err(|problem| {
+            if problem.kind == ErrorKind::WriteOutcomeUnknown {
+                SendFailure::Unconfirmed {
+                    subject: subject.clone(),
+                    began,
+                }
+            } else {
+                SendFailure::Failed(problem)
+            }
+        })?;
+    Ok(Sent {
+        answer,
+        subject,
+        began,
+    })
+}
+
+fn reject_closed(
+    reader: &StoreReader,
+    repository: &RepositoryName,
+    number: u32,
+    write: &ToItem,
+) -> Result<(), Error> {
+    let issue = match write {
+        ToItem::AddComment { .. } => return Ok(()),
+        ToItem::CloseIssue(_) => true,
+        ToItem::ClosePullRequest => false,
+    };
+    let numbers = BTreeSet::from([number]);
+    let closed = reader.read_snapshot(repository, move |snapshot| {
+        if issue {
+            Ok(snapshot
+                .issue_places_numbered(&numbers)?
+                .iter()
+                .any(|issue| issue.state.is_some_and(|state| state != IssueState::Open)))
+        } else {
+            Ok(snapshot
+                .pull_requests_numbered(&numbers)?
+                .iter()
+                .any(|pr| pr.state != PrState::Open))
+        }
+    })?;
+    if closed {
+        return Err(Error::new(
+            ErrorKind::Conflict,
+            "This item is already closed.",
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Debug)]
+struct Sent<D> {
+    answer: D,
+    subject: NodeId,
+    began: OffsetDateTime,
+}
+
+fn writable(
+    settings: &LatestReader<SettingsView>,
+    reader: &StoreReader,
+    repository: &RepositoryName,
+    number: u32,
+) -> Result<WritableRepository, Error> {
     let in_force = settings.read(|view| view.repository(repository.clone()));
     let reasons = read_only_reasons(&in_force, reader)?;
     // A Read-only Repository says so before the store is asked for the item, so a failed read can't hide it.
     let subject = if reasons.is_empty() {
-        reader.node_id(&repository, number)?
+        reader.node_id(repository, number)?
     } else {
         None
     };
@@ -98,16 +172,7 @@ fn send<D: DeserializeOwned>(
                   store just now"
     )]
     let writable = WritableRepository::new(repository.clone(), subject, reasons);
-    let writable = writable.map_err(|why| refused(why, &repository, number))?;
-    let subject = writable.subject().clone();
-    let began = github.clock().now();
-    github.write(writable, write, selection).map_err(|problem| {
-        if problem.kind == ErrorKind::WriteOutcomeUnknown {
-            SendFailure::Unconfirmed { subject, began }
-        } else {
-            SendFailure::Failed(problem)
-        }
-    })
+    writable.map_err(|why| refused(why, repository, number))
 }
 
 /// Sends a Conversation comment and reads GitHub's answer.
@@ -122,7 +187,7 @@ pub(super) fn post_comment(
         repository: repository.clone(),
         number: *number,
     };
-    let added: AddedComment = github.asking(asked, || {
+    let added: Sent<AddedComment> = github.asking(asked, || {
         send(
             github,
             settings,
@@ -137,7 +202,74 @@ pub(super) fn post_comment(
             },
         )
     })?;
-    added.comment().map_err(SendFailure::from)
+    added.answer.comment().map_err(SendFailure::from)
+}
+
+pub(super) fn resolve_close(
+    github: &GitHub,
+    settings: &LatestReader<SettingsView>,
+    reader: &StoreReader,
+    (item, action): (&Item, CloseAction),
+) -> Result<Close, Error> {
+    let reason = match action {
+        CloseAction::Completed => IssueCloseReason::Completed,
+        CloseAction::NotPlanned => IssueCloseReason::NotPlanned,
+        CloseAction::PullRequest => return Ok(Close::PullRequest),
+        CloseAction::Duplicate { repository, number } => {
+            let source = writable(settings, reader, &item.repository, item.number)?;
+            let self_target = || {
+                Error::new(
+                    ErrorKind::Conflict,
+                    "An Issue can't be a duplicate of itself.",
+                )
+            };
+            if number == item.number && repository.is_same(&item.repository) {
+                return Err(self_target());
+            }
+            if number == 0 || i32::try_from(number).is_err() {
+                return Err(Error::new(
+                    ErrorKind::QueryRefused,
+                    "Enter a valid canonical Issue number.",
+                ));
+            }
+            let canonical = github.canonical_issue(&repository, number)?;
+            if &canonical == source.subject() {
+                return Err(self_target());
+            }
+            IssueCloseReason::Duplicate { canonical }
+        }
+    };
+    Ok(Close::Issue(reason))
+}
+
+pub(super) fn close_item(
+    github: &GitHub,
+    settings: &LatestReader<SettingsView>,
+    reader: &StoreReader,
+    (item, close): (&Item, &Close),
+) -> Result<CloseFacts, SendFailure> {
+    let fragment = close.fragment();
+    let sent: Sent<CloseAnswer> = send(
+        github,
+        settings,
+        reader,
+        ItemWrite {
+            repository: item.repository.clone(),
+            number: item.number,
+            write: close.write(),
+            selection: close.selection(&fragment),
+        },
+    )?;
+    if let Some(observed) = sent.answer.facts()
+        && observed.is(&item.repository, item.number)
+        && close.matches(&observed)
+    {
+        return Ok(observed);
+    }
+    Err(SendFailure::Unconfirmed {
+        subject: sent.subject,
+        began: sent.began,
+    })
 }
 
 pub(super) fn save_comment(store: &Store, item: &Item, comment: IssueComment) -> Result<(), Error> {

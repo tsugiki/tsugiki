@@ -88,23 +88,25 @@ portable-zip:
 fmt:
     npm run fmt
 
-# Run every test CI runs, once each, one at a time. The coverage gate runs the Rust tests and checks the
-# bindings, so `cargo-test` and `stale-bindings` stay out. It runs no doctests: nextest runs none, and the
-# workspace has none. `smoke` isn't one: it opens a window and presses real keys.
+# Run every test CI runs, once each, one at a time, writing the full output to a log under `.temp/scratchpad/`
+# and printing a short summary. The coverage gate runs the Rust tests and checks the bindings, so `cargo-test`
+# and `stale-bindings` stay out. It runs no doctests: nextest runs none, and the workspace has none. `smoke`
+# isn't one: it opens a window and presses real keys.
 # Like CI, it skips the Rust gates on a branch that changes only `ui/` and docs, and the Playwright specs on
 # one that changes only scripts and docs
-check: lint doc-width dupes svelte-check vitest rust-gates release-check
-    node scripts/gates.ts e2e
+check:
+    @node scripts/gate-run.ts check{{native_exit}}
 
-# The fastest gates go first. The Vitest and Rust tests run in full: their coverage gates count every file,
-# so a change can fail them in a file it never touched.
+# The fastest gates go first, with full output saved under `.temp/scratchpad/` and a short summary printed.
+# The Vitest and Rust tests run in full: their coverage gates count every file, so a change can fail them in
+# a file it never touched.
 # Like `check`, it skips Clippy and `rust-coverage` on a branch that changes only `ui/` and docs. It leaves
 # out the rest of `check`: ESLint, token-deps, deny, machete, release-check, e2e and pre-commit's hooks
 # besides typos: zizmor, actionlint and the workflow and Dependabot schema checks. Those read only
 # `.github/`: a PR that changes its workflows ships with `just ship --check`, and CI checks the rest.
 # Run the gates a first push most often fails on, one at a time, and stop at the first that fails
-preflight: quick svelte-check vitest
-    node scripts/gates.ts clippy rust-coverage
+preflight:
+    @node scripts/gate-run.ts preflight{{native_exit}}
 
 # `just ship` runs it before each push. Each of these failed CI on its own often enough to be worth seconds.
 # typos runs through pre-commit, which CONTRIBUTING.md says how to install. Its first run downloads the hook.

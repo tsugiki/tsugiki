@@ -10,7 +10,7 @@
 import { spawnSync } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 
-import { branchRefusal, failureSummary, shipArgs } from "./pr.ts";
+import { branchRefusal, childLogPath, failureSummary, shipArgs } from "./pr.ts";
 import { shipRefusal } from "./releasing.ts";
 import { attempt, run, stop } from "./run.ts";
 
@@ -38,8 +38,11 @@ const result = spawnSync("just", [gates], { stdio: ["ignore", log, log] });
 closeSync(log);
 const minutes = ((Date.now() - started) / 60_000).toFixed(1);
 if (result.status !== 0) {
-  console.error(failureSummary(readFileSync(logPath, "utf8")));
-  stop(`\`just ${gates}\` failed after ${minutes} min; the whole log is in ${logPath}. Fix it and commit.`);
+  const rawLog = readFileSync(logPath, "utf8");
+  console.error(failureSummary(rawLog));
+  const childLog = childLogPath(rawLog);
+  const where = childLog === undefined ? logPath : `${childLog} (summary in ${logPath})`;
+  stop(`\`just ${gates}\` failed after ${minutes} min; the whole log is in ${where}. Fix it and commit.`);
 }
 console.log(`\`just ${gates}\` passed in ${minutes} min.`);
 

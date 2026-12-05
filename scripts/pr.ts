@@ -85,9 +85,29 @@ export function unmergedReason(
   return undefined;
 }
 
-/** The lines of a failed `just check`'s log worth printing: its last 30, then the recipes that failed. */
+/** Extracts the scratchpad log path printed by a summarized child run, if present. */
+export function childLogPath(log: string): string | undefined {
+  const lines = log.split(/\r?\n/);
+  const summaryAt = lines.findLastIndex((line) => /^Result:\s+failed\b/.test(line));
+  if (summaryAt === -1) return undefined;
+  for (const line of lines.slice(summaryAt + 1)) {
+    const path = /^Log:\s+(.+)$/.exec(line)?.[1];
+    if (path !== undefined) return path.trim();
+  }
+  return undefined;
+}
+
+/**
+ * The lines of a failed `just quick` or `just check` log worth printing: when the child already
+ * summarized itself (with `Result: failed ...`), keeps that bounded summary; otherwise keeps the last 30
+ * lines, then the recipes that failed.
+ */
 export function failureSummary(log: string): string {
   const lines = log.trimEnd().split(/\r?\n/);
+  const summaryAt = lines.findLastIndex((line) => /^Result:\s+failed\b/.test(line));
+  if (summaryAt !== -1) {
+    return lines.slice(summaryAt, summaryAt + 30).join("\n");
+  }
   const failed = lines.filter((line) => /recipe `[\w-]+` failed/.test(line));
   return [...lines.slice(-30), "", ...failed].join("\n");
 }

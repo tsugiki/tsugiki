@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { type Pr, branchRefusal, failureSummary, shipArgs, unmergedReason } from "./pr.ts";
+import { type Pr, branchRefusal, childLogPath, failureSummary, shipArgs, unmergedReason } from "./pr.ts";
 
 describe("shipArgs", () => {
   it.each([
@@ -43,6 +43,29 @@ describe("failureSummary", () => {
     const summary = failureSummary(`${lines.join("\r\n")}\n`).split("\n");
     expect(summary.slice(0, 30)).toEqual(lines.slice(10));
     expect(summary.slice(30)).toEqual(["", "error: recipe `lint` failed on line 59 with exit code 1"]);
+  });
+
+  it("preserves summarized child check output including gate, diagnostic, and full log path", () => {
+    const childLog = "X:\\Work\\gh-rev\\.temp\\scratchpad\\check-123\\output.log";
+    const report = [
+      "noise before summary",
+      "Result: failed | Recipe: check | Time: 3.0s | Exit: 1",
+      `Log: ${childLog}`,
+      "Passed: lint, doc-width",
+      "Skipped: e2e",
+      "Failed gate: dupes",
+      "scripts/a.ts:1-5 and scripts/b.ts:1-5 hold the same 55 tokens",
+      "error: recipe `check` failed on line 94 with exit code 1",
+    ].join("\n");
+    expect(childLogPath(report)).toBe(childLog);
+    expect(failureSummary(report)).not.toContain("noise before summary");
+    expect(failureSummary(report)).toContain("Failed gate: dupes");
+    expect(failureSummary(report)).toContain(`Log: ${childLog}`);
+  });
+
+  it("returns undefined for childLogPath when no summarized failure exists", () => {
+    expect(childLogPath("Log: ignored\nerror: recipe `quick` failed\n")).toBeUndefined();
+    expect(childLogPath("Result: failed | Recipe: check\nFailed gate: lint\n")).toBeUndefined();
   });
 });
 

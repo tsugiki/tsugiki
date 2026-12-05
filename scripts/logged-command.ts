@@ -4,11 +4,15 @@ import { closeSync, createReadStream, fstatSync, mkdirSync, mkdtempSync, openSyn
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
-export function loggedCommand(recipe: string, command: string, args: string[], options?: SpawnSyncOptions) {
-  const scratch = resolve(".temp/scratchpad");
+/** Creates a unique log file path under `<root>/.temp/scratchpad/<recipe>-<id>/output.log`. */
+export function scratchLogPath(recipe: string, root = "."): string {
+  const scratch = resolve(root, ".temp/scratchpad");
   mkdirSync(scratch, { recursive: true });
-  const log = join(mkdtempSync(join(scratch, `${recipe}-`)), "output.log");
-  return appendLoggedCommand(log, command, args, options);
+  return join(mkdtempSync(join(scratch, `${recipe}-`)), "output.log");
+}
+
+export function loggedCommand(recipe: string, command: string, args: string[], options?: SpawnSyncOptions) {
+  return appendLoggedCommand(scratchLogPath(recipe), command, args, options);
 }
 
 /** Adds a step to an existing log and records where that step's output begins. */

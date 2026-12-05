@@ -73,13 +73,16 @@ milestone-description $milestone $description_file:
 dev:
     npm run dev
 
+# PowerShell's -Command maps a native failure to 1 unless the command exits explicitly.
+native_exit := if os() == "windows" { "; exit $LASTEXITCODE" } else { "" }
+
 # Build what a release ships for this computer: `tsg.exe` on Windows, the dmg on macOS
 build:
-    npm run build
+    @node scripts/build.ts{{native_exit}}
 
 # Build for Windows and zip the portable copy
-portable-zip: build
-    node scripts/portable-zip.ts
+portable-zip:
+    @node scripts/build.ts portable-zip{{native_exit}}
 
 # Format everything
 fmt:

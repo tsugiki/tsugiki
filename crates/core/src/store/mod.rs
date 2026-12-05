@@ -1508,7 +1508,6 @@ fn open_with(path: &Path, migrations: &[Migration]) -> Result<Store, Error> {
         .pragma_update(None, "foreign_keys", true)
         .map_err(saying(CANT_OPEN))?;
     migrate::run(&mut connection, path, migrations)?;
-    activity::init_state_moves(&connection).map_err(saying(CANT_OPEN))?;
     // Only a file at the newest schema has the tables this version's code reads. Stale links stay as they
     // are: the session refills them, and a refill that fails leaves the store open (#950). Links a newer
     // Tsugiki worked out stay as they are too, and the store with them (#971).

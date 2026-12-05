@@ -560,8 +560,8 @@ fn read_muted_row(
         .optional()
 }
 
-/// Creates the per-connection temp table tracking open/close transitions for Undo (#1071).
-pub(super) fn init_state_moves(connection: &Connection) -> rusqlite::Result<()> {
+/// Ensures the per-connection temp table tracking open/close transitions for Undo exists (#1071).
+fn init_state_moves(connection: &Connection) -> rusqlite::Result<()> {
     connection.execute_batch(
         "CREATE TEMP TABLE IF NOT EXISTS state_moves (
              repository TEXT NOT NULL COLLATE NOCASE,
@@ -577,6 +577,7 @@ fn record_state_move(
     repository: &RepositoryName,
     number: u32,
 ) -> rusqlite::Result<()> {
+    init_state_moves(connection)?;
     connection
         .execute(
             "INSERT INTO temp.state_moves (repository, number, moves)
@@ -592,6 +593,7 @@ fn read_state_moves(
     repository: &RepositoryName,
     number: u32,
 ) -> rusqlite::Result<i64> {
+    init_state_moves(connection)?;
     Ok(connection
         .query_row(
             "SELECT moves FROM temp.state_moves WHERE repository = :repository AND number = :number",

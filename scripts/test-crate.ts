@@ -1,10 +1,9 @@
-import { captureCommand, commandLog } from "./command-log.ts";
 import { crateTestSummary } from "./crate-test-summary.ts";
+import { loggedCommand, logLines, printCommandResult } from "./logged-command.ts";
 
 const [crate, ...args] = process.argv.slice(2);
 if (crate === undefined) throw new Error("Usage: just test-crate <crate> [args]");
-const log = commandLog("test-crate");
-const run = captureCommand(log, process.execPath, [
+const run = loggedCommand("test-crate", process.execPath, [
   "scripts/test-servers.ts",
   "cargo",
   "nextest",
@@ -13,15 +12,7 @@ const run = captureCommand(log, process.execPath, [
   crate,
   ...args,
 ]);
-const { exitCode, seconds } = run;
-process.exitCode = exitCode;
-console.log(
-  `Result: ${exitCode === 0 ? "passed" : "failed"} | Crate: ${crate} | Time: ${seconds}s | Exit: ${exitCode}`,
-);
-console.log(`Log: ${log}`);
-if (run.error) console.log(run.error.message);
-if (run.signal) console.log(`Signal: ${run.signal}`);
-
-const { summary, excerpt } = await crateTestSummary(run.lines(), exitCode !== 0);
+printCommandResult(`Crate: ${crate}`, run);
+const { summary, excerpt } = await crateTestSummary(logLines(run.log), run.exitCode !== 0);
 if (summary) console.log(summary);
 if (excerpt.length > 0) console.log(excerpt.join("\n"));

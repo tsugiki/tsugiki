@@ -1,5 +1,6 @@
 import { isAbsolute, win32 } from "node:path";
 import { stripVTControlCharacters } from "node:util";
+import { keepLogTail, previewLine } from "./log-preview.ts";
 
 type Step = "build" | "package";
 
@@ -19,14 +20,12 @@ export async function artifactSummary(
   for await (const raw of lines) {
     const line = stripVTControlCharacters(raw).trim();
     if (failed) {
-      const preview = line.length > 240 ? `${line.slice(0, 240)}…` : line;
       const error =
         step === "build"
           ? /^(?:error(?:\[[^\]]+\])?:|error\s|failed to (?:build|bundle)\b)/i
           : /^(?:tar(?:\.exe)?:|tar failed\b|E[A-Z]+:|error\b)|doesn't exist\. Run /i;
-      if (error.test(line)) diagnostic ??= preview;
-      tail.push(preview);
-      if (tail.length > 12) tail.shift();
+      if (error.test(line)) diagnostic ??= previewLine(line);
+      keepLogTail(tail, line);
       continue;
     }
 

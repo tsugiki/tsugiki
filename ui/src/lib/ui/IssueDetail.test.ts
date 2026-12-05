@@ -700,6 +700,15 @@ it("keeps how far down the user scrolled its pane", async () => {
   expect(state.scroll.top).toBe(300);
 });
 
+it("keeps the saved scroll position while the Issue is unavailable", async () => {
+  const state = await shown(null);
+  state.scroll = { top: 300 };
+
+  await fireEvent.scroll(screen.getByRole("region", { name: "Issue view" }));
+
+  expect(state.scroll.top).toBe(300);
+});
+
 it("says why it can't show the Issue", async () => {
   core.issue.mockResolvedValue(refused("no database"));
   const state = new IssueViewState("python/cpython", 7);

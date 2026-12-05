@@ -92,23 +92,17 @@ fn send<D: DeserializeOwned>(
     reject_closed(reader, &repository, number, &write)?;
     let subject = writable.subject().clone();
     let began = github.clock().now();
-    let answer = github
-        .write(writable, write, selection)
-        .map_err(|problem| {
-            if problem.kind == ErrorKind::WriteOutcomeUnknown {
-                SendFailure::Unconfirmed {
-                    subject: subject.clone(),
-                    began,
-                }
-            } else {
-                SendFailure::Failed(problem)
-            }
-        })?;
-    Ok(Sent {
-        answer,
-        subject,
-        began,
-    })
+    match github.write(writable, write, selection) {
+        Ok(answer) => Ok(Sent {
+            answer,
+            subject,
+            began,
+        }),
+        Err(problem) if problem.kind == ErrorKind::WriteOutcomeUnknown => {
+            Err(SendFailure::Unconfirmed { subject, began })
+        }
+        Err(problem) => Err(SendFailure::Failed(problem)),
+    }
 }
 
 fn reject_closed(
@@ -135,8 +129,8 @@ fn reject_closed(
                 .iter()
                 .any(|pr| pr.state != PrState::Open))
         }
-    })?;
-    if closed {
+    });
+    if closed? {
         return Err(Error::new(
             ErrorKind::Conflict,
             "This item is already closed.",
@@ -187,22 +181,18 @@ pub(super) fn post_comment(
         repository: repository.clone(),
         number: *number,
     };
-    let added: Sent<AddedComment> = github.asking(asked, || {
-        send(
-            github,
-            settings,
-            reader,
-            ItemWrite {
-                repository: repository.clone(),
-                number: *number,
-                write: ToItem::AddComment {
-                    body: body.to_owned(),
-                },
-                selection: ADDED_COMMENT,
-            },
-        )
-    })?;
-    added.answer.comment().map_err(SendFailure::from)
+    let item_write = ItemWrite {
+        repository: repository.clone(),
+        number: *number,
+        write: ToItem::AddComment {
+            body: body.to_owned(),
+        },
+        selection: ADDED_COMMENT,
+    };
+    let sent = github.asking(asked, || {
+        send::<AddedComment>(github, settings, reader, item_write)
+    });
+    sent?.answer.comment().map_err(SendFailure::from)
 }
 
 pub(super) fn resolve_close(
@@ -249,17 +239,13 @@ pub(super) fn close_item(
     (item, close): (&Item, &Close),
 ) -> Result<CloseFacts, SendFailure> {
     let fragment = close.fragment();
-    let sent: Sent<CloseAnswer> = send(
-        github,
-        settings,
-        reader,
-        ItemWrite {
-            repository: item.repository.clone(),
-            number: item.number,
-            write: close.write(),
-            selection: close.selection(&fragment),
-        },
-    )?;
+    let item_write = ItemWrite {
+        repository: item.repository.clone(),
+        number: item.number,
+        write: close.write(),
+        selection: close.selection(&fragment),
+    };
+    let sent = send::<CloseAnswer>(github, settings, reader, item_write)?;
     if let Some(observed) = sent.answer.facts()
         && observed.is(&item.repository, item.number)
         && close.matches(&observed)

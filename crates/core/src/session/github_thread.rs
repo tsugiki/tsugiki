@@ -641,11 +641,10 @@ fn until_connected(
             Ok(github) => return Some((github, syncs)),
             Err(unconnected) => {
                 let read = refreshes.wait_for_token(board, store, &mut syncs)?;
-                connected = unconnected.connect(board, store, read);
                 // The window still says each item on screen needs a token, so it reads them now.
-                if connected.is_ok() {
+                connected = unconnected.connect(board, store, read).inspect(|_| {
                     refreshes.on_screen.borrow_mut().all_due(Instant::now());
-                }
+                });
             }
         }
     }
@@ -694,9 +693,10 @@ impl PendingWrite {
                 })
             }
             ReadBack::Close { subject, close } => {
-                let observed = github.asking(close_request(item), || {
+                let found = github.asking(close_request(item), || {
                     github.read_back_close(subject, close)
-                })?;
+                });
+                let observed = found?;
                 let confirmed = close.matches(&observed);
                 let open = observed.is_open();
                 let saved = keep_close(board, store, context, (item, observed));
@@ -739,12 +739,12 @@ impl ReadBackQueue {
         (reader, ask): (&StoreReader, WriteAsk),
     ) {
         if self.writes.iter().any(|check| {
-            check.item.is(&ask.item)
-                && matches!(
-                    (&check.read_back, &ask.action),
-                    (ReadBack::Comment { .. }, WriteAction::Comment { .. })
-                        | (ReadBack::Close { .. }, WriteAction::Close(_))
-                )
+            let same_kind = matches!(
+                (&check.read_back, &ask.action),
+                (ReadBack::Comment { .. }, WriteAction::Comment { .. })
+                    | (ReadBack::Close { .. }, WriteAction::Close(_))
+            );
+            same_kind && check.item.is(&ask.item)
         }) {
             answer(&ask.wait.reply, Err(Error::write_outcome_unknown()));
         } else if let Some(check) = send_write(parts, context, (reader, ask)) {
@@ -861,15 +861,15 @@ fn keep_close(
             facts, activity, ..
         } => store.save_fetched_pull_requests(repository, vec![*facts], vec![activity]),
     };
-    saved.map_err(|problem| {
-        Error::new(
+    if let Err(problem) = saved {
+        return Err(Error::new(
             ErrorKind::WriteOutcomeUnknown,
             &format!(
                 "GitHub answered the close check, but Tsugiki couldn't save the result. {}",
                 problem.message
             ),
-        )
-    })?;
+        ));
+    }
     let settings = context
         .refreshes
         .settings

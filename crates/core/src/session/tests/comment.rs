@@ -1,6 +1,7 @@
-//! Conversation writes, through the session, GitHub transport and Store.
+//! Conversation writes and the read-back behavior they share with closes.
 
 use super::*;
+use crate::fetching::{CloseAction, WriteAction};
 use crate::github::{Selection, Write};
 use crate::read_only::WritableRepository;
 
@@ -391,37 +392,48 @@ fn waits_offline_and_resumes_the_check_on_refresh() {
 }
 
 #[test]
-fn a_read_back_error_preserves_uncertainty_until_the_session_stops() {
-    let (folders, _folder) = seeded_for_writes("comment-read-back-error");
-    let (script, asked) = Scripted::new(vec![
-        signed_in(),
-        Err(Unreachable::WriteOutcomeUnknown),
-        replied(503, "Unavailable"),
-    ]);
-    let session = Session::start(quiet_board(), Ok(folders), reaching(access(script)), HOURLY);
-    let fetching = session.fetching();
-    let (checking, waiting) = mpsc::channel();
-    let send = std::thread::spawn(move || {
-        fetching.send_comment(
-            (gcmon(), 7),
-            "Thanks".to_owned(),
-            Some(Box::new(move || checking.send(()).unwrap())),
-        )
-    });
+fn a_read_back_error_blocks_a_second_write_of_the_same_kind() {
+    let comment = || WriteAction::Comment {
+        body: "Thanks".to_owned(),
+        sent_at: OffsetDateTime::now_utc(),
+    };
+    for (first, second, operations) in [
+        (comment(), comment(), ["AddComment", "ReadBackComment"]),
+        (
+            WriteAction::Close(CloseAction::Completed),
+            WriteAction::Close(CloseAction::NotPlanned),
+            ["CloseIssue", "ReadBackClose"],
+        ),
+    ] {
+        let (folders, _folder) = seeded_for_writes("write-read-back-error");
+        let (script, asked) = Scripted::new(vec![
+            signed_in(),
+            Err(Unreachable::WriteOutcomeUnknown),
+            replied(503, "Unavailable"),
+        ]);
+        let session = Session::start(quiet_board(), Ok(folders), reaching(access(script)), HOURLY);
+        let fetching = session.fetching();
+        let (checking, waiting) = mpsc::channel();
+        let send = std::thread::spawn(move || {
+            fetching.write_item(
+                (gcmon(), 7),
+                first,
+                Some(Box::new(move || checking.send(()).unwrap())),
+            )
+        });
 
-    waiting.recv_timeout(WAIT).unwrap();
-    assert!(!send.is_finished());
-    let duplicate = session
-        .fetching()
-        .post_comment(gcmon(), 7, "Thanks".to_owned());
-    assert_eq!(duplicate.unwrap_err().kind, ErrorKind::WriteOutcomeUnknown);
-    session.stop(PLENTY);
-    assert_eq!(
-        send.join().unwrap().unwrap_err().kind,
-        ErrorKind::WriteOutcomeUnknown
-    );
-    let operations: Vec<_> = asked.try_iter().map(|(operation, _)| operation).collect();
-    assert_eq!(&operations[1..], ["AddComment", "ReadBackComment"]);
+        waiting.recv_timeout(WAIT).unwrap();
+        assert!(!send.is_finished());
+        let duplicate = session.fetching().write_item((gcmon(), 7), second, None);
+        assert_eq!(duplicate.unwrap_err().kind, ErrorKind::WriteOutcomeUnknown);
+        session.stop(PLENTY);
+        assert_eq!(
+            send.join().unwrap().unwrap_err().kind,
+            ErrorKind::WriteOutcomeUnknown
+        );
+        let asked: Vec<_> = asked.try_iter().map(|(operation, _)| operation).collect();
+        assert_eq!(&asked[1..], operations);
+    }
 }
 
 struct ReplayedComment(Replayer);

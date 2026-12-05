@@ -10,6 +10,7 @@ import { PrFilesState, type FilesMode } from "$lib/state/pr-files.svelte";
 import { PrViewState } from "$lib/state/pr-view.svelte";
 import type { ItemKey, MuteAuthor } from "$lib/state/workbench.svelte";
 import {
+  actionHistoryPage,
   diffFile,
   done,
   fileRow,
@@ -42,6 +43,7 @@ function paletteRow(screen: PaletteScreen, action: Action, target: EventTarget |
 const core = vi.hoisted(() => ({
   workbench: vi.fn(),
   inbox: vi.fn(),
+  actionHistory: vi.fn(),
   searchInbox: vi.fn(),
   fillInboxPlaceholders: vi.fn(),
   personQuery: vi.fn(),
@@ -100,6 +102,7 @@ vi.mock("$lib/data/bindings", async () => {
     commands: {
       workbench: core.workbench,
       inbox: core.inbox,
+      actionHistory: core.actionHistory,
       searchInbox: core.searchInbox,
       fillInboxPlaceholders: core.fillInboxPlaceholders,
       personQuery: core.personQuery,
@@ -212,6 +215,7 @@ beforeEach(() => {
   core.listen.mockResolvedValue(core.stopListening);
   core.actedListen.mockResolvedValue(core.actedStop);
   core.undoAvailable.mockResolvedValue(null);
+  core.actionHistory.mockResolvedValue(actionHistoryPage([]));
   core.undoListen.mockImplementation(async (callback: (event: { payload: unknown }) => void) => {
     undoListener = callback;
     return () => {};
@@ -7794,4 +7798,121 @@ it("ignores a repeat Undo press for the same entry while its Undo is in flight",
     data: { kind: "undone", action: "archive", key: { kind: "pull_request", number: 5 } },
   });
   await vi.waitFor(() => expect(actionPanel().textContent).toBe("Undid archive of PR #5"));
+});
+
+it("shows Action history from the Sidebar and palette, opens items in the Detail pane, pages older entries, and reflects Undo", async () => {
+  const listeners: ((event: { payload: { repository: string; items: number[] } }) => void)[] = [];
+  core.listen.mockImplementation(
+    async (callback: (event: { payload: { repository: string; items: number[] } }) => void) => {
+      listeners.push(callback);
+      return core.stopListening;
+    },
+  );
+  core.workbench.mockResolvedValue(workbenchPage([]));
+  core.actionHistory.mockResolvedValueOnce(actionHistoryPage([]));
+
+  const rendered = render(RepositoryHome, {
+    name: "python/cpython",
+    onpick: () => {},
+    onsettings: () => {},
+    onsavefilter: () => {},
+  });
+
+  // Palette offers View: Action History and hides the sort switch on it.
+  const paletteCmd = rendered.component.paletteCommands().find((cmd) => cmd.title === "View: Action History");
+  expect(paletteCmd).toBeTruthy();
+
+  await fireEvent.click(screen.getByRole("button", { name: "Action history" }));
+  await screen.findByText("No triage actions recorded for this Repository yet.");
+  expect(screen.queryByRole("button", { name: /By attention|By last update/ })).toBeNull();
+
+  // Populate history with item entries (with and without title), an author entry, and an undone entry.
+  const at = "2026-11-04T10:00:00Z";
+  core.actionHistory.mockResolvedValueOnce(
+    actionHistoryPage(
+      [
+        {
+          id: 3,
+          target: "item",
+          action: "archive",
+          key: { kind: "issue", number: 112564 },
+          title: "GIL drop during collection",
+          at,
+          undone: true,
+        },
+        {
+          id: 2,
+          target: "author",
+          action: "mute_author",
+          author: "noisy-bot",
+          at,
+          undone: false,
+        },
+        {
+          id: 1,
+          target: "item",
+          action: "mute",
+          key: { kind: "pull_request", number: 160662 },
+          title: null,
+          at,
+          undone: false,
+        },
+      ],
+      1,
+    ),
+  );
+  listeners[0]?.({ payload: { repository: "python/cpython", items: [112564] } });
+
+  const historyList = await screen.findByRole("list", { name: "Action history" });
+  const rows = within(historyList).getAllByRole("listitem");
+  expect(rows).toHaveLength(3);
+  expect(rows[0]?.textContent).toContain("Archived");
+  expect(rows[0]?.textContent).toContain("Undone");
+  expect(rows[0]?.textContent).toContain("Issue #112564 GIL drop during collection");
+  expect(rows[1]?.textContent).toContain("Muted author");
+  expect(rows[1]?.textContent).toContain("noisy-bot");
+  expect(rows[2]?.textContent).toContain("Muted");
+  expect(rows[2]?.textContent).toContain("PR #160662");
+  expect(within(rows[0]!).getByTitle(stampOf(at))).toBeTruthy();
+
+  // Clicking an Issue entry opens it in the Detail pane even though the Inbox/Workbench list is empty.
+  await fireEvent.click(within(rows[0]!).getByRole("button", { name: /Issue #112564/ }));
+  await vi.waitFor(() => expect(core.openIssue).toHaveBeenCalledWith("python/cpython", 112564));
+
+  // Clicking a PR entry (even with no cached title) opens it in the Detail pane.
+  await fireEvent.click(within(rows[2]!).getByRole("button", { name: "PR #160662" }));
+  await vi.waitFor(() => expect(core.openPullRequest).toHaveBeenCalledWith("python/cpython", 160662));
+
+  // Clicking an author entry runs person search in the Inbox.
+  core.personQuery.mockResolvedValueOnce(ok("is:open author:noisy-bot"));
+  core.inbox.mockResolvedValueOnce(inboxPage([]));
+  await fireEvent.click(within(rows[1]!).getByRole("button", { name: "noisy-bot" }));
+  await vi.waitFor(() => expect(core.personQuery).toHaveBeenCalledWith("noisy-bot"));
+
+  // Re-open Action history via the command palette and verify older-page failure alert.
+  core.actionHistory
+    .mockResolvedValueOnce(
+      actionHistoryPage(
+        [
+          {
+            id: 2,
+            target: "item",
+            action: "pin",
+            key: { kind: "issue", number: 112564 },
+            title: "GIL drop during collection",
+            at,
+            undone: false,
+          },
+        ],
+        2,
+      ),
+    )
+    .mockResolvedValueOnce(refused("store busy"));
+  paletteCmd?.run();
+  await screen.findByText("Tsugiki can't read older Action history: store busy");
+
+  // Arrow keys in Action history do not run Issue list cursor moves.
+  const listEl = screen.getByLabelText("Issue list");
+  await fireEvent.keyDown(listEl, { key: "ArrowDown" });
+  expect(screen.getByRole("list", { name: "Action history" })).toBeTruthy();
 });

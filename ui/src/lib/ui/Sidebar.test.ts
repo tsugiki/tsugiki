@@ -103,7 +103,7 @@ it("names ⚙'s key in its tooltip as the OS calls it", () => {
   platform.mockRestore();
 });
 
-it("lists the Workbench, the Built-in views with Archived last and uncounted, each Filter with its count, then the Pinned issues with theirs", () => {
+it("lists the Workbench, the Built-in views with Archived and Action history uncounted, each Filter with its count, then the Pinned issues with theirs", () => {
   render(Sidebar, {
     ...cpython,
     count: 12,
@@ -122,6 +122,7 @@ it("lists the Workbench, the Built-in views with Archived last and uncounted, ea
     "Review requests 4",
     "Stale reviews 2",
     "Archived",
+    "Action history",
     "Mine 3",
     "Involved 9",
     "Pinned issues 1",
@@ -228,6 +229,20 @@ it("marks Archived selected", () => {
   expect(button("Stale reviews 2").getAttribute("aria-current")).toBeNull();
 });
 
+it("marks Action history selected", () => {
+  render(Sidebar, {
+    ...cpython,
+    count: 12,
+    reviewRequests: 4,
+    staleReviews: 2,
+    filters: [mine],
+    selected: { kind: "action_history" },
+    onselect: () => {},
+  });
+  expect(button("Action history").getAttribute("aria-current")).toBe("true");
+  expect(button("Archived").getAttribute("aria-current")).toBeNull();
+});
+
 it("marks the Pinned issues selected", () => {
   render(Sidebar, {
     ...cpython,
@@ -262,6 +277,8 @@ it("says which line the user picks", async () => {
   expect(onselect).toHaveBeenLastCalledWith({ kind: "stale_reviews" });
   await fireEvent.click(button("Archived"));
   expect(onselect).toHaveBeenLastCalledWith({ kind: "archived" });
+  await fireEvent.click(button("Action history"));
+  expect(onselect).toHaveBeenLastCalledWith({ kind: "action_history" });
   await fireEvent.click(button("Workbench 12"));
   expect(onselect).toHaveBeenLastCalledWith(whole);
   await fireEvent.click(button("Inbox"));

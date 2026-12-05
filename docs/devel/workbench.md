@@ -103,12 +103,21 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   it is how many PRs the view holds, and for Review requests, how many items. The Muted view, once built
   ([#493](https://github.com/tsugiki/tsugiki/issues/493) and
   [#495](https://github.com/tsugiki/tsugiki/issues/495)), counts its items that Need attention: those
-  with a Review request or an assignment to the user that started after the mute. The Inbox and Archived
-  have no count: an Archived item that comes to Need attention leaves Archived, so nothing there waits on
-  the user.
+  with a Review request or an assignment to the user that started after the mute. The Inbox, Archived and
+  Action history have no count: an Archived item that comes to Need attention leaves Archived, so nothing
+  there waits on the user, and Action history is an inspection log.
 - **Built-in views**: Stale reviews, New activity, Review requests, Archived (the Archived items, the last
-  archived first, each with Unarchive) and Muted (the Muted items with Unmute, then the Muted authors in this
-  Repository and the items they hide, with Unmute author).
+  archived first, each with Unarchive), Action history (the current Repository's successful local triage
+  actions, newest first) and Muted (the Muted items with Unmute, then the Muted authors in this Repository
+  and the items they hide, with Unmute author).
+- **Action history** ([#1172](https://github.com/tsugiki/tsugiki/issues/1172)) lists the current Repository's
+  successful local triage actions newest first, kept in the database across restarts and paged as the user
+  scrolls. Each entry names the action, its time and the Issue or PR number and title where available, or
+  the author for an author-level action. Failed actions leave no entry. Clicking an Issue or PR entry opens
+  it in the Detail pane even after Archive or Mute removes it from the current list. A successful Undo
+  ([#1071](https://github.com/tsugiki/tsugiki/issues/1071)) marks the original entry Undone in the same
+  transaction and keeps its original position; a refused Undo leaves the entry as it was. The view is for
+  inspection, and "View: Action History" in the command palette opens it.
 - The Sidebar's **Pinned issues**, below the Filters, opens a view of the Pinned issues
   ([#489](https://github.com/tsugiki/tsugiki/issues/489)): each one the Workbench shows, in the Workbench's
   order, and the Archived ones too, each in its place, marked Archived as a Filter's view marks it. A Muted

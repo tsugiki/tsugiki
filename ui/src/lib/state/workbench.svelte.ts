@@ -4,8 +4,12 @@ import {
   commands,
   events,
   type Acted_Serialize,
+  type ActionHistoryEntry_Serialize,
+  type ActionHistoryId,
+  type ActionHistoryPage,
   type Asked,
   type Attention_Serialize,
+  type AuthorAction,
   type BackportKind,
   type BackportRow_Serialize,
   type CantCheck,
@@ -16,6 +20,7 @@ import {
   type InboxPage_Deserialize,
   type IssueItem_Serialize,
   type IssueState,
+  type ItemAction,
   type ItemKey,
   type ListedItem_Serialize,
   type Listing,
@@ -39,6 +44,7 @@ import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { ask, problemIn } from "./answer";
 import { hud } from "./hud.svelte";
 
+export type ActionHistoryEntry = ActionHistoryEntry_Serialize;
 export type Attention = Attention_Serialize;
 export type BackportRow = BackportRow_Serialize;
 export type FilterLine = FilterLine_Serialize;
@@ -54,11 +60,13 @@ export type SeenMark = SeenMark_Serialize;
 export type TreeEntry = TreeEntry_Serialize;
 export type WorkbenchRow = WorkbenchRow_Serialize;
 export type {
+  AuthorAction,
   BackportKind,
   CantCheck,
   CiState,
   Hidden,
   IssueState,
+  ItemAction,
   ItemKey,
   MuteAuthor,
   PrState,
@@ -75,8 +83,9 @@ export const isMuted = (hidden: Hidden | null | undefined) => hidden === "muted"
  * (#494). */
 export const byMutedAuthor = (row: { mute_author: MuteAuthor }) => row.mute_author.kind === "unmute";
 
-/** A line of the Sidebar whose items the list shows: a view of the Workbench, or the Inbox (#822). */
-export type SidebarView = WorkbenchView | { kind: "inbox" };
+/** A line of the Sidebar whose items the list shows: a view of the Workbench, the Inbox (#822), or Action
+ * history (#1172). */
+export type SidebarView = WorkbenchView | { kind: "inbox" } | { kind: "action_history" };
 
 /** How long a pause in typing the Inbox's search box sends it to GitHub (#465). */
 export const SEARCH_PAUSE_MS = 1000;
@@ -86,6 +95,12 @@ export const SEARCH_PAUSE_MS = 1000;
 function joined(items: ListedItem[], more: ListedItem[]): ListedItem[] {
   const listed = new Set(items.map((item) => item.number));
   return [...items, ...more.filter((item) => !listed.has(item.number))];
+}
+
+/** `entries` with each Action history entry of `more` not already listed by ID (#1172). */
+function joinedHistory(entries: ActionHistoryEntry[], more: ActionHistoryEntry[]): ActionHistoryEntry[] {
+  const listed = new Set(entries.map((entry) => entry.id));
+  return [...entries, ...more.filter((entry) => !listed.has(entry.id))];
 }
 
 /** What Archive and Mute act on: the key of an item, and its tree's part in Mark Seen as the window drew
@@ -163,6 +178,8 @@ export type WorkbenchHooks = {
 
 export class WorkbenchState {
   items = $state<ListedItem[]>();
+  /** The current Repository's recorded local triage actions while Action history is shown (#1172). */
+  actionHistory = $state<ActionHistoryEntry[]>();
   /** The items the list folds at its end behind "Show N muted": in a Filter's view, the Muted items its
    * search found that nobody asks the user about (#824). */
   muted = $state<ListedItem[]>([]);
@@ -225,6 +242,8 @@ export class WorkbenchState {
    * the cache does. Only the Inbox's reads write it, one at a time, and it counts only while the list shows
    * the Inbox. */
   #reach = $state<InboxCursor | null>();
+  /** Next older Action history page cursor, or null once all loaded pages reach the end (#1172). */
+  #historyReach = $state<ActionHistoryId | null>();
   /** The Inbox's reads, each chained after the one asked before it. */
   #reading: Promise<void> = Promise.resolve();
   /** Whether the Inbox's next older page is asked for and not yet read, so it is asked for once. */
@@ -432,29 +451,51 @@ export class WorkbenchState {
     return this.#shown.kind === "inbox" ? this.#reach : undefined;
   }
 
-  /** Whether the list shows the Inbox and the cache holds older items than its pages on show. */
-  get olderToRead(): boolean {
-    return this.#inboxReach != null;
+  /** Next older Action history page cursor while the list shows Action history (#1172). */
+  get #actionHistoryReach(): ActionHistoryId | null | undefined {
+    return this.#shown.kind === "action_history" ? this.#historyReach : undefined;
   }
 
-  /** Reads the Inbox's next older page onto the end of the list, once the reads of the Inbox asked before
-   * it are done, so it starts where the last of them ended. A call while it waits or reads does nothing. */
+  /** Whether the list shows the Inbox or Action history and the store holds older entries than loaded. */
+  get olderToRead(): boolean {
+    return this.#inboxReach != null || this.#actionHistoryReach != null;
+  }
+
+  /** Reads the next older page of the Inbox or Action history onto the end of the list, once reads asked
+   * before it are done. A call while it waits or reads does nothing. */
   async readOlder() {
     if (this.#olderAsked || !this.olderToRead) return;
     this.#olderAsked = true;
     await this.#inOrder(async () => {
-      const after = this.#inboxReach;
-      if (after != null) {
-        const answer = await this.#inboxPage({ kind: "older", after });
-        // Another view's answer can land meanwhile, as it doesn't read the Inbox.
-        const items = this.items;
-        if (!this.#stopped && this.#shown.kind === "inbox" && items !== undefined) {
-          if (answer.status === "ok") {
-            this.items = joined(items, answer.data.items);
-            this.#reach = answer.data.older;
-            this.olderError = undefined;
-          } else {
-            this.olderError = answer.error.message;
+      if (this.#shown.kind === "action_history") {
+        const after = this.#actionHistoryReach;
+        if (after != null) {
+          const answer = await this.#actionHistoryPage({ kind: "older", after });
+          const entries = this.actionHistory;
+          if (!this.#stopped && this.#shown.kind === "action_history" && entries !== undefined) {
+            if (answer.status === "ok") {
+              this.actionHistory = joinedHistory(entries, answer.data.entries);
+              this.#historyReach = answer.data.older;
+              this.olderError = undefined;
+            } else {
+              this.olderError = answer.error.message;
+            }
+          }
+        }
+      } else {
+        const after = this.#inboxReach;
+        if (after != null) {
+          const answer = await this.#inboxPage({ kind: "older", after });
+          // Another view's answer can land meanwhile, as it doesn't read the Inbox.
+          const items = this.items;
+          if (!this.#stopped && this.#shown.kind === "inbox" && items !== undefined) {
+            if (answer.status === "ok") {
+              this.items = joined(items, answer.data.items);
+              this.#reach = answer.data.older;
+              this.olderError = undefined;
+            } else {
+              this.olderError = answer.error.message;
+            }
           }
         }
       }
@@ -505,6 +546,7 @@ export class WorkbenchState {
     if (selected.kind === "review_requests") return "Review requests";
     if (selected.kind === "stale_reviews") return "Stale reviews";
     if (selected.kind === "archived") return "Archived";
+    if (selected.kind === "action_history") return "Action history";
     if (selected.kind === "pinned") return "Pinned issues";
     return this.filters.find((filter) => filter.query === selected.query)?.name ?? selected.query;
   }
@@ -633,9 +675,9 @@ export class WorkbenchState {
   /** The list the window shows, as the core reads it back for the answer to an action (#1052). */
   #listing(): Listing {
     const shown = this.#shown;
-    return shown.kind === "inbox"
-      ? { kind: "inbox", page: this.#againPage(), search: this.search }
-      : { kind: "workbench", view: shown };
+    if (shown.kind === "inbox") return { kind: "inbox", page: this.#againPage(), search: this.search };
+    if (shown.kind === "action_history") return { kind: "workbench", view: { kind: "whole" } };
+    return { kind: "workbench", view: shown };
   }
 
   /** The rows the list shows after the lines of the item `item`, which the cursor stands on (#1052). */
@@ -1022,14 +1064,14 @@ export class WorkbenchState {
     return question === this.#lastQuestion && !this.#stopped;
   }
 
-  /** Asks for the view `selected` names. A question about the Inbox reads it, so it waits its turn among
-   * the Inbox's reads. */
+  /** Asks for the view `selected` names. Questions about paged views (Inbox and Action history) wait their
+   * turn in order. */
   async #ask() {
     this.#lastQuestion += 1;
     const question = this.#lastQuestion;
     const view = this.selected;
     const order = this.#order();
-    if (view.kind === "inbox") {
+    if (view.kind === "inbox" || view.kind === "action_history") {
       await this.#inOrder(() => this.#answer(question, view, order));
     } else {
       await this.#answer(question, view, order);
@@ -1038,17 +1080,19 @@ export class WorkbenchState {
 
   /**
    * Asks question `question`, for `view` in `order`, and puts what it answers on show while it is still the
-   * last. For the Inbox, the Sidebar's counts and Filters come from the Workbench, and the list from one page
-   * of the Inbox that reaches as far down as the pages on show did: the first page while the list shows
-   * another view. A question that a newer one followed while it waited its turn asks nothing.
+   * last. For the Inbox and Action history, the Sidebar's counts and Filters come from the Workbench, and
+   * the list from one page that reaches as far down as the pages on show did: the first page while the list
+   * shows another view. A question that a newer one followed while it waited its turn asks nothing.
    */
   async #answer(question: number, view: SidebarView, order: ListOrder) {
     if (!this.#current(question)) return;
     const inbox = view.kind === "inbox";
+    const history = view.kind === "action_history";
     const search = this.search.trim();
-    const [answer, list] = await Promise.all([
-      ask(hud.timed(() => commands.workbench(this.#repository, inbox ? { kind: "whole" } : view))),
+    const [answer, list, actions] = await Promise.all([
+      ask(hud.timed(() => commands.workbench(this.#repository, inbox || history ? { kind: "whole" } : view))),
       inbox ? this.#inboxPage(this.#againPage()) : undefined,
+      history ? this.#actionHistoryPage(this.#againHistoryPage()) : undefined,
     ]);
     if (!this.#current(question)) return;
     if (answer.status === "ok") {
@@ -1068,6 +1112,17 @@ export class WorkbenchState {
       this.needsGitHub = false;
       this.truncated = null;
       this.#filterQuery = undefined;
+    }
+    if (history) {
+      if (actions?.status === "ok") {
+        this.actionHistory = actions.data.entries;
+        this.#historyReach = actions.data.older;
+        this.#show(view, order, { items: [], muted: [] }, null);
+        this.olderError = undefined;
+      }
+      const failed = [answer, actions].find((one) => one?.status === "error");
+      this.error = failed?.error.message;
+      return;
     }
     const listed = list ?? answer;
     if (listed.status === "ok") {
@@ -1099,6 +1154,10 @@ export class WorkbenchState {
     this.items = items;
     this.muted = muted;
     this.#reach = reach;
+    if (view.kind !== "action_history") {
+      this.actionHistory = undefined;
+      this.#historyReach = undefined;
+    }
     this.#shown = view;
     this.#shownOrder = order;
     // A fold that empties closes, so the next item muted goes into it folded.
@@ -1123,8 +1182,20 @@ export class WorkbenchState {
     return reach === null ? { kind: "all" } : { kind: "through", until: reach };
   }
 
+  /** The page of Action history that rereads the entries on show (#1172). */
+  #againHistoryPage(): ActionHistoryPage {
+    const reach = this.#actionHistoryReach;
+    if (reach === undefined) return { kind: "latest" };
+    return reach === null ? { kind: "all" } : { kind: "through", until: reach };
+  }
+
   /** Reads page `page` of the Inbox, timed as a view query, narrowed by the search box's forms (#464). */
   #inboxPage(page: InboxPage_Deserialize) {
     return ask(hud.timed(() => commands.inbox(this.#repository, page, this.search)));
+  }
+
+  /** Reads page `page` of Action history, timed as a view query (#1172). */
+  #actionHistoryPage(page: ActionHistoryPage) {
+    return ask(hud.timed(() => commands.actionHistory(this.#repository, page)));
   }
 }

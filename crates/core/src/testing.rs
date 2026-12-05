@@ -10,6 +10,8 @@ use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime};
 
 use crate::facts::CommitSha;
+#[cfg(test)]
+use crate::facts::activity::{ActionHistory, ItemAction, RecordedAction};
 use crate::facts::issue_content::IssueContent;
 use crate::facts::issues::{IssueFacts, IssueState};
 use crate::facts::pull_requests::{PrState, PullRequestFacts};
@@ -170,4 +172,17 @@ pub fn one_folder(folder: &Path) -> Folders {
 /// Where `npm run record` keeps real GitHub's answers, which the tests replay (ADR 0009).
 pub fn recordings() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/github")
+}
+
+/// Extracts `(action, number, undone)` tuples from an item-only Action history page (#1172).
+#[cfg(test)]
+pub(crate) fn item_history_rows(history: ActionHistory) -> Vec<(ItemAction, u32, bool)> {
+    history
+        .entries
+        .into_iter()
+        .map(|entry| match entry.action {
+            RecordedAction::Item { action, key, .. } => (action, key.number(), entry.undone),
+            RecordedAction::Author { .. } => panic!("expected item action"),
+        })
+        .collect()
 }

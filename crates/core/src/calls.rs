@@ -19,7 +19,7 @@ use crate::diff::{DiffOf, DiffRow, Diffs, Found, HeadLine, Highlighter};
 use crate::disk::FolderSize;
 use crate::error::{Error, ErrorKind};
 use crate::facts::CommitSha;
-use crate::facts::activity::{ItemKey, ShowMuted};
+use crate::facts::activity::{ActionHistory, ActionHistoryPage, ItemKey, ShowMuted};
 use crate::facts::pull_requests::HeadInMirror;
 pub use crate::fetching::{CloseAction, ItemFetch, ItemUnfetched, Queued, UndoOutcome};
 use crate::fetching::{Fetched, Fetching, Item, NoHead, ScreenMove};
@@ -170,6 +170,15 @@ impl Calls {
             &self.repository(repository),
             InboxAsk { page, search },
         )
+    }
+
+    /// Page `page` of `repository`'s Action history, newest first (#1172).
+    pub fn action_history(
+        &self,
+        repository: &RepositoryName,
+        page: ActionHistoryPage,
+    ) -> Result<ActionHistory, Error> {
+        self.reader.action_history(repository, page)
     }
 
     /// Sends the Inbox's search box text `text` to GitHub, which answers which results it finds and how many,

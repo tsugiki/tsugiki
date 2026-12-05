@@ -6,6 +6,7 @@ use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSqlOutput, ValueRe
 use time::OffsetDateTime;
 
 use crate::facts::CommitSha;
+use crate::facts::activity::ActionHistoryId;
 use crate::facts::inbox_search::RowKind;
 use crate::facts::issue_content::{CommentId, HiddenReason, IssueEvent};
 use crate::facts::issues::IssueState;
@@ -263,6 +264,18 @@ macro_rules! number_column {
 }
 
 number_column!(CommentId, ReviewId, ThreadCommentId);
+
+impl ToSql for ActionHistoryId {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        Ok(ToSqlOutput::from(self.get()))
+    }
+}
+
+impl FromSql for ActionHistoryId {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        value.as_i64().map(Self::new)
+    }
+}
 
 /// A fieldless enum of GitHub's as text, spelled as GitHub spells it. The `match` makes a new variant name
 /// its text, and a test pins each text, because existing databases hold them.

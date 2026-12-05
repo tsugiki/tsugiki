@@ -9,14 +9,15 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 use super::Connection;
+use super::action_history;
 use super::columns::{Items, UnixMillis, UnixTime};
 use super::failed_checks;
 use super::patch_ids::{
     acknowledge_in, unacknowledge_in, unacknowledged_findings_in, verify_acknowledged_in,
 };
 use crate::facts::activity::{
-    Activity, ActivityFacts, ActivityKind, Archive, ItemActivity, ItemKey, MutedAuthor, PutAway,
-    ShowMuted, UndoAction,
+    ActionHistoryId, Activity, ActivityFacts, ActivityKind, Archive, AuthorAction, ItemAction,
+    ItemActivity, ItemKey, MutedAuthor, PutAway, ShowMuted, UndoAction,
 };
 use crate::facts::issues::IssueState;
 use crate::facts::patch_ids::StaleFinding;
@@ -274,13 +275,36 @@ pub(super) fn read(
     Ok(events.into_iter().flatten().collect())
 }
 
+/// Resolves `number` in `repository` to a PR if the store holds it as one, or an Issue otherwise (#1172).
+fn resolve_item_key(
+    connection: &Connection,
+    repository: &RepositoryName,
+    number: u32,
+) -> rusqlite::Result<ItemKey> {
+    let is_pr = connection
+        .query_row(
+            "SELECT 1 FROM pull_requests WHERE repository = :repository AND number = :number",
+            named_params! { ":repository": repository, ":number": number },
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+    Ok(if is_pr {
+        ItemKey::PullRequest { number }
+    } else {
+        ItemKey::Issue { number }
+    })
+}
+
 /// Mark Seen on `seeing`'s numbers, all at once: clears their Marked unseen, and moves their Last seen and
 /// the moment the user acknowledged them on to its `up_to`, if it's given. Neither moves back. It
-/// acknowledges each of its findings where the store still keeps that finding (#908).
+/// acknowledges each of its findings where the store still keeps that finding (#908), and records the action
+/// in Action history (#1172).
 pub(super) fn mark_seen(
     connection: &mut Connection,
     repository: &RepositoryName,
     seeing: &Seeing,
+    now: OffsetDateTime,
 ) -> rusqlite::Result<()> {
     let Seeing {
         numbers,
@@ -290,6 +314,16 @@ pub(super) fn mark_seen(
     let transaction = connection.transaction()?;
     mark_seen_in(&transaction, repository, numbers, *up_to)?;
     acknowledge_in(&transaction, repository, findings)?;
+    if let Some(&number) = numbers.first() {
+        let key = resolve_item_key(&transaction, repository, number)?;
+        action_history::record(
+            &transaction,
+            repository,
+            action_history::ActionEntry::Item(ItemAction::MarkSeen, key),
+            now,
+        )
+        .map(drop)?;
+    }
     transaction.commit()
 }
 
@@ -358,7 +392,7 @@ pub(super) fn mark_unseen(
     let Flagging { number, archived } = flagging;
     let transaction = connection.transaction()?;
     if let Some(key) = archived {
-        unarchive(&transaction, repository, key)?;
+        unarchive_in(&transaction, repository, key).map(drop)?;
     }
     transaction
         .execute(
@@ -377,6 +411,17 @@ pub(super) fn mark_unseen(
             named_params! { ":repository": repository, ":number": number },
         )
         .map(drop)?;
+    let key = match archived {
+        Some(key) if key.number() == number => key,
+        _ => resolve_item_key(&transaction, repository, number)?,
+    };
+    action_history::record(
+        &transaction,
+        repository,
+        action_history::ActionEntry::Item(ItemAction::MarkUnseen, key),
+        at,
+    )
+    .map(drop)?;
     transaction.commit()
 }
 
@@ -467,6 +512,8 @@ pub struct HideUndo {
     pub repository: RepositoryName,
     pub key: ItemKey,
     pub numbers: Vec<u32>,
+    /// The Action history entry recorded by this Archive or Mute, marked Undone when Undo succeeds (#1172).
+    history_id: ActionHistoryId,
     hidden: HiddenSnapshot,
     before_brought_back: bool,
     /// Number of open/close state transitions observed on `key` when captured, so Undo does not reinstate
@@ -720,11 +767,29 @@ pub(super) fn archive(
     let after_archived = read_archived_row(&transaction, repository, *key)?
         .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
     let seen = finish_seen_snapshots(&transaction, repository, before_seen)?;
+    let (history_action, history_key) = match put_away {
+        PutAway::Now => (ItemAction::Archive, *key),
+        // Mark Seen on an Archived item keeps it Archived in place (#491), so history records Mark Seen.
+        PutAway::AsBefore => {
+            let target = match numbers.first() {
+                Some(&n) if n != key.number() => resolve_item_key(&transaction, repository, n)?,
+                _ => *key,
+            };
+            (ItemAction::MarkSeen, target)
+        }
+    };
+    let history_id = action_history::record(
+        &transaction,
+        repository,
+        action_history::ActionEntry::Item(history_action, history_key),
+        now,
+    )?;
     transaction.commit()?;
     Ok(HideUndo {
         repository: repository.clone(),
         key: *key,
         numbers: numbers.clone(),
+        history_id,
         hidden: HiddenSnapshot::Archived {
             before: before_archived,
             after: after_archived,
@@ -809,11 +874,18 @@ pub(super) fn mute(
     let after_muted = read_muted_row(&transaction, repository, *key)?
         .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
     let seen = finish_seen_snapshots(&transaction, repository, before_seen)?;
+    let history_id = action_history::record(
+        &transaction,
+        repository,
+        action_history::ActionEntry::Item(ItemAction::Mute, *key),
+        now,
+    )?;
     transaction.commit()?;
     Ok(HideUndo {
         repository: repository.clone(),
         key: *key,
         numbers: numbers.clone(),
+        history_id,
         hidden: HiddenSnapshot::Muted {
             before: before_muted,
             after: after_muted,
@@ -879,7 +951,7 @@ fn restore_hidden_in(transaction: &Transaction<'_>, undo: &HideUndo) -> rusqlite
                 .map(drop)?;
         }
         HiddenSnapshot::Archived { before: None, .. } => {
-            unarchive(transaction, repository, undo.key)?;
+            unarchive_in(transaction, repository, undo.key).map(drop)?;
         }
         HiddenSnapshot::Muted {
             before: Some(at), ..
@@ -898,7 +970,7 @@ fn restore_hidden_in(transaction: &Transaction<'_>, undo: &HideUndo) -> rusqlite
                 .map(drop)?;
         }
         HiddenSnapshot::Muted { before: None, .. } => {
-            unmute(transaction, repository, undo.key)?;
+            unmute_in(transaction, repository, undo.key).map(drop)?;
         }
     }
     if undo.before_brought_back
@@ -964,10 +1036,12 @@ fn restore_seen_in(
 }
 
 /// Verifies that no conflicting local change happened since `undo` was captured, and restores the prior local
-/// state in one transaction (#1071). On conflict, rolls back and leaves the store intact.
+/// state and marks the original Action history entry Undone in one transaction (#1071, #1172). On conflict,
+/// rolls back and leaves both the store and Action history intact.
 pub(super) fn undo_hide(
     connection: &mut Connection,
     undo: &HideUndo,
+    now: OffsetDateTime,
 ) -> rusqlite::Result<Result<(), UndoConflict>> {
     let transaction = connection.transaction()?;
     if let Err(conflict) = verify_undo_in(&transaction, undo)? {
@@ -976,23 +1050,42 @@ pub(super) fn undo_hide(
     restore_hidden_in(&transaction, undo)?;
     restore_seen_in(&transaction, &undo.repository, &undo.seen)?;
     unacknowledge_in(&transaction, &undo.repository, &undo.acknowledged_findings)?;
+    action_history::mark_undone(&transaction, undo.history_id, now)?;
     transaction.commit()?;
     Ok(Ok(()))
 }
 
-/// Unmutes the item `key` names, and leaves its Last seen as it is.
-pub(super) fn unmute(
+/// Unmutes the item `key` names, and leaves its Last seen as it is. Returns how many rows were removed.
+fn unmute_in(
     connection: &Connection,
     repository: &RepositoryName,
     key: ItemKey,
-) -> rusqlite::Result<()> {
+) -> rusqlite::Result<usize> {
     let (kind, number) = key_columns(key);
-    connection
-        .execute(
-            "DELETE FROM muted WHERE repository = :repository AND kind = :kind AND number = :number",
-            named_params! { ":repository": repository, ":kind": kind, ":number": number },
+    connection.execute(
+        "DELETE FROM muted WHERE repository = :repository AND kind = :kind AND number = :number",
+        named_params! { ":repository": repository, ":kind": kind, ":number": number },
+    )
+}
+
+/// Unmutes the item `key` names and records the action in Action history in one transaction (#1172).
+pub(super) fn unmute(
+    connection: &mut Connection,
+    repository: &RepositoryName,
+    key: ItemKey,
+    now: OffsetDateTime,
+) -> rusqlite::Result<()> {
+    let transaction = connection.transaction()?;
+    if unmute_in(&transaction, repository, key)? > 0 {
+        action_history::record(
+            &transaction,
+            repository,
+            action_history::ActionEntry::Item(ItemAction::Unmute, key),
+            now,
         )
-        .map(drop)
+        .map(drop)?;
+    }
+    transaction.commit()
 }
 
 /// Mark Seen on `numbers` up to `up_to`, acknowledging `findings`, the Stale reviews the window drew on them
@@ -1041,21 +1134,39 @@ pub(super) fn mute_author(
             },
         )
         .map(drop)?;
+    action_history::record(
+        &transaction,
+        repository,
+        action_history::ActionEntry::Author(AuthorAction::MuteAuthor, &muting.author),
+        now,
+    )
+    .map(drop)?;
     transaction.commit()
 }
 
-/// Unmutes `author`, and leaves Last seen as it is. An item the user muted on its own stays Muted.
+/// Unmutes `author`, leaves Last seen as it is, and records the action in Action history in one transaction
+/// (#1172). An item the user muted on its own stays Muted.
 pub(super) fn unmute_author(
-    connection: &Connection,
+    connection: &mut Connection,
     repository: &RepositoryName,
     author: &Login,
+    now: OffsetDateTime,
 ) -> rusqlite::Result<()> {
-    connection
-        .execute(
-            "DELETE FROM muted_authors WHERE repository = :repository AND login = :login",
-            named_params! { ":repository": repository, ":login": author },
+    let transaction = connection.transaction()?;
+    let deleted = transaction.execute(
+        "DELETE FROM muted_authors WHERE repository = :repository AND login = :login",
+        named_params! { ":repository": repository, ":login": author },
+    )?;
+    if deleted > 0 {
+        action_history::record(
+            &transaction,
+            repository,
+            action_history::ActionEntry::Author(AuthorAction::UnmuteAuthor, author),
+            now,
         )
-        .map(drop)
+        .map(drop)?;
+    }
+    transaction.commit()
 }
 
 /// Turns `repository`'s "Show muted" to `show` (#825).
@@ -1105,6 +1216,7 @@ pub(super) fn pin(
     connection: &mut Connection,
     repository: &RepositoryName,
     number: u32,
+    now: OffsetDateTime,
 ) -> rusqlite::Result<()> {
     let transaction = connection.transaction()?;
     let asked = named_params! { ":repository": repository, ":number": number };
@@ -1122,8 +1234,17 @@ pub(super) fn pin(
     let pinned = transaction.query_row(query, asked, |_| Ok(())).optional()?;
     if pinned.is_some() {
         let key = ItemKey::Issue { number };
-        unarchive(&transaction, repository, key)?;
+        unarchive_in(&transaction, repository, key).map(drop)?;
         forget_brought_back(&transaction, repository, key)?;
+        if inserted > 0 {
+            action_history::record(
+                &transaction,
+                repository,
+                action_history::ActionEntry::Item(ItemAction::Pin, key),
+                now,
+            )
+            .map(drop)?;
+        }
     }
     transaction.commit()
 }
@@ -1140,12 +1261,22 @@ pub(super) fn unpin(
 ) -> rusqlite::Result<()> {
     let transaction = connection.transaction()?;
     let deleted = delete_pin(&transaction, repository, number)?;
-    if deleted > 0 && is_closed_issue(&transaction, repository, number)? {
-        let judged = Judged {
-            archived: vec![ItemKey::Issue { number }],
-            closings: BTreeSet::from([number]),
-        };
-        archive_closed_in(&transaction, repository, &judged, now)?;
+    if deleted > 0 {
+        let key = ItemKey::Issue { number };
+        if is_closed_issue(&transaction, repository, number)? {
+            let judged = Judged {
+                archived: vec![key],
+                closings: BTreeSet::from([number]),
+            };
+            archive_closed_in(&transaction, repository, &judged, now)?;
+        }
+        action_history::record(
+            &transaction,
+            repository,
+            action_history::ActionEntry::Item(ItemAction::Unpin, key),
+            now,
+        )
+        .map(drop)?;
     }
     transaction.commit()
 }
@@ -1341,7 +1472,7 @@ pub(super) fn follow_state(
             record_state_move(connection, repository, key.number())?;
             forget_brought_back(connection, repository, key)?;
             forget_closing(connection, repository, key.number())?;
-            unarchive(connection, repository, key)
+            unarchive_in(connection, repository, key).map(drop)
         }
         StateMove::Stayed => Ok(()),
     }
@@ -1465,7 +1596,7 @@ pub(super) fn bring_back(
             named_params! { ":repository": repository, ":number": number, ":issue": ISSUE },
         )?;
         if kept > 0 {
-            unarchive(&transaction, repository, ItemKey::Issue { number: *number })?;
+            unarchive_in(&transaction, repository, ItemKey::Issue { number: *number }).map(drop)?;
         }
     }
     for number in &opened.openings {
@@ -1605,19 +1736,37 @@ fn muted(
     Ok(found)
 }
 
-/// Unarchives the item `key` names, and leaves its Last seen as it is.
-pub(super) fn unarchive(
+/// Unarchives the item `key` names, and leaves its Last seen as it is. Returns how many rows were removed.
+fn unarchive_in(
     connection: &Connection,
     repository: &RepositoryName,
     key: ItemKey,
-) -> rusqlite::Result<()> {
+) -> rusqlite::Result<usize> {
     let (kind, number) = key_columns(key);
-    connection
-        .execute(
-            "DELETE FROM archived WHERE repository = :repository AND kind = :kind AND number = :number",
-            named_params! { ":repository": repository, ":kind": kind, ":number": number },
+    connection.execute(
+        "DELETE FROM archived WHERE repository = :repository AND kind = :kind AND number = :number",
+        named_params! { ":repository": repository, ":kind": kind, ":number": number },
+    )
+}
+
+/// Unarchives the item `key` names and records the action in Action history in one transaction (#1172).
+pub(super) fn unarchive(
+    connection: &mut Connection,
+    repository: &RepositoryName,
+    key: ItemKey,
+    now: OffsetDateTime,
+) -> rusqlite::Result<()> {
+    let transaction = connection.transaction()?;
+    if unarchive_in(&transaction, repository, key)? > 0 {
+        action_history::record(
+            &transaction,
+            repository,
+            action_history::ActionEntry::Item(ItemAction::Unarchive, key),
+            now,
         )
-        .map(drop)
+        .map(drop)?;
+    }
+    transaction.commit()
 }
 
 /// The archived items of `items`.

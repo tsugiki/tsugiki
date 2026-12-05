@@ -36,8 +36,8 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
       then the rest by last update.
     - **By last update**: each item newest first by its last update.
 
-    The Inbox, Archived and Muted keep their own order and show no switch. The items with nothing waiting
-    on the user stay in the one list, with no heading or fold of their own.
+    The Inbox, Archived, Action history and Muted keep their own order and show no switch. The items with
+    nothing waiting on the user stay in the one list, with no heading or fold of their own.
 
     One rule moves the cursor and the Detail pane when the selected item leaves its place, in every list
     ([#1052](https://github.com/tsugiki/tsugiki/issues/1052)). Its terms:

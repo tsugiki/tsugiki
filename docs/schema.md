@@ -338,6 +338,16 @@ erDiagram
         INTEGER number
         INTEGER tree_read
     }
+    action_history {
+        INTEGER id PK
+        TEXT repository
+        TEXT action
+        TEXT target_kind
+        INTEGER item_number "nullable"
+        TEXT author "nullable"
+        INTEGER at
+        INTEGER undone_at "nullable"
+    }
     read_only {
         TEXT repository PK
         TEXT token_kind

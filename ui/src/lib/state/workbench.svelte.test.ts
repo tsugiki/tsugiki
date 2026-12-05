@@ -6,6 +6,7 @@ import {
   type ListOrder,
 } from "$lib/data/bindings";
 import {
+  actionHistoryPage,
   done,
   inboxPage,
   listedIssue,
@@ -20,6 +21,7 @@ import { catchChanged } from "$lib/testing/state";
 import {
   SEARCH_PAUSE_MS,
   WorkbenchState,
+  type ActionHistoryEntry,
   type CachedItem,
   type FilterLine,
   type InboxCursor,
@@ -32,6 +34,7 @@ vi.mock("$lib/data/bindings", () => ({
   commands: {
     workbench: vi.fn(),
     inbox: vi.fn(),
+    actionHistory: vi.fn(),
     searchInbox: vi.fn(),
     fillInboxPlaceholders: vi.fn(),
     personQuery: vi.fn(),
@@ -2879,6 +2882,137 @@ describe("WorkbenchState's Inbox", () => {
     });
     await undoing;
     expect(state.cursor?.number).toBe(1);
+    state.stop();
+  });
+
+  it("loads, pages, deduplicates, refreshes and reports errors for Action history", async () => {
+    const { send } = catchChanged();
+    const entry = (id: number, number: number, undone = false): ActionHistoryEntry => ({
+      id,
+      target: "item",
+      action: "archive",
+      key: { kind: "issue", number },
+      title: `Issue ${String(number)}`,
+      at: "2026-11-04T10:00:00Z",
+      undone,
+    });
+    vi.mocked(commands.workbench).mockResolvedValue(answer(1));
+    vi.mocked(commands.actionHistory)
+      .mockResolvedValueOnce(actionHistoryPage([entry(5, 50), entry(4, 40)], 4))
+      .mockResolvedValueOnce(actionHistoryPage([entry(4, 40), entry(3, 30)], 3))
+      .mockResolvedValueOnce(actionHistoryPage([entry(5, 50, true), entry(4, 40), entry(3, 30)], 3))
+      .mockResolvedValueOnce(refused("disk offline"))
+      .mockResolvedValueOnce(actionHistoryPage([entry(2, 20), entry(1, 10)], null))
+      .mockResolvedValueOnce(
+        actionHistoryPage([entry(5, 50, true), entry(4, 40), entry(3, 30), entry(2, 20), entry(1, 10)], null),
+      )
+      .mockResolvedValueOnce(actionHistoryPage([], null))
+      .mockResolvedValueOnce(actionHistoryPage([], null));
+
+    const state = new WorkbenchState("python/cpython");
+    await state.load();
+    await state.select({ kind: "action_history" });
+    expect(state.title).toBe("Action history");
+    expect(state.shown).toEqual({ kind: "action_history" });
+    expect(state.actionHistory?.map((e) => e.id)).toEqual([5, 4]);
+    expect(state.olderToRead).toBe(true);
+    expect(commands.actionHistory).toHaveBeenLastCalledWith("python/cpython", { kind: "latest" });
+
+    // Scrolling to the end pages older entries and deduplicates overlap by ID.
+    await state.readOlder();
+    expect(commands.actionHistory).toHaveBeenLastCalledWith("python/cpython", { kind: "older", after: 4 });
+    expect(state.actionHistory?.map((e) => e.id)).toEqual([5, 4, 3]);
+    expect(state.olderToRead).toBe(true);
+
+    // A changed event (such as Undo) rereads through the current cursor and reflects Undone in place.
+    send("python/cpython");
+    await nextTask();
+    expect(commands.actionHistory).toHaveBeenLastCalledWith("python/cpython", { kind: "through", until: 3 });
+    expect(state.actionHistory?.[0]?.undone).toBe(true);
+
+    // A failed older read keeps entries and records olderError.
+    await state.readOlder();
+    expect(state.olderError).toBe("disk offline");
+    expect(state.actionHistory?.map((e) => e.id)).toEqual([5, 4, 3]);
+
+    // Reading the final older page clears olderError and olderToRead.
+    await state.readOlder();
+    expect(state.olderError).toBeUndefined();
+    expect(state.olderToRead).toBe(false);
+    expect(state.actionHistory?.map((e) => e.id)).toEqual([5, 4, 3, 2, 1]);
+
+    // A changed event once all entries are loaded rereads with `all`.
+    send("python/cpython");
+    await nextTask();
+    expect(commands.actionHistory).toHaveBeenLastCalledWith("python/cpython", { kind: "all" });
+
+    // An action sent from the Detail pane while Action history is shown uses whole Workbench as its listing.
+    vi.mocked(commands.pin).mockResolvedValueOnce(done);
+    await state.pin(50);
+    expect(commands.pin).toHaveBeenCalledWith(
+      "python/cpython",
+      50,
+      expect.objectContaining({ listing: { kind: "workbench", view: { kind: "whole" } } }),
+    );
+
+    // Switching away clears actionHistory; switching back starts from latest, and rereads with all at end.
+    await state.select({ kind: "whole" });
+    expect(state.actionHistory).toBeUndefined();
+    await state.select({ kind: "action_history" });
+    expect(state.actionHistory).toEqual([]);
+    send("python/cpython");
+    await nextTask();
+    expect(commands.actionHistory).toHaveBeenLastCalledWith("python/cpython", { kind: "all" });
+
+    // A failed Action history query reports its error.
+    vi.mocked(commands.actionHistory).mockResolvedValueOnce(refused("corrupt store"));
+    send("python/cpython");
+    await nextTask();
+    expect(state.error).toBe("corrupt store");
+    state.stop();
+  });
+
+  it("drops an Action history older read when a queued refresh reaches the end or another view lands", async () => {
+    const { send } = catchChanged();
+    const entry = (id: number, number: number): ActionHistoryEntry => ({
+      id,
+      target: "item",
+      action: "archive",
+      key: { kind: "issue", number },
+      title: `Issue ${String(number)}`,
+      at: "2026-11-04T10:00:00Z",
+      undone: false,
+    });
+    const refresh = Promise.withResolvers<ReturnType<typeof actionHistoryPage>>();
+    const older = Promise.withResolvers<ReturnType<typeof actionHistoryPage>>();
+    vi.mocked(commands.workbench).mockResolvedValue(answer(1));
+    vi.mocked(commands.actionHistory)
+      .mockResolvedValueOnce(actionHistoryPage([entry(2, 20)], 2))
+      .mockReturnValueOnce(refresh.promise)
+      .mockResolvedValueOnce(actionHistoryPage([entry(2, 20)], 2))
+      .mockReturnValueOnce(older.promise);
+
+    const state = new WorkbenchState("python/cpython");
+    await state.load();
+    await state.select({ kind: "action_history" });
+
+    // Queue a changed refresh that finishes with older: null before a queued readOlder runs.
+    send("python/cpython");
+    const skipping = state.readOlder();
+    refresh.resolve(actionHistoryPage([entry(2, 20), entry(1, 10)], null));
+    await skipping;
+    expect(commands.actionHistory).toHaveBeenCalledTimes(2);
+    expect(state.actionHistory?.map((e) => e.id)).toEqual([2, 1]);
+
+    // Switch away and back so olderToRead is true again, then switch away while an older read is in flight.
+    await state.select({ kind: "whole" });
+    await state.select({ kind: "action_history" });
+    const dropped = state.readOlder();
+    await state.select({ kind: "whole" });
+    older.resolve(actionHistoryPage([entry(1, 10)], null));
+    await dropped;
+    expect(state.shown).toEqual({ kind: "whole" });
+    expect(state.actionHistory).toBeUndefined();
     state.stop();
   });
 });

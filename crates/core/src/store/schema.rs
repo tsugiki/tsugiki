@@ -97,6 +97,7 @@ const TABLES: &[(&str, Diagram)] = &[
     ("muted_authors", Diagram::UserAndSync),
     ("show_muted", Diagram::UserAndSync),
     ("pinned", Diagram::UserAndSync),
+    ("action_history", Diagram::UserAndSync),
     ("read_only", Diagram::UserAndSync),
     ("closings", Diagram::UserAndSync),
     ("openings", Diagram::UserAndSync),

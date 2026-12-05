@@ -18,13 +18,14 @@ export class Visits<T> {
     this.#recency = recency;
   }
 
-  /** Goes to `place`, which drops the places ahead of where the user was. */
-  visit(place: T) {
+  /** Goes to `place`, dropping the places ahead of a new visit, and returns the entry on show. */
+  visit(place: T): T {
     const here = this.#places[this.#at];
-    if (here !== undefined && this.#same(here, place)) return;
+    if (here !== undefined && this.#same(here, place)) return here;
     this.#places = [...this.#places.slice(0, this.#at + 1), place];
     this.#at += 1;
     this.#remember(place);
+    return place;
   }
 
   /** The place before, if there is one, which the user is now at. */

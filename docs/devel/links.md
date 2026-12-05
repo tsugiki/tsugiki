@@ -19,7 +19,8 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
     records the items opened in the Detail pane and the file views over a PR's Files tab
     ([definitions.md](definitions.md)), and nothing else: switching views in the Sidebar adds nothing, and
     re-opening the item already shown adds nothing. Each Repository has its own history, which starts fresh
-    when you switch to it.
+    when you switch to it. Each Issue visit comes back at its last scroll position. Opening an Issue from
+    the list starts at the top.
   - An Issue or PR anywhere else on GitHub opens in a **Peek** popup that Tsugiki renders from the API: title,
     state, author, description, the last few comments, with Open in browser and, for an added Repository, Open
     in Tsugiki. GitHub can't be embedded in a frame.

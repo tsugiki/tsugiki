@@ -697,7 +697,16 @@ it("keeps how far down the user scrolled its pane", async () => {
 
   await fireEvent.scroll(pane);
 
-  expect(state.scrollTop).toBe(300);
+  expect(state.scroll.top).toBe(300);
+});
+
+it("keeps the saved scroll position while the Issue is unavailable", async () => {
+  const state = await shown(null);
+  state.scroll = { top: 300 };
+
+  await fireEvent.scroll(screen.getByRole("region", { name: "Issue view" }));
+
+  expect(state.scroll.top).toBe(300);
 });
 
 it("says why it can't show the Issue", async () => {

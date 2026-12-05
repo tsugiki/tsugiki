@@ -17,10 +17,11 @@ use crate::error::{Error, ErrorKind};
 use crate::facts::issue_content::IssueContent;
 use crate::facts::pull_request_content::PullRequestContent;
 use crate::fetching::{
-    CommentAsk, Fetched, Fetching, Headless, InboxSearchAsk, Item, ItemFetch, ItemUnfetched,
-    NoHead, PLACEHOLDER_BATCH, ScreenMove,
+    Fetched, Fetching, Headless, InboxSearchAsk, Item, ItemFetch, ItemUnfetched, NoHead,
+    PLACEHOLDER_BATCH, ScreenMove, WriteAction, WriteAsk, WriteWait,
 };
 use crate::filters::FilterQuery;
+use crate::github::close::{Close, CloseFacts};
 use crate::github::in_flight::{self, AnnounceInFlight, Asking};
 use crate::github::item::Numbered;
 use crate::github::{GitHub, GitHubAccess};
@@ -58,7 +59,7 @@ pub(super) enum GitHubMessage {
     },
     /// The user asked to refresh the open Repository now.
     Refresh,
-    Comment(CommentAsk, StoreReader),
+    Write(WriteAsk, StoreReader),
     /// The user saved the Filter that searches `query` in `repository`, whose first whole search runs ahead
     /// of the sync's next step (#471).
     FilterSearch {
@@ -246,7 +247,7 @@ pub(super) enum Turn {
     RefreshRepository,
     /// The user asked to refresh the open Repository.
     RefreshNow,
-    Comment(CommentAsk, StoreReader),
+    Write(WriteAsk, StoreReader),
     /// The window opened this Repository, so it needs to know when its last sync was.
     Opened(RepositoryName),
     /// An Issue or a PR on screen needs its conversation read from GitHub.
@@ -353,7 +354,7 @@ impl Refreshes {
             .take_while(|message| {
                 !matches!(message, GitHubMessage::Stop | GitHubMessage::Stopped(_))
             })
-            .position(|message| matches!(message, GitHubMessage::Comment(..)));
+            .position(|message| matches!(message, GitHubMessage::Write(..)));
         first
             .and_then(|index| backlog.remove(index))
             .or_else(|| backlog.pop_front())
@@ -452,11 +453,18 @@ impl Refreshes {
                     | GitHubMessage::FetchUnstored { .. }
                     | GitHubMessage::Size { .. },
                 ) => {}
-                Ok(GitHubMessage::Comment(ask, _)) => answer(
-                    &ask.reply,
+                Ok(GitHubMessage::Write(ask, _)) => answer(
+                    &ask.wait.reply,
                     Err(Error::new(
                         ErrorKind::NoToken,
-                        "Tsugiki needs a GitHub token to send a comment.",
+                        match ask.action {
+                            WriteAction::Comment { .. } => {
+                                "Tsugiki needs a GitHub token to send a comment."
+                            }
+                            WriteAction::Close(_) => {
+                                "Tsugiki needs a GitHub token to close an item."
+                            }
+                        },
                     )),
                 ),
                 Ok(GitHubMessage::Search(ask)) => answer(
@@ -495,7 +503,7 @@ impl Refreshes {
                     return Turn::Opened(repository);
                 }
                 Ok(GitHubMessage::Refresh) => return Turn::RefreshNow,
-                Ok(GitHubMessage::Comment(ask, reader)) => return Turn::Comment(ask, reader),
+                Ok(GitHubMessage::Write(ask, reader)) => return Turn::Write(ask, reader),
                 Ok(GitHubMessage::Fetch(fetched)) => return Turn::Fetch(fetched),
                 Ok(GitHubMessage::FetchUnstored { item, reply }) => {
                     return Turn::FetchUnstored(item, reply);
@@ -633,18 +641,18 @@ fn until_connected(
             Ok(github) => return Some((github, syncs)),
             Err(unconnected) => {
                 let read = refreshes.wait_for_token(board, store, &mut syncs)?;
-                connected = unconnected.connect(board, store, read);
                 // The window still says each item on screen needs a token, so it reads them now.
-                if connected.is_ok() {
+                connected = unconnected.connect(board, store, read).inspect(|_| {
                     refreshes.on_screen.borrow_mut().all_due(Instant::now());
-                }
+                });
             }
         }
     }
 }
 
 struct PendingWrite {
-    ask: CommentAsk,
+    item: Item,
+    wait: WriteWait,
     read_back: ReadBack,
 }
 
@@ -652,24 +660,66 @@ enum ReadBack {
     Comment {
         subject: crate::facts::pull_requests::NodeId,
         since: OffsetDateTime,
+        body: String,
+    },
+    Close {
+        subject: crate::facts::pull_requests::NodeId,
+        close: Close,
     },
 }
 
 impl PendingWrite {
-    fn check(&self, github: &GitHub, store: &Store) -> Result<Result<(), Error>, Error> {
-        let comment = match &self.read_back {
-            ReadBack::Comment { subject, since } => {
-                github.find_posted_comment(subject, &self.ask.body, *since)?
+    fn check(
+        &self,
+        parts: ThreadParts<'_>,
+        context: &WriteContext<'_>,
+    ) -> Result<Result<(), Error>, Error> {
+        let ThreadParts {
+            board,
+            store,
+            github,
+        } = parts;
+        let item = &self.item;
+        match &self.read_back {
+            ReadBack::Comment {
+                subject,
+                since,
+                body,
+            } => {
+                let found = github.find_posted_comment(subject, body, *since)?;
+                Ok(match found {
+                    Some(comment) => keep_comment(board, store, item, comment),
+                    None => Err(Error::new(ErrorKind::WriteRefused, "Not sent")),
+                })
             }
-        };
-        Ok(match comment {
-            Some(comment) => write::save_comment(store, &self.ask.item, comment),
-            None => Err(Error::new(ErrorKind::WriteRefused, "Not sent")),
-        })
+            ReadBack::Close { subject, close } => {
+                let found = github.asking(close_request(item), || {
+                    github.read_back_close(subject, close)
+                });
+                let observed = found?;
+                let confirmed = close.matches(&observed);
+                let open = observed.is_open();
+                let saved = keep_close(board, store, context, (item, observed));
+                Ok(saved.and_then(|()| {
+                    if confirmed {
+                        Ok(())
+                    } else {
+                        Err(Error::new(
+                            ErrorKind::WriteRefused,
+                            if open {
+                                "GitHub reports that this item is still open."
+                            } else {
+                                "GitHub reports that this item closed with a different outcome."
+                            },
+                        ))
+                    }
+                }))
+            }
+        }
     }
 
     fn checking(&mut self) {
-        if let Some(tell) = self.ask.checking.0.take() {
+        if let Some(tell) = self.wait.checking.0.take() {
             tell();
         }
     }
@@ -682,18 +732,22 @@ struct ReadBackQueue {
 }
 
 impl ReadBackQueue {
-    fn post_comment(
+    fn write(
         &mut self,
         parts: ThreadParts<'_>,
-        context: CommentContext<'_>,
-        ask: CommentAsk,
+        context: WriteContext<'_>,
+        (reader, ask): (&StoreReader, WriteAsk),
     ) {
         if self.writes.iter().any(|check| {
-            let item = &check.ask.item;
-            item.number == ask.item.number && item.repository.is_same(&ask.item.repository)
+            let same_kind = matches!(
+                (&check.read_back, &ask.action),
+                (ReadBack::Comment { .. }, WriteAction::Comment { .. })
+                    | (ReadBack::Close { .. }, WriteAction::Close(_))
+            );
+            same_kind && check.item.is(&ask.item)
         }) {
-            answer(&ask.reply, Err(Error::write_outcome_unknown()));
-        } else if let Some(check) = post_comment(parts, context, ask) {
+            answer(&ask.wait.reply, Err(Error::write_outcome_unknown()));
+        } else if let Some(check) = send_write(parts, context, (reader, ask)) {
             self.writes.push_back(check);
         }
     }
@@ -706,8 +760,7 @@ impl ReadBackQueue {
             store,
             github,
         }: ThreadParts<'_>,
-        (syncs, status_due): (&mut Syncs, Instant),
-        status_interval: Duration,
+        context: WriteContext<'_>,
     ) -> bool {
         let Some(mut check) = self.writes.pop_front() else {
             return false;
@@ -722,9 +775,16 @@ impl ReadBackQueue {
             }
             return false;
         }
-        match check.check(github, store) {
+        match check.check(
+            ThreadParts {
+                board,
+                store,
+                github,
+            },
+            &context,
+        ) {
             Ok(result) => {
-                finish_comment(board, check.ask, result);
+                answer(&check.wait.reply, result);
                 board.hour_points(github.hour_points());
                 board.points_back(github.points_back());
                 self.retry_at = None;
@@ -735,14 +795,16 @@ impl ReadBackQueue {
                 self.writes.push_front(check);
                 board.hour_points(github.hour_points());
                 board.points_back(github.points_back());
-                syncs.after_fetch_failure(&problem, status_due);
+                context
+                    .syncs
+                    .after_fetch_failure(&problem, context.status_due);
                 self.retry_at = if matches!(
                     problem.kind,
                     ErrorKind::Offline | ErrorKind::RateLimited { .. }
                 ) {
                     None
                 } else {
-                    Some(Instant::now() + status_interval)
+                    Some(Instant::now() + context.refreshes.intervals.status)
                 };
                 if problem.kind.speaks_for_all_of_github() {
                     tell_problem(board, problem, store);
@@ -753,59 +815,142 @@ impl ReadBackQueue {
     }
 }
 
-fn finish_comment(board: &mut StatusBoard, ask: CommentAsk, result: Result<(), Error>) {
-    let CommentAsk { item, reply, .. } = ask;
-    if result.is_ok() {
-        board.changed(&Change {
-            repository: item.repository,
-            items: vec![item.number],
-        });
-    }
-    answer(&reply, result);
-}
-
-struct CommentContext<'a> {
-    settings: &'a LatestReader<SettingsView>,
-    reader: &'a StoreReader,
+struct WriteContext<'a> {
+    refreshes: &'a Refreshes,
     syncs: &'a mut Syncs,
     status_due: Instant,
 }
 
-fn post_comment(
+fn keep_comment(
+    board: &mut StatusBoard,
+    store: &Store,
+    item: &Item,
+    comment: crate::facts::issue_content::IssueComment,
+) -> Result<(), Error> {
+    write::save_comment(store, item, comment)?;
+    board.changed(&written_item(item));
+    Ok(())
+}
+
+fn written_item(item: &Item) -> Change {
+    Change {
+        repository: item.repository.clone(),
+        items: vec![item.number],
+    }
+}
+
+fn keep_close(
+    board: &mut StatusBoard,
+    store: &Store,
+    context: &WriteContext<'_>,
+    result: (&Item, CloseFacts),
+) -> Result<(), Error> {
+    let (item, observed) = result;
+    let repository = &item.repository;
+    if !observed.is(repository, item.number) {
+        return Err(Error::new(
+            ErrorKind::WriteOutcomeUnknown,
+            "GitHub returned a different item.",
+        ));
+    }
+    let saved = match observed {
+        CloseFacts::Issue {
+            facts, activity, ..
+        } => store.save_fetched_issues(repository, vec![facts], vec![activity]),
+        CloseFacts::PullRequest {
+            facts, activity, ..
+        } => store.save_fetched_pull_requests(repository, vec![*facts], vec![activity]),
+    };
+    if let Err(problem) = saved {
+        return Err(Error::new(
+            ErrorKind::WriteOutcomeUnknown,
+            &format!(
+                "GitHub answered the close check, but Tsugiki couldn't save the result. {}",
+                problem.message
+            ),
+        ));
+    }
+    let settings = context
+        .refreshes
+        .settings
+        .read(|view| view.repository(repository.clone()));
+    if let Err(problem) = crate::sync::archive_closings(store, (repository, &settings)) {
+        board.problem(problem);
+    }
+    let change = written_item(item);
+    hand_over_heads(&context.refreshes.fetching, context.syncs, &change);
+    board.changed(&change);
+    Ok(())
+}
+
+fn close_request(item: &Item) -> Asking {
+    Asking::Close {
+        repository: item.repository.clone(),
+        number: item.number,
+    }
+}
+
+fn send_write(
     ThreadParts {
         board,
         store,
         github,
     }: ThreadParts<'_>,
-    CommentContext {
-        settings,
-        reader,
-        syncs,
-        status_due,
-    }: CommentContext<'_>,
-    ask: CommentAsk,
+    context: WriteContext<'_>,
+    request: (&StoreReader, WriteAsk),
 ) -> Option<PendingWrite> {
-    let sent_at = github.clock().at(ask.sent_at);
-    let result = match write::post_comment(github, settings, reader, (&ask.item, &ask.body)) {
-        Ok(comment) => write::save_comment(store, &ask.item, comment),
-        Err(write::SendFailure::Unconfirmed { subject, began }) => {
-            // GitHub reports creation times at whole-second precision.
-            let began = began.max(sent_at);
-            let since = began.replace_nanosecond(0).unwrap_or(began);
+    let (reader, WriteAsk { item, action, wait }) = request;
+    let settings = &context.refreshes.settings;
+    let result = match action {
+        WriteAction::Comment { body, sent_at } => {
+            let sent_at = github.clock().at(sent_at);
+            match write::post_comment(github, settings, reader, (&item, &body)) {
+                Ok(comment) => keep_comment(board, store, &item, comment).map(|()| None),
+                Err(write::SendFailure::Unconfirmed { subject, began }) => {
+                    // GitHub reports creation times at whole-second precision.
+                    let began = began.max(sent_at);
+                    let since = began.replace_nanosecond(0).unwrap_or(began);
+                    Ok(Some(ReadBack::Comment {
+                        subject,
+                        since,
+                        body,
+                    }))
+                }
+                Err(write::SendFailure::Failed(problem)) => Err(problem),
+            }
+        }
+        WriteAction::Close(action) => github.asking(close_request(&item), || {
+            let close = write::resolve_close(github, settings, reader, (&item, action))?;
+            match write::close_item(github, settings, reader, (&item, &close)) {
+                Ok(observed) => {
+                    keep_close(board, store, &context, (&item, observed)).map(|()| None)
+                }
+                Err(write::SendFailure::Unconfirmed { subject, .. }) => {
+                    Ok(Some(ReadBack::Close { subject, close }))
+                }
+                Err(write::SendFailure::Failed(problem)) => Err(problem),
+            }
+        }),
+    };
+    match result {
+        Ok(Some(read_back)) => {
             return Some(PendingWrite {
-                ask,
-                read_back: ReadBack::Comment { subject, since },
+                item,
+                wait,
+                read_back,
             });
         }
-        Err(write::SendFailure::Failed(problem)) => {
+        Ok(None) => answer(&wait.reply, Ok(())),
+        Err(problem) => {
             if problem.kind.speaks_for_all_of_github() {
-                syncs.after_fetch_failure(&problem, status_due);
+                context
+                    .syncs
+                    .after_fetch_failure(&problem, context.status_due);
                 tell_problem(board, problem.clone(), store);
             }
-            Err(problem)
+            answer(&wait.reply, Err(problem));
         }
-    };
-    finish_comment(board, ask, result);
+    }
     None
 }
 
@@ -834,8 +979,11 @@ pub(super) fn watch(
                 store,
                 github: &github,
             },
-            (&mut syncs, due.status),
-            intervals.status,
+            WriteContext {
+                refreshes,
+                syncs: &mut syncs,
+                status_due: due.status,
+            },
         ) {
             continue;
         }
@@ -886,19 +1034,18 @@ pub(super) fn watch(
                     board.set(answer);
                 }
             }
-            Turn::Comment(ask, reader) => pending.post_comment(
+            Turn::Write(ask, reader) => pending.write(
                 ThreadParts {
                     board,
                     store,
                     github: &github,
                 },
-                CommentContext {
-                    settings: &refreshes.settings,
-                    reader: &reader,
+                WriteContext {
+                    refreshes,
                     syncs: &mut syncs,
                     status_due: due.status,
                 },
-                ask,
+                (&reader, ask),
             ),
             Turn::Opened(repository) => show_last_sync(board, store, repository),
             Turn::Problem(problem) => board.problem(problem),

@@ -60,11 +60,53 @@ use time::OffsetDateTime;
 use tsugiki_test_git::{pass_on, wait_for_message};
 use tsugiki_token::testing::NO_GH;
 
+mod close;
 mod comment;
 mod held;
 mod in_flight;
 mod no_token;
 mod rate_limit;
+
+fn seeded_for_writes(name: &str) -> (Folders, TempPath) {
+    let (folders, folder) = temp_folders(name);
+    let db = Store::open(&folders.database()).unwrap();
+    db.save_issue_content(
+        &gcmon(),
+        7,
+        IssueContent {
+            id: Some(crate::facts::pull_requests::NodeId::new("I_7".to_owned())),
+            ..empty_conversation()
+        },
+    )
+    .unwrap();
+    db.save_pull_request_content(
+        &gcmon(),
+        8,
+        (
+            PullRequestContent {
+                conversation: IssueContent {
+                    id: Some(crate::facts::pull_requests::NodeId::new("PR_8".to_owned())),
+                    ..empty_conversation()
+                },
+                reviews: Vec::new(),
+                earlier_reviews: 0,
+                head: None,
+                pending: Vec::new(),
+            },
+            hours_ago(2),
+        ),
+    )
+    .unwrap();
+    db.close();
+    (folders, folder)
+}
+
+fn access(transport: impl Transport + 'static) -> GitHubAccess {
+    GitHubAccess {
+        transport: Box::new(transport),
+        token_from: SIGNED_IN,
+    }
+}
 
 /// A real store that keeps nothing once it closes.
 fn empty_store() -> Store {
@@ -2063,7 +2105,7 @@ fn named_for_github(message: GitHubMessage) -> String {
         GitHubMessage::Check { name, reply } => SessionMessage::Check { name, reply },
         GitHubMessage::Sync { repository } => SessionMessage::Sync { repository },
         GitHubMessage::Refresh => SessionMessage::Refresh,
-        GitHubMessage::Comment(ask, _) => SessionMessage::Comment(ask),
+        GitHubMessage::Write(ask, _) => SessionMessage::Write(ask),
         GitHubMessage::Fetch(fetched) => SessionMessage::Fetch(fetched),
         GitHubMessage::Screen(moved) => SessionMessage::Screen(moved),
         GitHubMessage::FetchUnstored { item, reply } => {

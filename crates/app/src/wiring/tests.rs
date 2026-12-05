@@ -394,10 +394,17 @@ fn a_conversation_write_goes_to_the_session_and_back_with_its_error() {
         "post_comment",
         json!({ "input": {"repository": CPYTHON, "number": 12, "body": "  "}, "checking": "__CHANNEL__:8" }),
     );
+    let close = wired.ask(
+        "close_on_github",
+        json!({ "input": {
+            "repository": CPYTHON, "number": 12, "action": { "kind": "not_planned" }
+        }, "checking": "__CHANNEL__:9" }),
+    );
     drop(wired.stop());
 
     assert_eq!(answer.unwrap_err()["kind"], "conflict");
     assert_eq!(empty.unwrap_err()["kind"], "query_refused");
+    assert_eq!(close.unwrap_err()["kind"], "conflict");
 }
 
 #[test]

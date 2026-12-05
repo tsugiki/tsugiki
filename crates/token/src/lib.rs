@@ -376,6 +376,20 @@ impl NodeId {
 pub enum Write {
     /// `addComment`: a comment on an Issue, or on a PR's Conversation, which `subject` names.
     AddComment { subject: NodeId, body: String },
+    /// Closes an Issue with its reason and, for a duplicate, the canonical Issue.
+    CloseIssue {
+        subject: NodeId,
+        reason: IssueCloseReason,
+    },
+    /// Closes a PR without merging it.
+    ClosePullRequest { subject: NodeId },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IssueCloseReason {
+    Completed,
+    NotPlanned,
+    Duplicate { canonical: NodeId },
 }
 
 /// The fixed text of a mutation, from which [`mutation_query`] writes its operation.
@@ -393,6 +407,16 @@ const ADD_COMMENT: Mutation = Mutation {
     input: "AddCommentInput",
     field: "addComment",
 };
+const CLOSE_ISSUE: Mutation = Mutation {
+    operation: "CloseIssue",
+    input: "CloseIssueInput",
+    field: "closeIssue",
+};
+const CLOSE_PULL_REQUEST: Mutation = Mutation {
+    operation: "ClosePullRequest",
+    input: "ClosePullRequestInput",
+    field: "closePullRequest",
+};
 
 impl Write {
     /// The name of the write's operation, by which the core logs the write and finds its recording.
@@ -405,6 +429,30 @@ impl Write {
         match self {
             Self::AddComment { subject, body } => {
                 serde_json::json!({ "input": { "subjectId": subject, "body": body } })
+            }
+            Self::CloseIssue { subject, reason } => {
+                #[derive(Serialize)]
+                #[serde(rename_all = "camelCase")]
+                struct Input<'a> {
+                    issue_id: &'a NodeId,
+                    state_reason: &'static str,
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    duplicate_issue_id: Option<&'a NodeId>,
+                }
+                let (state_reason, duplicate_issue_id) = match reason {
+                    IssueCloseReason::Completed => ("COMPLETED", None),
+                    IssueCloseReason::NotPlanned => ("NOT_PLANNED", None),
+                    IssueCloseReason::Duplicate { canonical } => ("DUPLICATE", Some(canonical)),
+                };
+                let input = Input {
+                    issue_id: subject,
+                    state_reason,
+                    duplicate_issue_id,
+                };
+                serde_json::json!({ "input": input })
+            }
+            Self::ClosePullRequest { subject } => {
+                serde_json::json!({ "input": { "pullRequestId": subject } })
             }
         }
     }
@@ -420,6 +468,8 @@ impl Write {
     fn mutation(&self) -> &'static Mutation {
         match self {
             Self::AddComment { .. } => &ADD_COMMENT,
+            Self::CloseIssue { .. } => &CLOSE_ISSUE,
+            Self::ClosePullRequest { .. } => &CLOSE_PULL_REQUEST,
         }
     }
 }

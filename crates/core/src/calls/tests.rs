@@ -87,7 +87,7 @@ impl Setup {
                 | SessionMessage::ClearUndo
                 | SessionMessage::Sync { .. }
                 | SessionMessage::Refresh
-                | SessionMessage::Comment(_)
+                | SessionMessage::Write(_)
                 | SessionMessage::SettingsChanged(..)
                 | SessionMessage::Mark { .. }
                 | SessionMessage::Patched(..)
@@ -223,7 +223,7 @@ fn synced_and_saved(messages: &Receiver<SessionMessage>) -> Vec<String> {
             | SessionMessage::Undo { .. }
             | SessionMessage::ClearUndo
             | SessionMessage::Refresh
-            | SessionMessage::Comment(_)
+            | SessionMessage::Write(_)
             | SessionMessage::Mark { .. }
             | SessionMessage::Patched(..)
             | SessionMessage::Saved(_) => None,

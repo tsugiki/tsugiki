@@ -180,6 +180,11 @@ the comment GitHub returned. The GitHub thread then announces a change and repli
 Conversation rereads the Store even if a sync is paused. See
 [ADR 0026](adr/0026-github-writes-go-first-and-are-acknowledged-after-the-store-commit.md).
 
+Closing an Issue or PR uses the same write queue. The GitHub thread resolves a duplicate's canonical Issue,
+then asks the Store to save the closed item and applies the sync's archive rules before announcing the
+change. The read-back queue checks an unconfirmed close against the item's state and, for duplicates, the
+canonical Issue's ID.
+
 ## Where the data lives
 
 - **What GitHub says**, and the user's own state such as Last seen, is in one SQLite file, `tsugiki.db`

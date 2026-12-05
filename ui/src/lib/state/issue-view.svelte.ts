@@ -25,10 +25,9 @@ export type IssueContent = IssueContent_Serialize;
 export type IssueView = IssueView_Serialize;
 
 export class IssueViewState extends DetailState<IssueView> {
-  /** How far down the user scrolled this view's pane, in pixels, so the pane comes back there after a PR
-   * from its tree has hidden it (#296). The pane writes it as it scrolls, and reads it when it shows. It
-   * isn't `$state`: the pane would then set its scroll on each scroll event, and fight a smooth scroll. */
-  scrollTop = 0;
+  /** This visit's scroll position. Changing visits restores the position, and scrolling updates it in
+   * place so the pane doesn't fight a smooth scroll. */
+  scroll = $state.raw({ top: 0 });
   /** Whether the Issue's fully merged PRs show, unfolded from their line (#588). It stays as the user left
    * it while a PR from the tree hides the view. */
   mergedShown = $state(false);

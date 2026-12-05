@@ -1,6 +1,8 @@
 // What the last action on an item did, which a floating panel in the window's corner says (#1072).
 import type { ItemKey, UndoAction } from "$lib/data/bindings";
 
+export type { UndoAction };
+
 /** How long the panel says what an action did, in milliseconds, until the pointer on it holds it. */
 export const NOTICE_MS = 5000;
 

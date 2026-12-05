@@ -422,8 +422,8 @@ impl Keeper {
                 (self.links.borrow_mut()).put_first(&item.repository);
                 self.fetch_unstored(item, reply);
             }
-            SessionMessage::Comment(ask) => {
-                telling.to_github(GitHubMessage::Comment(ask, self.reader.clone()));
+            SessionMessage::Write(ask) => {
+                telling.to_github(GitHubMessage::Write(ask, self.reader.clone()));
             }
             SessionMessage::Search(ask) => telling.to_github(GitHubMessage::Search(ask)),
             SessionMessage::FillPlaceholders {

@@ -311,7 +311,13 @@
               }}
             />
             {#key `${repository}#${String(pr.number)}`}
-              <ConversationComposer {repository} number={pr.number} />
+              <ConversationComposer
+                {repository}
+                number={pr.number}
+                kind="pull_request"
+                open={view.state === "OPEN"}
+                {repositoryState}
+              />
             {/key}
           {:else}
             <p class="byline">{PR_UNREAD[pr.failedRead ?? "reading"]}</p>

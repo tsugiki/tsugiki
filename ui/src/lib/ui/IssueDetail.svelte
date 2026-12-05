@@ -300,7 +300,13 @@
           onlink={(address) => void links.openLink(address)}
         />
         {#key `${repository}#${String(issue.number)}`}
-          <ConversationComposer {repository} number={issue.number} />
+          <ConversationComposer
+            {repository}
+            number={issue.number}
+            kind="issue"
+            open={view.state === "OPEN"}
+            {repositoryState}
+          />
         {/key}
       {:else}
         <p class="byline">{UNREAD[issue.failedRead ?? "reading"]}</p>

@@ -2,8 +2,10 @@
   import { SvelteMap } from "svelte/reactivity";
 
   type Status =
-    | { kind: "ready" | "sending" | "checking" | "closed" }
-    | { kind: "refused" | "uncertain"; message: string; resetsAt: string | null };
+    | { kind: "ready" | "posting" | "sending" | "checking" }
+    | { kind: "closed"; observed: boolean }
+    | { kind: "refused"; message: string; resetsAt: string | null; action: CloseAction }
+    | { kind: "uncertain"; message: string };
 
   const pending = new SvelteMap<string, { status: Status }>();
 </script>
@@ -21,29 +23,46 @@
     kind,
     open,
     repositoryState,
+    comment,
   }: {
     repository: string;
     number: number;
     kind: "issue" | "pull_request";
     open: boolean;
     repositoryState?: RepositoryState | undefined;
+    comment?: { disabled: boolean; post: () => Promise<boolean> };
   } = $props();
 
   const item = untrack(() => `${repository.toLowerCase()}#${String(number)}`);
+  const withComment = untrack(() => comment !== undefined);
+  const combinedKey = `${item}:comment`;
+  const key = withComment ? combinedKey : item;
+  const otherKey = withComment ? item : combinedKey;
   const local = $state<{ status: Status }>({ status: { kind: "ready" } });
-  const attempt = pending.get(item) ?? local;
+  const attempt = pending.get(key) ?? local;
   let expanded = $state(false);
   let reason = $state<"completed" | "not_planned" | "duplicate">("completed");
   let target = $state("");
   const readOnly = $derived((repositoryState?.read_only.length ?? 0) > 0);
   const offline = $derived(repositoryState?.connection === "offline");
-  const label = $derived(kind === "issue" ? "Close issue" : "Close pull request");
+  const label = $derived(
+    withComment ? "Comment and close" : kind === "issue" ? "Close issue" : "Close pull request",
+  );
   const status = $derived(attempt.status);
-  const locked = $derived(status.kind !== "ready" && status.kind !== "refused");
+  const other = $derived(pending.get(otherKey)?.status);
+  const otherClosing = $derived(
+    other !== undefined && other.kind !== "refused" && !(other.kind === "closed" && other.observed),
+  );
+  const unavailable = $derived(!open || readOnly || otherClosing);
+  const canChoose = $derived(status.kind === "ready" || (!withComment && status.kind === "refused"));
   $effect(() => {
-    if (!open && status.kind === "closed") {
+    if (status.kind !== "closed") return;
+    if (withComment ? open && status.observed : !open) {
       attempt.status = { kind: "ready" };
+      pending.delete(key);
       expanded = false;
+    } else if (!open && !status.observed) {
+      status.observed = true;
     }
   });
   const action = $derived.by((): CloseAction | null => {
@@ -64,41 +83,82 @@
 
   async function close(event: SubmitEvent) {
     event.preventDefault();
-    if (!expanded || !open || readOnly || offline || locked || self || action === null || pending.has(item))
+    if (
+      !expanded ||
+      unavailable ||
+      offline ||
+      !canChoose ||
+      self ||
+      action === null ||
+      comment?.disabled ||
+      pending.has(key)
+    )
       return;
+    const selected = action;
+    if (comment) {
+      attempt.status = { kind: "posting" };
+      pending.set(key, attempt);
+      if (!(await comment.post())) {
+        attempt.status = { kind: "ready" };
+        pending.delete(key);
+        return;
+      }
+    }
+    await sendClose(selected);
+  }
+
+  async function sendClose(action: CloseAction) {
     attempt.status = { kind: "sending" };
-    pending.set(item, attempt);
+    const sent = attempt.status;
+    pending.set(key, attempt);
     const result = await closeItem({ repository, number, action }, () => {
-      if (attempt.status.kind === "sending") attempt.status = { kind: "checking" };
+      if (attempt.status === sent) attempt.status = { kind: "checking" };
     });
     if (result.status === "ok") {
-      attempt.status = { kind: "closed" };
+      attempt.status = { kind: "closed", observed: false };
     } else {
       const { error } = result;
-      attempt.status = {
-        kind: !("kind" in error) || error.kind === "write_outcome_unknown" ? "uncertain" : "refused",
-        message: error.message,
-        resetsAt: pointsBackIn(error),
-      };
+      attempt.status =
+        !("kind" in error) || error.kind === "write_outcome_unknown"
+          ? { kind: "uncertain", message: error.message }
+          : { kind: "refused", message: error.message, resetsAt: pointsBackIn(error), action };
     }
-    if (attempt.status.kind !== "uncertain") pending.delete(item);
+    if (!withComment && attempt.status.kind !== "uncertain") pending.delete(key);
+  }
+
+  function retryClose(event: SubmitEvent) {
+    event.preventDefault();
+    if (unavailable || offline || status.kind !== "refused") return;
+    void sendClose(status.action);
   }
 </script>
 
 {#if status.kind === "sending"}
-  <p role="status">Closing…</p>
+  <p role="status">{withComment ? "Comment posted. Closing…" : "Closing…"}</p>
 {:else if status.kind === "checking"}
-  <p role="status">GitHub may have closed this item. Checking its state when GitHub is reachable.</p>
+  <p role="status">
+    {withComment ? "Comment posted. " : ""}GitHub may have closed this item. Checking its state when GitHub is
+    reachable.
+  </p>
 {:else if status.kind === "refused" || status.kind === "uncertain"}
   <p role="alert">
+    {#if withComment}
+      {status.kind === "refused" ? "Comment posted. Close failed." : "Comment posted. Close unconfirmed."}
+    {/if}
     <span>{status.message}</span>
     {#if status.kind === "refused" && status.resetsAt}
       Try again after <time datetime={status.resetsAt}>{stampOf(status.resetsAt)}</time>.
     {/if}
   </p>
+{:else if status.kind === "closed" && withComment}
+  <p role="status">Comment posted. {kind === "issue" ? "Issue closed." : "Pull request closed."}</p>
 {/if}
 
-{#if open && !readOnly && !locked}
+{#if !unavailable && withComment && status.kind === "refused"}
+  <form onsubmit={retryClose}>
+    <button type="submit" disabled={offline}>Retry close</button>
+  </form>
+{:else if !unavailable && canChoose}
   {#if expanded}
     <form onsubmit={close}>
       {#if kind === "issue"}
@@ -140,12 +200,15 @@
             expanded = false;
           }}>Cancel</button
         >
-        <button type="submit" disabled={offline || self || action === null}>{label}</button>
+        <button type="submit" disabled={offline || self || action === null || comment?.disabled}
+          >{label}</button
+        >
       </div>
     </form>
   {:else}
     <button
       type="button"
+      disabled={withComment && (offline || comment?.disabled)}
       onclick={() => {
         expanded = true;
       }}>{label}</button

@@ -170,6 +170,68 @@ fn a_mirror_sits_in_its_repositorys_folder() {
     );
 }
 
+/// Loopback hosts for `NO_PROXY` and `no_proxy` so local HTTP fixtures bypass any proxy inherited from the
+/// shell.
+const LOOPBACK_NO_PROXY: &str = "localhost,127.0.0.1,::1";
+
+/// The real `git`, with loopback proxy bypass in its environment so local HTTP fixtures reach `127.0.0.1`
+/// without affecting concurrent tests or the application's git commands.
+struct LoopbackGit;
+
+impl Git for LoopbackGit {
+    fn start(&self, args: &[&OsStr], input: &[u8]) -> io::Result<Started> {
+        let bypass = OsStr::new(LOOPBACK_NO_PROXY);
+        let (git, output) =
+            live::start_git_with_env(args, input, &[("NO_PROXY", bypass), ("no_proxy", bypass)])?;
+        Ok(Started {
+            run: Box::new(git),
+            output: Box::new(output),
+        })
+    }
+
+    fn read(&self, args: &[&OsStr]) -> io::Result<String> {
+        LiveGit.read(args)
+    }
+
+    fn read_patch_ids(&self, mirror: &Path, of: &PatchesOf) -> io::Result<Vec<FilePatch>> {
+        LiveGit.read_patch_ids(mirror, of)
+    }
+}
+
+/// Accepts one connection on `server` before `patience` runs out, polling a nonblocking listener so a git
+/// that fails to connect times out instead of hanging the test.
+#[expect(
+    clippy::disallowed_types,
+    reason = "local loopback fixture for the mirror shutdown test"
+)]
+fn accept_within(server: &TcpListener, patience: Duration) -> io::Result<std::net::TcpStream> {
+    server.set_nonblocking(true)?;
+    let deadline = Instant::now() + patience;
+    loop {
+        match server.accept() {
+            Ok((stream, _)) => {
+                // An accepted socket can inherit nonblocking mode from the listener; restore blocking mode so
+                // read timeouts work as expected.
+                stream.set_nonblocking(false)?;
+                return Ok(stream);
+            }
+            Err(cause) if cause.kind() == io::ErrorKind::WouldBlock => {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        format!(
+                            "git did not connect to the local clone fixture within {patience:?}"
+                        ),
+                    ));
+                }
+                thread::sleep(Duration::from_millis(10).min(left));
+            }
+            Err(cause) => return Err(cause),
+        }
+    }
+}
+
 #[test]
 fn quitting_stops_a_clone_under_way() {
     let place = Place::new("quits");
@@ -177,7 +239,8 @@ fn quitting_stops_a_clone_under_way() {
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = server.local_addr().unwrap();
     let (announcing, announced) = channel();
-    let mirrors = Mirrors::start(
+    let mirrors = Mirrors::with_git(
+        Box::new(LoopbackGit),
         Ok(place.folders.clone()),
         Remotes::under(format!("http://127.0.0.1:{}/", address.port())),
         cloning_only(announcing),
@@ -185,7 +248,7 @@ fn quitting_stops_a_clone_under_way() {
     let hello = named("octo-org/hello");
 
     mirrors.requests().clone_mirror(hello.clone(), download());
-    let (mut waiting_git, _) = server.accept().unwrap();
+    let mut waiting_git = accept_within(&server, Duration::from_secs(10)).unwrap();
     waiting_git
         .set_read_timeout(Some(Duration::from_secs(10)))
         .unwrap();
@@ -209,6 +272,24 @@ fn quitting_stops_a_clone_under_way() {
         "git's helper still holds the connection: {after_quitting:?}"
     );
     assert!(!place.folders.mirror(&hello).exists());
+}
+
+#[test]
+fn accept_within_times_out_when_no_client_connects() {
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let started = Instant::now();
+
+    let result = accept_within(&server, Duration::from_millis(50));
+
+    let error = result.expect_err("accepting without a client should time out");
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    assert!(
+        error
+            .to_string()
+            .contains("git did not connect to the local clone fixture"),
+        "{error}"
+    );
+    assert!(started.elapsed() < SOON, "{:?}", started.elapsed());
 }
 
 #[test]

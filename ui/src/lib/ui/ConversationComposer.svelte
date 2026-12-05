@@ -14,7 +14,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { pointsBackIn } from "$lib/state/answer";
-  import { postComment } from "$lib/state/conversation";
+  import { postComment } from "$lib/state/item-write";
   import { stampOf } from "./time";
 
   let { repository, number }: { repository: string; number: number } = $props();

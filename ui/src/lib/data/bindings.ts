@@ -844,7 +844,7 @@ export type CloningChanged_Deserialize = Cloning | null;
 /**  Sent when a mirror's clone moves on, and when it ends, so the status bar can say. */
 export type CloningChanged_Serialize = Cloning | null;
 
-/**  What the Detail pane asks GitHub to close. */
+/**  The close actions the Detail pane can send to GitHub. */
 export type CloseAction = { kind: "completed" } | { kind: "not_planned" } | { kind: "duplicate"; repository: RepositoryName; number: number } | { kind: "pull_request" };
 
 export type CloseInput = {

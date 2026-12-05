@@ -1,10 +1,10 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { expect, it, vi } from "vitest";
-import { postComment } from "$lib/state/conversation";
+import { postComment } from "$lib/state/item-write";
 import ConversationComposer from "./ConversationComposer.svelte";
 
-vi.mock("$lib/state/conversation", () => ({ postComment: vi.fn() }));
+vi.mock("$lib/state/item-write", () => ({ postComment: vi.fn() }));
 
 const post = vi.mocked(postComment);
 

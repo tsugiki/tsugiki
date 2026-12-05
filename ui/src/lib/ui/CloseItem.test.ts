@@ -1,13 +1,12 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { beforeEach, expect, it, vi } from "vitest";
-import { commands } from "$lib/data/bindings";
+import { closeItem } from "$lib/state/item-write";
 import { done } from "$lib/testing/fixtures";
 import CloseItem from "./CloseItem.svelte";
 
-vi.mock("$lib/data/bindings", () => ({ commands: { closeOnGithub: vi.fn() } }));
-vi.mock("$lib/data/channel", () => ({ Channel: class {} }));
+vi.mock("$lib/state/item-write", () => ({ closeItem: vi.fn() }));
 
-const close = vi.mocked(commands.closeOnGithub);
+const close = vi.mocked(closeItem);
 const issue = { repository: "owner/project", number: 42, kind: "issue", open: true } as const;
 const button = (name = "Close issue") => screen.getByRole<HTMLButtonElement>("button", { name });
 
@@ -67,7 +66,7 @@ it("keeps a close locked until the refreshed pane shows the closed Issue", async
   );
   pending.resolve(done);
   await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
-  close.mock.calls[0]?.[1].onmessage(true);
+  close.mock.calls[0]?.[1]();
   await rerender({ open: false });
   expect(screen.queryByRole("status")).toBeNull();
   await rerender({ open: true });
@@ -78,7 +77,7 @@ it("keeps a close locked until the refreshed pane shows the closed Issue", async
 it("blocks another close while read-back waits, including after reopening the pane", async () => {
   const pending = Promise.withResolvers<Awaited<ReturnType<typeof close>>>();
   close.mockImplementationOnce((_input, checking) => {
-    checking.onmessage(true);
+    checking();
     return pending.promise;
   });
   const pr = { ...issue, kind: "pull_request" } as const;
@@ -133,7 +132,7 @@ it.each(["write_outcome_unknown", "interrupted_call"] as const)(
   "keeps Close unavailable when the result is %s",
   async (kind) => {
     const message = "Lost GitHub's close confirmation.";
-    if (kind === "interrupted_call") close.mockRejectedValueOnce(new Error(message));
+    if (kind === "interrupted_call") close.mockResolvedValueOnce({ status: "error", error: { message } });
     else close.mockResolvedValueOnce({ status: "error", error: { kind, message } });
     render(CloseItem, { ...issue, number: kind === "interrupted_call" ? 11 : 12 });
     await fireEvent.click(button());

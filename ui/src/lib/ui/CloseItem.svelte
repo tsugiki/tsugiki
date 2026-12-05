@@ -10,9 +10,8 @@
 
 <script lang="ts">
   import { untrack } from "svelte";
-  import { commands, type CloseAction } from "$lib/data/bindings";
-  import { Channel } from "$lib/data/channel";
-  import { ask, pointsBackIn } from "$lib/state/answer";
+  import { pointsBackIn } from "$lib/state/answer";
+  import { closeItem, type CloseAction } from "$lib/state/item-write";
   import type { RepositoryState } from "$lib/state/repository-state.svelte";
   import { stampOf } from "./time";
 
@@ -69,12 +68,8 @@
       return;
     attempt.status = { kind: "sending" };
     pending.set(item, attempt);
-    const result = await ask(() => {
-      const checking = new Channel<boolean>();
-      checking.onmessage = () => {
-        if (attempt.status.kind === "sending") attempt.status = { kind: "checking" };
-      };
-      return commands.closeOnGithub({ repository, number, action }, checking);
+    const result = await closeItem({ repository, number, action }, () => {
+      if (attempt.status.kind === "sending") attempt.status = { kind: "checking" };
     });
     if (result.status === "ok") {
       attempt.status = { kind: "closed" };

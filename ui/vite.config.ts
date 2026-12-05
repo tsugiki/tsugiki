@@ -55,6 +55,8 @@ export default defineConfig({
         "../scripts/coverage-run.ts",
         // coverage: captures the real commands' output on disk.
         "../scripts/logged-command.ts",
+        // coverage: runs the real browser tests, with parsing in playwright-summary.ts.
+        "../scripts/e2e.ts",
         // coverage: launches the real type checks.
         "../scripts/typecheck.ts",
         // coverage: lists a real milestone's tickets on GitHub, with its logic in pr.ts and tickets.ts.

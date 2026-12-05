@@ -51,6 +51,8 @@ export default defineConfig({
         "../scripts/test-servers.ts",
         // coverage: runs the real crate tests, with its reporting logic in crate-test-summary.ts.
         "../scripts/test-crate.ts",
+        // coverage: runs the real release build and packaging, with reporting in artifact-summary.ts.
+        "../scripts/build.ts",
         // coverage: launches the real coverage gates.
         "../scripts/coverage-run.ts",
         // coverage: captures the real commands' output on disk.

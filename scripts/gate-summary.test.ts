@@ -5,20 +5,9 @@ import {
   executeGatePlan,
   formatGateRunSummary,
   gateFailureExcerpt,
-  isGateSuite,
   partitionGates,
-  SUITE_GATES,
 } from "./gate-summary.ts";
 import { EVERY_JOB } from "./scope.ts";
-
-describe("isGateSuite", () => {
-  it("accepts preflight and check, and rejects other names", () => {
-    expect(isGateSuite("preflight")).toBe(true);
-    expect(isGateSuite("check")).toBe(true);
-    expect(isGateSuite("quick")).toBe(false);
-    expect(isGateSuite(undefined)).toBe(false);
-  });
-});
 
 describe("branchJobs", () => {
   it("runs every job on main", () => {
@@ -45,33 +34,22 @@ describe("branchJobs", () => {
 
 describe("partitionGates", () => {
   it("skips Rust gates in preflight for a UI-only branch while preserving order", () => {
-    expect(partitionGates(SUITE_GATES.preflight, ["ui", "e2e"])).toEqual({
-      run: ["rustfmt", "prettier", "doc-width", "dupes", "typos", "svelte-check", "vitest"],
+    expect(partitionGates(["rustfmt", "clippy", "vitest", "rust-coverage"], ["ui", "e2e"])).toEqual({
+      run: ["rustfmt", "vitest"],
       skipped: ["clippy", "rust-coverage"],
     });
   });
 
   it("skips e2e in check for a scripts-only branch", () => {
-    expect(partitionGates(SUITE_GATES.check, ["rust", "dependencies", "ui"])).toEqual({
-      run: [
-        "lint",
-        "doc-width",
-        "dupes",
-        "svelte-check",
-        "vitest",
-        "clippy",
-        "rust-coverage",
-        "deny",
-        "machete",
-        "release-check",
-      ],
+    expect(partitionGates(["doc-width", "clippy", "deny", "e2e"], ["rust", "dependencies", "ui"])).toEqual({
+      run: ["doc-width", "clippy", "deny"],
       skipped: ["e2e"],
     });
   });
 
   it("runs every gate in check when every job is needed", () => {
-    expect(partitionGates(SUITE_GATES.check, EVERY_JOB)).toEqual({
-      run: [...SUITE_GATES.check],
+    expect(partitionGates(["clippy", "deny", "e2e"], EVERY_JOB)).toEqual({
+      run: ["clippy", "deny", "e2e"],
       skipped: [],
     });
   });
@@ -146,6 +124,15 @@ describe("gateFailureExcerpt", () => {
     expect(excerpt).not.toContain("error: Recipe `vitest` failed on line 165 with exit code 1");
   });
 
+  it("keeps the wrapped log and Clippy diagnostic on a compiler failure", async () => {
+    const excerpt = await gateFailureExcerpt([
+      "Result: failed | Recipe: clippy | Time: 1.0s | Exit: 42",
+      "Log: /repo/output.log",
+      "error[E0308]: mismatched types",
+    ]);
+    expect(excerpt).toEqual(["Gate log: /repo/output.log", "error[E0308]: mismatched types"]);
+  });
+
   it("falls back when a wrapped header has no following Log line", async () => {
     const lines = ["Result: failed | Recipe: clippy | Time: 1.0s | Exit: 1", "unexpected stderr line"];
     expect(await gateFailureExcerpt(lines)).toEqual(["unexpected stderr line"]);
@@ -167,6 +154,22 @@ describe("gateFailureExcerpt", () => {
       ...Array<string>(9).fill("later output"),
     ]);
   });
+
+  it.each([[[]], [["Result: failed | Recipe: vitest | Time: 4.2s | Exit: 42", "Log: /repo/output.log"]]])(
+    "prefers the failing test after incidental stderr (%j)",
+    async (header) => {
+      const excerpt = await gateFailureExcerpt([
+        ...header,
+        "error: incidental console output",
+        ...Array<string>(20).fill("ordinary context"),
+        "FAIL ui/src/widget.test.ts > actual failure",
+        "AssertionError: expected 1 to be 2",
+      ]);
+      expect(excerpt).toContain("FAIL ui/src/widget.test.ts > actual failure");
+      expect(excerpt).not.toContain("error: incidental console output");
+      if (header.length > 0) expect(excerpt[0]).toBe("Gate log: /repo/output.log");
+    },
+  );
 
   it("falls back to a bounded tail with line-length truncation when no diagnostic matches", async () => {
     const long = "x".repeat(240);

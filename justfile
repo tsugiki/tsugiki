@@ -41,7 +41,7 @@ worktree-remove ticket:
 # `--check` runs `just check` in place of `just quick`, and `--release` ships a release/ branch: ask first.
 # Run `just quick`, then push the branch and open its PR
 ship *args:
-    node scripts/ship.ts {{args}}
+    node scripts/ship.ts {{args}}{{native_exit}}
 
 # Start a release's PR on a clean, current main: make the branch, set the version, rename CHANGELOG's WIP
 prepare-release version:
@@ -88,13 +88,16 @@ portable-zip:
 fmt:
     npm run fmt
 
+rust_test_gates := "clippy rust-coverage"
+rust_gates := rust_test_gates + " deny machete"
+
 # Run every test CI runs, once each, one at a time. The coverage gate runs the Rust tests and checks the
 # bindings, so `cargo-test` and `stale-bindings` stay out. It runs no doctests: nextest runs none, and the
 # workspace has none. `smoke` isn't one: it opens a window and presses real keys.
 # Like CI, it skips the Rust gates on a branch that changes only `ui/` and docs, and the Playwright specs on
 # one that changes only scripts and docs
 check:
-    @node scripts/gate-run.ts check{{native_exit}}
+    @node scripts/gate-run.ts check lint doc-width dupes svelte-check vitest {{rust_gates}} release-check e2e{{native_exit}}
 
 # The fastest gates go first. The Vitest and Rust tests run in full: their coverage gates count every file,
 # so a change can fail them in a file it never touched.
@@ -104,7 +107,7 @@ check:
 # `.github/`: a PR that changes its workflows ships with `just ship --check`, and CI checks the rest.
 # Run the gates a first push most often fails on, one at a time, and stop at the first that fails
 preflight:
-    @node scripts/gate-run.ts preflight{{native_exit}}
+    @node scripts/gate-run.ts preflight svelte-check vitest {{rust_test_gates}}{{native_exit}}
 
 # `just ship` runs it before each push. Each of these failed CI on its own often enough to be worth seconds.
 # typos runs through pre-commit, which CONTRIBUTING.md says how to install. Its first run downloads the hook.
@@ -113,29 +116,29 @@ quick: rustfmt prettier doc-width dupes typos
 
 # Check the formatting, lint with ESLint, and run the pre-commit hooks on the workflows and the spelling
 lint:
-    npm run lint
+    npm run lint{{native_exit}}
 
 # Check the Rust formatting
 rustfmt:
-    npm run rustfmt
+    npm run rustfmt{{native_exit}}
 
 # Check the formatting of the UI, the scripts and the workflows with Prettier
 prettier:
-    npm run prettier
+    npm run prettier{{native_exit}}
 
 # Fail on a line of Markdown, a comment or a docstring past 110 columns
 doc-width:
-    npm run doc-width
+    npm run doc-width{{native_exit}}
 
 # Fail when two files hold the same block of code, unless scripts/copies.ts lets the repeat stay
 dupes:
-    npm run dupes
+    npm run dupes{{native_exit}}
 
 # It goes through pre-commit, as CI's `pre-commit` job does, so both run the typos that
 # `.pre-commit-config.yaml` pins, with `_typos.toml`.
 # Check the spelling with typos
 typos:
-    npm run typos
+    npm run typos{{native_exit}}
 
 # List the prose this branch adds that's worth rereading, or that of the files you name. It never fails.
 prose-check *files:
@@ -147,22 +150,22 @@ typecheck:
 
 # Type check the UI with svelte-check
 svelte-check:
-    @node scripts/typecheck.ts svelte-check
+    @node scripts/typecheck.ts svelte-check{{native_exit}}
 
 # Lint Rust with Clippy
 clippy:
-    @node scripts/typecheck.ts clippy
+    @node scripts/typecheck.ts clippy{{native_exit}}
 
 # Run Clippy, `rust-coverage`, `deny` and `machete`, unless the branch changes only `ui/` and docs
 rust-gates:
-    node scripts/gates.ts clippy rust-coverage deny machete
+    node scripts/gates.ts {{rust_gates}}
 
 # Run the Vitest and Rust tests, and check the generated bindings
 test: vitest cargo-test stale-bindings
 
 # Run the Vitest tests with their coverage gate
 vitest:
-    @node scripts/coverage-run.ts vitest
+    @node scripts/coverage-run.ts vitest{{native_exit}}
 
 # Run the Vitest files named, without the coverage gate, their paths relative to ui/
 vitest-file +files:
@@ -206,23 +209,23 @@ alias coverage := rust-coverage
 
 # Run the Rust tests with their coverage gate, and check the generated bindings
 rust-coverage:
-    @node scripts/coverage-run.ts rust-coverage
+    @node scripts/coverage-run.ts rust-coverage{{native_exit}}
 
 # Check the Rust dependencies with cargo-deny
 deny:
-    npm run deny
+    npm run deny{{native_exit}}
 
 # Look for unused Rust dependencies
 machete:
-    npm run machete
+    npm run machete{{native_exit}}
 
 # Print a tag's release notes, or those of the version in Cargo.toml, and fail if they're missing
 release-check tag="":
-    node scripts/release-check.ts {{tag}}
+    node scripts/release-check.ts {{tag}}{{native_exit}}
 
 # Run the Playwright tests, all of them or the specs named, whose paths are relative to ui/
 e2e *args:
-    @npm run e2e:local -- {{args}}
+    @npm run e2e:local -- {{args}}{{native_exit}}
 
 # Open a real window and press real keys, which takes the foreground. `just smoke --at 3520,80` places it.
 smoke *args:

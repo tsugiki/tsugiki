@@ -5,8 +5,6 @@ import type { TestOutput } from "./crate-test-summary.ts";
 import { keepLogTail, previewLine } from "./log-preview.ts";
 import { changedJobs, EVERY_JOB, type Git, type Job } from "./scope.ts";
 
-export type GateSuite = "preflight" | "check";
-
 /** The gates CI can skip, each with CI's job for it. A gate not listed here always runs. */
 export const JOB_OF: Readonly<Record<string, Job>> = {
   clippy: "rust",
@@ -15,38 +13,6 @@ export const JOB_OF: Readonly<Record<string, Job>> = {
   machete: "dependencies",
   e2e: "e2e",
 };
-
-/** The gates each suite runs, in order, matching the dependencies in `justfile`. */
-export const SUITE_GATES: Readonly<Record<GateSuite, readonly string[]>> = {
-  preflight: [
-    "rustfmt",
-    "prettier",
-    "doc-width",
-    "dupes",
-    "typos",
-    "svelte-check",
-    "vitest",
-    "clippy",
-    "rust-coverage",
-  ],
-  check: [
-    "lint",
-    "doc-width",
-    "dupes",
-    "svelte-check",
-    "vitest",
-    "clippy",
-    "rust-coverage",
-    "deny",
-    "machete",
-    "release-check",
-    "e2e",
-  ],
-};
-
-export function isGateSuite(value: string | undefined): value is GateSuite {
-  return value === "preflight" || value === "check";
-}
 
 /** The jobs the branch needs since it left origin/main, or every job on main or when git can't say. */
 export function branchJobs(runGit: Git, listUntracked: () => string[]): readonly Job[] {
@@ -114,8 +80,9 @@ export function executeGatePlan<T extends GateStepResult>(
 const JUST_RECIPE_FAILED = /^error: recipe `[^`]+` failed\b/i;
 const WRAPPED_FAILED = /^Result: failed \| /;
 const WRAPPED_LOG = /^Log: (.+)$/;
+const TEST_FAILURE = /^\s*(?:(?:FAIL|ABORT|TIMEOUT)\b|✘|First failure:)/;
 const DIAGNOSTIC =
-  /^\s*(?:error(?:\[[^\]]+\])?:|Error:|FAIL\b|ABORT\b|TIMEOUT\b|Diff in |\[warn\] |✖ \d+ problem|Found \d+ |\d+:\d+\s+error\b)|^[^\s:][^:]*:\d+(?::\d+)?(?:: | is \d+ columns)/;
+  /^\s*(?:error(?:\[[^\]]+\])?:|Error:|Diff in |\[warn\] |✖ \d+ problem|Found \d+ |\d+:\d+\s+error\b)|^[^\s:][^:]*:\d+(?::\d+)?(?:: | is \d+ columns)/;
 
 const MAX_EXCERPT_LINES = 12;
 
@@ -129,6 +96,7 @@ export async function gateFailureExcerpt(lines: TestOutput): Promise<string[]> {
   const tail: string[] = [];
   const wrapped: string[] = [];
   const window: string[] = [];
+  const failedTest: string[] = [];
   let sawWrappedHeader = false;
   let readingWrapped = false;
 
@@ -148,15 +116,18 @@ export async function gateFailureExcerpt(lines: TestOutput): Promise<string[]> {
         continue;
       }
     }
-    if (readingWrapped) {
-      if (line.trim() !== "" && wrapped.length < MAX_EXCERPT_LINES) {
-        wrapped.push(previewLine(line));
-      }
-      continue;
+    const preview = previewLine(line);
+    if (failedTest.length === 0 && TEST_FAILURE.test(line)) {
+      failedTest.push(...tail.slice(-2), preview);
+    } else if (failedTest.length > 0 && failedTest.length < MAX_EXCERPT_LINES) {
+      failedTest.push(preview);
     }
 
-    const preview = previewLine(line);
-    if (window.length === 0 && DIAGNOSTIC.test(line)) {
+    if (readingWrapped) {
+      if (line.trim() !== "" && wrapped.length < MAX_EXCERPT_LINES) {
+        wrapped.push(preview);
+      }
+    } else if (window.length === 0 && DIAGNOSTIC.test(line)) {
       window.push(...tail.slice(-2), preview);
     } else if (window.length > 0 && window.length < MAX_EXCERPT_LINES) {
       window.push(preview);
@@ -164,7 +135,12 @@ export async function gateFailureExcerpt(lines: TestOutput): Promise<string[]> {
     keepLogTail(tail, line);
   }
 
-  if (wrapped.length > 0) return wrapped;
+  if (wrapped.length > 0) {
+    return failedTest.length > 0
+      ? [...wrapped.slice(0, 1), ...failedTest.slice(0, MAX_EXCERPT_LINES - 1)]
+      : wrapped;
+  }
+  if (failedTest.length > 0) return failedTest;
   return window.length > 0 ? window : tail;
 }
 

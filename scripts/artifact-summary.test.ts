@@ -9,8 +9,9 @@ test("reports the Windows binary and all finished bundles", async () => {
     [
       `\u001b[32m    Built application at: ${binary}\u001b[0m`,
       "    Finished 2 bundles at:",
-      `        ${installer}`,
+      `        ${installer} (45.10 MiB)`,
       `        ${setup}`,
+      "    Info Shipping",
       "    /some/unrelated/path",
     ],
     "build",
@@ -19,15 +20,28 @@ test("reports the Windows binary and all finished bundles", async () => {
   expect(artifacts).toEqual([binary, installer, setup]);
 });
 
-test("reports macOS bundles and ignores an interrupted bundle list", async () => {
+test("reports macOS bundles, updater archives and signatures", async () => {
   const app = "/Build Folder/Tsugiki.app";
   const dmg = "/Build Folder/Tsugiki 0.3.8.dmg";
+  const updater = app + ".tar.gz";
+  const signature = updater + ".sig";
   const { artifacts } = await artifactSummary(
-    ["Finished 1 bundle at:", "", "Other output", "/unrelated", "Finished 2 bundles at:", app, dmg],
+    [
+      "Finished 1 bundle at:",
+      "",
+      "Other output",
+      "/unrelated",
+      "Finished 2 bundles at:",
+      app,
+      dmg + " (18.00 MB)",
+      updater + " (updater) (1023 B)",
+      "Finished 1 updater signature at:",
+      signature,
+    ],
     "build",
     false,
   );
-  expect(artifacts).toEqual([app, dmg]);
+  expect(artifacts).toEqual([app, dmg, updater, signature]);
 });
 
 test("reports the portable ZIP with spaces", async () => {

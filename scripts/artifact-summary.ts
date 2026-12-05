@@ -15,7 +15,7 @@ export async function artifactSummary(
   const artifacts = new Set<string>();
   const tail: string[] = [];
   let diagnostic: string | undefined;
-  let bundlesLeft = 0;
+  let readingBundles = false;
   for await (const raw of lines) {
     const line = stripVTControlCharacters(raw).trim();
     if (failed) {
@@ -37,15 +37,14 @@ export async function artifactSummary(
 
     const binary = /^Built application at: (.+)$/.exec(line)?.[1];
     if (binary) artifacts.add(binary);
-    const bundles = /^Finished (\d+) bundles? at:$/.exec(line)?.[1];
-    if (bundles) {
-      bundlesLeft = Number(bundles);
-    } else if (line && bundlesLeft > 0) {
+    if (/^Finished \d+ (?:bundles?|updater signatures?) at:$/.test(line)) {
+      readingBundles = true;
+    } else if (line && readingBundles) {
       if (absolutePath(line)) {
-        artifacts.add(line);
-        bundlesLeft--;
+        // Tauri appends the updater label and the size to some bundle paths.
+        artifacts.add(line.replace(/(?: \(updater\))?(?: \(\d+(?:\.\d+)? [KMGTPE]?i?B\))?$/, ""));
       } else {
-        bundlesLeft = 0;
+        readingBundles = false;
       }
     }
   }

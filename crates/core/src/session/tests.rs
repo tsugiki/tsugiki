@@ -5272,6 +5272,7 @@ fn session_undo_reverts_archive_and_mute_and_invalidates_on_other_actions_or_cle
     let (tx3, rx3) = mpsc::channel();
     let (tx4, rx4) = mpsc::channel();
     let (tx5, rx5) = mpsc::channel();
+    let (tx6, rx6) = mpsc::channel();
     let messages = vec![
         // 1. Archive #5 -> Undo succeeds -> second Undo returns Nothing.
         SessionMessage::Mark {
@@ -5296,7 +5297,17 @@ fn session_undo_reverts_archive_and_mute_and_invalidates_on_other_actions_or_cle
             repository: gcmon(),
             reply: tx3,
         },
-        // 3. Mute #5 -> Mark Seen clears undo -> Undo returns Nothing.
+        // 3. Mute #5 -> WindowLoaded clears undo -> Undo returns Nothing.
+        SessionMessage::Mark {
+            marked: mute_5(),
+            asked: None,
+        },
+        SessionMessage::Screen(ScreenMove::WindowLoaded),
+        SessionMessage::Undo {
+            repository: gcmon(),
+            reply: tx4,
+        },
+        // 4. Mute #5 -> Mark Seen clears undo -> Undo returns Nothing.
         SessionMessage::Mark {
             marked: mute_5(),
             asked: None,
@@ -5314,16 +5325,16 @@ fn session_undo_reverts_archive_and_mute_and_invalidates_on_other_actions_or_cle
         },
         SessionMessage::Undo {
             repository: gcmon(),
-            reply: tx4,
+            reply: tx5,
         },
-        // 4. Mute #5 -> Undo in different repo returns Nothing; Undo in gcmon succeeds.
+        // 5. Mute #5 -> Undo in different repo returns Nothing.
         SessionMessage::Mark {
             marked: mute_5(),
             asked: None,
         },
         SessionMessage::Undo {
             repository: cpython(),
-            reply: tx5,
+            reply: tx6,
         },
     ];
     let keeper = quiet_keeper(0, cpython_gcmon(), messages);
@@ -5340,6 +5351,7 @@ fn session_undo_reverts_archive_and_mute_and_invalidates_on_other_actions_or_cle
     assert_eq!(rx3.recv().unwrap().unwrap(), UndoOutcome::Nothing);
     assert_eq!(rx4.recv().unwrap().unwrap(), UndoOutcome::Nothing);
     assert_eq!(rx5.recv().unwrap().unwrap(), UndoOutcome::Nothing);
+    assert_eq!(rx6.recv().unwrap().unwrap(), UndoOutcome::Nothing);
     assert!(issue_5_muted(&store));
 }
 

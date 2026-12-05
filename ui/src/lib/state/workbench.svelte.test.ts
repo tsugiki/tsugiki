@@ -44,11 +44,17 @@ vi.mock("$lib/data/bindings", () => ({
     muteAuthor: vi.fn(),
     pin: vi.fn(),
     unpin: vi.fn(),
+    undo: vi.fn(),
+    undoAvailable: vi.fn(),
     putFilterOnWorkbench: vi.fn(),
     switchShowMuted: vi.fn(),
     saveFilter: vi.fn(),
   },
-  events: { acted: { listen: vi.fn() }, changed: { listen: vi.fn() } },
+  events: {
+    acted: { listen: vi.fn() },
+    changed: { listen: vi.fn() },
+    undoChanged: { listen: vi.fn() },
+  },
 }));
 
 /** The mark that Mark Seen sends for `numbers`, with nothing new on them. */
@@ -99,16 +105,18 @@ const issueWith = (number: number, pr: number): CachedItem => ({
   seen: seen(number, pr),
 });
 
+let actionIdBase = 0;
+
 /** The core's answer to action `id`, with the Workbench page `page` it left (#1052). */
 const answered = (id: number, page: ReturnType<typeof workbenchPage>) => ({
-  id,
+  id: actionIdBase + id,
   repository: "python/cpython",
   page: { kind: "workbench" as const, workbench: page.data },
 });
 
 /** The core's answer to action `id`, with the Inbox page `page` it left (#1052). */
 const answeredInbox = (id: number, page: ReturnType<typeof inboxPage>) => ({
-  id,
+  id: actionIdBase + id,
   repository: "python/cpython",
   page: { kind: "inbox" as const, inbox: page.data },
 });
@@ -116,6 +124,8 @@ const answeredInbox = (id: number, page: ReturnType<typeof inboxPage>) => ({
 describe("WorkbenchState", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(commands.undoAvailable).mockResolvedValue(null);
+    actionIdBase = WorkbenchState.lastActionId;
   });
 
   it("moves the cursor through the list, and stops at each end", async () => {
@@ -1704,6 +1714,8 @@ describe("WorkbenchState's Inbox", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     vi.mocked(commands.searchInbox).mockResolvedValue(done);
+    vi.mocked(commands.undoAvailable).mockResolvedValue(null);
+    actionIdBase = WorkbenchState.lastActionId;
   });
 
   /** A state that has the Inbox on show. */
@@ -2660,6 +2672,213 @@ describe("WorkbenchState's Inbox", () => {
     expect(state.showMuted).toBe("off");
     expect(state.showMutedProblem).toBe("no such Repository");
     expect(pagesAsked()).toEqual(["latest", "all"]);
+    state.stop();
+  });
+
+  it("reloads the view and returns the cursor to the restored item when Undo succeeds", async () => {
+    vi.mocked(commands.workbench).mockResolvedValue(answer(1, 2));
+    const state = new WorkbenchState("python/cpython");
+    await state.load();
+    state.moveCursor(1);
+    state.moveCursor(1);
+    expect(state.cursor?.number).toBe(2);
+
+    vi.mocked(commands.undo).mockResolvedValue({
+      status: "ok",
+      data: { kind: "undone", action: "archive", key: { kind: "pull_request", number: 3 } },
+    });
+    vi.mocked(commands.workbench).mockResolvedValue(answer(3, 1, 2));
+
+    const outcome = await state.undo();
+    expect(outcome).toEqual({ kind: "undone", action: "archive", key: { kind: "pull_request", number: 3 } });
+    expect(state.cursor?.number).toBe(3);
+
+    // When the restored item is not visible in the current view, the cursor stays where it is.
+    vi.mocked(commands.undo).mockResolvedValue({
+      status: "ok",
+      data: { kind: "undone", action: "mute", key: { kind: "pull_request", number: 99 } },
+    });
+    vi.mocked(commands.workbench).mockResolvedValue(answer(3, 1, 2));
+    await state.undo();
+    expect(state.cursor?.number).toBe(3);
+
+    // A transport/store error surfaces as failed.
+    vi.mocked(commands.undo).mockResolvedValue(refused("no database"));
+    expect(await state.undo()).toEqual({ kind: "failed", message: "no database" });
+    state.stop();
+  });
+
+  it("returns the cursor to a restored PR that is now nested under an unfolded Issue", async () => {
+    vi.mocked(commands.workbench).mockResolvedValue(
+      workbenchPage([issueWith(10, 20), item(1)], { count: 2, filters: [mine] }),
+    );
+    const state = new WorkbenchState("python/cpython");
+    await state.load();
+    state.moveCursor(1);
+    state.unfold(10);
+    state.moveCursor(1);
+    state.moveCursor(1);
+    expect(state.cursor).toEqual({ kind: "pull_request", number: 1, issue: undefined });
+
+    vi.mocked(commands.undo).mockResolvedValue({
+      status: "ok",
+      data: { kind: "undone", action: "archive", key: { kind: "pull_request", number: 20 } },
+    });
+    await state.undo();
+    expect(state.cursor).toEqual({ kind: "pull_request", number: 20, issue: 10 });
+    state.stop();
+  });
+
+  it("syncs undoAvailable from initial read and undoChanged events for this Repository only", async () => {
+    let onUndo: ((event: { payload: unknown }) => void) | undefined;
+    vi.mocked(events.undoChanged.listen).mockImplementation(async (cb) => {
+      onUndo = cb as (event: { payload: unknown }) => void;
+      return () => {};
+    });
+    const entry = {
+      id: 1,
+      action_id: 1,
+      repository: "python/cpython",
+      action: "archive" as const,
+      key: { kind: "issue" as const, number: 7 },
+    };
+    const initial = Promise.withResolvers<typeof entry | null>();
+    vi.mocked(commands.undoAvailable).mockReturnValue(initial.promise);
+    vi.mocked(commands.workbench).mockResolvedValue(answer(1));
+
+    const state = new WorkbenchState("python/cpython");
+    const loading = state.load();
+    await nextTask();
+    // An event arriving before initial undoAvailable resolves wins over the older read.
+    onUndo?.({ payload: entry });
+    initial.resolve(null);
+    await loading;
+    expect(state.undoAvailable).toEqual(entry);
+
+    // An event for another Repository clears this Repository's undoAvailable.
+    onUndo?.({ payload: { ...entry, repository: "tsugiki/tsugiki" } });
+    expect(state.undoAvailable).toBeNull();
+    state.stop();
+  });
+
+  it("places the cursor on the restored item when a concurrent changed event supersedes Undo's reload", async () => {
+    const { send } = catchChanged();
+    vi.mocked(commands.workbench).mockResolvedValue(answer(1, 2));
+    const state = new WorkbenchState("python/cpython");
+    await state.load();
+    state.moveCursor(1);
+    state.moveCursor(1);
+    expect(state.cursor?.number).toBe(2);
+
+    vi.mocked(commands.undo).mockResolvedValue({
+      status: "ok",
+      data: { kind: "undone", action: "archive", key: { kind: "pull_request", number: 3 } },
+    });
+    const first = Promise.withResolvers<ReturnType<typeof answer>>();
+    const second = Promise.withResolvers<ReturnType<typeof answer>>();
+    vi.mocked(commands.workbench).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+
+    const undoing = state.undo(1);
+    await nextTask();
+    // A concurrent changed event supersedes Undo's first reload request.
+    send("python/cpython");
+    first.resolve(answer(1, 2));
+    await undoing;
+    // The superseded response didn't move the cursor yet; once the newer response lands, it does.
+    expect(state.cursor?.number).toBe(2);
+    second.resolve(answer(3, 1, 2));
+    await nextTask();
+    expect(state.cursor?.number).toBe(3);
+    state.stop();
+  });
+
+  it("cancels Undo's pending cursor jump when a newer action or cursor move runs first", async () => {
+    vi.mocked(commands.workbench).mockResolvedValue(answer(1, 2));
+    vi.mocked(commands.archive).mockResolvedValue(done);
+    const state = new WorkbenchState("python/cpython");
+    await state.load();
+    state.moveCursor(1);
+    state.moveCursor(1);
+    expect(state.cursor?.number).toBe(2);
+
+    vi.mocked(commands.undo).mockResolvedValue({
+      status: "ok",
+      data: { kind: "undone", action: "archive", key: { kind: "pull_request", number: 3 } },
+    });
+    const pendingReload = Promise.withResolvers<ReturnType<typeof answer>>();
+    vi.mocked(commands.workbench).mockReturnValueOnce(pendingReload.promise);
+
+    const undoing = state.undo(1);
+    await nextTask();
+    // While Undo's reload is pending, the user archives item 2 and moves the cursor to item 1.
+    await state.archive({ key: { kind: "pull_request", number: 2 }, mark: seen(2).mark });
+    state.moveCursor(-1);
+    expect(state.cursor?.number).toBe(1);
+
+    pendingReload.resolve(answer(3, 1, 2));
+    await undoing;
+    expect(state.cursor?.number).toBe(1);
+    state.stop();
+  });
+
+  it("cancels Undo's cursor jump when the cursor moves before the Undo command replies", async () => {
+    vi.mocked(commands.workbench).mockResolvedValue(answer(1, 2));
+    const state = new WorkbenchState("python/cpython");
+    await state.load();
+    state.moveCursor(1);
+    state.moveCursor(1);
+    expect(state.cursor?.number).toBe(2);
+
+    const pendingUndo = Promise.withResolvers<{
+      status: "ok";
+      data: { kind: "undone"; action: "archive"; key: { kind: "pull_request"; number: number } };
+    }>();
+    vi.mocked(commands.undo).mockReturnValueOnce(pendingUndo.promise);
+    vi.mocked(commands.workbench).mockResolvedValueOnce(answer(3, 1, 2));
+
+    const undoing = state.undo(1);
+    // User moves the cursor before commands.undo even replies.
+    state.moveCursor(-1);
+    expect(state.cursor?.number).toBe(1);
+
+    pendingUndo.resolve({
+      status: "ok",
+      data: { kind: "undone", action: "archive", key: { kind: "pull_request", number: 3 } },
+    });
+    await undoing;
+    expect(state.cursor?.number).toBe(1);
+    state.stop();
+  });
+
+  it("does not let the undone action's delayed Acted event cancel Undo's cursor return", async () => {
+    const { answer: acted } = catchChanged();
+    vi.mocked(commands.workbench).mockResolvedValue(answer(1, 2));
+    vi.mocked(commands.archive).mockResolvedValue(done);
+    const state = new WorkbenchState("python/cpython");
+    await state.load();
+    state.moveCursor(1);
+    expect(state.cursor?.number).toBe(1);
+
+    // User archives item 1; Undo is invoked before Acted(1) arrives.
+    await state.archive({ key: { kind: "pull_request", number: 1 }, mark: seen(1).mark });
+    const pendingUndo = Promise.withResolvers<{
+      status: "ok";
+      data: { kind: "undone"; action: "archive"; key: { kind: "pull_request"; number: number } };
+    }>();
+    vi.mocked(commands.undo).mockReturnValueOnce(pendingUndo.promise);
+    vi.mocked(commands.workbench).mockResolvedValueOnce(answer(1, 2));
+
+    const undoing = state.undo(1);
+    // Delayed Acted(1) from the Archive being undone advances the cursor to item 2.
+    acted(answered(1, answer(2)));
+    expect(state.cursor?.number).toBe(2);
+
+    pendingUndo.resolve({
+      status: "ok",
+      data: { kind: "undone", action: "archive", key: { kind: "pull_request", number: 1 } },
+    });
+    await undoing;
+    expect(state.cursor?.number).toBe(1);
     state.stop();
   });
 });

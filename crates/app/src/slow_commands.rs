@@ -15,7 +15,7 @@ use std::sync::Arc;
 use tauri::State;
 use tauri::async_runtime::spawn_blocking;
 use tauri::ipc::Channel;
-use tsugiki_core::calls::{Calls, CloseAction, ItemFetch, OnThisMachine, PrFiles};
+use tsugiki_core::calls::{Calls, CloseAction, ItemFetch, OnThisMachine, PrFiles, UndoOutcome};
 use tsugiki_core::definitions::{Answer, Index, ServerName, Waiting};
 use tsugiki_core::diff::{DiffRow, HeadLine};
 use tsugiki_core::error::{Error, ErrorKind};
@@ -218,6 +218,18 @@ pub(crate) fn save_filter(
     calls: State<'_, Calls>,
 ) -> Result<(), Error> {
     calls.save_filter(RepositoryName::parse(repository)?, name, query)
+}
+
+/// Undoes the last successful Archive or Mute in `repository`, if one is held (#1071). This waits on the
+/// session's thread and the database, and never on GitHub.
+#[tauri::command(async)]
+#[specta::specta]
+pub(crate) fn undo(
+    repository: &str,
+    expected_id: Option<u32>,
+    calls: State<'_, Calls>,
+) -> Result<UndoOutcome, Error> {
+    crate::undo_of(repository, expected_id, &calls)
 }
 
 /// Turns "Show muted" on the Inbox of `repository` to `show` (#825), and returns once the store has kept it,

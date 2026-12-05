@@ -150,6 +150,13 @@ export const commands = {
 	 *  `acted` with the list it left (#1052).
 	 */
 	unpin: (repository: string, number: number, asked: Asked_Deserialize) => typedError<null, Error_Serialize>(__TAURI_INVOKE("unpin", { repository, number, asked })),
+	/**  Which Archive or Mute entry Undo currently holds in memory, if any (#1071). */
+	undoAvailable: () => __TAURI_INVOKE<UndoAvailable_Serialize | null>("undo_available"),
+	/**
+	 *  Undoes the last successful Archive or Mute in `repository`, if one is held (#1071). This waits on the
+	 *  session's thread and the database, and never on GitHub.
+	 */
+	undo: (repository: string, expectedId: number | null) => typedError<UndoOutcome, Error_Serialize>(__TAURI_INVOKE("undo", { repository, expectedId })),
 	/**
 	 *  Turns "Show muted" on the Inbox of `repository` to `show` (#825), and returns once the store has kept it,
 	 *  or says why it couldn't. The window then asks for the Inbox again. This waits on the session's thread
@@ -435,6 +442,7 @@ export const events = {
 	statusChanged: makeEvent<StatusChanged_Serialize, StatusChanged_Deserialize>("status-changed"),
 	syncActivityChanged: makeEvent<SyncActivityChanged_Serialize, SyncActivityChanged_Deserialize>("sync-activity-changed"),
 	textSearchChanged: makeEvent<TextSearchChanged, TextSearchChanged>("text-search-changed"),
+	undoChanged: makeEvent<UndoChanged_Serialize, UndoChanged_Deserialize>("undo-changed"),
 };
 
 /* Types */
@@ -515,7 +523,7 @@ export type Acted_Serialize = Answered_Serialize;
  *  An action the user can bind a key to, named in `[keys]` as serde names it: `archive`,
  *  `local_mark`.
  */
-export type Action = "command_palette" | "quick_open" | "go_to_definition" | "peek_definition" | "next_change" | "previous_change" | "next_thread" | "previous_thread" | "find_in_diff" | "toggle_sidebar" | "toggle_issue_list" | "next_pane" | "previous_pane" | "unfold" | "fold" | "toggle_detail_only" | "toggle_diff_view" | "toggle_files_mode" | "unfold_unchanged" | "toggle_rail_files" | "search_in_rail" | "next_tab" | "previous_tab" | "next_file" | "previous_file" | "send_comment" | "open_in_editor" | "local_mark" | "pin" | "pick_theme" | "reload_themes" | "go_back" | "go_forward" | "open_on_github" | "switch_repository" | "go_home" | "reset_layout" | "archive" | "mute" | "mute_author" | "mark_seen" | "mark_unseen" | "open_settings" | "zoom_in" | "zoom_out" | "zoom_reset" | "toggle_hud" | "open_devtools" | "show_keys";
+export type Action = "command_palette" | "quick_open" | "go_to_definition" | "peek_definition" | "next_change" | "previous_change" | "next_thread" | "previous_thread" | "find_in_diff" | "toggle_sidebar" | "toggle_issue_list" | "next_pane" | "previous_pane" | "unfold" | "fold" | "toggle_detail_only" | "toggle_diff_view" | "toggle_files_mode" | "unfold_unchanged" | "toggle_rail_files" | "search_in_rail" | "next_tab" | "previous_tab" | "next_file" | "previous_file" | "send_comment" | "open_in_editor" | "local_mark" | "pin" | "pick_theme" | "reload_themes" | "go_back" | "go_forward" | "open_on_github" | "switch_repository" | "go_home" | "reset_layout" | "archive" | "mute" | "mute_author" | "undo" | "mark_seen" | "mark_unseen" | "open_settings" | "zoom_in" | "zoom_out" | "zoom_reset" | "toggle_hud" | "open_devtools" | "show_keys";
 
 /**  Whether the code under a thread has changed since it began. */
 export type Anchor = "current" | "outdated";
@@ -4514,6 +4522,59 @@ export type Truncated = {
 	/**  How many the search reaches. */
 	total: number,
 };
+
+/**  Which local hiding action an undo entry reverts (#1071). */
+export type UndoAction = "archive" | "mute";
+
+/**  The single in-memory Undo entry currently held by the session, if any (#1071). */
+export type UndoAvailable = UndoAvailable_Serialize | UndoAvailable_Deserialize;
+
+/**  The single in-memory Undo entry currently held by the session, if any (#1071). */
+export type UndoAvailable_Deserialize = {
+	id: number,
+	/**  The window's action ID (`Asked::id`) that created this entry, when the action carried one. */
+	action_id?: number | null,
+	repository: RepositoryName,
+	action: UndoAction,
+	key: ItemKey,
+};
+
+/**  The single in-memory Undo entry currently held by the session, if any (#1071). */
+export type UndoAvailable_Serialize = {
+	id: number,
+	/**  The window's action ID (`Asked::id`) that created this entry, when the action carried one. */
+	action_id: number | null,
+	repository: RepositoryName,
+	action: UndoAction,
+	key: ItemKey,
+};
+
+/**
+ *  Sent when the in-memory Undo entry changes after a store commit, Undo, Repository switch or reload
+ *  (#1071).
+ */
+export type UndoChanged = UndoChanged_Serialize | UndoChanged_Deserialize;
+
+/**
+ *  Sent when the in-memory Undo entry changes after a store commit, Undo, Repository switch or reload
+ *  (#1071).
+ */
+export type UndoChanged_Deserialize = UndoAvailable_Deserialize | null;
+
+/**
+ *  Sent when the in-memory Undo entry changes after a store commit, Undo, Repository switch or reload
+ *  (#1071).
+ */
+export type UndoChanged_Serialize = UndoAvailable_Serialize | null;
+
+/**  What Undo did for the current Repository (#1071). */
+export type UndoOutcome = 
+/**  Restored the item's local state from before `action`. */
+{ kind: "undone"; action: UndoAction; key: ItemKey } | 
+/**  Refused because a newer local change conflicted with what Undo would restore. */
+{ kind: "refused"; reason: string } | 
+/**  No undo entry was held for this Repository. */
+{ kind: "nothing" };
 
 /**
  *  The reason PR heads aren't in a mirror once the worker stopped fetching them, for a Files tab waiting for

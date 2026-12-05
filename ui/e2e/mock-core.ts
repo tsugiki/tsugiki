@@ -52,6 +52,7 @@ export const mockCore = (page: Page, answers: CoreAnswers, unanswered: (keyof Co
       mirrorQuestion: null,
       mirrorStates: [],
       mirrorsHeld: false,
+      undoAvailable: null,
       newVersion: null,
       refresh: null,
       repositoryState: { status: "ok", data: { read_only: [], connection: "online" } },

@@ -18,7 +18,7 @@ use specta::Type;
 use time::OffsetDateTime;
 
 use crate::error::{Error, ErrorKind};
-use crate::facts::activity::{ItemKey, PutAway, ShowMuted};
+use crate::facts::activity::{ItemKey, PutAway, ShowMuted, UndoAction};
 use crate::facts::patch_ids::PatchesOf;
 use crate::facts::pull_requests::{HeadInMirror, PrHead, ReviewedCommit};
 use crate::filters::FilterQuery;
@@ -351,6 +351,27 @@ pub(crate) enum SessionMessage {
         show: ShowMuted,
         reply: Sender<Result<(), Error>>,
     },
+    /// Undoes the last successful Archive or Mute in `repository`, if one is held (#1071). When
+    /// `expected_id` is given, only that specific entry may be undone.
+    Undo {
+        repository: RepositoryName,
+        expected_id: Option<u32>,
+        reply: Sender<Result<UndoOutcome, Error>>,
+    },
+    /// Clears any held undo entry, as when switching Repositories (#1071).
+    ClearUndo,
+}
+
+/// What Undo did for the current Repository (#1071).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum UndoOutcome {
+    /// Restored the item's local state from before `action`.
+    Undone { action: UndoAction, key: ItemKey },
+    /// Refused because a newer local change conflicted with what Undo would restore.
+    Refused { reason: String },
+    /// No undo entry was held for this Repository.
+    Nothing,
 }
 
 /// What a fetch of an Issue or a PR the database lacks found (#981). GitHub shares one number space between
@@ -666,6 +687,24 @@ impl Fetching {
             show,
             reply,
         })
+    }
+
+    /// Undoes the last successful Archive or Mute in `repository`, waiting for the session (#1071).
+    pub fn undo(
+        &self,
+        repository: RepositoryName,
+        expected_id: Option<u32>,
+    ) -> Result<UndoOutcome, Error> {
+        answered(&self.session, |reply| SessionMessage::Undo {
+            repository,
+            expected_id,
+            reply,
+        })
+    }
+
+    /// Clears any held undo entry (#1071).
+    pub fn clear_undo(&self) {
+        self.to_session(SessionMessage::ClearUndo);
     }
 
     /// The user typed the Inbox search `text` in `repository`: the session asks GitHub for its results ahead

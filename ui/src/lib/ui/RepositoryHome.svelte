@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, tick } from "svelte";
-  import { ActionNotice, authorWords, didWords } from "$lib/state/action-notice.svelte";
+  import { ActionNotice, authorWords, didWords, undoneWords } from "$lib/state/action-notice.svelte";
   import type { GitHubItem } from "$lib/state/browser";
   import { lineOf, samePlace, type FileView, type HistoryPlace } from "$lib/state/file-view.svelte";
   import { hud } from "$lib/state/hud.svelte";
@@ -141,6 +141,11 @@
 
   /** What the last action on an item did, which the action panel says (#1072). */
   const notice = new ActionNotice();
+  /** The action ID the current action panel notice was shown for, if undoable (#1071). */
+  let noticeActionId = $state<number>();
+  /** Monotonic sequence of triage and Undo actions so a late Undo reload never overwrites a newer action
+   * (#1071). */
+  let actionSeq = 0;
 
   // A window can stay open between syncs, so "3h ago" moves on by itself.
   const clock = minuteClock();
@@ -148,6 +153,16 @@
   // Another Repository has its own Workbench, so a new name starts a new state and stops the last one.
   const workbench = $derived(
     new WorkbenchState(name, { landed: cursorLanded, order: () => panes.order, changing: listChanging }),
+  );
+  /** Whether the core currently holds a committed Undo entry for this Repository (#1071). */
+  const canUndo = $derived(workbench.undoAvailable !== null);
+  /** The committed Undo entry ID matching the current action panel notice, if any (#1071). */
+  const panelUndoId = $derived(
+    noticeActionId !== undefined &&
+      workbench.undoAvailable !== null &&
+      workbench.undoAvailable.action_id === noticeActionId
+      ? workbench.undoAvailable.id
+      : undefined,
   );
   let rowMenu = $state<{ stop: Stop; view: SidebarView; x: number; y: number }>();
   const QUICK_OPEN_RECENT_LIMIT = 20;
@@ -171,6 +186,9 @@
       links.forget();
       rowMenu = undefined;
       markProblem = undefined;
+      undoProblem = undefined;
+      noticeActionId = undefined;
+      actionSeq += 1;
       notice.clear();
     };
   });
@@ -202,6 +220,8 @@
   const links = new LinkOpener();
   /** The reason the last Mark Seen or Mark Unseen didn't reach the core. */
   let markProblem = $state<string>();
+  /** Why Undo couldn't run or was refused, if it was (#1071). */
+  let undoProblem = $state<string>();
   let list = $state<HTMLElement>();
   let home = $state<HTMLElement>();
 
@@ -588,19 +608,29 @@
   }
 
   /** Says what went wrong with a mark that `marking` makes, unless the window has left the Repository it
-   * was made in by the time it's done, and gives it back. Once the core has kept it, says what `words` did
-   * in the action panel (#1072). */
+   * was made in by the time it's done, and gives it back. Once queued, says what `words` did in the action
+   * panel (#1072). Undo availability itself comes from the core after the store commits (#1071). */
   async function sayMarkProblem(
     words: string,
     marking: (opened: WorkbenchState) => Promise<string | undefined>,
+    options?: { undo?: boolean },
   ) {
+    actionSeq += 1;
     const opened = workbench;
-    const problem = await marking(opened);
+    const running = marking(opened);
+    const actionId = options?.undo ? WorkbenchState.lastActionId : undefined;
+    const problem = await running;
     if (workbench === opened) {
       markProblem = problem;
+      undoProblem = undefined;
       // A refused action says why in the alert alone; the panel keeps no stale word of the last one (#1072).
-      if (problem === undefined) notice.show(words);
-      else notice.clear();
+      if (problem === undefined) {
+        noticeActionId = actionId;
+        notice.show(words, { undo: actionId !== undefined });
+      } else {
+        noticeActionId = undefined;
+        notice.clear();
+      }
     }
     return problem;
   }
@@ -907,12 +937,45 @@
 
   /** Archive on `archived`, which moves the cursor on from the selected item (#1052). */
   async function archive(archived: Hiding) {
-    await sayMarkProblem(didWords(archived.key, "archived"), (opened) => opened.archive(archived));
+    await sayMarkProblem(didWords(archived.key, "archived"), (opened) => opened.archive(archived), {
+      undo: true,
+    });
   }
 
   /** Mute on `muted`, which moves the cursor on from the selected item (#1052). */
   async function mute(muted: Hiding) {
-    await sayMarkProblem(didWords(muted.key, "muted"), (opened) => opened.mute(muted));
+    await sayMarkProblem(didWords(muted.key, "muted"), (opened) => opened.mute(muted), {
+      undo: true,
+    });
+  }
+
+  /** Undoes the last successful Archive or Mute in this Repository (#1071). */
+  async function undo(expectedId?: number) {
+    const opened = workbench;
+    const seq = ++actionSeq;
+    const outcome = await opened.undo(expectedId);
+    if (workbench !== opened || seq !== actionSeq) return;
+    noticeActionId = undefined;
+    if (outcome.kind === "failed") {
+      undoProblem = `Tsugiki couldn't undo: ${outcome.message}`;
+      notice.clear();
+      return;
+    }
+    if (outcome.kind === "refused") {
+      undoProblem = outcome.reason;
+      notice.clear();
+      return;
+    }
+    if (outcome.kind === "nothing") {
+      notice.clear();
+      return;
+    }
+    markProblem = undefined;
+    undoProblem = undefined;
+    notice.show(undoneWords(outcome.key, outcome.action));
+    if (followsCursor(document.activeElement)) {
+      focusCursor();
+    }
   }
 
   /** Unmutes the item `key` names. */
@@ -1348,6 +1411,7 @@
     mute: (at) => once(keyMute(at)),
     // It has no key unless `[keys]` gives it one (#494).
     mute_author: (at) => once(keyMuteAuthor(at)),
+    undo: () => (canUndo ? once(() => void undo()) : undefined),
     pin: (at) => once(keyPin(at)),
     toggle_issue_list: () => (held) => {
       if (!held) void toggleListByKey();
@@ -1860,6 +1924,9 @@
   {#if markProblem}
     <p role="alert">{`Tsugiki couldn't mark this item: ${markProblem}`}</p>
   {/if}
+  {#if undoProblem}
+    <p role="alert">{undoProblem}</p>
+  {/if}
   {#if workbench.switchProblem}
     <p role="alert">{`Tsugiki couldn't save the Filter's switch: ${workbench.switchProblem}`}</p>
   {/if}
@@ -2166,7 +2233,14 @@
 
 <!-- Says what the last action on an item did (#1072). It stays in the page while it says nothing, so a
      screen reader announces each change. -->
-<ActionPanel {notice} {hud} {statusBarHeight} onclearance={(room) => (panelClearance = room)} />
+<ActionPanel
+  {notice}
+  {hud}
+  {statusBarHeight}
+  canUndo={panelUndoId !== undefined}
+  onclearance={(room) => (panelClearance = room)}
+  onundo={() => void undo(panelUndoId)}
+/>
 
 <style>
   /* The panes take the window's height, and each scrolls by itself. The wheel stops at a pane's end, even

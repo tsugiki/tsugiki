@@ -113,6 +113,7 @@ vi.mock("$lib/data/bindings", async () => {
       lastSync: async () => ({ repository: "some-maintainer/gcmon", at: null }),
       syncActivity: async () => null,
       hourPoints: async () => null,
+      undoAvailable: async () => null,
       pointsBack: async () => null,
       inFlight: async () => null,
       cloning: async () => null,
@@ -133,6 +134,7 @@ vi.mock("$lib/data/bindings", async () => {
         },
       },
       acted: { listen: async () => () => {} },
+      undoChanged: { listen: async () => () => {} },
       statusChanged: {
         // The status bar listens, and so does the open Repository's state.
         listen: async (callback: (event: { payload: unknown }) => void) => {

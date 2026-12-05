@@ -5342,3 +5342,102 @@ fn session_undo_reverts_archive_and_mute_and_invalidates_on_other_actions_or_cle
     assert_eq!(rx5.recv().unwrap().unwrap(), UndoOutcome::Nothing);
     assert!(issue_5_muted(&store));
 }
+
+#[test]
+fn session_undo_reverts_mute_with_reach_move_and_reports_conflict_or_store_error() {
+    use crate::facts::activity::UndoAction;
+
+    // 1. Mute #5 -> Undo reverts Mute and moves Reach back.
+    let store = empty_store();
+    stores_issue_5_with_its_prs(&store);
+    let (tx_mute, rx_mute) = mpsc::channel();
+    let messages = vec![
+        SessionMessage::Mark {
+            marked: mute_5(),
+            asked: None,
+        },
+        SessionMessage::Undo {
+            repository: gcmon(),
+            reply: tx_mute,
+        },
+    ];
+    quiet_keeper(0, cpython_gcmon(), messages).run(&store);
+    assert_eq!(
+        rx_mute.recv().unwrap().unwrap(),
+        UndoOutcome::Undone {
+            action: UndoAction::Mute,
+            key: ItemKey::Issue { number: 5 },
+        }
+    );
+    assert!(!issue_5_muted(&store));
+
+    // 2. Mute #5 -> external unmute -> Undo returns Refused with a reason.
+    // 3. Mute #5 -> closed store -> Undo returns Err(problem).
+    let store = empty_store();
+    stores_issue_5_with_its_prs(&store);
+    let (_sender, incoming) = mpsc::channel();
+    let mut board = quiet_board();
+    let (told, _github) = telling(&mut board);
+    let keeper = Keeper::new(
+        incoming,
+        unheard(),
+        Reads {
+            settings: listed(vec![cpython_gcmon()]),
+            reader: unopened_reader(),
+        },
+        told,
+    );
+    let (tx_conflict, rx_conflict) = mpsc::channel();
+    let (tx_err, rx_err) = mpsc::channel();
+    assert!(
+        keeper
+            .take(
+                &store,
+                SessionMessage::Mark {
+                    marked: mute_5(),
+                    asked: None,
+                },
+            )
+            .is_continue()
+    );
+    store
+        .unmute(&gcmon(), ItemKey::Issue { number: 5 })
+        .unwrap();
+    assert!(
+        keeper
+            .take(
+                &store,
+                SessionMessage::Undo {
+                    repository: gcmon(),
+                    reply: tx_conflict,
+                },
+            )
+            .is_continue()
+    );
+    assert!(
+        keeper
+            .take(
+                &store,
+                SessionMessage::Mark {
+                    marked: mute_5(),
+                    asked: None,
+                },
+            )
+            .is_continue()
+    );
+    assert!(
+        keeper
+            .take(
+                &Store::stopped(),
+                SessionMessage::Undo {
+                    repository: gcmon(),
+                    reply: tx_err,
+                },
+            )
+            .is_continue()
+    );
+
+    let refused = rx_conflict.recv().unwrap().unwrap();
+    assert!(matches!(refused, UndoOutcome::Refused { .. }));
+    assert!(rx_err.recv().unwrap().is_err());
+}

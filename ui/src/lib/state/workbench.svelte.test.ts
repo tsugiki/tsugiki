@@ -2690,6 +2690,10 @@ describe("WorkbenchState's Inbox", () => {
     vi.mocked(commands.workbench).mockResolvedValue(answer(3, 1, 2));
     await state.undo();
     expect(state.cursor?.number).toBe(3);
+
+    // A transport/store error surfaces as failed.
+    vi.mocked(commands.undo).mockResolvedValue(refused("no database"));
+    expect(await state.undo()).toEqual({ kind: "failed", message: "no database" });
     state.stop();
   });
 });

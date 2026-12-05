@@ -7298,12 +7298,14 @@ it("undoes Archive from the action panel and via Ctrl+Z, consuming the entry and
 
   // Mute sets a new Undo entry, which Ctrl+Z outside text inputs invokes.
   await fireEvent.keyDown(treeRow, { key: "m" });
-  await screen.findByRole("button", { name: "Undo" });
+  const muteUndo = await screen.findByRole("button", { name: "Undo" });
+  // Focus outside the list (e.g. Sidebar) stays put when Undo runs.
+  screen.getByRole("button", { name: /Workbench/ }).focus();
   core.undo.mockResolvedValue({
     status: "ok",
     data: { kind: "undone", action: "mute", key: { kind: "issue", number: 112564 } },
   });
-  await fireEvent.keyDown(treeRow, { key: "z", code: "KeyZ", ctrlKey: true });
+  await fireEvent.click(muteUndo);
   await vi.waitFor(() => expect(actionPanel().textContent).toBe("Undid mute of Issue #112564"));
   expect(core.undo).toHaveBeenCalledTimes(2);
 });
@@ -7342,4 +7344,40 @@ it("keeps Undo after a failed action, clears it after another successful triage 
   expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
   await fireEvent.keyDown(treeRow, { key: "z", code: "KeyZ", ctrlKey: true });
   expect(core.undo).toHaveBeenCalledTimes(1);
+
+  // A failed Undo surfaces the error and leaves Undo available, while Nothing clears it.
+  await fireEvent.keyDown(treeRow, { key: "e" });
+  await screen.findByRole("button", { name: "Undo" });
+  core.undo.mockResolvedValueOnce(refused("no database"));
+  await fireEvent.keyDown(treeRow, { key: "z", code: "KeyZ", ctrlKey: true });
+  await screen.findByText("Tsugiki couldn't undo: no database");
+  expect(core.undo).toHaveBeenCalledTimes(2);
+
+  core.undo.mockResolvedValueOnce({ status: "ok", data: { kind: "nothing" } });
+  await fireEvent.keyDown(treeRow, { key: "z", code: "KeyZ", ctrlKey: true });
+  await vi.waitFor(() => expect(core.undo).toHaveBeenCalledTimes(3));
+  expect(actionPanel().textContent).toBe("");
+});
+
+it("drops a late Undo response after switching Repositories", async () => {
+  const { rerender, treeRow } = await listing();
+  treeRow.focus();
+  await fireEvent.keyDown(treeRow, { key: "ArrowDown" });
+  await fireEvent.keyDown(treeRow, { key: "ArrowUp" });
+
+  await fireEvent.keyDown(treeRow, { key: "e" });
+  const undoButton = await screen.findByRole("button", { name: "Undo" });
+  const pending = Promise.withResolvers<{ status: "ok"; data: { kind: "nothing" } }>();
+  core.undo.mockReturnValueOnce(pending.promise);
+  await fireEvent.click(undoButton);
+
+  await rerender({
+    name: "tsugiki/tsugiki",
+    onpick: () => {},
+    onsettings: () => {},
+    onsavefilter: () => {},
+  });
+  pending.resolve({ status: "ok", data: { kind: "nothing" } });
+  await nextTask();
+  expect(actionPanel().textContent).toBe("");
 });

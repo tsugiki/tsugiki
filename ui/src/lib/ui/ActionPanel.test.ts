@@ -200,6 +200,9 @@ it("offers Undo for an undoable notice, runs it on click, and hides it on a plai
   await tick();
   const button = screen.getByRole("button", { name: "Undo" });
   expect(panel().textContent).toContain("Issue #141148 archived");
+  const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+  button.dispatchEvent(down);
+  expect(down.defaultPrevented).toBe(true);
   await fireEvent.click(button);
   expect(onundo).toHaveBeenCalledOnce();
 

@@ -568,11 +568,6 @@ impl Calls {
         self.fetching.undo(repository)
     }
 
-    /// Clears any held undo entry (#1071).
-    pub fn clear_undo(&self) {
-        self.fetching.clear_undo();
-    }
-
     /// Says the Repository the user typed is one Tsugiki has, or else asks GitHub what adding it would load,
     /// and waits for its answer.
     pub fn check_repository(&self, typed: RepositoryName) -> Result<NameCheck, Error> {

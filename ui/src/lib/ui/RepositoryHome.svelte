@@ -884,14 +884,9 @@
     markProblem = undefined;
     undoProblem = undefined;
     notice.show(undoneWords(outcome.key, outcome.action));
-    void tick().then(() => {
-      const row = cursorRow();
-      if (!row) return;
-      row.box.scrollIntoView?.({ block: "nearest" });
-      if (followsCursor(document.activeElement)) {
-        row.line.focus({ preventScroll: true });
-      }
-    });
+    if (followsCursor(document.activeElement)) {
+      focusCursor();
+    }
   }
 
   /** Unmutes the item `key` names. */

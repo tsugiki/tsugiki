@@ -1414,3 +1414,144 @@ fn undo_refuses_on_conflicting_local_change_and_leaves_newer_state_intact() {
     assert_eq!(facts.activity.last_seen.get(&2), Some(&t300));
     store.close();
 }
+
+#[test]
+fn undo_restores_prior_archive_and_refuses_findings_conflict() {
+    use crate::facts::CommitSha;
+    use crate::facts::patch_ids::{Findings, Found, StaleFinding};
+
+    let (path, _folder) = temp_database("activity-undo-findings-conflict");
+    let repository = cpython();
+    let key = ItemKey::Issue { number: 1 };
+    let t100 = OffsetDateTime::from_unix_timestamp(100).unwrap();
+    let t200 = OffsetDateTime::from_unix_timestamp(200).unwrap();
+    let t300 = OffsetDateTime::from_unix_timestamp(300).unwrap();
+    let store = Store::open(&path).unwrap();
+
+    // Re-archiving an already-archived item restores its previous archived row on Undo.
+    store
+        .archive(
+            &repository,
+            Archiving {
+                key,
+                numbers: vec![1, 2],
+                up_to: Some(t200),
+                put_away: PutAway::Now,
+                findings: vec![],
+            },
+            t200,
+        )
+        .unwrap();
+    let before_rearchive = store
+        .work_facts(&repository)
+        .unwrap()
+        .activity
+        .archived
+        .get(&key)
+        .copied();
+    let undo_rearchive = store
+        .archive_with_undo(
+            &repository,
+            Archiving {
+                key,
+                numbers: vec![1, 2],
+                up_to: Some(t300),
+                put_away: PutAway::Now,
+                findings: vec![],
+            },
+            t300,
+        )
+        .unwrap();
+    assert_eq!(store.undo_hide(undo_rearchive).unwrap(), Ok(()));
+    assert_eq!(
+        store
+            .work_facts(&repository)
+            .unwrap()
+            .activity
+            .archived
+            .get(&key)
+            .copied(),
+        before_rearchive
+    );
+
+    // FindingsChanged conflict + deduplication / non-matching finding coverage in patch_ids.
+    let reviewed = CommitSha::parse("1111111111111111111111111111111111111111").unwrap();
+    let head = CommitSha::parse("2222222222222222222222222222222222222222").unwrap();
+    store
+        .save_findings(
+            &repository,
+            Findings {
+                found: vec![Found {
+                    number: 2,
+                    reviewed: reviewed.clone(),
+                    head: head.clone(),
+                }],
+                ended: vec![],
+            },
+            t100,
+        )
+        .unwrap();
+    let finding = StaleFinding {
+        number: 2,
+        reviewed: reviewed.clone(),
+        head: head.clone(),
+        found_at: t100,
+    };
+    let missing_finding = StaleFinding {
+        number: 99,
+        reviewed,
+        head,
+        found_at: t100,
+    };
+    let undo_finding = store
+        .archive_with_undo(
+            &repository,
+            Archiving {
+                key,
+                numbers: vec![1, 2],
+                up_to: Some(t300),
+                put_away: PutAway::Now,
+                findings: vec![finding.clone(), finding, missing_finding],
+            },
+            t300,
+        )
+        .unwrap();
+    store
+        .call({
+            let repository = repository.clone();
+            move |connection| {
+                connection
+                    .execute(
+                        "UPDATE stale_reviews SET acknowledged_head = NULL
+                         WHERE repository = :repository AND number = 2",
+                        named_params! { ":repository": repository },
+                    )
+                    .map(drop)
+            }
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        store.undo_hide(undo_finding).unwrap(),
+        Err(UndoConflict::FindingsChanged)
+    );
+
+    // Every conflict variant has a clear explanation.
+    assert!(
+        UndoConflict::VisibilityChanged(UndoAction::Archive)
+            .message()
+            .contains("archived")
+    );
+    assert!(
+        UndoConflict::VisibilityChanged(UndoAction::Mute)
+            .message()
+            .contains("muted")
+    );
+    assert!(
+        UndoConflict::ActivityMarksChanged
+            .message()
+            .contains("seen")
+    );
+    assert!(UndoConflict::FindingsChanged.message().contains("stale"));
+    store.close();
+}

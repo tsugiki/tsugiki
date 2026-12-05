@@ -105,16 +105,18 @@ const issueWith = (number: number, pr: number): CachedItem => ({
   seen: seen(number, pr),
 });
 
+let actionIdBase = 0;
+
 /** The core's answer to action `id`, with the Workbench page `page` it left (#1052). */
 const answered = (id: number, page: ReturnType<typeof workbenchPage>) => ({
-  id,
+  id: actionIdBase + id,
   repository: "python/cpython",
   page: { kind: "workbench" as const, workbench: page.data },
 });
 
 /** The core's answer to action `id`, with the Inbox page `page` it left (#1052). */
 const answeredInbox = (id: number, page: ReturnType<typeof inboxPage>) => ({
-  id,
+  id: actionIdBase + id,
   repository: "python/cpython",
   page: { kind: "inbox" as const, inbox: page.data },
 });
@@ -123,6 +125,7 @@ describe("WorkbenchState", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     vi.mocked(commands.undoAvailable).mockResolvedValue(null);
+    actionIdBase = WorkbenchState.lastActionId;
   });
 
   it("moves the cursor through the list, and stops at each end", async () => {
@@ -1712,6 +1715,7 @@ describe("WorkbenchState's Inbox", () => {
     vi.resetAllMocks();
     vi.mocked(commands.searchInbox).mockResolvedValue(done);
     vi.mocked(commands.undoAvailable).mockResolvedValue(null);
+    actionIdBase = WorkbenchState.lastActionId;
   });
 
   /** A state that has the Inbox on show. */
@@ -2812,6 +2816,35 @@ describe("WorkbenchState's Inbox", () => {
     expect(state.cursor?.number).toBe(1);
 
     pendingReload.resolve(answer(3, 1, 2));
+    await undoing;
+    expect(state.cursor?.number).toBe(1);
+    state.stop();
+  });
+
+  it("cancels Undo's cursor jump when the cursor moves before the Undo command replies", async () => {
+    vi.mocked(commands.workbench).mockResolvedValue(answer(1, 2));
+    const state = new WorkbenchState("python/cpython");
+    await state.load();
+    state.moveCursor(1);
+    state.moveCursor(1);
+    expect(state.cursor?.number).toBe(2);
+
+    const pendingUndo = Promise.withResolvers<{
+      status: "ok";
+      data: { kind: "undone"; action: "archive"; key: { kind: "pull_request"; number: number } };
+    }>();
+    vi.mocked(commands.undo).mockReturnValueOnce(pendingUndo.promise);
+    vi.mocked(commands.workbench).mockResolvedValueOnce(answer(3, 1, 2));
+
+    const undoing = state.undo(1);
+    // User moves the cursor before commands.undo even replies.
+    state.moveCursor(-1);
+    expect(state.cursor?.number).toBe(1);
+
+    pendingUndo.resolve({
+      status: "ok",
+      data: { kind: "undone", action: "archive", key: { kind: "pull_request", number: 3 } },
+    });
     await undoing;
     expect(state.cursor?.number).toBe(1);
     state.stop();

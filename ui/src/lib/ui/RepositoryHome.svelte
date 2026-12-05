@@ -615,7 +615,7 @@
     actionSeq += 1;
     const opened = workbench;
     const running = marking(opened);
-    const actionId = options?.undo ? opened.lastActionId : undefined;
+    const actionId = options?.undo ? WorkbenchState.lastActionId : undefined;
     const problem = await running;
     if (workbench === opened) {
       markProblem = problem;

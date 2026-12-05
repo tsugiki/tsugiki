@@ -206,6 +206,9 @@ export class WorkbenchState {
   #undoHeard = false;
   /** Item restored by Undo whose cursor placement waits for the next accepted list response (#1071). */
   #pendingUndoCursor: ItemKey | undefined;
+  /** Monotonic epoch of user cursor moves and actions so an in-flight Undo reply cannot overwrite them
+   * (#1071). */
+  #cursorEpoch = 0;
   /** The "On the Workbench" switch each Filter's search has, as the user last set it, while that waits to
    * save. */
   #wanted = new SvelteMap<string, boolean>();
@@ -239,8 +242,9 @@ export class WorkbenchState {
   #lastQuestion = 0;
   /** Each user action's ask, while its answer is on its way (#1052). */
   #pending = new SvelteMap<number, Pending>();
-  /** The number the window gives the next action (#1052). */
-  #lastAsked = 0;
+  /** The number the window gives the next action, kept monotonic across Workbench mounts so an Undo entry
+   * kept across visiting Home never collides with a new Workbench's first action (#1052, #1071). */
+  static #nextActionId = 0;
   #stopListening: (() => void) | undefined;
   #stopped = false;
   /** The click on a name that last asked for its search, which alone writes the box (#472). */
@@ -311,7 +315,7 @@ export class WorkbenchState {
     // A change of view is neither a user action nor a core change (#1052): an answer to an action made in
     // the view left behind moves nothing.
     this.#pending.clear();
-    this.#pendingUndoCursor = undefined;
+    this.#cancelUndoJump();
     // A paused search the user abandoned by leaving the Inbox sends nothing then. Entering the Inbox with
     // a text Tsugiki never sent sends it now, so the box's text and the list agree again (#465).
     this.#clearSearchTimer();
@@ -545,7 +549,10 @@ export class WorkbenchState {
   /** Hides Issue `issue`'s PRs. A cursor on one of them moves to the Issue. */
   fold(issue: number) {
     this.#open()?.delete(issue);
-    if (this.cursor?.issue === issue) this.#put({ number: issue, kind: "issue", issue: undefined });
+    if (this.cursor?.issue === issue) {
+      this.#cancelUndoJump();
+      this.#put({ number: issue, kind: "issue", issue: undefined });
+    }
   }
 
   /** Whether the list shows the Muted items it folds at its end. Each view starts with them folded, and
@@ -563,27 +570,42 @@ export class WorkbenchState {
       return;
     }
     const cursor = this.cursor;
-    if (cursor && this.#itemOf(cursor, this.muted)) this.#put(this.#stops().at(-1));
+    if (cursor && this.#itemOf(cursor, this.muted)) {
+      this.#cancelUndoJump();
+      this.#put(this.#stops().at(-1));
+    }
   }
 
   /** Puts the cursor on line `stop`, unfolding the Issue it's under, and the Muted items when it's one of
    * theirs, so the cursor has a row to stand on. */
   moveTo(stop: Stop) {
+    this.#cancelUndoJump();
+    this.#moveTo(stop);
+  }
+
+  /** Places the cursor on line `stop`, unfolding its container when needed, without cancelling a pending Undo
+   * cursor jump. */
+  #moveTo(stop: Stop) {
     if (stop.issue !== undefined) this.unfold(stop.issue);
     if (!this.mutedShown && this.#itemOf(stop, this.muted)) this.#mutedOpen.add(this.#viewKey());
     this.#put(stop);
   }
 
-  /** Puts the cursor on line `stop`, or on none. Any cursor move cancels a pending Undo cursor jump
-   * (#1071). */
-  #put(stop: Stop | undefined) {
-    this.#cursor = stop;
+  /** Cancels any pending or in-flight Undo cursor jump because the user moved the cursor or started another
+   * action (#1071). */
+  #cancelUndoJump() {
+    this.#cursorEpoch += 1;
     this.#pendingUndoCursor = undefined;
   }
 
+  /** Puts the cursor on line `stop`, or on none. */
+  #put(stop: Stop | undefined) {
+    this.#cursor = stop;
+  }
+
   /** The action ID assigned to the most recent user action sent to the core (#1071). */
-  get lastActionId(): number {
-    return this.#lastAsked;
+  static get lastActionId(): number {
+    return this.#nextActionId;
   }
 
   /** The selected item: the item that holds the line under the cursor (#1052). */
@@ -598,9 +620,8 @@ export class WorkbenchState {
    * the item or the list has already taken it, and the rows the list shows after the item's own.
    */
   #asked(key: ItemKey | undefined, settles: boolean): Asked {
-    this.#pendingUndoCursor = undefined;
-    const id = this.#lastAsked + 1;
-    this.#lastAsked = id;
+    this.#cancelUndoJump();
+    const id = ++WorkbenchState.#nextActionId;
     const cursor = this.cursor;
     const selected = this.#selected;
     if (key && cursor && selected && sameKey(selected.key, key)) {
@@ -661,6 +682,7 @@ export class WorkbenchState {
     const lines = this.#lines(items, open).map((line) => line.stop);
     // The first row after the item that the answer still lists, or the last row once none is left.
     const to = pending.after.find((stop) => lines.some((line) => sameStop(line, stop))) ?? lines.at(-1);
+    this.#cancelUndoJump();
     this.#put(to);
     this.#landed({ was: pending.was, to });
   }
@@ -820,12 +842,15 @@ export class WorkbenchState {
    * (from the action panel), only that specific entry may be undone. When Undo succeeds, reloads the current
    * view and places the cursor on the restored row once the current list response is accepted. */
   async undo(expectedId?: number): Promise<UndoOutcome | { kind: "failed"; message: string }> {
+    const epoch = this.#cursorEpoch;
     const result = await ask(commands.undo(this.#repository, expectedId ?? null));
     if (result.status === "error") {
       return { kind: "failed", message: result.error.message };
     }
     if (result.data.kind === "undone") {
-      this.#pendingUndoCursor = result.data.key;
+      if (this.#cursorEpoch === epoch) {
+        this.#pendingUndoCursor = result.data.key;
+      }
       await this.#ask();
     }
     return result.data;
@@ -893,6 +918,7 @@ export class WorkbenchState {
 
   /** Moves the cursor down the list, or up it, stopping at each end. With none yet it starts at the top. */
   moveCursor(step: 1 | -1) {
+    this.#cancelUndoJump();
     const stops = this.#stops();
     const at = stops.findIndex((stop) => sameStop(this.cursor, stop));
     const next = at === -1 ? 0 : Math.min(Math.max(at + step, 0), stops.length - 1);
@@ -925,7 +951,7 @@ export class WorkbenchState {
     const stops = this.#lines(items, () => true).map((line) => line.stop);
     const line =
       stops.find((stop) => sameStop(cursor, stop)) ?? stops.find((stop) => stop.number === cursor.number);
-    if (line) this.moveTo(line);
+    if (line) this.#moveTo(line);
     else if (same) this.#put(undefined);
   }
 

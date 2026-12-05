@@ -7484,7 +7484,23 @@ it("does not attach the prior Undo entry when Archive is repeated on the same it
   await fireEvent.keyDown(treeRow, { key: "ArrowDown" });
   await fireEvent.keyDown(treeRow, { key: "ArrowUp" });
 
-  // First Archive commits with entry id 1, action_id 1.
+  // First Archive commits with entry id 1.
+  let firstAskedId: number | undefined;
+  core.archive.mockImplementationOnce(
+    async (repository: string, hiding: { key: ItemKey }, asked?: { id: number }) => {
+      firstAskedId = asked?.id;
+      undoListener?.({
+        payload: {
+          id: ++nextUndoId,
+          action_id: asked?.id ?? null,
+          repository,
+          action: "archive",
+          key: hiding.key,
+        },
+      });
+      return done;
+    },
+  );
   await fireEvent.keyDown(treeRow, { key: "e" });
   await screen.findByRole("button", { name: "Undo" });
 
@@ -7497,7 +7513,7 @@ it("does not attach the prior Undo entry when Archive is repeated on the same it
     },
   );
   await fireEvent.keyDown(treeRow, { key: "e" });
-  await vi.waitFor(() => expect(secondAskedId).toBe(2));
+  await vi.waitFor(() => expect(secondAskedId).toBe((firstAskedId ?? 0) + 1));
   expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
 
   // Once the second Archive commits with its own action_id, Undo offers entry 2.
@@ -7517,4 +7533,58 @@ it("does not attach the prior Undo entry when Archive is repeated on the same it
   });
   await fireEvent.click(undoButton);
   await vi.waitFor(() => expect(core.undo).toHaveBeenCalledWith("python/cpython", 2));
+});
+
+it("keeps action IDs unique across remounts so returning from Home cannot attach a prior Undo entry", async () => {
+  const first = await listing();
+  first.treeRow.focus();
+  await fireEvent.keyDown(first.treeRow, { key: "ArrowDown" });
+  await fireEvent.keyDown(first.treeRow, { key: "ArrowUp" });
+
+  let firstAskedId: number | undefined;
+  core.archive.mockImplementationOnce(
+    async (repository: string, hiding: { key: ItemKey }, asked?: { id: number }) => {
+      firstAskedId = asked?.id;
+      undoListener?.({
+        payload: {
+          id: 1,
+          action_id: asked?.id ?? null,
+          repository,
+          action: "archive",
+          key: hiding.key,
+        },
+      });
+      return done;
+    },
+  );
+  await fireEvent.keyDown(first.treeRow, { key: "e" });
+  await screen.findByRole("button", { name: "Undo" });
+  cleanup();
+
+  // Return from Home to the same Repository while the core still holds entry 1.
+  core.undoAvailable.mockResolvedValueOnce({
+    id: 1,
+    action_id: firstAskedId ?? null,
+    repository: "python/cpython",
+    action: "archive",
+    key: { kind: "issue", number: 112564 },
+  });
+  const returned = await listing();
+  returned.treeRow.focus();
+  await fireEvent.keyDown(returned.treeRow, { key: "ArrowDown" });
+  await fireEvent.keyDown(returned.treeRow, { key: "ArrowDown" });
+  await fireEvent.keyDown(returned.treeRow, { key: "ArrowDown" });
+
+  // Archive B queues without committing yet: its action ID must not collide with entry 1's action_id.
+  let nextAskedId: number | undefined;
+  core.archive.mockImplementationOnce(
+    async (_repository: string, _hiding: { key: ItemKey }, asked?: { id: number }) => {
+      nextAskedId = asked?.id;
+      return done;
+    },
+  );
+  await fireEvent.keyDown(returned.prRow, { key: "e" });
+  await vi.waitFor(() => expect(nextAskedId).toBe((firstAskedId ?? 0) + 1));
+  expect(actionPanel().textContent).toBe("PR #5 archived");
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
 });

@@ -315,6 +315,12 @@ struct Reads {
     reader: StoreReader,
 }
 
+/// The single in-memory Undo entry held by the session, paired with its monotonic ID (#1071).
+struct HeldUndo {
+    id: u32,
+    entry: HideUndo,
+}
+
 /// The session thread's queue and what it keeps: the user's marks, the settings owner's saves, the patch-ids
 /// the Mirror worker reads and the refill of the links, none of which needs GitHub. It passes the rest to the
 /// GitHub thread.
@@ -343,7 +349,9 @@ struct Keeper {
     /// How many of the user's refreshes the session passed to the GitHub thread.
     refreshes_passed: Cell<u64>,
     /// The single in-memory undo entry for the last successful Archive or Mute (#1071).
-    undo: RefCell<Option<HideUndo>>,
+    undo: RefCell<Option<HeldUndo>>,
+    /// Monotonic ID assigned to each new in-memory Undo entry (#1071).
+    next_undo_id: Cell<u32>,
 }
 
 impl Keeper {
@@ -366,6 +374,7 @@ impl Keeper {
             telling,
             refreshes_passed: Cell::new(0),
             undo: RefCell::new(None),
+            next_undo_id: Cell::new(0),
         }
     }
 
@@ -459,7 +468,17 @@ impl Keeper {
                 )]
                 let _ = reply.send(store.switch_show_muted(&repository, show));
             }
-            SessionMessage::Undo { repository, reply } => self.undo(store, repository, reply),
+            SessionMessage::Undo {
+                repository,
+                expected_id,
+                reply,
+            } => {
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "this fails only if the caller has gone, and nobody then shows the answer"
+                )]
+                let _ = reply.send(self.undo(store, repository, expected_id));
+            }
             SessionMessage::ClearUndo => self.set_undo(None),
         }
         ControlFlow::Continue(())
@@ -628,35 +647,40 @@ impl Keeper {
 
     /// Replaces the held Undo entry and tells the window what is now undoable (#1071).
     fn set_undo(&self, next: Option<HideUndo>) {
-        let available = next.as_ref().map(|entry| UndoAvailable {
-            repository: entry.repository.clone(),
-            action: entry.action(),
-            key: entry.key,
+        let held = next.map(|entry| {
+            let id = self.next_undo_id.get().wrapping_add(1);
+            self.next_undo_id.set(id);
+            HeldUndo { id, entry }
         });
-        *self.undo.borrow_mut() = next;
+        let available = held.as_ref().map(|held| UndoAvailable {
+            id: held.id,
+            repository: held.entry.repository.clone(),
+            action: held.entry.action(),
+            key: held.entry.key,
+        });
+        *self.undo.borrow_mut() = held;
         self.telling.undo_available(available);
     }
 
-    /// Undoes the last successful Archive or Mute in `repository`, if one is held (#1071).
+    /// Undoes the last successful Archive or Mute in `repository`, if one is held (#1071). When
+    /// `expected_id` is given, only that specific entry may be undone.
     fn undo(
         &self,
         store: &Store,
         repository: RepositoryName,
-        reply: Sender<Result<UndoOutcome, Error>>,
-    ) {
+        expected_id: Option<u32>,
+    ) -> Result<UndoOutcome, Error> {
         let entry = {
             let held = self.undo.borrow();
             held.as_ref()
-                .filter(|undo| undo.repository.is_same(&repository))
-                .cloned()
+                .filter(|held| {
+                    held.entry.repository.is_same(&repository)
+                        && expected_id.is_none_or(|id| held.id == id)
+                })
+                .map(|held| held.entry.clone())
         };
         let Some(entry) = entry else {
-            #[expect(
-                clippy::let_underscore_must_use,
-                reason = "this fails only if the caller has gone, and nobody then shows the answer"
-            )]
-            let _ = reply.send(Ok(UndoOutcome::Nothing));
-            return;
+            return Ok(UndoOutcome::Nothing);
         };
         let moved = if entry.moves_reach() {
             let (told, settings) =
@@ -668,7 +692,7 @@ impl Keeper {
         };
         let action = entry.action();
         let key = entry.key;
-        let answer = match store.undo_hide(entry.clone()) {
+        match store.undo_hide(entry.clone()) {
             Ok(Ok(())) => {
                 self.set_undo(None);
                 if let Some(moved) = moved {
@@ -687,12 +711,7 @@ impl Keeper {
                 })
             }
             Err(problem) => Err(problem),
-        };
-        #[expect(
-            clippy::let_underscore_must_use,
-            reason = "this fails only if the caller has gone, and nobody then shows the answer"
-        )]
-        let _ = reply.send(answer);
+        }
     }
 
     /// Reads the list the action's `asked` names, as the store holds it once it kept the action, and tells

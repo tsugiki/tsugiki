@@ -5316,6 +5316,7 @@ fn session_undo_reverts_archive_and_mute_and_invalidates_on_other_actions_or_cle
     let (tx4, rx4) = mpsc::channel();
     let (tx5, rx5) = mpsc::channel();
     let (tx6, rx6) = mpsc::channel();
+    let (tx7, rx7) = mpsc::channel();
     let messages = vec![
         // 1. Archive #5 -> Undo succeeds -> second Undo returns Nothing.
         SessionMessage::Mark {
@@ -5324,10 +5325,12 @@ fn session_undo_reverts_archive_and_mute_and_invalidates_on_other_actions_or_cle
         },
         SessionMessage::Undo {
             repository: gcmon(),
+            expected_id: Some(1),
             reply: tx1,
         },
         SessionMessage::Undo {
             repository: gcmon(),
+            expected_id: None,
             reply: tx2,
         },
         // 2. Mute #5 -> ClearUndo -> Undo returns Nothing.
@@ -5338,6 +5341,7 @@ fn session_undo_reverts_archive_and_mute_and_invalidates_on_other_actions_or_cle
         SessionMessage::ClearUndo,
         SessionMessage::Undo {
             repository: gcmon(),
+            expected_id: None,
             reply: tx3,
         },
         // 3. Mute #5 -> WindowLoaded clears undo -> Undo returns Nothing.
@@ -5348,6 +5352,7 @@ fn session_undo_reverts_archive_and_mute_and_invalidates_on_other_actions_or_cle
         SessionMessage::Screen(ScreenMove::WindowLoaded),
         SessionMessage::Undo {
             repository: gcmon(),
+            expected_id: None,
             reply: tx4,
         },
         // 4. Mute #5 -> Mark Seen clears undo -> Undo returns Nothing.
@@ -5368,16 +5373,23 @@ fn session_undo_reverts_archive_and_mute_and_invalidates_on_other_actions_or_cle
         },
         SessionMessage::Undo {
             repository: gcmon(),
+            expected_id: None,
             reply: tx5,
         },
-        // 5. Mute #5 -> Undo in different repo returns Nothing.
+        // 5. Mute #5 -> Undo in different repo or with a mismatched entry ID returns Nothing.
         SessionMessage::Mark {
             marked: mute_5(),
             asked: None,
         },
         SessionMessage::Undo {
             repository: cpython(),
+            expected_id: None,
             reply: tx6,
+        },
+        SessionMessage::Undo {
+            repository: gcmon(),
+            expected_id: Some(1),
+            reply: tx7,
         },
     ];
     let keeper = quiet_keeper(0, cpython_gcmon(), messages);
@@ -5395,6 +5407,7 @@ fn session_undo_reverts_archive_and_mute_and_invalidates_on_other_actions_or_cle
     assert_eq!(rx4.recv().unwrap().unwrap(), UndoOutcome::Nothing);
     assert_eq!(rx5.recv().unwrap().unwrap(), UndoOutcome::Nothing);
     assert_eq!(rx6.recv().unwrap().unwrap(), UndoOutcome::Nothing);
+    assert_eq!(rx7.recv().unwrap().unwrap(), UndoOutcome::Nothing);
     assert!(issue_5_muted(&store));
 }
 
@@ -5413,6 +5426,7 @@ fn session_undo_reverts_mute_with_reach_move_and_reports_conflict_or_store_error
         },
         SessionMessage::Undo {
             repository: gcmon(),
+            expected_id: None,
             reply: tx_mute,
         },
     ];
@@ -5464,6 +5478,7 @@ fn session_undo_reverts_mute_with_reach_move_and_reports_conflict_or_store_error
                 &store,
                 SessionMessage::Undo {
                     repository: gcmon(),
+                    expected_id: None,
                     reply: tx_conflict,
                 },
             )
@@ -5486,6 +5501,7 @@ fn session_undo_reverts_mute_with_reach_move_and_reports_conflict_or_store_error
                 &Store::stopped(),
                 SessionMessage::Undo {
                     repository: gcmon(),
+                    expected_id: None,
                     reply: tx_err,
                 },
             )

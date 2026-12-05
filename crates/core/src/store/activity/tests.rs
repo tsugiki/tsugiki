@@ -1146,8 +1146,21 @@ fn undo_archive_restores_visibility_marks_brought_back_and_findings_preserving_n
     let t250 = OffsetDateTime::from_unix_timestamp(250).unwrap();
     let store = Store::open(&path).unwrap();
 
-    // Set up prior state: Issue #1 seen at t100, marked unseen at t150, brought back; PR #2 has a stale
-    // finding.
+    // Set up prior state: Issue #1 seen at t100, marked unseen at t150, brought back via Store::bring_back;
+    // PR #2 has a stale finding.
+    archived_closed(&store, &[1], t100);
+    store
+        .save_pull_requests(&repository, vec![titled(11, "gh-1: Follow up", t100)])
+        .unwrap();
+    store
+        .bring_back(
+            &repository,
+            Opened {
+                issues: vec![1],
+                openings: BTreeSet::from([11]),
+            },
+        )
+        .unwrap();
     store
         .mark_seen(
             &repository,
@@ -1160,20 +1173,6 @@ fn undo_archive_restores_visibility_marks_brought_back_and_findings_preserving_n
         .unwrap();
     store
         .mark_unseen(&repository, Flagging::on(1), t150)
-        .unwrap();
-    store
-        .call({
-            let repository = repository.clone();
-            move |connection| {
-                connection
-                    .execute(
-                        "INSERT INTO brought_back (repository, number) VALUES (:repository, 1)",
-                        named_params! { ":repository": repository },
-                    )
-                    .map(drop)
-            }
-        })
-        .unwrap()
         .unwrap();
     let reviewed = CommitSha::parse("1111111111111111111111111111111111111111").unwrap();
     let head = CommitSha::parse("2222222222222222222222222222222222222222").unwrap();
@@ -1564,23 +1563,19 @@ fn undo_mute_does_not_reinstate_brought_back_after_issue_reopens_and_closes_whil
     let t200 = OffsetDateTime::from_unix_timestamp(200).unwrap();
     let store = Store::open(&path).unwrap();
 
-    // Closed Issue #1 was brought back to the Inbox, then muted.
+    // Closed Issue #1 was brought back to the Inbox via Store::bring_back, then muted.
+    archived_closed(&store, &[1], t100);
     store
-        .save_issues(&repository, vec![closed_issue(1)])
+        .save_pull_requests(&repository, vec![titled(11, "gh-1: Follow up", t100)])
         .unwrap();
     store
-        .call({
-            let repository = repository.clone();
-            move |connection| {
-                connection
-                    .execute(
-                        "INSERT INTO brought_back (repository, number) VALUES (:repository, 1)",
-                        named_params! { ":repository": repository },
-                    )
-                    .map(drop)
-            }
-        })
-        .unwrap()
+        .bring_back(
+            &repository,
+            Opened {
+                issues: vec![1],
+                openings: BTreeSet::from([11]),
+            },
+        )
         .unwrap();
     let undo = store
         .mute_with_undo(

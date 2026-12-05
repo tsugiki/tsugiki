@@ -383,6 +383,10 @@ describe("keyGuard", () => {
       guard(outside);
       expect(outside.defaultPrevented).toBe(true);
       expect(undo).toHaveBeenCalledOnce();
+
+      // Even if a text-box-allowed action is remapped onto Ctrl+Z, text boxes keep native Ctrl+Z undo.
+      remapKeys({ open_settings: "ctrl+z" });
+      expect(typesInTextBox("ctrl+z")).toBe(true);
     });
 
     it("hands the bound action the press that ran it", () => {

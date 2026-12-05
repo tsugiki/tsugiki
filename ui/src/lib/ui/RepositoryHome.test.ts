@@ -203,10 +203,12 @@ const DEFAULT_LAYOUT = {
 };
 
 let undoListener: ((event: { payload: unknown }) => void) | undefined;
+let nextUndoId = 0;
 
 beforeEach(() => {
   vi.resetAllMocks();
   undoListener = undefined;
+  nextUndoId = 0;
   core.listen.mockResolvedValue(core.stopListening);
   core.actedListen.mockResolvedValue(core.actedStop);
   core.undoAvailable.mockResolvedValue(null);
@@ -256,13 +258,13 @@ beforeEach(() => {
   });
   core.markUnseen.mockResolvedValue(done);
   core.archive.mockImplementation(async (repository: string, hiding: { key: ItemKey }) => {
-    undoListener?.({ payload: { repository, action: "archive", key: hiding.key } });
+    undoListener?.({ payload: { id: ++nextUndoId, repository, action: "archive", key: hiding.key } });
     return done;
   });
   core.keepArchived.mockResolvedValue(done);
   core.unarchive.mockResolvedValue(done);
   core.mute.mockImplementation(async (repository: string, hiding: { key: ItemKey }) => {
-    undoListener?.({ payload: { repository, action: "mute", key: hiding.key } });
+    undoListener?.({ payload: { id: ++nextUndoId, repository, action: "mute", key: hiding.key } });
     return done;
   });
   core.unmute.mockResolvedValue(done);
@@ -7313,7 +7315,7 @@ it("undoes Archive from the action panel and via Ctrl+Z, consuming the entry and
   await fireEvent.click(undoButton);
 
   await vi.waitFor(() => expect(actionPanel().textContent).toBe("Undid archive of Issue #112564"));
-  expect(core.undo).toHaveBeenCalledExactlyOnceWith("python/cpython");
+  expect(core.undo).toHaveBeenCalledExactlyOnceWith("python/cpython", 1);
   expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
 
   // Consuming the entry means a second Ctrl+Z does nothing.

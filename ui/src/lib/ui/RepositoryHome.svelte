@@ -161,13 +161,15 @@
   );
   /** Whether the core currently holds a committed Undo entry for this Repository (#1071). */
   const canUndo = $derived(workbench.undoAvailable !== null);
-  /** Whether the action panel's Undo button matches the core's committed Undo entry (#1071). */
-  const panelCanUndo = $derived(
+  /** The committed Undo entry ID matching the current action panel notice, if any (#1071). */
+  const panelUndoId = $derived(
     noticeUndo !== undefined &&
       workbench.undoAvailable !== null &&
       workbench.undoAvailable.action === noticeUndo.action &&
       workbench.undoAvailable.key.kind === noticeUndo.key.kind &&
-      workbench.undoAvailable.key.number === noticeUndo.key.number,
+      workbench.undoAvailable.key.number === noticeUndo.key.number
+      ? workbench.undoAvailable.id
+      : undefined,
   );
   const QUICK_OPEN_RECENT_LIMIT = 20;
   type DetailVisit = { place: HistoryPlace; issueScroll?: IssueViewState["scroll"] };
@@ -893,10 +895,10 @@
   }
 
   /** Undoes the last successful Archive or Mute in this Repository (#1071). */
-  async function undo() {
+  async function undo(expectedId?: number) {
     const opened = workbench;
     const seq = ++actionSeq;
-    const outcome = await opened.undo();
+    const outcome = await opened.undo(expectedId);
     if (workbench !== opened || seq !== actionSeq) return;
     noticeUndo = undefined;
     if (outcome.kind === "failed") {
@@ -2140,9 +2142,9 @@
   {notice}
   {hud}
   {statusBarHeight}
-  canUndo={panelCanUndo}
+  canUndo={panelUndoId !== undefined}
   onclearance={(room) => (panelClearance = room)}
-  onundo={() => void undo()}
+  onundo={() => void undo(panelUndoId)}
 />
 
 <style>

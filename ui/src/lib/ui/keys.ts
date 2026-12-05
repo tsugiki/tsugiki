@@ -78,10 +78,9 @@ export function worksInTextBox(action: Action): boolean {
  * Shift+Q, Ctrl+Z for the box's own undo (#1071), and Ctrl+Alt with a key that types, which AltGr sends on
  * Windows, as on Ctrl+Alt+B or a German Ctrl+Alt+Q, unless its action works in a text box. */
 export function typesInTextBox(name: string): boolean {
-  if (/^(?:shift\+)?(?:.|backspace|delete)$/.test(name)) return true;
+  if (name === "ctrl+z" || /^(?:shift\+)?(?:.|backspace|delete)$/.test(name)) return true;
   const action = actionOn(name);
-  if (action !== undefined && IN_TEXT_BOX.has(action)) return false;
-  return name === "ctrl+z" || /^ctrl\+alt\+(?:shift\+)?.$/.test(name);
+  return /^ctrl\+alt\+(?:shift\+)?.$/.test(name) && (action === undefined || !IN_TEXT_BOX.has(action));
 }
 
 const MODIFIERS = new Set(["control", "shift", "alt", "meta", "altgraph", "capslock", "numlock", "fn"]);

@@ -449,8 +449,12 @@ fn switch_show_muted_of(repository: &str, show: ShowMuted, calls: &Calls) -> Res
 }
 
 /// Undoes the last successful Archive or Mute in `repository`, if one is held (#1071).
-fn undo_of(repository: &str, calls: &Calls) -> Result<UndoOutcome, Error> {
-    calls.undo(RepositoryName::parse(repository)?)
+fn undo_of(
+    repository: &str,
+    expected_id: Option<u32>,
+    calls: &Calls,
+) -> Result<UndoOutcome, Error> {
+    calls.undo(RepositoryName::parse(repository)?, expected_id)
 }
 
 /// Tells the core another view hides the Issue or PR the user opened, and returns at once.

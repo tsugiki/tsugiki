@@ -1278,19 +1278,24 @@ fn undo_reverts_the_last_archive_and_tells_the_window() {
     );
     drop(wired.workbenches.recv_timeout(PLENTY).unwrap());
     let available = wired.ask("undo_available", json!({}));
-    let undone = wired.ask("undo", json!({ "repository": CPYTHON }));
+    let wrong_id = wired.ask("undo", json!({ "repository": CPYTHON, "expectedId": 999 }));
+    let undone = wired.ask("undo", json!({ "repository": CPYTHON, "expectedId": 1 }));
     let changed = wired.workbenches.recv_timeout(PLENTY).unwrap();
     let cleared = wired.ask("undo_available", json!({}));
-    let again = wired.ask("undo", json!({ "repository": CPYTHON }));
-    let unnamed = wired.ask("undo", json!({ "repository": "no-slash" }));
+    let again = wired.ask("undo", json!({ "repository": CPYTHON, "expectedId": null }));
+    let unnamed = wired.ask(
+        "undo",
+        json!({ "repository": "no-slash", "expectedId": null }),
+    );
     drop(wired.stop());
 
     assert_eq!(
         available,
         Ok(
-            json!({ "repository": CPYTHON, "action": "archive", "key": { "kind": "issue", "number": 7 } })
+            json!({ "id": 1, "repository": CPYTHON, "action": "archive", "key": { "kind": "issue", "number": 7 } })
         )
     );
+    assert_eq!(wrong_id, Ok(json!({ "kind": "nothing" })));
     assert_eq!(
         undone,
         Ok(

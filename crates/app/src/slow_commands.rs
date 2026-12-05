@@ -224,8 +224,12 @@ pub(crate) fn save_filter(
 /// session's thread and the database, and never on GitHub.
 #[tauri::command(async)]
 #[specta::specta]
-pub(crate) fn undo(repository: &str, calls: State<'_, Calls>) -> Result<UndoOutcome, Error> {
-    crate::undo_of(repository, &calls)
+pub(crate) fn undo(
+    repository: &str,
+    expected_id: Option<u32>,
+    calls: State<'_, Calls>,
+) -> Result<UndoOutcome, Error> {
+    crate::undo_of(repository, expected_id, &calls)
 }
 
 /// Turns "Show muted" on the Inbox of `repository` to `show` (#825), and returns once the store has kept it,

@@ -204,6 +204,8 @@ export class WorkbenchState {
   /** The in-memory Undo entry currently held by the core for this Repository, if any (#1071). */
   undoAvailable = $state<UndoAvailable | null>(null);
   #undoHeard = false;
+  /** Item restored by Undo whose cursor placement waits for the next accepted list response (#1071). */
+  #pendingUndoCursor: ItemKey | undefined;
   /** The "On the Workbench" switch each Filter's search has, as the user last set it, while that waits to
    * save. */
   #wanted = new SvelteMap<string, boolean>();
@@ -309,6 +311,7 @@ export class WorkbenchState {
     // A change of view is neither a user action nor a core change (#1052): an answer to an action made in
     // the view left behind moves nothing.
     this.#pending.clear();
+    this.#pendingUndoCursor = undefined;
     // A paused search the user abandoned by leaving the Inbox sends nothing then. Entering the Inbox with
     // a text Tsugiki never sent sends it now, so the box's text and the list agree again (#465).
     this.#clearSearchTimer();
@@ -805,21 +808,17 @@ export class WorkbenchState {
     this.undoAvailable = available !== null && available.repository === this.#repository ? available : null;
   }
 
-  /** Undoes the last successful Archive or Mute in this Repository (#1071). When Undo succeeds, reloads the
-   * current view with its current ordering and returns the cursor to the restored item if it is visible,
-   * whether top-level or inside an expanded Issue tree. */
-  async undo(): Promise<UndoOutcome | { kind: "failed"; message: string }> {
-    const result = await ask(commands.undo(this.#repository));
+  /** Undoes the last successful Archive or Mute in this Repository (#1071). When `expectedId` is passed
+   * (from the action panel), only that specific entry may be undone. When Undo succeeds, reloads the current
+   * view and places the cursor on the restored row once the current list response is accepted. */
+  async undo(expectedId?: number): Promise<UndoOutcome | { kind: "failed"; message: string }> {
+    const result = await ask(commands.undo(this.#repository, expectedId ?? null));
     if (result.status === "error") {
       return { kind: "failed", message: result.error.message };
     }
     if (result.data.kind === "undone") {
-      const { key } = result.data;
+      this.#pendingUndoCursor = result.data.key;
       await this.#ask();
-      const restored = this.#stops().find((stop) => stop.kind === key.kind && stop.number === key.number);
-      if (restored) {
-        this.#put(restored);
-      }
     }
     return result.data;
   }
@@ -1072,6 +1071,14 @@ export class WorkbenchState {
     // A fold that empties closes, so the next item muted goes into it folded.
     if (muted.length === 0) this.#mutedOpen.delete(keyOf(view));
     this.#placeCursor(this.#shownItems, same);
+    if (this.#pendingUndoCursor !== undefined) {
+      const target = this.#pendingUndoCursor;
+      this.#pendingUndoCursor = undefined;
+      const restored = this.#stops().find(
+        (stop) => stop.kind === target.kind && stop.number === target.number,
+      );
+      if (restored) this.#put(restored);
+    }
     changed?.();
   }
 

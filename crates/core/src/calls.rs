@@ -575,8 +575,12 @@ impl Calls {
     }
 
     /// Undoes the last successful Archive or Mute in `repository`, if one is held (#1071).
-    pub fn undo(&self, repository: RepositoryName) -> Result<UndoOutcome, Error> {
-        self.fetching.undo(repository)
+    pub fn undo(
+        &self,
+        repository: RepositoryName,
+        expected_id: Option<u32>,
+    ) -> Result<UndoOutcome, Error> {
+        self.fetching.undo(repository, expected_id)
     }
 
     /// Says the Repository the user typed is one Tsugiki has, or else asks GitHub what adding it would load,

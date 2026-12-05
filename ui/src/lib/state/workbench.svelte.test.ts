@@ -2732,6 +2732,7 @@ describe("WorkbenchState's Inbox", () => {
       return () => {};
     });
     const entry = {
+      id: 1,
       repository: "python/cpython",
       action: "archive" as const,
       key: { kind: "issue" as const, number: 7 },
@@ -2752,6 +2753,37 @@ describe("WorkbenchState's Inbox", () => {
     // An event for another Repository clears this Repository's undoAvailable.
     onUndo?.({ payload: { ...entry, repository: "tsugiki/tsugiki" } });
     expect(state.undoAvailable).toBeNull();
+    state.stop();
+  });
+
+  it("places the cursor on the restored item when a concurrent changed event supersedes Undo's reload", async () => {
+    const { send } = catchChanged();
+    vi.mocked(commands.workbench).mockResolvedValue(answer(1, 2));
+    const state = new WorkbenchState("python/cpython");
+    await state.load();
+    state.moveCursor(1);
+    state.moveCursor(1);
+    expect(state.cursor?.number).toBe(2);
+
+    vi.mocked(commands.undo).mockResolvedValue({
+      status: "ok",
+      data: { kind: "undone", action: "archive", key: { kind: "pull_request", number: 3 } },
+    });
+    const first = Promise.withResolvers<ReturnType<typeof answer>>();
+    const second = Promise.withResolvers<ReturnType<typeof answer>>();
+    vi.mocked(commands.workbench).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+
+    const undoing = state.undo(1);
+    await nextTask();
+    // A concurrent changed event supersedes Undo's first reload request.
+    send("python/cpython");
+    first.resolve(answer(1, 2));
+    await undoing;
+    // The superseded response didn't move the cursor yet; once the newer response lands, it does.
+    expect(state.cursor?.number).toBe(2);
+    second.resolve(answer(3, 1, 2));
+    await nextTask();
+    expect(state.cursor?.number).toBe(3);
     state.stop();
   });
 });

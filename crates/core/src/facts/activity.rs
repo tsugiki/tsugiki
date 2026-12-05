@@ -115,6 +115,7 @@ pub enum UndoAction {
 /// The single in-memory Undo entry currently held by the session, if any (#1071).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct UndoAvailable {
+    pub id: u32,
     pub repository: RepositoryName,
     pub action: UndoAction,
     pub key: ItemKey,

@@ -156,7 +156,7 @@ export const commands = {
 	 *  Undoes the last successful Archive or Mute in `repository`, if one is held (#1071). This waits on the
 	 *  session's thread and the database, and never on GitHub.
 	 */
-	undo: (repository: string) => typedError<UndoOutcome, Error_Serialize>(__TAURI_INVOKE("undo", { repository })),
+	undo: (repository: string, expectedId: number | null) => typedError<UndoOutcome, Error_Serialize>(__TAURI_INVOKE("undo", { repository, expectedId })),
 	/**
 	 *  Turns "Show muted" on the Inbox of `repository` to `show` (#825), and returns once the store has kept it,
 	 *  or says why it couldn't. The window then asks for the Inbox again. This waits on the session's thread
@@ -4528,6 +4528,7 @@ export type UndoAction = "archive" | "mute";
 
 /**  The single in-memory Undo entry currently held by the session, if any (#1071). */
 export type UndoAvailable = {
+	id: number,
 	repository: RepositoryName,
 	action: UndoAction,
 	key: ItemKey,

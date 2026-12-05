@@ -24,3 +24,16 @@ export function loggedCommand(recipe: string, command: string, args: string[], o
 export function logLines(log: string) {
   return createInterface({ input: createReadStream(log), crlfDelay: Infinity });
 }
+
+export function printCommandResult(
+  label: string,
+  { log, seconds, exitCode, error, signal }: ReturnType<typeof loggedCommand>,
+) {
+  process.exitCode = exitCode;
+  console.log(
+    `Result: ${exitCode === 0 ? "passed" : "failed"} | ${label} | Time: ${seconds}s | Exit: ${exitCode}`,
+  );
+  console.log(`Log: ${log}`);
+  if (error) console.log(error.message);
+  if (signal) console.log(`Signal: ${signal}`);
+}

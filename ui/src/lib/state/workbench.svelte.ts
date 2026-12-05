@@ -682,7 +682,6 @@ export class WorkbenchState {
     const lines = this.#lines(items, open).map((line) => line.stop);
     // The first row after the item that the answer still lists, or the last row once none is left.
     const to = pending.after.find((stop) => lines.some((line) => sameStop(line, stop))) ?? lines.at(-1);
-    this.#cancelUndoJump();
     this.#put(to);
     this.#landed({ was: pending.was, to });
   }

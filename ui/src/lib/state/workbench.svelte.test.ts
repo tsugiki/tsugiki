@@ -2849,4 +2849,36 @@ describe("WorkbenchState's Inbox", () => {
     expect(state.cursor?.number).toBe(1);
     state.stop();
   });
+
+  it("does not let the undone action's delayed Acted event cancel Undo's cursor return", async () => {
+    const { answer: acted } = catchChanged();
+    vi.mocked(commands.workbench).mockResolvedValue(answer(1, 2));
+    vi.mocked(commands.archive).mockResolvedValue(done);
+    const state = new WorkbenchState("python/cpython");
+    await state.load();
+    state.moveCursor(1);
+    expect(state.cursor?.number).toBe(1);
+
+    // User archives item 1; Undo is invoked before Acted(1) arrives.
+    await state.archive({ key: { kind: "pull_request", number: 1 }, mark: seen(1).mark });
+    const pendingUndo = Promise.withResolvers<{
+      status: "ok";
+      data: { kind: "undone"; action: "archive"; key: { kind: "pull_request"; number: number } };
+    }>();
+    vi.mocked(commands.undo).mockReturnValueOnce(pendingUndo.promise);
+    vi.mocked(commands.workbench).mockResolvedValueOnce(answer(1, 2));
+
+    const undoing = state.undo(1);
+    // Delayed Acted(1) from the Archive being undone advances the cursor to item 2.
+    acted(answered(1, answer(2)));
+    expect(state.cursor?.number).toBe(2);
+
+    pendingUndo.resolve({
+      status: "ok",
+      data: { kind: "undone", action: "archive", key: { kind: "pull_request", number: 1 } },
+    });
+    await undoing;
+    expect(state.cursor?.number).toBe(1);
+    state.stop();
+  });
 });

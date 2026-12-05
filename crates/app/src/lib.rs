@@ -27,7 +27,7 @@ use tsugiki_core::definitions::{
 use tsugiki_core::diff::{DiffOf, DiffRow, Found, HeadLine, PrAt};
 use tsugiki_core::error::{Error, ErrorKind};
 use tsugiki_core::facts::CommitSha;
-use tsugiki_core::facts::activity::{ItemKey, ShowMuted};
+use tsugiki_core::facts::activity::{ItemKey, ShowMuted, UndoAvailable};
 use tsugiki_core::filters::{FilterQuery, OnWorkbench};
 use tsugiki_core::github::in_flight::InFlight;
 use tsugiki_core::github::points::HourPoints;
@@ -168,6 +168,15 @@ type LatestInFlight = LatestReader<Option<InFlight>>;
 #[tauri::command]
 #[specta::specta]
 fn in_flight(latest: State<'_, LatestInFlight>) -> Option<InFlight> {
+    latest.get()
+}
+
+type LatestUndo = LatestReader<Option<UndoAvailable>>;
+
+/// Which Archive or Mute entry Undo currently holds in memory, if any (#1071).
+#[tauri::command]
+#[specta::specta]
+fn undo_available(latest: State<'_, LatestUndo>) -> Option<UndoAvailable> {
     latest.get()
 }
 
@@ -1071,6 +1080,11 @@ struct PointsBackChanged(Option<PointsBack>);
 #[derive(Clone, Serialize, Type, Event)]
 struct InFlightChanged(Option<InFlight>);
 
+/// Sent when the in-memory Undo entry changes after a store commit, Undo, Repository switch or reload
+/// (#1071).
+#[derive(Clone, Serialize, Type, Event)]
+struct UndoChanged(Option<UndoAvailable>);
+
 /// Sent when a mirror's clone moves on, and when it ends, so the status bar can say.
 #[derive(Clone, Serialize, Type, Event)]
 struct CloningChanged(Option<Cloning>);
@@ -1169,6 +1183,7 @@ pub fn specta_builder<R: tauri::Runtime>() -> Builder<R> {
             unmute_author,
             pin,
             unpin,
+            undo_available,
             slow_commands::undo,
             slow_commands::switch_show_muted,
             slow_commands::save_filter,
@@ -1243,7 +1258,8 @@ pub fn specta_builder<R: tauri::Runtime>() -> Builder<R> {
             HeadsFetched,
             HeadsFetchFailed,
             LanguageServersChanged,
-            TextSearchChanged
+            TextSearchChanged,
+            UndoChanged
         ])
 }
 

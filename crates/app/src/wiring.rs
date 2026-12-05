@@ -26,7 +26,7 @@ use crate::{
     InFlightChanged, LanguageServersChanged, LastSyncChanged, MirrorProblemChanged,
     MirrorQuestionChanged, MirrorStatesChanged, MirrorsHeld, MirrorsHeldChanged, NewVersionFound,
     PickPath, Picker, PointsBackChanged, ReadFailed, RepositorySyncChanged, StatusChanged,
-    SyncActivityChanged, TextSearchChanged,
+    SyncActivityChanged, TextSearchChanged, UndoChanged,
 };
 
 /// How often the open Repository refreshes: a refresh costs a few points, and this is about 60 points an
@@ -192,10 +192,15 @@ pub(crate) fn connect_core<R: Runtime>(
     let acted = Box::new(move |answered: &Answered| {
         log_if_unsent(Acted(answered.clone()).emit(&acted_handle));
     });
+    let mut undo_state = WindowState::manage(app, None, "undo availability");
+    let undo = Box::new(move |available| {
+        undo_state.set(available, UndoChanged);
+    });
     // The session hands the mirrors the rules' wants, takes the patch-ids they read, reads each Repository's
     // settings from the settings owner's view, and tells the window what each action it keeps did (#1052).
-    let connections =
-        Connections::new(outside.github, mirrors.requests(), settings.reader()).with_acted(acted);
+    let connections = Connections::new(outside.github, mirrors.requests(), settings.reader())
+        .with_acted(acted)
+        .with_undo(undo);
     let session = Session::start(board, folders, connections, intervals);
     let (checkouts, view, idle_view) = (mirrors.requests(), settings.reader(), settings.reader());
     let rows_handle = app.clone();

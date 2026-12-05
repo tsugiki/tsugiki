@@ -1270,12 +1270,20 @@ fn undo_reverts_the_last_archive_and_tells_the_window() {
         Ok(Value::Null)
     );
     drop(wired.workbenches.recv_timeout(PLENTY).unwrap());
+    let available = wired.ask("undo_available", json!({}));
     let undone = wired.ask("undo", json!({ "repository": CPYTHON }));
     let changed = wired.workbenches.recv_timeout(PLENTY).unwrap();
+    let cleared = wired.ask("undo_available", json!({}));
     let again = wired.ask("undo", json!({ "repository": CPYTHON }));
     let unnamed = wired.ask("undo", json!({ "repository": "no-slash" }));
     drop(wired.stop());
 
+    assert_eq!(
+        available,
+        Ok(
+            json!({ "repository": CPYTHON, "action": "archive", "key": { "kind": "issue", "number": 7 } })
+        )
+    );
     assert_eq!(
         undone,
         Ok(
@@ -1283,6 +1291,7 @@ fn undo_reverts_the_last_archive_and_tells_the_window() {
         )
     );
     assert_eq!(changed, json!({ "repository": CPYTHON, "items": [7] }));
+    assert_eq!(cleared, Ok(Value::Null));
     assert_eq!(again, Ok(json!({ "kind": "nothing" })));
     assert!(unnamed.is_err(), "a Repository name that isn't one");
 }

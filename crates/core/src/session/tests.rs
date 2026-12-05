@@ -1491,6 +1491,7 @@ fn telling_through(
     Telling {
         changes: board.changes(),
         acted: Box::new(|_| {}),
+        undo: RefCell::new(Box::new(|_| {})),
         github,
         shown: board.shown(),
         refreshes_done,

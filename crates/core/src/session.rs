@@ -17,7 +17,7 @@ use std::time::Duration;
 use time::OffsetDateTime;
 
 use crate::error::{Error, ErrorKind};
-use crate::facts::activity::{ItemKey, PutAway};
+use crate::facts::activity::{ItemKey, PutAway, UndoAvailable};
 use crate::facts::pull_requests::PrHead;
 use crate::facts::{CommitSha, WorkFacts};
 use crate::fetching::{
@@ -78,6 +78,9 @@ pub struct Session {
 /// Tells the window what each action the session kept did to the list it showed (#1052).
 pub type AnnounceActed = Box<dyn Fn(&Answered) + Send + Sync>;
 
+/// Tells the window which Undo entry the session currently holds in memory, if any (#1071).
+pub type AnnounceUndo = Box<dyn FnMut(Option<UndoAvailable>) + Send>;
+
 /// What a session reaches beyond its threads: GitHub with `gh`'s token, the Mirror worker, which it hands
 /// the rules' wants, which hands it the patch-ids it reads, and which asks it a Repository's size, and the
 /// settings owner's view, which it reads each Repository's settings from.
@@ -88,6 +91,8 @@ pub struct Connections {
     /// What each action the session keeps did to the list it showed (#1052). It starts silent, for a caller
     /// that doesn't pass the answer on.
     pub acted: AnnounceActed,
+    /// What Undo currently holds in memory (#1071). It starts silent.
+    pub undo: AnnounceUndo,
 }
 
 impl Connections {
@@ -102,6 +107,7 @@ impl Connections {
             mirrors,
             settings,
             acted: Box::new(|_| {}),
+            undo: Box::new(|_| {}),
         }
     }
 
@@ -109,6 +115,13 @@ impl Connections {
     #[must_use]
     pub fn with_acted(mut self, acted: AnnounceActed) -> Self {
         self.acted = acted;
+        self
+    }
+
+    /// Also tells the window when the held Undo entry changes (#1071).
+    #[must_use]
+    pub fn with_undo(mut self, undo: AnnounceUndo) -> Self {
+        self.undo = undo;
         self
     }
 }
@@ -137,6 +150,7 @@ impl Session {
             mirrors,
             settings,
             acted,
+            undo,
         } = connections;
         let (to_github, github_queue) = mpsc::channel();
         let shown = board.shown();
@@ -160,6 +174,7 @@ impl Session {
             Telling {
                 changes: board.changes(),
                 acted,
+                undo: RefCell::new(undo),
                 github: to_github,
                 shown: shown.clone(),
                 refreshes_done,
@@ -256,6 +271,8 @@ struct Telling {
     changes: Announced<Change>,
     /// Each action's effect on the list the user saw when they made it (#1052).
     acted: AnnounceActed,
+    /// Which Undo entry the session currently holds in memory (#1071).
+    undo: RefCell<AnnounceUndo>,
     github: Sender<GitHubMessage>,
     shown: LatestReader<Shown>,
     refreshes_done: LatestReader<u64>,
@@ -269,6 +286,11 @@ impl Telling {
     /// Tells the window what the action `answered` names did to the list it showed.
     fn answered(&self, answered: Answered) {
         (self.acted)(&answered);
+    }
+
+    /// Tells the window which Undo entry is now held, if any (#1071).
+    fn undo_available(&self, available: Option<UndoAvailable>) {
+        (self.undo.borrow_mut())(available);
     }
 
     /// Has the GitHub thread show `problem` on the status bar, once it has answered the request it waits on.
@@ -422,7 +444,7 @@ impl Keeper {
             }
             SessionMessage::Screen(moved) => {
                 if matches!(moved, ScreenMove::WindowLoaded) {
-                    *self.undo.borrow_mut() = None;
+                    self.set_undo(None);
                 }
                 telling.to_github(GitHubMessage::Screen(moved));
             }
@@ -438,9 +460,7 @@ impl Keeper {
                 let _ = reply.send(store.switch_show_muted(&repository, show));
             }
             SessionMessage::Undo { repository, reply } => self.undo(store, repository, reply),
-            SessionMessage::ClearUndo => {
-                *self.undo.borrow_mut() = None;
-            }
+            SessionMessage::ClearUndo => self.set_undo(None),
         }
         ControlFlow::Continue(())
     }
@@ -592,7 +612,7 @@ impl Keeper {
         let (saved, change) = keep_mark(store, &settings, marked);
         let kept = match &saved {
             Ok(undo) => {
-                *self.undo.borrow_mut() = undo.clone();
+                self.set_undo(undo.clone());
                 true
             }
             Err(_) => false,
@@ -604,6 +624,17 @@ impl Keeper {
         if kept && let Some(asked) = asked {
             self.answered(&repository, asked);
         }
+    }
+
+    /// Replaces the held Undo entry and tells the window what is now undoable (#1071).
+    fn set_undo(&self, next: Option<HideUndo>) {
+        let available = next.as_ref().map(|entry| UndoAvailable {
+            repository: entry.repository.clone(),
+            action: entry.action(),
+            key: entry.key,
+        });
+        *self.undo.borrow_mut() = next;
+        self.telling.undo_available(available);
     }
 
     /// Undoes the last successful Archive or Mute in `repository`, if one is held (#1071).
@@ -639,7 +670,7 @@ impl Keeper {
         let key = entry.key;
         let answer = match store.undo_hide(entry.clone()) {
             Ok(Ok(())) => {
-                *self.undo.borrow_mut() = None;
+                self.set_undo(None);
                 if let Some(moved) = moved {
                     moved.follow(&self.fetching, store);
                 }
@@ -650,7 +681,7 @@ impl Keeper {
                 Ok(UndoOutcome::Undone { action, key })
             }
             Ok(Err(conflict)) => {
-                *self.undo.borrow_mut() = None;
+                self.set_undo(None);
                 Ok(UndoOutcome::Refused {
                     reason: conflict.message().to_owned(),
                 })

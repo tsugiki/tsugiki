@@ -150,6 +150,8 @@ export const commands = {
 	 *  `acted` with the list it left (#1052).
 	 */
 	unpin: (repository: string, number: number, asked: Asked_Deserialize) => typedError<null, Error_Serialize>(__TAURI_INVOKE("unpin", { repository, number, asked })),
+	/**  Which Archive or Mute entry Undo currently holds in memory, if any (#1071). */
+	undoAvailable: () => __TAURI_INVOKE<UndoAvailable | null>("undo_available"),
 	/**
 	 *  Undoes the last successful Archive or Mute in `repository`, if one is held (#1071). This waits on the
 	 *  session's thread and the database, and never on GitHub.
@@ -438,6 +440,7 @@ export const events = {
 	statusChanged: makeEvent<StatusChanged_Serialize, StatusChanged_Deserialize>("status-changed"),
 	syncActivityChanged: makeEvent<SyncActivityChanged_Serialize, SyncActivityChanged_Deserialize>("sync-activity-changed"),
 	textSearchChanged: makeEvent<TextSearchChanged, TextSearchChanged>("text-search-changed"),
+	undoChanged: makeEvent<UndoChanged_Serialize, UndoChanged_Deserialize>("undo-changed"),
 };
 
 /* Types */
@@ -4509,6 +4512,31 @@ export type Truncated = {
 
 /**  Which local hiding action an undo entry reverts (#1071). */
 export type UndoAction = "archive" | "mute";
+
+/**  The single in-memory Undo entry currently held by the session, if any (#1071). */
+export type UndoAvailable = {
+	repository: RepositoryName,
+	action: UndoAction,
+	key: ItemKey,
+};
+
+/**
+ *  Sent when the in-memory Undo entry changes after a store commit, Undo, Repository switch or reload
+ *  (#1071).
+ */
+export type UndoChanged = UndoChanged_Serialize | UndoChanged_Deserialize;
+
+/**
+ *  Sent when the in-memory Undo entry changes after a store commit, Undo, Repository switch or reload
+ *  (#1071).
+ */
+export type UndoChanged_Deserialize = UndoAvailable | null;
+
+/**
+ *  Sent when the in-memory Undo entry changes after a store commit, Undo, Repository switch or reload
+ *  (#1071).
+ */
+export type UndoChanged_Serialize = UndoAvailable | null;
 
 /**  What Undo did for the current Repository (#1071). */
 export type UndoOutcome = 

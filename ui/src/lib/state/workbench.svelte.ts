@@ -27,6 +27,7 @@ import {
   type ShowMuted,
   type TreeEntry_Serialize,
   type Truncated,
+  type UndoAvailable,
   type UndoOutcome,
   type WorkbenchRow_Serialize,
   type WorkbenchView,
@@ -200,6 +201,9 @@ export class WorkbenchState {
   savingShowMuted = $state(false);
   /** The reason the core refused the last change to "Show muted", if it did. */
   showMutedProblem = $state<string>();
+  /** The in-memory Undo entry currently held by the core for this Repository, if any (#1071). */
+  undoAvailable = $state<UndoAvailable | null>(null);
+  #undoHeard = false;
   /** The "On the Workbench" switch each Filter's search has, as the user last set it, while that waits to
    * save. */
   #wanted = new SvelteMap<string, boolean>();
@@ -257,19 +261,27 @@ export class WorkbenchState {
     const stops: unknown[] = [];
     try {
       // The list can gain an item it doesn't hold yet, so any change in this Repository asks again, whichever
-      // items it names.
-      stops.push(
-        await events.changed.listen(({ payload }) => {
+      // items it names. The core answers each action it kept (#1052) and publishes the held Undo entry after
+      // each store commit (#1071).
+      const settled = await Promise.allSettled([
+        events.changed.listen(({ payload }) => {
           if (payload.repository !== this.#repository) return;
           // Nothing waits on this question, so a page hook that throws while it goes on show says so here.
           this.#ask().catch((e: unknown) => {
             this.error = String(e);
           });
         }),
-      );
-      // The core answers each action it kept with the list it showed, and the cursor and the Detail pane move
-      // by that answer alone (#1052).
-      stops.push(await events.acted.listen(({ payload }) => this.#answered(payload)));
+        events.acted.listen(({ payload }) => this.#answered(payload)),
+        events.undoChanged.listen(({ payload }) => {
+          this.#undoHeard = true;
+          this.#setUndo(payload);
+        }),
+      ]);
+      for (const one of settled) {
+        if (one.status === "fulfilled") stops.push(one.value);
+      }
+      const failed = settled.find((one) => one.status === "rejected");
+      if (failed) throw failed.reason;
       const kept = stops.filter((stop): stop is () => void => typeof stop === "function");
       if (this.#stopped) {
         for (const stop of kept) stop();
@@ -284,7 +296,12 @@ export class WorkbenchState {
       this.error = String(e);
       return;
     }
-    await this.#ask();
+    await Promise.all([
+      this.#ask(),
+      commands.undoAvailable().then((available) => {
+        if (!this.#stopped && !this.#undoHeard) this.#setUndo(available);
+      }),
+    ]);
   }
 
   async select(view: SidebarView) {
@@ -782,8 +799,15 @@ export class WorkbenchState {
     return problemIn(commands.unarchive(this.#repository, key, asked));
   }
 
+  /** Records the core's held Undo entry when it belongs to this Repository, and clears it otherwise
+   * (#1071). */
+  #setUndo(available: UndoAvailable | null) {
+    this.undoAvailable = available !== null && available.repository === this.#repository ? available : null;
+  }
+
   /** Undoes the last successful Archive or Mute in this Repository (#1071). When Undo succeeds, reloads the
-   * current view with its current ordering and returns the cursor to the restored item if it is visible. */
+   * current view with its current ordering and returns the cursor to the restored item if it is visible,
+   * whether top-level or inside an expanded Issue tree. */
   async undo(): Promise<UndoOutcome | { kind: "failed"; message: string }> {
     const result = await ask(commands.undo(this.#repository));
     if (result.status === "error") {
@@ -792,9 +816,9 @@ export class WorkbenchState {
     if (result.data.kind === "undone") {
       const { key } = result.data;
       await this.#ask();
-      const restored = this.#shownItems.find((item) => sameKey(item.key, key));
+      const restored = this.#stops().find((stop) => stop.kind === key.kind && stop.number === key.number);
       if (restored) {
-        this.#put({ number: restored.number, kind: key.kind, issue: undefined });
+        this.#put(restored);
       }
     }
     return result.data;

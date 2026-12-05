@@ -1555,3 +1555,72 @@ fn undo_restores_prior_archive_and_refuses_findings_conflict() {
     assert!(UndoConflict::FindingsChanged.message().contains("stale"));
     store.close();
 }
+
+#[test]
+fn undo_mute_does_not_reinstate_brought_back_after_issue_reopens_and_closes_while_muted() {
+    let (path, _folder) = temp_database("activity-undo-mute-state-moves");
+    let repository = cpython();
+    let t100 = OffsetDateTime::from_unix_timestamp(100).unwrap();
+    let t200 = OffsetDateTime::from_unix_timestamp(200).unwrap();
+    let store = Store::open(&path).unwrap();
+
+    // Closed Issue #1 was brought back to the Inbox, then muted.
+    store
+        .save_issues(&repository, vec![closed_issue(1)])
+        .unwrap();
+    store
+        .call({
+            let repository = repository.clone();
+            move |connection| {
+                connection
+                    .execute(
+                        "INSERT INTO brought_back (repository, number) VALUES (:repository, 1)",
+                        named_params! { ":repository": repository },
+                    )
+                    .map(drop)
+            }
+        })
+        .unwrap()
+        .unwrap();
+    let undo = store
+        .mute_with_undo(
+            &repository,
+            Muting {
+                key: ItemKey::Issue { number: 1 },
+                numbers: vec![1],
+                up_to: Some(t100),
+                findings: vec![],
+            },
+            t200,
+        )
+        .unwrap();
+
+    // While muted, a sync sees the Issue reopen and close again.
+    store
+        .save_issues(&repository, vec![issue_facts(1)])
+        .unwrap();
+    store
+        .save_issues(&repository, vec![closed_issue(1)])
+        .unwrap();
+
+    // Undo still unmutes Issue #1, but preserves the effect of the reopen/close transitions:
+    // brought_back is not reinstated.
+    assert_eq!(store.undo_hide(undo).unwrap(), Ok(()));
+    assert!(
+        !store
+            .work_facts(&repository)
+            .unwrap()
+            .activity
+            .muted
+            .contains_key(&ItemKey::Issue { number: 1 })
+    );
+    let read = store
+        .call({
+            let repository = repository.clone();
+            move |connection| brought_back(connection, &repository)
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(read, BTreeSet::new());
+    store.close();
+}

@@ -469,6 +469,9 @@ pub struct HideUndo {
     pub numbers: Vec<u32>,
     hidden: HiddenSnapshot,
     before_brought_back: bool,
+    /// Number of open/close state transitions observed on `key` when captured, so Undo does not reinstate
+    /// `brought_back` after a later reopen or close transition ended it (#1071).
+    state_moves: i64,
     seen: Vec<SeenSnapshot>,
     acknowledged_findings: Vec<StaleFinding>,
 }
@@ -555,6 +558,48 @@ fn read_muted_row(
             |row| row.get("at"),
         )
         .optional()
+}
+
+/// Creates the per-connection temp table tracking open/close transitions for Undo (#1071).
+pub(super) fn init_state_moves(connection: &Connection) -> rusqlite::Result<()> {
+    connection.execute_batch(
+        "CREATE TEMP TABLE IF NOT EXISTS state_moves (
+             repository TEXT NOT NULL COLLATE NOCASE,
+             number INTEGER NOT NULL,
+             moves INTEGER NOT NULL DEFAULT 0,
+             PRIMARY KEY (repository, number)
+         ) WITHOUT ROWID;",
+    )
+}
+
+fn record_state_move(
+    connection: &Connection,
+    repository: &RepositoryName,
+    number: u32,
+) -> rusqlite::Result<()> {
+    connection
+        .execute(
+            "INSERT INTO temp.state_moves (repository, number, moves)
+             VALUES (:repository, :number, 1)
+             ON CONFLICT (repository, number) DO UPDATE SET moves = moves + 1",
+            named_params! { ":repository": repository, ":number": number },
+        )
+        .map(drop)
+}
+
+fn read_state_moves(
+    connection: &Connection,
+    repository: &RepositoryName,
+    number: u32,
+) -> rusqlite::Result<i64> {
+    Ok(connection
+        .query_row(
+            "SELECT moves FROM temp.state_moves WHERE repository = :repository AND number = :number",
+            named_params! { ":repository": repository, ":number": number },
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or(0))
 }
 
 fn is_brought_back(
@@ -645,6 +690,7 @@ pub(super) fn archive(
     let transaction = connection.transaction()?;
     let before_archived = read_archived_row(&transaction, repository, *key)?;
     let before_brought_back = is_brought_back(&transaction, repository, *key)?;
+    let state_moves = read_state_moves(&transaction, repository, key.number())?;
     let before_seen = capture_seen_before(&transaction, repository, numbers)?;
     let acknowledged_findings = unacknowledged_findings_in(&transaction, repository, findings)?;
     // A number acknowledged later than `up_to`, as by Mark Seen on another Issue its PR fixes, would
@@ -682,6 +728,7 @@ pub(super) fn archive(
             after: after_archived,
         },
         before_brought_back,
+        state_moves,
         seen,
         acknowledged_findings,
     })
@@ -741,6 +788,7 @@ pub(super) fn mute(
     let transaction = connection.transaction()?;
     let before_muted = read_muted_row(&transaction, repository, *key)?;
     let before_brought_back = is_brought_back(&transaction, repository, *key)?;
+    let state_moves = read_state_moves(&transaction, repository, key.number())?;
     let before_seen = capture_seen_before(&transaction, repository, numbers)?;
     let acknowledged_findings = unacknowledged_findings_in(&transaction, repository, findings)?;
     let at = hide(&transaction, repository, (numbers, *up_to, findings), now)?;
@@ -769,6 +817,7 @@ pub(super) fn mute(
             after: after_muted,
         },
         before_brought_back,
+        state_moves,
         seen,
         acknowledged_findings,
     })
@@ -852,6 +901,7 @@ fn restore_hidden_in(transaction: &Transaction<'_>, undo: &HideUndo) -> rusqlite
     }
     if undo.before_brought_back
         && let ItemKey::Issue { number } = undo.key
+        && read_state_moves(transaction, repository, number)? == undo.state_moves
     {
         transaction
             .execute(
@@ -1276,6 +1326,7 @@ pub(super) fn follow_state(
 ) -> rusqlite::Result<()> {
     match moved {
         StateMove::Closed => {
+            record_state_move(connection, repository, key.number())?;
             forget_brought_back(connection, repository, key)?;
             connection
                 .execute(
@@ -1285,6 +1336,7 @@ pub(super) fn follow_state(
                 .map(drop)
         }
         StateMove::Reopened => {
+            record_state_move(connection, repository, key.number())?;
             forget_brought_back(connection, repository, key)?;
             forget_closing(connection, repository, key.number())?;
             unarchive(connection, repository, key)

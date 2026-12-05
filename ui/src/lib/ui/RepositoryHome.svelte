@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, tick } from "svelte";
   import { ActionNotice, authorWords, didWords, undoneWords } from "$lib/state/action-notice.svelte";
+  import type { UndoAction } from "$lib/data/bindings";
   import type { GitHubItem } from "$lib/state/browser";
   import { lineOf, samePlace, type FileView, type HistoryPlace } from "$lib/state/file-view.svelte";
   import { hud } from "$lib/state/hud.svelte";
@@ -140,8 +141,11 @@
 
   /** What the last action on an item did, which the action panel says (#1072). */
   const notice = new ActionNotice();
-  /** Whether an in-memory Undo entry is held for the current Repository (#1071). */
-  let canUndo = $state(false);
+  /** The action and item the current action panel notice was shown for, if undoable (#1071). */
+  let noticeUndo = $state<{ action: UndoAction; key: ItemKey }>();
+  /** Monotonic sequence of triage and Undo actions so a late Undo reload never overwrites a newer action
+   * (#1071). */
+  let actionSeq = 0;
 
   // A window can stay open between syncs, so "3h ago" moves on by itself.
   const clock = minuteClock();
@@ -149,6 +153,16 @@
   // Another Repository has its own Workbench, so a new name starts a new state and stops the last one.
   const workbench = $derived(
     new WorkbenchState(name, { landed: cursorLanded, order: () => panes.order, changing: listChanging }),
+  );
+  /** Whether the core currently holds a committed Undo entry for this Repository (#1071). */
+  const canUndo = $derived(workbench.undoAvailable !== null);
+  /** Whether the action panel's Undo button matches the core's committed Undo entry (#1071). */
+  const panelCanUndo = $derived(
+    noticeUndo !== undefined &&
+      workbench.undoAvailable !== null &&
+      workbench.undoAvailable.action === noticeUndo.action &&
+      workbench.undoAvailable.key.kind === noticeUndo.key.kind &&
+      workbench.undoAvailable.key.number === noticeUndo.key.number,
   );
   const QUICK_OPEN_RECENT_LIMIT = 20;
   /** The Issues, PRs and file views the Detail pane has shown, which Alt+← and Alt+→ go back and forward
@@ -170,7 +184,8 @@
       links.forget();
       markProblem = undefined;
       undoProblem = undefined;
-      canUndo = false;
+      noticeUndo = undefined;
+      actionSeq += 1;
       notice.clear();
     };
   });
@@ -582,14 +597,14 @@
   }
 
   /** Says what went wrong with a mark that `marking` makes, unless the window has left the Repository it
-   * was made in by the time it's done, and gives it back. Once the core has kept it, says what `words` did
-   * in the action panel (#1072). A successful Archive or Mute replaces the undo entry; any other successful
-   * local triage action clears it, and a failed action leaves it alone (#1071). */
+   * was made in by the time it's done, and gives it back. Once queued, says what `words` did in the action
+   * panel (#1072). Undo availability itself comes from the core after the store commits (#1071). */
   async function sayMarkProblem(
     words: string,
     marking: (opened: WorkbenchState) => Promise<string | undefined>,
-    options?: { undo?: boolean },
+    options?: { undo?: { action: UndoAction; key: ItemKey } },
   ) {
+    actionSeq += 1;
     const opened = workbench;
     const problem = await marking(opened);
     if (workbench === opened) {
@@ -597,10 +612,10 @@
       undoProblem = undefined;
       // A refused action says why in the alert alone; the panel keeps no stale word of the last one (#1072).
       if (problem === undefined) {
-        const undoable = options?.undo ?? false;
-        canUndo = undoable;
-        notice.show(words, { undo: undoable });
+        noticeUndo = options?.undo;
+        notice.show(words, { undo: options?.undo !== undefined });
       } else {
+        noticeUndo = undefined;
         notice.clear();
       }
     }
@@ -852,26 +867,29 @@
   /** Archive on `archived`, which moves the cursor on from the selected item (#1052). */
   async function archive(archived: Hiding) {
     await sayMarkProblem(didWords(archived.key, "archived"), (opened) => opened.archive(archived), {
-      undo: true,
+      undo: { action: "archive", key: archived.key },
     });
   }
 
   /** Mute on `muted`, which moves the cursor on from the selected item (#1052). */
   async function mute(muted: Hiding) {
-    await sayMarkProblem(didWords(muted.key, "muted"), (opened) => opened.mute(muted), { undo: true });
+    await sayMarkProblem(didWords(muted.key, "muted"), (opened) => opened.mute(muted), {
+      undo: { action: "mute", key: muted.key },
+    });
   }
 
   /** Undoes the last successful Archive or Mute in this Repository (#1071). */
   async function undo() {
     const opened = workbench;
+    const seq = ++actionSeq;
     const outcome = await opened.undo();
-    if (workbench !== opened) return;
+    if (workbench !== opened || seq !== actionSeq) return;
+    noticeUndo = undefined;
     if (outcome.kind === "failed") {
       undoProblem = `Tsugiki couldn't undo: ${outcome.message}`;
       notice.clear();
       return;
     }
-    canUndo = false;
     if (outcome.kind === "refused") {
       undoProblem = outcome.reason;
       notice.clear();
@@ -2108,6 +2126,7 @@
   {notice}
   {hud}
   {statusBarHeight}
+  canUndo={panelCanUndo}
   onclearance={(room) => (panelClearance = room)}
   onundo={() => void undo()}
 />

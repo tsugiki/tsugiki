@@ -14,12 +14,15 @@
     onclearance = () => {},
     /** Undoes the last Archive or Mute when the user clicks Undo (#1071). */
     onundo,
+    /** Whether the core currently holds the Undo entry matching this notice (#1071). */
+    canUndo = true,
   }: {
     notice: ActionNotice;
     hud: HudState;
     statusBarHeight?: number;
     onclearance?: (clearance: number) => void;
     onundo?: () => void;
+    canUndo?: boolean;
   } = $props();
 
   const os = currentOs();
@@ -119,7 +122,7 @@
   bind:offsetWidth={drawnWidth}
   bind:offsetHeight={drawnHeight}
 >
-  <span>{notice.text ?? ""}</span>{#if notice.undo && onundo}<button
+  <span>{notice.text ?? ""}</span>{#if notice.undo && canUndo && onundo}<button
       type="button"
       class="undo"
       title={undoTitle}

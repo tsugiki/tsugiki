@@ -45,11 +45,16 @@ vi.mock("$lib/data/bindings", () => ({
     pin: vi.fn(),
     unpin: vi.fn(),
     undo: vi.fn(),
+    undoAvailable: vi.fn(),
     putFilterOnWorkbench: vi.fn(),
     switchShowMuted: vi.fn(),
     saveFilter: vi.fn(),
   },
-  events: { acted: { listen: vi.fn() }, changed: { listen: vi.fn() } },
+  events: {
+    acted: { listen: vi.fn() },
+    changed: { listen: vi.fn() },
+    undoChanged: { listen: vi.fn() },
+  },
 }));
 
 /** The mark that Mark Seen sends for `numbers`, with nothing new on them. */
@@ -117,6 +122,7 @@ const answeredInbox = (id: number, page: ReturnType<typeof inboxPage>) => ({
 describe("WorkbenchState", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(commands.undoAvailable).mockResolvedValue(null);
   });
 
   it("moves the cursor through the list, and stops at each end", async () => {
@@ -1705,6 +1711,7 @@ describe("WorkbenchState's Inbox", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     vi.mocked(commands.searchInbox).mockResolvedValue(done);
+    vi.mocked(commands.undoAvailable).mockResolvedValue(null);
   });
 
   /** A state that has the Inbox on show. */
@@ -2694,6 +2701,57 @@ describe("WorkbenchState's Inbox", () => {
     // A transport/store error surfaces as failed.
     vi.mocked(commands.undo).mockResolvedValue(refused("no database"));
     expect(await state.undo()).toEqual({ kind: "failed", message: "no database" });
+    state.stop();
+  });
+
+  it("returns the cursor to a restored PR that is now nested under an unfolded Issue", async () => {
+    vi.mocked(commands.workbench).mockResolvedValue(
+      workbenchPage([issueWith(10, 20), item(1)], { count: 2, filters: [mine] }),
+    );
+    const state = new WorkbenchState("python/cpython");
+    await state.load();
+    state.moveCursor(1);
+    state.unfold(10);
+    state.moveCursor(1);
+    state.moveCursor(1);
+    expect(state.cursor).toEqual({ kind: "pull_request", number: 1, issue: undefined });
+
+    vi.mocked(commands.undo).mockResolvedValue({
+      status: "ok",
+      data: { kind: "undone", action: "archive", key: { kind: "pull_request", number: 20 } },
+    });
+    await state.undo();
+    expect(state.cursor).toEqual({ kind: "pull_request", number: 20, issue: 10 });
+    state.stop();
+  });
+
+  it("syncs undoAvailable from initial read and undoChanged events for this Repository only", async () => {
+    let onUndo: ((event: { payload: unknown }) => void) | undefined;
+    vi.mocked(events.undoChanged.listen).mockImplementation(async (cb) => {
+      onUndo = cb as (event: { payload: unknown }) => void;
+      return () => {};
+    });
+    const entry = {
+      repository: "python/cpython",
+      action: "archive" as const,
+      key: { kind: "issue" as const, number: 7 },
+    };
+    const initial = Promise.withResolvers<typeof entry | null>();
+    vi.mocked(commands.undoAvailable).mockReturnValue(initial.promise);
+    vi.mocked(commands.workbench).mockResolvedValue(answer(1));
+
+    const state = new WorkbenchState("python/cpython");
+    const loading = state.load();
+    await nextTask();
+    // An event arriving before initial undoAvailable resolves wins over the older read.
+    onUndo?.({ payload: entry });
+    initial.resolve(null);
+    await loading;
+    expect(state.undoAvailable).toEqual(entry);
+
+    // An event for another Repository clears this Repository's undoAvailable.
+    onUndo?.({ payload: { ...entry, repository: "tsugiki/tsugiki" } });
+    expect(state.undoAvailable).toBeNull();
     state.stop();
   });
 });

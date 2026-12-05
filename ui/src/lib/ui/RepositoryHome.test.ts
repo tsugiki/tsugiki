@@ -7736,3 +7736,62 @@ it("keeps action IDs unique across remounts so returning from Home cannot attach
   expect(actionPanel().textContent).toBe("PR #5 archived");
   expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
 });
+
+it("ignores a repeat Undo press for the same entry while its Undo is in flight", async () => {
+  const { treeRow, prRow } = await listing();
+  treeRow.focus();
+  await fireEvent.keyDown(treeRow, { key: "ArrowDown" });
+  await fireEvent.keyDown(treeRow, { key: "ArrowUp" });
+
+  await fireEvent.keyDown(treeRow, { key: "e" });
+  await screen.findByRole("button", { name: "Undo" });
+
+  const firstUndo = Promise.withResolvers<{
+    status: "ok";
+    data: { kind: "undone"; action: "archive"; key: ItemKey };
+  }>();
+  core.undo.mockReturnValueOnce(firstUndo.promise);
+
+  // Two Ctrl+Z presses before the first Undo resolves send only one request.
+  await fireEvent.keyDown(treeRow, { key: "z", code: "KeyZ", ctrlKey: true });
+  await fireEvent.keyDown(treeRow, { key: "z", code: "KeyZ", ctrlKey: true });
+  expect(core.undo).toHaveBeenCalledTimes(1);
+
+  firstUndo.resolve({
+    status: "ok",
+    data: { kind: "undone", action: "archive", key: { kind: "issue", number: 112564 } },
+  });
+  await vi.waitFor(() => expect(actionPanel().textContent).toBe("Undid archive of Issue #112564"));
+
+  // A newer entry can still be undone while an older Undo is in flight.
+  await fireEvent.keyDown(treeRow, { key: "e" });
+  await screen.findByRole("button", { name: "Undo" });
+  const slowUndo = Promise.withResolvers<{
+    status: "ok";
+    data: { kind: "undone"; action: "archive"; key: ItemKey };
+  }>();
+  const fastUndo = Promise.withResolvers<{
+    status: "ok";
+    data: { kind: "undone"; action: "archive"; key: ItemKey };
+  }>();
+  core.undo.mockReturnValueOnce(slowUndo.promise).mockReturnValueOnce(fastUndo.promise);
+  await fireEvent.keyDown(treeRow, { key: "z", code: "KeyZ", ctrlKey: true });
+
+  await fireEvent.keyDown(treeRow, { key: "ArrowDown" });
+  await fireEvent.keyDown(treeRow, { key: "ArrowDown" });
+  await fireEvent.keyDown(prRow, { key: "e" });
+  await screen.findByRole("button", { name: "Undo" });
+  await fireEvent.keyDown(prRow, { key: "z", code: "KeyZ", ctrlKey: true });
+  expect(core.undo).toHaveBeenCalledTimes(3);
+
+  slowUndo.resolve({
+    status: "ok",
+    data: { kind: "undone", action: "archive", key: { kind: "issue", number: 112564 } },
+  });
+  await nextTask();
+  fastUndo.resolve({
+    status: "ok",
+    data: { kind: "undone", action: "archive", key: { kind: "pull_request", number: 5 } },
+  });
+  await vi.waitFor(() => expect(actionPanel().textContent).toBe("Undid archive of PR #5"));
+});

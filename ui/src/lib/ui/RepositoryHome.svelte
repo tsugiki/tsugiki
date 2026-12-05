@@ -146,6 +146,8 @@
   /** Monotonic sequence of triage and Undo actions so a late Undo reload never overwrites a newer action
    * (#1071). */
   let actionSeq = 0;
+  /** Undo entry ID currently in flight, so a repeat press for the same entry is ignored (#1071). */
+  let undoingId: number | undefined;
 
   // A window can stay open between syncs, so "3h ago" moves on by itself.
   const clock = minuteClock();
@@ -154,8 +156,6 @@
   const workbench = $derived(
     new WorkbenchState(name, { landed: cursorLanded, order: () => panes.order, changing: listChanging }),
   );
-  /** Whether the core currently holds a committed Undo entry for this Repository (#1071). */
-  const canUndo = $derived(workbench.undoAvailable !== null);
   /** The committed Undo entry ID matching the current action panel notice, if any (#1071). */
   const panelUndoId = $derived(
     noticeActionId !== undefined &&
@@ -188,6 +188,7 @@
       markProblem = undefined;
       undoProblem = undefined;
       noticeActionId = undefined;
+      undoingId = undefined;
       actionSeq += 1;
       notice.clear();
     };
@@ -950,10 +951,13 @@
   }
 
   /** Undoes the last successful Archive or Mute in this Repository (#1071). */
-  async function undo(expectedId?: number) {
+  async function undo(id: number | undefined, expectedId?: number) {
+    if (id === undoingId) return;
+    undoingId = id;
     const opened = workbench;
     const seq = ++actionSeq;
     const outcome = await opened.undo(expectedId);
+    if (undoingId === id) undoingId = undefined;
     if (workbench !== opened || seq !== actionSeq) return;
     noticeActionId = undefined;
     if (outcome.kind === "failed") {
@@ -1411,7 +1415,10 @@
     mute: (at) => once(keyMute(at)),
     // It has no key unless `[keys]` gives it one (#494).
     mute_author: (at) => once(keyMuteAuthor(at)),
-    undo: () => (canUndo ? once(() => void undo()) : undefined),
+    undo: () => {
+      const id = workbench.undoAvailable?.id;
+      return id !== undefined ? once(() => void undo(id)) : undefined;
+    },
     pin: (at) => once(keyPin(at)),
     toggle_issue_list: () => (held) => {
       if (!held) void toggleListByKey();
@@ -2239,7 +2246,7 @@
   {statusBarHeight}
   canUndo={panelUndoId !== undefined}
   onclearance={(room) => (panelClearance = room)}
-  onundo={() => void undo(panelUndoId)}
+  onundo={() => void undo(panelUndoId, panelUndoId)}
 />
 
 <style>

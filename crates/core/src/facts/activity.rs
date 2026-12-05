@@ -8,6 +8,7 @@ use specta::Type;
 use time::OffsetDateTime;
 
 use crate::login::Login;
+use crate::repository::RepositoryName;
 
 /// The kinds of thing a person, or a backport bot's failure, adds to a timeline.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -101,6 +102,25 @@ pub enum ShowMuted {
     #[default]
     Off,
     On,
+}
+
+/// Which local hiding action an undo entry reverts (#1071).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum UndoAction {
+    Archive,
+    Mute,
+}
+
+/// The single in-memory Undo entry currently held by the session, if any (#1071).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct UndoAvailable {
+    pub id: u32,
+    /// The window's action ID (`Asked::id`) that created this entry, when the action carried one.
+    pub action_id: Option<u32>,
+    pub repository: RepositoryName,
+    pub action: UndoAction,
+    pub key: ItemKey,
 }
 
 /// The facts New activity and Needs attention read about a Repository's items, all in one go, so ranking a

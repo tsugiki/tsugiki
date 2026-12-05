@@ -24,7 +24,8 @@ mod schema;
 mod sync_state;
 
 pub use activity::{
-    Archiving, AuthorMuting, Flagging, Judged, Muting, Opened, PinId, PinTree, Seeing,
+    Archiving, AuthorMuting, Flagging, HideUndo, Judged, Muting, Opened, PinId, PinTree, Seeing,
+    UndoConflict,
 };
 
 use pull_requests::FirstSave;
@@ -733,6 +734,17 @@ impl Store {
         archiving: Archiving,
         now: OffsetDateTime,
     ) -> Result<(), Error> {
+        self.archive_with_undo(repository, archiving, now).map(drop)
+    }
+
+    /// Archive on `archiving`'s item, returning the local state captured in the same transaction for Undo
+    /// (#1071).
+    pub fn archive_with_undo(
+        &self,
+        repository: &RepositoryName,
+        archiving: Archiving,
+        now: OffsetDateTime,
+    ) -> Result<HideUndo, Error> {
         let repository = repository.clone();
         let saved = self
             .call(move |connection| activity::archive(connection, &repository, &archiving, now))?;
@@ -798,10 +810,26 @@ impl Store {
         muting: Muting,
         now: OffsetDateTime,
     ) -> Result<(), Error> {
+        self.mute_with_undo(repository, muting, now).map(drop)
+    }
+
+    /// Mute on `muting`'s item, returning the local state captured in the same transaction for Undo (#1071).
+    pub fn mute_with_undo(
+        &self,
+        repository: &RepositoryName,
+        muting: Muting,
+        now: OffsetDateTime,
+    ) -> Result<HideUndo, Error> {
         let repository = repository.clone();
         let saved =
             self.call(move |connection| activity::mute(connection, &repository, &muting, now))?;
         saved.map_err(saying(CANT_WRITE))
+    }
+
+    /// Verifies and restores a captured Archive or Mute in one transaction (#1071).
+    pub fn undo_hide(&self, undo: HideUndo) -> Result<Result<(), UndoConflict>, Error> {
+        let restored = self.call(move |connection| activity::undo_hide(connection, &undo))?;
+        restored.map_err(saying(CANT_WRITE))
     }
 
     /// Unmutes the item `key` names.

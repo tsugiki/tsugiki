@@ -8,7 +8,7 @@ import { keyTarget } from "./keys";
 import type { Peek, PeekLayout } from "$lib/state/peek";
 import { PrFilesState, type FilesMode } from "$lib/state/pr-files.svelte";
 import { PrViewState } from "$lib/state/pr-view.svelte";
-import type { MuteAuthor } from "$lib/state/workbench.svelte";
+import type { ItemKey, MuteAuthor } from "$lib/state/workbench.svelte";
 import {
   diffFile,
   done,
@@ -63,6 +63,9 @@ const core = vi.hoisted(() => ({
   unmuteAuthor: vi.fn(),
   pin: vi.fn(),
   unpin: vi.fn(),
+  undo: vi.fn(),
+  undoAvailable: vi.fn(),
+  undoListen: vi.fn(),
   putFilterOnWorkbench: vi.fn(),
   switchShowMuted: vi.fn(),
   openOnGithub: vi.fn(),
@@ -118,6 +121,8 @@ vi.mock("$lib/data/bindings", async () => {
       unmuteAuthor: core.unmuteAuthor,
       pin: core.pin,
       unpin: core.unpin,
+      undo: core.undo,
+      undoAvailable: core.undoAvailable,
       putFilterOnWorkbench: core.putFilterOnWorkbench,
       switchShowMuted: core.switchShowMuted,
       openOnGithub: core.openOnGithub,
@@ -141,6 +146,7 @@ vi.mock("$lib/data/bindings", async () => {
     events: {
       ...prFilesEvents(() => core.listen),
       acted: { listen: core.actedListen },
+      undoChanged: { listen: core.undoListen },
       textSearchChanged: { listen: core.listen },
     },
   };
@@ -196,10 +202,20 @@ const DEFAULT_LAYOUT = {
   order: "attention",
 };
 
+let undoListener: ((event: { payload: unknown }) => void) | undefined;
+let nextUndoId = 0;
+
 beforeEach(() => {
   vi.resetAllMocks();
+  undoListener = undefined;
+  nextUndoId = 0;
   core.listen.mockResolvedValue(core.stopListening);
   core.actedListen.mockResolvedValue(core.actedStop);
+  core.undoAvailable.mockResolvedValue(null);
+  core.undoListen.mockImplementation(async (callback: (event: { payload: unknown }) => void) => {
+    undoListener = callback;
+    return () => {};
+  });
   core.openIssue.mockResolvedValue(done);
   core.openPullRequest.mockResolvedValue(done);
   core.searchInbox.mockResolvedValue(done);
@@ -236,12 +252,41 @@ beforeEach(() => {
     ),
   );
   core.openOnGithub.mockResolvedValue(done);
-  core.markSeen.mockResolvedValue(done);
+  core.markSeen.mockImplementation(async () => {
+    undoListener?.({ payload: null });
+    return done;
+  });
   core.markUnseen.mockResolvedValue(done);
-  core.archive.mockResolvedValue(done);
+  core.archive.mockImplementation(
+    async (repository: string, hiding: { key: ItemKey }, asked?: { id: number }) => {
+      undoListener?.({
+        payload: {
+          id: ++nextUndoId,
+          action_id: asked?.id ?? null,
+          repository,
+          action: "archive",
+          key: hiding.key,
+        },
+      });
+      return done;
+    },
+  );
   core.keepArchived.mockResolvedValue(done);
   core.unarchive.mockResolvedValue(done);
-  core.mute.mockResolvedValue(done);
+  core.mute.mockImplementation(
+    async (repository: string, hiding: { key: ItemKey }, asked?: { id: number }) => {
+      undoListener?.({
+        payload: {
+          id: ++nextUndoId,
+          action_id: asked?.id ?? null,
+          repository,
+          action: "mute",
+          key: hiding.key,
+        },
+      });
+      return done;
+    },
+  );
   core.unmute.mockResolvedValue(done);
   core.muteAuthor.mockResolvedValue(done);
   core.unmuteAuthor.mockResolvedValue(done);
@@ -2410,7 +2455,11 @@ it("leaves the diff's lookups alone of its keys for `?` while the file view cove
     next_change: false,
     find_in_diff: false,
   });
-  expect(keysIn("anywhere").every((row) => here.works(row.action))).toBe(true);
+  expect(
+    keysIn("anywhere")
+      .filter((row) => row.action !== "undo")
+      .every((row) => here.works(row.action)),
+  ).toBe(true);
 });
 
 it("adds a history entry for a file view F12 opens from another, and Alt+← comes back to the first", async () => {
@@ -7253,7 +7302,8 @@ it("says an Issue was archived after E on its row", async () => {
 
   await fireEvent.keyDown(treeRow, { key: "e" });
 
-  await vi.waitFor(() => expect(actionPanel().textContent).toBe("Issue #112564 archived"));
+  await vi.waitFor(() => expect(actionPanel().textContent).toContain("Issue #112564 archived"));
+  expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
 });
 
 it("says a PR was muted after its Mute button, which names a PR and not an Issue", async () => {
@@ -7261,7 +7311,8 @@ it("says a PR was muted after its Mute button, which names a PR and not an Issue
   await fireEvent.click(prRow);
   await fireEvent.click(await screen.findByRole("button", { name: "Mute" }));
 
-  await vi.waitFor(() => expect(actionPanel().textContent).toBe("PR #5 muted"));
+  await vi.waitFor(() => expect(actionPanel().textContent).toContain("PR #5 muted"));
+  expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
 });
 
 it("says what Mark Seen and Mark Unseen did, on the Issue under the cursor", async () => {
@@ -7321,7 +7372,7 @@ it("says an Issue was muted and a Muted item unmuted from its key", async () => 
   await fireEvent.keyDown(issueRow, { key: "ArrowDown" });
   await fireEvent.keyDown(issueRow, { key: "ArrowUp" });
   await fireEvent.keyDown(issueRow, { key: "m" });
-  await vi.waitFor(() => expect(actionPanel().textContent).toBe("Issue #112564 muted"));
+  await vi.waitFor(() => expect(actionPanel().textContent).toContain("Issue #112564 muted"));
 
   cleanup();
   const muted = { ...standalone, attention: null, hidden: "muted" };
@@ -7411,4 +7462,336 @@ it("leaves the focus in the list after an action by key, so the next ↓ moves t
       .getByRole("button", { name: "#160662 gh-112564: Fix UAF for gc debug print" })
       .getAttribute("aria-current"),
   ).toBe("true");
+});
+
+it("undoes Archive from the action panel and via Ctrl+Z, consuming the entry and returning the cursor", async () => {
+  const { treeRow } = await listing();
+  treeRow.focus();
+  await fireEvent.keyDown(treeRow, { key: "ArrowDown" });
+  await fireEvent.keyDown(treeRow, { key: "ArrowUp" });
+
+  await fireEvent.keyDown(treeRow, { key: "e" });
+  const undoButton = await screen.findByRole("button", { name: "Undo" });
+
+  core.undo.mockImplementationOnce(async () => {
+    undoListener?.({ payload: null });
+    return {
+      status: "ok",
+      data: { kind: "undone", action: "archive", key: { kind: "issue", number: 112564 } },
+    };
+  });
+  await fireEvent.click(undoButton);
+
+  await vi.waitFor(() => expect(actionPanel().textContent).toBe("Undid archive of Issue #112564"));
+  expect(core.undo).toHaveBeenCalledExactlyOnceWith("python/cpython", 1);
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+
+  // Consuming the entry means a second Ctrl+Z does nothing.
+  await fireEvent.keyDown(treeRow, { key: "z", code: "KeyZ", ctrlKey: true });
+  expect(core.undo).toHaveBeenCalledTimes(1);
+
+  // Mute sets a new Undo entry, which Ctrl+Z outside text inputs invokes.
+  await fireEvent.keyDown(treeRow, { key: "m" });
+  const muteUndo = await screen.findByRole("button", { name: "Undo" });
+  // Focus outside the list (e.g. Sidebar) stays put when Undo runs.
+  screen.getByRole("button", { name: /Workbench/ }).focus();
+  core.undo.mockImplementationOnce(async () => {
+    undoListener?.({ payload: null });
+    return {
+      status: "ok",
+      data: { kind: "undone", action: "mute", key: { kind: "issue", number: 112564 } },
+    };
+  });
+  await fireEvent.click(muteUndo);
+  await vi.waitFor(() => expect(actionPanel().textContent).toBe("Undid mute of Issue #112564"));
+  expect(core.undo).toHaveBeenCalledTimes(2);
+});
+
+it("keeps Undo after a failed action, clears it after another successful triage action, and shows conflict reasons", async () => {
+  const { treeRow } = await listing();
+  treeRow.focus();
+  await fireEvent.keyDown(treeRow, { key: "ArrowDown" });
+  await fireEvent.keyDown(treeRow, { key: "ArrowUp" });
+
+  await fireEvent.keyDown(treeRow, { key: "e" });
+  await screen.findByRole("button", { name: "Undo" });
+
+  // A failed triage action leaves Undo intact.
+  core.markSeen.mockResolvedValueOnce(refused("no database"));
+  await fireEvent.keyDown(treeRow, { key: "q" });
+  await screen.findByText("Tsugiki couldn't mark this item: no database");
+
+  // Ctrl+Z still calls undo, and a refusal explains why Undo is unavailable.
+  core.undo.mockImplementationOnce(async () => {
+    undoListener?.({ payload: null });
+    return {
+      status: "ok",
+      data: {
+        kind: "refused",
+        reason: "Can't undo: this item's archived state changed since you archived it.",
+      },
+    };
+  });
+  await fireEvent.keyDown(treeRow, { key: "z", code: "KeyZ", ctrlKey: true });
+  await screen.findByText("Can't undo: this item's archived state changed since you archived it.");
+  expect(core.undo).toHaveBeenCalledTimes(1);
+
+  // Another Archive followed by a successful Mark Seen invalidates Undo.
+  await fireEvent.keyDown(treeRow, { key: "e" });
+  await screen.findByRole("button", { name: "Undo" });
+  await fireEvent.keyDown(treeRow, { key: "q" });
+  await vi.waitFor(() => expect(actionPanel().textContent).toBe("Issue #112564 marked seen"));
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  await fireEvent.keyDown(treeRow, { key: "z", code: "KeyZ", ctrlKey: true });
+  expect(core.undo).toHaveBeenCalledTimes(1);
+
+  // A failed Undo surfaces the error and leaves Undo available, while Nothing clears it.
+  await fireEvent.keyDown(treeRow, { key: "e" });
+  await screen.findByRole("button", { name: "Undo" });
+  core.undo.mockResolvedValueOnce(refused("no database"));
+  await fireEvent.keyDown(treeRow, { key: "z", code: "KeyZ", ctrlKey: true });
+  await screen.findByText("Tsugiki couldn't undo: no database");
+  expect(core.undo).toHaveBeenCalledTimes(2);
+
+  core.undo.mockImplementationOnce(async () => {
+    undoListener?.({ payload: null });
+    return { status: "ok", data: { kind: "nothing" } };
+  });
+  await fireEvent.keyDown(treeRow, { key: "z", code: "KeyZ", ctrlKey: true });
+  await vi.waitFor(() => expect(core.undo).toHaveBeenCalledTimes(3));
+  expect(actionPanel().textContent).toBe("");
+});
+
+it("only offers Undo for the committed entry and keeps a newer Archive intact if an older Undo finishes late", async () => {
+  const { treeRow, prRow } = await listing();
+  treeRow.focus();
+  await fireEvent.keyDown(treeRow, { key: "ArrowDown" });
+  await fireEvent.keyDown(treeRow, { key: "ArrowUp" });
+
+  // Archive A commits.
+  await fireEvent.keyDown(treeRow, { key: "e" });
+  await screen.findByRole("button", { name: "Undo" });
+
+  // Archive B queues but fails to commit in the store (no undoChanged for B):
+  // the panel must not show an Undo button that would undo A, while Ctrl+Z still undoes A.
+  core.archive.mockResolvedValueOnce(done);
+  await fireEvent.keyDown(treeRow, { key: "ArrowDown" });
+  await fireEvent.keyDown(treeRow, { key: "ArrowDown" });
+  await fireEvent.keyDown(prRow, { key: "e" });
+  await vi.waitFor(() => expect(actionPanel().textContent).toBe("PR #5 archived"));
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+
+  // Start Undo A (pending), then Archive B commits before Undo A resolves.
+  const pendingUndo = Promise.withResolvers<{
+    status: "ok";
+    data: { kind: "undone"; action: "archive"; key: ItemKey };
+  }>();
+  core.undo.mockReturnValueOnce(pendingUndo.promise);
+  await fireEvent.keyDown(prRow, { key: "z", code: "KeyZ", ctrlKey: true });
+  expect(core.undo).toHaveBeenCalledTimes(1);
+
+  await fireEvent.keyDown(prRow, { key: "e" });
+  await screen.findByRole("button", { name: "Undo" });
+
+  // Late completion of Undo A does not replace B's notice or disable B's Undo.
+  pendingUndo.resolve({
+    status: "ok",
+    data: { kind: "undone", action: "archive", key: { kind: "issue", number: 112564 } },
+  });
+  await nextTask();
+  expect(actionPanel().textContent).toContain("PR #5 archived");
+  expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+});
+
+it("drops a late Undo response after switching Repositories", async () => {
+  const { rerender, treeRow } = await listing();
+  treeRow.focus();
+  await fireEvent.keyDown(treeRow, { key: "ArrowDown" });
+  await fireEvent.keyDown(treeRow, { key: "ArrowUp" });
+
+  await fireEvent.keyDown(treeRow, { key: "e" });
+  const undoButton = await screen.findByRole("button", { name: "Undo" });
+  const pending = Promise.withResolvers<{ status: "ok"; data: { kind: "nothing" } }>();
+  core.undo.mockReturnValueOnce(pending.promise);
+  await fireEvent.click(undoButton);
+
+  await rerender({
+    name: "tsugiki/tsugiki",
+    onpick: () => {},
+    onsettings: () => {},
+    onsavefilter: () => {},
+  });
+  pending.resolve({ status: "ok", data: { kind: "nothing" } });
+  await nextTask();
+  expect(actionPanel().textContent).toBe("");
+});
+
+it("does not attach the prior Undo entry when Archive is repeated on the same item", async () => {
+  const { treeRow } = await listing();
+  treeRow.focus();
+  await fireEvent.keyDown(treeRow, { key: "ArrowDown" });
+  await fireEvent.keyDown(treeRow, { key: "ArrowUp" });
+
+  // First Archive commits with entry id 1.
+  let firstAskedId: number | undefined;
+  core.archive.mockImplementationOnce(
+    async (repository: string, hiding: { key: ItemKey }, asked?: { id: number }) => {
+      firstAskedId = asked?.id;
+      undoListener?.({
+        payload: {
+          id: ++nextUndoId,
+          action_id: asked?.id ?? null,
+          repository,
+          action: "archive",
+          key: hiding.key,
+        },
+      });
+      return done;
+    },
+  );
+  await fireEvent.keyDown(treeRow, { key: "e" });
+  await screen.findByRole("button", { name: "Undo" });
+
+  // Second Archive on the same item queues without committing yet: the panel must not offer entry 1.
+  let secondAskedId: number | undefined;
+  core.archive.mockImplementationOnce(
+    async (_repository: string, _hiding: { key: ItemKey }, asked?: { id: number }) => {
+      secondAskedId = asked?.id;
+      return done;
+    },
+  );
+  await fireEvent.keyDown(treeRow, { key: "e" });
+  await vi.waitFor(() => expect(secondAskedId).toBe((firstAskedId ?? 0) + 1));
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+
+  // Once the second Archive commits with its own action_id, Undo offers entry 2.
+  undoListener?.({
+    payload: {
+      id: 2,
+      action_id: secondAskedId,
+      repository: "python/cpython",
+      action: "archive",
+      key: { kind: "issue", number: 112564 },
+    },
+  });
+  const undoButton = await screen.findByRole("button", { name: "Undo" });
+  core.undo.mockResolvedValueOnce({
+    status: "ok",
+    data: { kind: "undone", action: "archive", key: { kind: "issue", number: 112564 } },
+  });
+  await fireEvent.click(undoButton);
+  await vi.waitFor(() => expect(core.undo).toHaveBeenCalledWith("python/cpython", 2));
+});
+
+it("keeps action IDs unique across remounts so returning from Home cannot attach a prior Undo entry", async () => {
+  const first = await listing();
+  first.treeRow.focus();
+  await fireEvent.keyDown(first.treeRow, { key: "ArrowDown" });
+  await fireEvent.keyDown(first.treeRow, { key: "ArrowUp" });
+
+  let firstAskedId: number | undefined;
+  core.archive.mockImplementationOnce(
+    async (repository: string, hiding: { key: ItemKey }, asked?: { id: number }) => {
+      firstAskedId = asked?.id;
+      undoListener?.({
+        payload: {
+          id: 1,
+          action_id: asked?.id ?? null,
+          repository,
+          action: "archive",
+          key: hiding.key,
+        },
+      });
+      return done;
+    },
+  );
+  await fireEvent.keyDown(first.treeRow, { key: "e" });
+  await screen.findByRole("button", { name: "Undo" });
+  cleanup();
+
+  // Return from Home to the same Repository while the core still holds entry 1.
+  core.undoAvailable.mockResolvedValueOnce({
+    id: 1,
+    action_id: firstAskedId ?? null,
+    repository: "python/cpython",
+    action: "archive",
+    key: { kind: "issue", number: 112564 },
+  });
+  const returned = await listing();
+  returned.treeRow.focus();
+  await fireEvent.keyDown(returned.treeRow, { key: "ArrowDown" });
+  await fireEvent.keyDown(returned.treeRow, { key: "ArrowDown" });
+  await fireEvent.keyDown(returned.treeRow, { key: "ArrowDown" });
+
+  // Archive B queues without committing yet: its action ID must not collide with entry 1's action_id.
+  let nextAskedId: number | undefined;
+  core.archive.mockImplementationOnce(
+    async (_repository: string, _hiding: { key: ItemKey }, asked?: { id: number }) => {
+      nextAskedId = asked?.id;
+      return done;
+    },
+  );
+  await fireEvent.keyDown(returned.prRow, { key: "e" });
+  await vi.waitFor(() => expect(nextAskedId).toBe((firstAskedId ?? 0) + 1));
+  expect(actionPanel().textContent).toBe("PR #5 archived");
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+});
+
+it("ignores a repeat Undo press for the same entry while its Undo is in flight", async () => {
+  const { treeRow, prRow } = await listing();
+  treeRow.focus();
+  await fireEvent.keyDown(treeRow, { key: "ArrowDown" });
+  await fireEvent.keyDown(treeRow, { key: "ArrowUp" });
+
+  await fireEvent.keyDown(treeRow, { key: "e" });
+  await screen.findByRole("button", { name: "Undo" });
+
+  const firstUndo = Promise.withResolvers<{
+    status: "ok";
+    data: { kind: "undone"; action: "archive"; key: ItemKey };
+  }>();
+  core.undo.mockReturnValueOnce(firstUndo.promise);
+
+  // Two Ctrl+Z presses before the first Undo resolves send only one request.
+  await fireEvent.keyDown(treeRow, { key: "z", code: "KeyZ", ctrlKey: true });
+  await fireEvent.keyDown(treeRow, { key: "z", code: "KeyZ", ctrlKey: true });
+  expect(core.undo).toHaveBeenCalledTimes(1);
+
+  firstUndo.resolve({
+    status: "ok",
+    data: { kind: "undone", action: "archive", key: { kind: "issue", number: 112564 } },
+  });
+  await vi.waitFor(() => expect(actionPanel().textContent).toBe("Undid archive of Issue #112564"));
+
+  // A newer entry can still be undone while an older Undo is in flight.
+  await fireEvent.keyDown(treeRow, { key: "e" });
+  await screen.findByRole("button", { name: "Undo" });
+  const slowUndo = Promise.withResolvers<{
+    status: "ok";
+    data: { kind: "undone"; action: "archive"; key: ItemKey };
+  }>();
+  const fastUndo = Promise.withResolvers<{
+    status: "ok";
+    data: { kind: "undone"; action: "archive"; key: ItemKey };
+  }>();
+  core.undo.mockReturnValueOnce(slowUndo.promise).mockReturnValueOnce(fastUndo.promise);
+  await fireEvent.keyDown(treeRow, { key: "z", code: "KeyZ", ctrlKey: true });
+
+  await fireEvent.keyDown(treeRow, { key: "ArrowDown" });
+  await fireEvent.keyDown(treeRow, { key: "ArrowDown" });
+  await fireEvent.keyDown(prRow, { key: "e" });
+  await screen.findByRole("button", { name: "Undo" });
+  await fireEvent.keyDown(prRow, { key: "z", code: "KeyZ", ctrlKey: true });
+  expect(core.undo).toHaveBeenCalledTimes(3);
+
+  slowUndo.resolve({
+    status: "ok",
+    data: { kind: "undone", action: "archive", key: { kind: "issue", number: 112564 } },
+  });
+  await nextTask();
+  fastUndo.resolve({
+    status: "ok",
+    data: { kind: "undone", action: "archive", key: { kind: "pull_request", number: 5 } },
+  });
+  await vi.waitFor(() => expect(actionPanel().textContent).toBe("Undid archive of PR #5"));
 });

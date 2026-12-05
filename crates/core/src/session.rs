@@ -17,12 +17,12 @@ use std::time::Duration;
 use time::OffsetDateTime;
 
 use crate::error::{Error, ErrorKind};
-use crate::facts::activity::ItemKey;
+use crate::facts::activity::{ItemKey, PutAway, UndoAvailable};
 use crate::facts::pull_requests::PrHead;
 use crate::facts::{CommitSha, WorkFacts};
 use crate::fetching::{
-    Fetching, Headless, Item, ItemFetch, ItemUnfetched, Marked, MirrorWant, SessionMessage,
-    answered,
+    Fetching, Headless, Item, ItemFetch, ItemUnfetched, Marked, MirrorWant, ScreenMove,
+    SessionMessage, UndoOutcome, answered,
 };
 use crate::folders::Folders;
 use crate::github::GitHubAccess;
@@ -35,8 +35,8 @@ use crate::repository_settings::{RepositorySettings, SavedBy, SettingsSave};
 use crate::settings::SettingsView;
 use crate::status::{Announced, Change, Shown, StatusBoard};
 use crate::store::{
-    self, Archiving, AuthorMuting, Flagging, Muting, OpenReader, ReaderToOpen, Seeing, Store,
-    StoreReader,
+    self, Archiving, AuthorMuting, Flagging, HideUndo, Muting, OpenReader, ReaderToOpen, Seeing,
+    Store, StoreReader,
 };
 use crate::work::{MirrorWork, ReachFrom, SeenMark, checks_to_keep, findings_to_keep, moved};
 use crate::workbench::{Answered, Asked, Authored, Page, authored_by};
@@ -78,6 +78,9 @@ pub struct Session {
 /// Tells the window what each action the session kept did to the list it showed (#1052).
 pub type AnnounceActed = Box<dyn Fn(&Answered) + Send + Sync>;
 
+/// Tells the window which Undo entry the session currently holds in memory, if any (#1071).
+pub type AnnounceUndo = Box<dyn FnMut(Option<UndoAvailable>) + Send>;
+
 /// What a session reaches beyond its threads: GitHub with `gh`'s token, the Mirror worker, which it hands
 /// the rules' wants, which hands it the patch-ids it reads, and which asks it a Repository's size, and the
 /// settings owner's view, which it reads each Repository's settings from.
@@ -88,6 +91,8 @@ pub struct Connections {
     /// What each action the session keeps did to the list it showed (#1052). It starts silent, for a caller
     /// that doesn't pass the answer on.
     pub acted: AnnounceActed,
+    /// What Undo currently holds in memory (#1071). It starts silent.
+    pub undo: AnnounceUndo,
 }
 
 impl Connections {
@@ -102,6 +107,7 @@ impl Connections {
             mirrors,
             settings,
             acted: Box::new(|_| {}),
+            undo: Box::new(|_| {}),
         }
     }
 
@@ -109,6 +115,13 @@ impl Connections {
     #[must_use]
     pub fn with_acted(mut self, acted: AnnounceActed) -> Self {
         self.acted = acted;
+        self
+    }
+
+    /// Also tells the window when the held Undo entry changes (#1071).
+    #[must_use]
+    pub fn with_undo(mut self, undo: AnnounceUndo) -> Self {
+        self.undo = undo;
         self
     }
 }
@@ -137,6 +150,7 @@ impl Session {
             mirrors,
             settings,
             acted,
+            undo,
         } = connections;
         let (to_github, github_queue) = mpsc::channel();
         let shown = board.shown();
@@ -160,6 +174,7 @@ impl Session {
             Telling {
                 changes: board.changes(),
                 acted,
+                undo: RefCell::new(undo),
                 github: to_github,
                 shown: shown.clone(),
                 refreshes_done,
@@ -256,6 +271,8 @@ struct Telling {
     changes: Announced<Change>,
     /// Each action's effect on the list the user saw when they made it (#1052).
     acted: AnnounceActed,
+    /// Which Undo entry the session currently holds in memory (#1071).
+    undo: RefCell<AnnounceUndo>,
     github: Sender<GitHubMessage>,
     shown: LatestReader<Shown>,
     refreshes_done: LatestReader<u64>,
@@ -269,6 +286,11 @@ impl Telling {
     /// Tells the window what the action `answered` names did to the list it showed.
     fn answered(&self, answered: Answered) {
         (self.acted)(&answered);
+    }
+
+    /// Tells the window which Undo entry is now held, if any (#1071).
+    fn undo_available(&self, available: Option<UndoAvailable>) {
+        (self.undo.borrow_mut())(available);
     }
 
     /// Has the GitHub thread show `problem` on the status bar, once it has answered the request it waits on.
@@ -291,6 +313,12 @@ impl Telling {
 struct Reads {
     settings: LatestReader<SettingsView>,
     reader: StoreReader,
+}
+
+/// The single in-memory Undo entry held by the session, paired with its monotonic ID (#1071).
+struct HeldUndo {
+    id: u32,
+    entry: HideUndo,
 }
 
 /// The session thread's queue and what it keeps: the user's marks, the settings owner's saves, the patch-ids
@@ -320,6 +348,10 @@ struct Keeper {
     telling: Telling,
     /// How many of the user's refreshes the session passed to the GitHub thread.
     refreshes_passed: Cell<u64>,
+    /// The single in-memory undo entry for the last successful Archive or Mute (#1071).
+    undo: RefCell<Option<HeldUndo>>,
+    /// Monotonic ID assigned to each new in-memory Undo entry (#1071).
+    next_undo_id: Cell<u32>,
 }
 
 impl Keeper {
@@ -341,6 +373,8 @@ impl Keeper {
             opened: RefCell::new(Vec::new()),
             telling,
             refreshes_passed: Cell::new(0),
+            undo: RefCell::new(None),
+            next_undo_id: Cell::new(0),
         }
     }
 
@@ -417,7 +451,12 @@ impl Keeper {
             SessionMessage::Check { name, reply } => {
                 telling.to_github(GitHubMessage::Check { name, reply });
             }
-            SessionMessage::Screen(moved) => telling.to_github(GitHubMessage::Screen(moved)),
+            SessionMessage::Screen(moved) => {
+                if matches!(moved, ScreenMove::WindowLoaded) {
+                    self.set_undo(None, None);
+                }
+                telling.to_github(GitHubMessage::Screen(moved));
+            }
             SessionMessage::ShowMuted {
                 repository,
                 show,
@@ -429,6 +468,18 @@ impl Keeper {
                 )]
                 let _ = reply.send(store.switch_show_muted(&repository, show));
             }
+            SessionMessage::Undo {
+                repository,
+                expected_id,
+                reply,
+            } => {
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "this fails only if the caller has gone, and nobody then shows the answer"
+                )]
+                let _ = reply.send(self.undo(store, repository, expected_id));
+            }
+            SessionMessage::ClearUndo => self.set_undo(None, None),
         }
         ControlFlow::Continue(())
     }
@@ -578,13 +629,90 @@ impl Keeper {
         }
         let moved = ReachMove::of(&marked, store, &settings);
         let (saved, change) = keep_mark(store, &settings, marked);
-        let kept = saved.is_ok();
+        let action_id = asked.as_ref().map(|asked| asked.id);
+        let kept = match &saved {
+            Ok(undo) => {
+                self.set_undo(undo.clone(), action_id);
+                true
+            }
+            Err(_) => false,
+        };
         if kept && let Some(moved) = moved {
             moved.follow(&self.fetching, store);
         }
-        tell_marked(&self.telling, saved, &change);
+        tell_marked(&self.telling, saved.map(drop), &change);
         if kept && let Some(asked) = asked {
             self.answered(&repository, asked);
+        }
+    }
+
+    /// Replaces the held Undo entry and tells the window what is now undoable (#1071).
+    fn set_undo(&self, next: Option<HideUndo>, action_id: Option<u32>) {
+        let held = next.map(|entry| {
+            let id = self.next_undo_id.get().wrapping_add(1);
+            self.next_undo_id.set(id);
+            HeldUndo { id, entry }
+        });
+        let available = held.as_ref().map(|held| UndoAvailable {
+            id: held.id,
+            action_id,
+            repository: held.entry.repository.clone(),
+            action: held.entry.action(),
+            key: held.entry.key,
+        });
+        *self.undo.borrow_mut() = held;
+        self.telling.undo_available(available);
+    }
+
+    /// Undoes the last successful Archive or Mute in `repository`, if one is held (#1071). When
+    /// `expected_id` is given, only that specific entry may be undone.
+    fn undo(
+        &self,
+        store: &Store,
+        repository: RepositoryName,
+        expected_id: Option<u32>,
+    ) -> Result<UndoOutcome, Error> {
+        let entry = {
+            let held = self.undo.borrow();
+            held.as_ref()
+                .filter(|held| {
+                    held.entry.repository.is_same(&repository)
+                        && expected_id.is_none_or(|id| held.id == id)
+                })
+                .map(|held| held.entry.clone())
+        };
+        let Some(entry) = entry else {
+            return Ok(UndoOutcome::Nothing);
+        };
+        let moved = if entry.moves_reach() {
+            let (told, settings) =
+                (self.settings).read(|view| (view.saves_told, view.repository(repository.clone())));
+            self.follow_saves_told(store, told);
+            ReachMove::for_repository(store, &settings)
+        } else {
+            None
+        };
+        let action = entry.action();
+        let key = entry.key;
+        match store.undo_hide(entry.clone()) {
+            Ok(Ok(())) => {
+                self.set_undo(None, None);
+                if let Some(moved) = moved {
+                    moved.follow(&self.fetching, store);
+                }
+                self.telling.changed(&Change {
+                    repository,
+                    items: entry.numbers,
+                });
+                Ok(UndoOutcome::Undone { action, key })
+            }
+            Ok(Err(conflict)) => {
+                self.set_undo(None, None);
+                Ok(UndoOutcome::Refused {
+                    reason: conflict.message().to_owned(),
+                })
+            }
+            Err(problem) => Err(problem),
         }
     }
 
@@ -815,7 +943,11 @@ impl ReachMove {
         if !marked.moves_reach() {
             return None;
         }
-        let before = facts_for_move(store, marked.repository())?;
+        Self::for_repository(store, settings)
+    }
+
+    fn for_repository(store: &Store, settings: &RepositorySettings) -> Option<Self> {
+        let before = facts_for_move(store, &settings.name)?;
         let settings = settings.clone();
         Some(Self { settings, before })
     }
@@ -912,7 +1044,7 @@ pub(crate) fn keep_mark(
     store: &Store,
     settings: &RepositorySettings,
     marked: Marked,
-) -> (Result<(), Error>, Change) {
+) -> (Result<Option<HideUndo>, Error>, Change) {
     match marked {
         Marked::Seen { repository, mark } => {
             let SeenMark {
@@ -929,7 +1061,10 @@ pub(crate) fn keep_mark(
                 up_to,
                 findings,
             };
-            (store.mark_seen(&change.repository, seeing), change)
+            (
+                store.mark_seen(&change.repository, seeing).map(|()| None),
+                change,
+            )
         }
         Marked::Unseen {
             repository,
@@ -941,7 +1076,7 @@ pub(crate) fn keep_mark(
             let unarchived = archived.map(ItemKey::number);
             let mut items = vec![number];
             items.extend(unarchived.filter(|holder| *holder != number));
-            (saved, Change { repository, items })
+            (saved.map(|()| None), Change { repository, items })
         }
         Marked::Archived {
             repository,
@@ -959,6 +1094,7 @@ pub(crate) fn keep_mark(
                 repository,
                 items: numbers.clone(),
             };
+            let keep_undo = matches!(put_away, PutAway::Now);
             let archiving = Archiving {
                 key,
                 numbers,
@@ -966,13 +1102,15 @@ pub(crate) fn keep_mark(
                 put_away,
                 findings,
             };
-            let saved = store.archive(&change.repository, archiving, at);
+            let saved = store
+                .archive_with_undo(&change.repository, archiving, at)
+                .map(|undo| keep_undo.then_some(undo));
             (saved, change)
         }
         Marked::Unarchived { repository, key } => {
             let saved = store.unarchive(&repository, key);
             let items = vec![key.number()];
-            (saved, Change { repository, items })
+            (saved.map(|()| None), Change { repository, items })
         }
         Marked::Muted {
             repository,
@@ -995,13 +1133,15 @@ pub(crate) fn keep_mark(
                 up_to,
                 findings,
             };
-            let saved = store.mute(&change.repository, muting, at);
+            let saved = store
+                .mute_with_undo(&change.repository, muting, at)
+                .map(Some);
             (saved, change)
         }
         Marked::Unmuted { repository, key } => {
             let saved = store.unmute(&repository, key);
             let items = vec![key.number()];
-            (saved, Change { repository, items })
+            (saved.map(|()| None), Change { repository, items })
         }
         Marked::AuthorMuted {
             repository,
@@ -1016,7 +1156,7 @@ pub(crate) fn keep_mark(
                 }
                 Err(problem) => (Err(problem), Vec::new()),
             };
-            (saved, Change { repository, items })
+            (saved.map(|()| None), Change { repository, items })
         }
         Marked::AuthorUnmuted { repository, author } => {
             // The window asks again on any change, so a failed read loses only the numbers it names.
@@ -1032,17 +1172,17 @@ pub(crate) fn keep_mark(
                 .map(|authored| authored.numbers)
                 .unwrap_or_default();
             let saved = store.unmute_author(&repository, &author);
-            (saved, Change { repository, items })
+            (saved.map(|()| None), Change { repository, items })
         }
         Marked::Pinned { repository, number } => {
             let saved = store.pin(&repository, number);
             let items = vec![number];
-            (saved, Change { repository, items })
+            (saved.map(|()| None), Change { repository, items })
         }
         Marked::Unpinned { repository, number } => {
             let saved = store.unpin(&repository, number, OffsetDateTime::now_utc());
             let items = vec![number];
-            (saved, Change { repository, items })
+            (saved.map(|()| None), Change { repository, items })
         }
     }
 }

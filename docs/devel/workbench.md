@@ -151,8 +151,11 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   starts the five seconds again; the panel goes after five, and the pointer
   on it holds the countdown. A failed action shows the window's alert and no panel. The panel takes no
   focus, no click and no wheel, and holds no focusable element, so keys, clicks and the wheel still reach
-  what it floats over. It offers no Undo, which
-  [#1071](https://github.com/tsugiki/tsugiki/issues/1071) adds to it.
+  what it floats over, except for the Undo button it offers after Archive or Mute
+  ([#1071](https://github.com/tsugiki/tsugiki/issues/1071)). `Ctrl+Z` outside text inputs uses the same
+  in-memory undo entry, which has no timer or redo, restores the local state Archive or Mute changed in one
+  Store transaction while preserving newer activity, refuses conflicting local changes with a reason, and
+  clears on another successful local triage action, a Repository switch or closing the window.
 - A PR that fixes no Issue is a **Standalone PR**: its own item in the Issue list.
 - A row's age, as "3h ago", measures GitHub's `updatedAt`: a PR's own update on a PR's row, and on an
   Issue's row the latest of the Issue's own update and each PR's in its tree, Backports included, which is

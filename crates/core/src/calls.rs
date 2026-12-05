@@ -21,7 +21,7 @@ use crate::error::{Error, ErrorKind};
 use crate::facts::CommitSha;
 use crate::facts::activity::{ItemKey, ShowMuted};
 use crate::facts::pull_requests::HeadInMirror;
-pub use crate::fetching::{CloseAction, ItemFetch, ItemUnfetched, Queued};
+pub use crate::fetching::{CloseAction, ItemFetch, ItemUnfetched, Queued, UndoOutcome};
 use crate::fetching::{Fetched, Fetching, Item, NoHead, ScreenMove};
 use crate::filters::{Filter, FilterName, FilterQuery, OnWorkbench};
 use crate::folders::Folders;
@@ -574,6 +574,15 @@ impl Calls {
         self.fetching.switch_show_muted(repository, show)
     }
 
+    /// Undoes the last successful Archive or Mute in `repository`, if one is held (#1071).
+    pub fn undo(
+        &self,
+        repository: RepositoryName,
+        expected_id: Option<u32>,
+    ) -> Result<UndoOutcome, Error> {
+        self.fetching.undo(repository, expected_id)
+    }
+
     /// Says the Repository the user typed is one Tsugiki has, or else asks GitHub what adding it would load,
     /// and waits for its answer.
     pub fn check_repository(&self, typed: RepositoryName) -> Result<NameCheck, Error> {
@@ -595,6 +604,7 @@ impl Calls {
         source: MirrorSource,
     ) -> Result<Home, Error> {
         let view = self.settings.add_repository(repository, source)?;
+        self.fetching.clear_undo();
         self.start(&view);
         Ok(view.home)
     }
@@ -604,6 +614,7 @@ impl Calls {
     /// gave since, which `machine.toml` may have failed to keep.
     pub fn open_repository(&self, repository: RepositoryName) -> Result<Home, Error> {
         let view = self.settings.open_repository(repository)?;
+        self.fetching.clear_undo();
         if let Home::Repository { repository, .. } = &view.home {
             self.open(&repository.name, None);
         }

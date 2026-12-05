@@ -27,6 +27,8 @@ import {
   type ShowMuted,
   type TreeEntry_Serialize,
   type Truncated,
+  type UndoAvailable,
+  type UndoOutcome,
   type WorkbenchRow_Serialize,
   type WorkbenchView,
   type WorkReason,
@@ -199,6 +201,14 @@ export class WorkbenchState {
   savingShowMuted = $state(false);
   /** The reason the core refused the last change to "Show muted", if it did. */
   showMutedProblem = $state<string>();
+  /** The in-memory Undo entry currently held by the core for this Repository, if any (#1071). */
+  undoAvailable = $state<UndoAvailable | null>(null);
+  #undoHeard = false;
+  /** Item restored by Undo whose cursor placement waits for the next accepted list response (#1071). */
+  #pendingUndoCursor: ItemKey | undefined;
+  /** Monotonic epoch of user cursor moves and actions so an in-flight Undo reply cannot overwrite them
+   * (#1071). */
+  #cursorEpoch = 0;
   /** The "On the Workbench" switch each Filter's search has, as the user last set it, while that waits to
    * save. */
   #wanted = new SvelteMap<string, boolean>();
@@ -232,8 +242,9 @@ export class WorkbenchState {
   #lastQuestion = 0;
   /** Each user action's ask, while its answer is on its way (#1052). */
   #pending = new SvelteMap<number, Pending>();
-  /** The number the window gives the next action (#1052). */
-  #lastAsked = 0;
+  /** The number the window gives the next action, kept monotonic across Workbench mounts so an Undo entry
+   * kept across visiting Home never collides with a new Workbench's first action (#1052, #1071). */
+  static #nextActionId = 0;
   #stopListening: (() => void) | undefined;
   #stopped = false;
   /** The click on a name that last asked for its search, which alone writes the box (#472). */
@@ -256,19 +267,27 @@ export class WorkbenchState {
     const stops: unknown[] = [];
     try {
       // The list can gain an item it doesn't hold yet, so any change in this Repository asks again, whichever
-      // items it names.
-      stops.push(
-        await events.changed.listen(({ payload }) => {
+      // items it names. The core answers each action it kept (#1052) and publishes the held Undo entry after
+      // each store commit (#1071).
+      const settled = await Promise.allSettled([
+        events.changed.listen(({ payload }) => {
           if (payload.repository !== this.#repository) return;
           // Nothing waits on this question, so a page hook that throws while it goes on show says so here.
           this.#ask().catch((e: unknown) => {
             this.error = String(e);
           });
         }),
-      );
-      // The core answers each action it kept with the list it showed, and the cursor and the Detail pane move
-      // by that answer alone (#1052).
-      stops.push(await events.acted.listen(({ payload }) => this.#answered(payload)));
+        events.acted.listen(({ payload }) => this.#answered(payload)),
+        events.undoChanged.listen(({ payload }) => {
+          this.#undoHeard = true;
+          this.#setUndo(payload);
+        }),
+      ]);
+      for (const one of settled) {
+        if (one.status === "fulfilled") stops.push(one.value);
+      }
+      const failed = settled.find((one) => one.status === "rejected");
+      if (failed) throw failed.reason;
       const kept = stops.filter((stop): stop is () => void => typeof stop === "function");
       if (this.#stopped) {
         for (const stop of kept) stop();
@@ -283,7 +302,12 @@ export class WorkbenchState {
       this.error = String(e);
       return;
     }
-    await this.#ask();
+    await Promise.all([
+      this.#ask(),
+      commands.undoAvailable().then((available) => {
+        if (!this.#stopped && !this.#undoHeard) this.#setUndo(available);
+      }),
+    ]);
   }
 
   async select(view: SidebarView) {
@@ -291,6 +315,7 @@ export class WorkbenchState {
     // A change of view is neither a user action nor a core change (#1052): an answer to an action made in
     // the view left behind moves nothing.
     this.#pending.clear();
+    this.#cancelUndoJump();
     // A paused search the user abandoned by leaving the Inbox sends nothing then. Entering the Inbox with
     // a text Tsugiki never sent sends it now, so the box's text and the list agree again (#465).
     this.#clearSearchTimer();
@@ -524,7 +549,10 @@ export class WorkbenchState {
   /** Hides Issue `issue`'s PRs. A cursor on one of them moves to the Issue. */
   fold(issue: number) {
     this.#open()?.delete(issue);
-    if (this.cursor?.issue === issue) this.#put({ number: issue, kind: "issue", issue: undefined });
+    if (this.cursor?.issue === issue) {
+      this.#cancelUndoJump();
+      this.#put({ number: issue, kind: "issue", issue: undefined });
+    }
   }
 
   /** Whether the list shows the Muted items it folds at its end. Each view starts with them folded, and
@@ -542,20 +570,42 @@ export class WorkbenchState {
       return;
     }
     const cursor = this.cursor;
-    if (cursor && this.#itemOf(cursor, this.muted)) this.#put(this.#stops().at(-1));
+    if (cursor && this.#itemOf(cursor, this.muted)) {
+      this.#cancelUndoJump();
+      this.#put(this.#stops().at(-1));
+    }
   }
 
   /** Puts the cursor on line `stop`, unfolding the Issue it's under, and the Muted items when it's one of
    * theirs, so the cursor has a row to stand on. */
   moveTo(stop: Stop) {
+    this.#cancelUndoJump();
+    this.#moveTo(stop);
+  }
+
+  /** Places the cursor on line `stop`, unfolding its container when needed, without cancelling a pending Undo
+   * cursor jump. */
+  #moveTo(stop: Stop) {
     if (stop.issue !== undefined) this.unfold(stop.issue);
     if (!this.mutedShown && this.#itemOf(stop, this.muted)) this.#mutedOpen.add(this.#viewKey());
     this.#put(stop);
   }
 
+  /** Cancels any pending or in-flight Undo cursor jump because the user moved the cursor or started another
+   * action (#1071). */
+  #cancelUndoJump() {
+    this.#cursorEpoch += 1;
+    this.#pendingUndoCursor = undefined;
+  }
+
   /** Puts the cursor on line `stop`, or on none. */
   #put(stop: Stop | undefined) {
     this.#cursor = stop;
+  }
+
+  /** The action ID assigned to the most recent user action sent to the core (#1071). */
+  static get lastActionId(): number {
+    return this.#nextActionId;
   }
 
   /** The selected item: the item that holds the line under the cursor (#1052). */
@@ -570,8 +620,8 @@ export class WorkbenchState {
    * the item or the list has already taken it, and the rows the list shows after the item's own.
    */
   #asked(key: ItemKey | undefined, settles: boolean): Asked {
-    const id = this.#lastAsked + 1;
-    this.#lastAsked = id;
+    this.#cancelUndoJump();
+    const id = ++WorkbenchState.#nextActionId;
     const cursor = this.cursor;
     const selected = this.#selected;
     if (key && cursor && selected && sameKey(selected.key, key)) {
@@ -781,6 +831,30 @@ export class WorkbenchState {
     return problemIn(commands.unarchive(this.#repository, key, asked));
   }
 
+  /** Records the core's held Undo entry when it belongs to this Repository, and clears it otherwise
+   * (#1071). */
+  #setUndo(available: UndoAvailable | null) {
+    this.undoAvailable = available !== null && available.repository === this.#repository ? available : null;
+  }
+
+  /** Undoes the last successful Archive or Mute in this Repository (#1071). When `expectedId` is passed
+   * (from the action panel), only that specific entry may be undone. When Undo succeeds, reloads the current
+   * view and places the cursor on the restored row once the current list response is accepted. */
+  async undo(expectedId?: number): Promise<UndoOutcome | { kind: "failed"; message: string }> {
+    const epoch = this.#cursorEpoch;
+    const result = await ask(commands.undo(this.#repository, expectedId ?? null));
+    if (result.status === "error") {
+      return { kind: "failed", message: result.error.message };
+    }
+    if (result.data.kind === "undone") {
+      if (this.#cursorEpoch === epoch) {
+        this.#pendingUndoCursor = result.data.key;
+      }
+      await this.#ask();
+    }
+    return result.data;
+  }
+
   /** `key`, of an item to unarchive, while the list shows the Archived view, which the item then leaves.
    * Any other view keeps listing it. */
   #unarchiving(key: ItemKey): ItemKey | undefined {
@@ -843,6 +917,7 @@ export class WorkbenchState {
 
   /** Moves the cursor down the list, or up it, stopping at each end. With none yet it starts at the top. */
   moveCursor(step: 1 | -1) {
+    this.#cancelUndoJump();
     const stops = this.#stops();
     const at = stops.findIndex((stop) => sameStop(this.cursor, stop));
     const next = at === -1 ? 0 : Math.min(Math.max(at + step, 0), stops.length - 1);
@@ -875,7 +950,7 @@ export class WorkbenchState {
     const stops = this.#lines(items, () => true).map((line) => line.stop);
     const line =
       stops.find((stop) => sameStop(cursor, stop)) ?? stops.find((stop) => stop.number === cursor.number);
-    if (line) this.moveTo(line);
+    if (line) this.#moveTo(line);
     else if (same) this.#put(undefined);
   }
 
@@ -1028,7 +1103,15 @@ export class WorkbenchState {
     this.#shownOrder = order;
     // A fold that empties closes, so the next item muted goes into it folded.
     if (muted.length === 0) this.#mutedOpen.delete(keyOf(view));
+    const undoCursor = this.#pendingUndoCursor;
+    this.#pendingUndoCursor = undefined;
     this.#placeCursor(this.#shownItems, same);
+    if (undoCursor !== undefined) {
+      const restored = this.#stops().find(
+        (stop) => stop.kind === undoCursor.kind && stop.number === undoCursor.number,
+      );
+      if (restored) this.#put(restored);
+    }
     changed?.();
   }
 

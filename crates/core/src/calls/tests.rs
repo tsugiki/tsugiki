@@ -83,6 +83,8 @@ impl Setup {
                 | SessionMessage::FillPlaceholders { .. }
                 | SessionMessage::FilterSearch { .. }
                 | SessionMessage::ShowMuted { .. }
+                | SessionMessage::Undo { .. }
+                | SessionMessage::ClearUndo
                 | SessionMessage::Sync { .. }
                 | SessionMessage::Refresh
                 | SessionMessage::Comment(_)
@@ -218,6 +220,8 @@ fn synced_and_saved(messages: &Receiver<SessionMessage>) -> Vec<String> {
             | SessionMessage::FillPlaceholders { .. }
             | SessionMessage::FilterSearch { .. }
             | SessionMessage::ShowMuted { .. }
+            | SessionMessage::Undo { .. }
+            | SessionMessage::ClearUndo
             | SessionMessage::Refresh
             | SessionMessage::Comment(_)
             | SessionMessage::Mark { .. }

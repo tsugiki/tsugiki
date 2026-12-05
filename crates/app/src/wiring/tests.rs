@@ -1254,6 +1254,40 @@ fn switch_show_muted_answers_once_saved_and_the_inbox_read_next_says_it_stands()
 }
 
 #[test]
+fn undo_reverts_the_last_archive_and_tells_the_window() {
+    let (folders, _root) = temp_folders("wired-undo");
+    let wired = Wired::start(Ok(folders), no_network());
+    let hiding = json!({
+        "key": { "kind": "issue", "number": 7 },
+        "mark": { "numbers": [7], "up_to": null, "findings": [] },
+    });
+
+    assert_eq!(
+        wired.ask(
+            "archive",
+            json!({ "repository": CPYTHON, "hiding": hiding, "asked": asking(1) }),
+        ),
+        Ok(Value::Null)
+    );
+    drop(wired.workbenches.recv_timeout(PLENTY).unwrap());
+    let undone = wired.ask("undo", json!({ "repository": CPYTHON }));
+    let changed = wired.workbenches.recv_timeout(PLENTY).unwrap();
+    let again = wired.ask("undo", json!({ "repository": CPYTHON }));
+    let unnamed = wired.ask("undo", json!({ "repository": "no-slash" }));
+    drop(wired.stop());
+
+    assert_eq!(
+        undone,
+        Ok(
+            json!({ "kind": "undone", "action": "archive", "key": { "kind": "issue", "number": 7 } })
+        )
+    );
+    assert_eq!(changed, json!({ "repository": CPYTHON, "items": [7] }));
+    assert_eq!(again, Ok(json!({ "kind": "nothing" })));
+    assert!(unnamed.is_err(), "a Repository name that isn't one");
+}
+
+#[test]
 fn a_mark_seen_with_a_moment_or_a_commit_that_isnt_one_is_refused() {
     let (folders, _root) = temp_folders("wired-bad-mark");
     let wired = Wired::start(Ok(folders), no_network());

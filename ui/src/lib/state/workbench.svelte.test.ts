@@ -44,6 +44,7 @@ vi.mock("$lib/data/bindings", () => ({
     muteAuthor: vi.fn(),
     pin: vi.fn(),
     unpin: vi.fn(),
+    undo: vi.fn(),
     putFilterOnWorkbench: vi.fn(),
     switchShowMuted: vi.fn(),
     saveFilter: vi.fn(),
@@ -2660,6 +2661,35 @@ describe("WorkbenchState's Inbox", () => {
     expect(state.showMuted).toBe("off");
     expect(state.showMutedProblem).toBe("no such Repository");
     expect(pagesAsked()).toEqual(["latest", "all"]);
+    state.stop();
+  });
+
+  it("reloads the view and returns the cursor to the restored item when Undo succeeds", async () => {
+    vi.mocked(commands.workbench).mockResolvedValue(answer(1, 2));
+    const state = new WorkbenchState("python/cpython");
+    await state.load();
+    state.moveCursor(1);
+    state.moveCursor(1);
+    expect(state.cursor?.number).toBe(2);
+
+    vi.mocked(commands.undo).mockResolvedValue({
+      status: "ok",
+      data: { kind: "undone", action: "archive", key: { kind: "pull_request", number: 3 } },
+    });
+    vi.mocked(commands.workbench).mockResolvedValue(answer(3, 1, 2));
+
+    const outcome = await state.undo();
+    expect(outcome).toEqual({ kind: "undone", action: "archive", key: { kind: "pull_request", number: 3 } });
+    expect(state.cursor?.number).toBe(3);
+
+    // When the restored item is not visible in the current view, the cursor stays where it is.
+    vi.mocked(commands.undo).mockResolvedValue({
+      status: "ok",
+      data: { kind: "undone", action: "mute", key: { kind: "pull_request", number: 99 } },
+    });
+    vi.mocked(commands.workbench).mockResolvedValue(answer(3, 1, 2));
+    await state.undo();
+    expect(state.cursor?.number).toBe(3);
     state.stop();
   });
 });

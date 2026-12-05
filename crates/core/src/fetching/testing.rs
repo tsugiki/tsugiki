@@ -43,6 +43,8 @@ pub(crate) fn named(message: SessionMessage) -> String {
         },
         SessionMessage::Check { .. }
         | SessionMessage::Sync { .. }
+        | SessionMessage::Undo { .. }
+        | SessionMessage::ClearUndo
         | SessionMessage::Mark { .. }
         | SessionMessage::ShowMuted { .. }
         | SessionMessage::Patched(..)

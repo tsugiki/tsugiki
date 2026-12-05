@@ -19,7 +19,7 @@ pub use startup::run;
 use tauri::State;
 use tauri_specta::{Builder, Event, collect_commands, collect_events};
 use tsugiki_core::build::Build;
-use tsugiki_core::calls::{Calls, ItemFetch, PrFiles};
+use tsugiki_core::calls::{Calls, ItemFetch, PrFiles, UndoOutcome};
 use tsugiki_core::definitions::{
     Answer, Code, DiffEnd, HitFile, HitLines, Lookup, OnIndex, OnWaiting, ServerName, ServerRow,
     Ticket,
@@ -437,6 +437,11 @@ fn unpin(
 /// Turns "Show muted" on the Inbox of `repository` to `show` (#825), once the store has kept it.
 fn switch_show_muted_of(repository: &str, show: ShowMuted, calls: &Calls) -> Result<(), Error> {
     calls.switch_show_muted(RepositoryName::parse(repository)?, show)
+}
+
+/// Undoes the last successful Archive or Mute in `repository`, if one is held (#1071).
+fn undo_of(repository: &str, calls: &Calls) -> Result<UndoOutcome, Error> {
+    calls.undo(RepositoryName::parse(repository)?)
 }
 
 /// Tells the core another view hides the Issue or PR the user opened, and returns at once.
@@ -1164,6 +1169,7 @@ pub fn specta_builder<R: tauri::Runtime>() -> Builder<R> {
             unmute_author,
             pin,
             unpin,
+            slow_commands::undo,
             slow_commands::switch_show_muted,
             slow_commands::save_filter,
             settings,

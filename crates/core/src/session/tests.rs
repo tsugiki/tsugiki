@@ -5248,3 +5248,97 @@ fn a_session_refills_stale_links_the_open_repository_first_and_tells_the_window(
         assert_eq!(kept_fixes(&store), refilled_fixes());
     }
 }
+
+#[test]
+fn session_undo_reverts_archive_and_mute_and_invalidates_on_other_actions_or_clear() {
+    use crate::facts::activity::UndoAction;
+
+    let store = empty_store();
+    stores_issue_5_with_its_prs(&store);
+    let now = OffsetDateTime::now_utc();
+    let archive_5 = Marked::Archived {
+        repository: gcmon(),
+        key: ItemKey::Issue { number: 5 },
+        mark: SeenMark {
+            numbers: vec![5, 8],
+            up_to: Some(now),
+            findings: vec![],
+        },
+        put_away: PutAway::Now,
+        at: now,
+    };
+    let (tx1, rx1) = mpsc::channel();
+    let (tx2, rx2) = mpsc::channel();
+    let (tx3, rx3) = mpsc::channel();
+    let (tx4, rx4) = mpsc::channel();
+    let (tx5, rx5) = mpsc::channel();
+    let messages = vec![
+        // 1. Archive #5 -> Undo succeeds -> second Undo returns Nothing.
+        SessionMessage::Mark {
+            marked: archive_5,
+            asked: None,
+        },
+        SessionMessage::Undo {
+            repository: gcmon(),
+            reply: tx1,
+        },
+        SessionMessage::Undo {
+            repository: gcmon(),
+            reply: tx2,
+        },
+        // 2. Mute #5 -> ClearUndo -> Undo returns Nothing.
+        SessionMessage::Mark {
+            marked: mute_5(),
+            asked: None,
+        },
+        SessionMessage::ClearUndo,
+        SessionMessage::Undo {
+            repository: gcmon(),
+            reply: tx3,
+        },
+        // 3. Mute #5 -> Mark Seen clears undo -> Undo returns Nothing.
+        SessionMessage::Mark {
+            marked: mute_5(),
+            asked: None,
+        },
+        SessionMessage::Mark {
+            marked: Marked::Seen {
+                repository: gcmon(),
+                mark: SeenMark {
+                    numbers: vec![5],
+                    up_to: Some(now),
+                    findings: vec![],
+                },
+            },
+            asked: None,
+        },
+        SessionMessage::Undo {
+            repository: gcmon(),
+            reply: tx4,
+        },
+        // 4. Mute #5 -> Undo in different repo returns Nothing; Undo in gcmon succeeds.
+        SessionMessage::Mark {
+            marked: mute_5(),
+            asked: None,
+        },
+        SessionMessage::Undo {
+            repository: cpython(),
+            reply: tx5,
+        },
+    ];
+    let keeper = quiet_keeper(0, cpython_gcmon(), messages);
+    keeper.run(&store);
+
+    assert_eq!(
+        rx1.recv().unwrap().unwrap(),
+        UndoOutcome::Undone {
+            action: UndoAction::Archive,
+            key: ItemKey::Issue { number: 5 },
+        }
+    );
+    assert_eq!(rx2.recv().unwrap().unwrap(), UndoOutcome::Nothing);
+    assert_eq!(rx3.recv().unwrap().unwrap(), UndoOutcome::Nothing);
+    assert_eq!(rx4.recv().unwrap().unwrap(), UndoOutcome::Nothing);
+    assert_eq!(rx5.recv().unwrap().unwrap(), UndoOutcome::Nothing);
+    assert!(issue_5_muted(&store));
+}

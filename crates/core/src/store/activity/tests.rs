@@ -1132,3 +1132,285 @@ fn a_pin_unarchives_its_issue_and_takes_it_out_of_the_inbox_a_pr_brought_it_back
     assert_eq!(read.unwrap().unwrap(), BTreeSet::from([1]));
     assert_eq!(archived, BTreeMap::new());
 }
+
+#[test]
+fn undo_archive_restores_visibility_marks_brought_back_and_findings_preserving_new_activity() {
+    use crate::facts::CommitSha;
+    use crate::facts::patch_ids::{Findings, Found, StaleFinding};
+
+    let (path, _folder) = temp_database("activity-undo-archive");
+    let repository = cpython();
+    let t100 = OffsetDateTime::from_unix_timestamp(100).unwrap();
+    let t150 = OffsetDateTime::from_unix_timestamp(150).unwrap();
+    let t200 = OffsetDateTime::from_unix_timestamp(200).unwrap();
+    let t250 = OffsetDateTime::from_unix_timestamp(250).unwrap();
+    let store = Store::open(&path).unwrap();
+
+    // Set up prior state: Issue #1 seen at t100, marked unseen at t150, brought back; PR #2 has a stale
+    // finding.
+    store
+        .mark_seen(
+            &repository,
+            Seeing {
+                numbers: vec![1],
+                up_to: Some(t100),
+                findings: vec![],
+            },
+        )
+        .unwrap();
+    store
+        .mark_unseen(&repository, Flagging::on(1), t150)
+        .unwrap();
+    store
+        .call({
+            let repository = repository.clone();
+            move |connection| {
+                connection
+                    .execute(
+                        "INSERT INTO brought_back (repository, number) VALUES (:repository, 1)",
+                        named_params! { ":repository": repository },
+                    )
+                    .map(drop)
+            }
+        })
+        .unwrap()
+        .unwrap();
+    let reviewed = CommitSha::parse("1111111111111111111111111111111111111111").unwrap();
+    let head = CommitSha::parse("2222222222222222222222222222222222222222").unwrap();
+    store
+        .save_findings(
+            &repository,
+            Findings {
+                found: vec![Found {
+                    number: 2,
+                    reviewed: reviewed.clone(),
+                    head: head.clone(),
+                }],
+                ended: vec![],
+            },
+            t100,
+        )
+        .unwrap();
+    let finding = StaleFinding {
+        number: 2,
+        reviewed,
+        head,
+        found_at: t100,
+    };
+
+    let undo = store
+        .archive_with_undo(
+            &repository,
+            Archiving {
+                key: ItemKey::Issue { number: 1 },
+                numbers: vec![1, 2],
+                up_to: Some(t200),
+                put_away: PutAway::Now,
+                findings: vec![finding],
+            },
+            t200,
+        )
+        .unwrap();
+
+    // A sync brings new activity after the Archive.
+    let new_comment = Activity {
+        kind: ActivityKind::Comment,
+        who: Login::parse("alice").unwrap(),
+        at: t250,
+    };
+    store
+        .call({
+            let repository = repository.clone();
+            let event = new_comment.clone();
+            move |connection| {
+                save(
+                    connection,
+                    &repository,
+                    &[ItemActivity {
+                        number: 1,
+                        events: vec![event],
+                    }],
+                )
+            }
+        })
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(store.undo_hide(undo).unwrap(), Ok(()));
+
+    let facts = store.work_facts(&repository).unwrap();
+    assert!(
+        !facts
+            .activity
+            .archived
+            .contains_key(&ItemKey::Issue { number: 1 })
+    );
+    assert_eq!(facts.activity.last_seen.get(&1), Some(&t100));
+    assert_eq!(facts.activity.last_seen.get(&2), None);
+    assert_eq!(facts.activity.marked_unseen.get(&1), Some(&t150));
+    assert_eq!(
+        store
+            .call({
+                let repository = repository.clone();
+                move |connection| brought_back(connection, &repository)
+            })
+            .unwrap()
+            .unwrap(),
+        BTreeSet::from([1])
+    );
+    let acknowledged: Option<String> = store
+        .call({
+            let repository = repository.clone();
+            move |connection| {
+                connection.query_row(
+                    "SELECT acknowledged_head FROM stale_reviews WHERE repository = :repository AND number = 2",
+                    named_params! { ":repository": repository },
+                    |row| row.get(0),
+                )
+            }
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(acknowledged, None);
+    let events = store
+        .call({
+            let repository = repository.clone();
+            move |connection| read(connection, &repository, 1)
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(events, vec![new_comment]);
+    store.close();
+}
+
+#[test]
+fn undo_mute_restores_unmuted_and_prior_muted_state() {
+    let (path, _folder) = temp_database("activity-undo-mute");
+    let repository = cpython();
+    let t100 = OffsetDateTime::from_unix_timestamp(100).unwrap();
+    let t200 = OffsetDateTime::from_unix_timestamp(200).unwrap();
+    let store = Store::open(&path).unwrap();
+
+    let key = ItemKey::PullRequest { number: 5 };
+    let first = store
+        .mute_with_undo(
+            &repository,
+            Muting {
+                key,
+                numbers: vec![5],
+                up_to: Some(t100),
+                findings: vec![],
+            },
+            t100,
+        )
+        .unwrap();
+    let second = store
+        .mute_with_undo(
+            &repository,
+            Muting {
+                key,
+                numbers: vec![5],
+                up_to: Some(t200),
+                findings: vec![],
+            },
+            t200,
+        )
+        .unwrap();
+
+    assert_eq!(store.undo_hide(second).unwrap(), Ok(()));
+    assert_eq!(
+        store
+            .work_facts(&repository)
+            .unwrap()
+            .activity
+            .muted
+            .get(&key),
+        Some(&t100)
+    );
+
+    assert_eq!(store.undo_hide(first).unwrap(), Ok(()));
+    assert_eq!(
+        store
+            .work_facts(&repository)
+            .unwrap()
+            .activity
+            .muted
+            .get(&key),
+        None
+    );
+    store.close();
+}
+
+#[test]
+fn undo_refuses_on_conflicting_local_change_and_leaves_newer_state_intact() {
+    let (path, _folder) = temp_database("activity-undo-conflict");
+    let repository = cpython();
+    let t100 = OffsetDateTime::from_unix_timestamp(100).unwrap();
+    let t200 = OffsetDateTime::from_unix_timestamp(200).unwrap();
+    let t300 = OffsetDateTime::from_unix_timestamp(300).unwrap();
+    let store = Store::open(&path).unwrap();
+
+    // Conflict on visibility: item unarchived after Archive.
+    let key = ItemKey::Issue { number: 1 };
+    let undo_vis = store
+        .archive_with_undo(
+            &repository,
+            Archiving {
+                key,
+                numbers: vec![1, 2],
+                up_to: Some(t100),
+                put_away: PutAway::Now,
+                findings: vec![],
+            },
+            t100,
+        )
+        .unwrap();
+    store.unarchive(&repository, key).unwrap();
+    assert_eq!(
+        store.undo_hide(undo_vis).unwrap(),
+        Err(UndoConflict::VisibilityChanged(UndoAction::Archive))
+    );
+    assert_eq!(
+        store
+            .work_facts(&repository)
+            .unwrap()
+            .activity
+            .last_seen
+            .get(&1),
+        Some(&t100)
+    );
+
+    // Conflict on activity marks: PR #2 in the tree gets marked seen at a later time.
+    let undo_seen = store
+        .archive_with_undo(
+            &repository,
+            Archiving {
+                key,
+                numbers: vec![1, 2],
+                up_to: Some(t200),
+                put_away: PutAway::Now,
+                findings: vec![],
+            },
+            t200,
+        )
+        .unwrap();
+    store
+        .mark_seen(
+            &repository,
+            Seeing {
+                numbers: vec![2],
+                up_to: Some(t300),
+                findings: vec![],
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        store.undo_hide(undo_seen).unwrap(),
+        Err(UndoConflict::ActivityMarksChanged)
+    );
+    // Newer state stays intact: Issue #1 stays archived and PR #2 keeps t300.
+    let facts = store.work_facts(&repository).unwrap();
+    assert!(facts.activity.archived.contains_key(&key));
+    assert_eq!(facts.activity.last_seen.get(&2), Some(&t300));
+    store.close();
+}

@@ -190,3 +190,21 @@ it("sits above the status bar at the height it draws, at the edge while it draws
   await rerender({ notice, hud, statusBarHeight: 43 });
   expect(panel().style.bottom).toBe("159px");
 });
+
+it("offers Undo for an undoable notice, runs it on click, and hides it on a plain notice", async () => {
+  const { hud, notice } = harness();
+  const onundo = vi.fn();
+  render(ActionPanel, { notice, hud, onundo });
+
+  notice.show("Issue #141148 archived", { undo: true });
+  await tick();
+  const button = screen.getByRole("button", { name: "Undo" });
+  expect(panel().textContent).toContain("Issue #141148 archived");
+  await fireEvent.click(button);
+  expect(onundo).toHaveBeenCalledOnce();
+
+  notice.show("Issue #141148 pinned");
+  await tick();
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  expect(panel().textContent).toBe("Issue #141148 pinned");
+});

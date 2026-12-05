@@ -103,6 +103,14 @@ pub enum ShowMuted {
     On,
 }
 
+/// Which local hiding action an undo entry reverts (#1071).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum UndoAction {
+    Archive,
+    Mute,
+}
+
 /// The facts New activity and Needs attention read about a Repository's items, all in one go, so ranking a
 /// list costs no query for each item.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

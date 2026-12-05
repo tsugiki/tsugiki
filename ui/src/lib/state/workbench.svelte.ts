@@ -27,6 +27,7 @@ import {
   type ShowMuted,
   type TreeEntry_Serialize,
   type Truncated,
+  type UndoOutcome,
   type WorkbenchRow_Serialize,
   type WorkbenchView,
   type WorkReason,
@@ -779,6 +780,24 @@ export class WorkbenchState {
     const leaving = this.#unarchiving(key);
     const asked = this.#asked(leaving, leaving !== undefined);
     return problemIn(commands.unarchive(this.#repository, key, asked));
+  }
+
+  /** Undoes the last successful Archive or Mute in this Repository (#1071). When Undo succeeds, reloads the
+   * current view with its current ordering and returns the cursor to the restored item if it is visible. */
+  async undo(): Promise<UndoOutcome | { kind: "failed"; message: string }> {
+    const result = await ask(commands.undo(this.#repository));
+    if (result.status === "error") {
+      return { kind: "failed", message: result.error.message };
+    }
+    if (result.data.kind === "undone") {
+      const { key } = result.data;
+      await this.#ask();
+      const restored = this.#shownItems.find((item) => sameKey(item.key, key));
+      if (restored) {
+        this.#put({ number: restored.number, kind: key.kind, issue: undefined });
+      }
+    }
+    return result.data;
   }
 
   /** `key`, of an item to unarchive, while the list shows the Archived view, which the item then leaves.

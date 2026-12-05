@@ -1,5 +1,5 @@
 // What the last action on an item did, which a floating panel in the window's corner says (#1072).
-import type { ItemKey } from "$lib/data/bindings";
+import type { ItemKey, UndoAction } from "$lib/data/bindings";
 
 /** How long the panel says what an action did, in milliseconds, until the pointer on it holds it. */
 export const NOTICE_MS = 5000;
@@ -21,6 +21,11 @@ export function didWords(key: ItemKey, did: Did): string {
 /** What the user did to the author `login`: "Muted some-author" or "Unmuted some-author". */
 export function authorWords(login: string, did: "muted" | "unmuted"): string {
   return `${did === "muted" ? "Muted" : "Unmuted"} ${login}`;
+}
+
+/** What Undo reverted on `key`: "Undid archive of Issue #141148" or "Undid mute of PR #162138" (#1071). */
+export function undoneWords(key: ItemKey, action: UndoAction): string {
+  return `Undid ${action} of ${itemName(key)}`;
 }
 
 /** The gap between the panel and the HUD or status bar under it, in pixels. */
@@ -46,6 +51,8 @@ export function overBox(box: PanelBox, x: number, y: number): boolean {
 export class ActionNotice {
   /** What the panel says, or nothing while it says nothing. */
   text = $state<string>();
+  /** Whether the panel offers an Undo button for the action it names (#1071). */
+  undo = $state(false);
   #timer: ReturnType<typeof setTimeout> | undefined;
   /** When the countdown ends, while it runs. */
   #endsAt = 0;
@@ -54,8 +61,9 @@ export class ActionNotice {
   #held = false;
 
   /** Says what `words` did, replacing what the panel said, and starts the countdown again. */
-  show(words: string) {
+  show(words: string, options?: { undo?: boolean }) {
     this.text = words;
+    this.undo = options?.undo ?? false;
     this.#left = NOTICE_MS;
     this.#stop();
     // The pointer already on the panel holds the new words too, until it leaves.
@@ -80,6 +88,7 @@ export class ActionNotice {
   /** Takes the panel away, as when the Repository changes. */
   clear() {
     this.text = undefined;
+    this.undo = false;
     this.#held = false;
     this.#stop();
   }
@@ -88,6 +97,7 @@ export class ActionNotice {
     this.#endsAt = Date.now() + this.#left;
     this.#timer = setTimeout(() => {
       this.text = undefined;
+      this.undo = false;
       this.#timer = undefined;
     }, this.#left);
   }

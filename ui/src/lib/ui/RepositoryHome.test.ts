@@ -63,6 +63,7 @@ const core = vi.hoisted(() => ({
   unmuteAuthor: vi.fn(),
   pin: vi.fn(),
   unpin: vi.fn(),
+  undo: vi.fn(),
   putFilterOnWorkbench: vi.fn(),
   switchShowMuted: vi.fn(),
   openOnGithub: vi.fn(),
@@ -118,6 +119,7 @@ vi.mock("$lib/data/bindings", async () => {
       unmuteAuthor: core.unmuteAuthor,
       pin: core.pin,
       unpin: core.unpin,
+      undo: core.undo,
       putFilterOnWorkbench: core.putFilterOnWorkbench,
       switchShowMuted: core.switchShowMuted,
       openOnGithub: core.openOnGithub,
@@ -2262,7 +2264,11 @@ it("leaves the diff's lookups alone of its keys for `?` while the file view cove
     next_change: false,
     find_in_diff: false,
   });
-  expect(keysIn("anywhere").every((row) => here.works(row.action))).toBe(true);
+  expect(
+    keysIn("anywhere")
+      .filter((row) => row.action !== "undo")
+      .every((row) => here.works(row.action)),
+  ).toBe(true);
 });
 
 it("adds a history entry for a file view F12 opens from another, and Alt+← comes back to the first", async () => {
@@ -7105,7 +7111,8 @@ it("says an Issue was archived after E on its row", async () => {
 
   await fireEvent.keyDown(treeRow, { key: "e" });
 
-  await vi.waitFor(() => expect(actionPanel().textContent).toBe("Issue #112564 archived"));
+  await vi.waitFor(() => expect(actionPanel().textContent).toContain("Issue #112564 archived"));
+  expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
 });
 
 it("says a PR was muted after its Mute button, which names a PR and not an Issue", async () => {
@@ -7113,7 +7120,8 @@ it("says a PR was muted after its Mute button, which names a PR and not an Issue
   await fireEvent.click(prRow);
   await fireEvent.click(await screen.findByRole("button", { name: "Mute" }));
 
-  await vi.waitFor(() => expect(actionPanel().textContent).toBe("PR #5 muted"));
+  await vi.waitFor(() => expect(actionPanel().textContent).toContain("PR #5 muted"));
+  expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
 });
 
 it("says what Mark Seen and Mark Unseen did, on the Issue under the cursor", async () => {
@@ -7173,7 +7181,7 @@ it("says an Issue was muted and a Muted item unmuted from its key", async () => 
   await fireEvent.keyDown(issueRow, { key: "ArrowDown" });
   await fireEvent.keyDown(issueRow, { key: "ArrowUp" });
   await fireEvent.keyDown(issueRow, { key: "m" });
-  await vi.waitFor(() => expect(actionPanel().textContent).toBe("Issue #112564 muted"));
+  await vi.waitFor(() => expect(actionPanel().textContent).toContain("Issue #112564 muted"));
 
   cleanup();
   const muted = { ...standalone, attention: null, hidden: "muted" };
@@ -7263,4 +7271,75 @@ it("leaves the focus in the list after an action by key, so the next ↓ moves t
       .getByRole("button", { name: "#160662 gh-112564: Fix UAF for gc debug print" })
       .getAttribute("aria-current"),
   ).toBe("true");
+});
+
+it("undoes Archive from the action panel and via Ctrl+Z, consuming the entry and returning the cursor", async () => {
+  const { treeRow } = await listing();
+  treeRow.focus();
+  await fireEvent.keyDown(treeRow, { key: "ArrowDown" });
+  await fireEvent.keyDown(treeRow, { key: "ArrowUp" });
+
+  await fireEvent.keyDown(treeRow, { key: "e" });
+  const undoButton = await screen.findByRole("button", { name: "Undo" });
+
+  core.undo.mockResolvedValue({
+    status: "ok",
+    data: { kind: "undone", action: "archive", key: { kind: "issue", number: 112564 } },
+  });
+  await fireEvent.click(undoButton);
+
+  await vi.waitFor(() => expect(actionPanel().textContent).toBe("Undid archive of Issue #112564"));
+  expect(core.undo).toHaveBeenCalledExactlyOnceWith("python/cpython");
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+
+  // Consuming the entry means a second Ctrl+Z does nothing.
+  await fireEvent.keyDown(treeRow, { key: "z", code: "KeyZ", ctrlKey: true });
+  expect(core.undo).toHaveBeenCalledTimes(1);
+
+  // Mute sets a new Undo entry, which Ctrl+Z outside text inputs invokes.
+  await fireEvent.keyDown(treeRow, { key: "m" });
+  await screen.findByRole("button", { name: "Undo" });
+  core.undo.mockResolvedValue({
+    status: "ok",
+    data: { kind: "undone", action: "mute", key: { kind: "issue", number: 112564 } },
+  });
+  await fireEvent.keyDown(treeRow, { key: "z", code: "KeyZ", ctrlKey: true });
+  await vi.waitFor(() => expect(actionPanel().textContent).toBe("Undid mute of Issue #112564"));
+  expect(core.undo).toHaveBeenCalledTimes(2);
+});
+
+it("keeps Undo after a failed action, clears it after another successful triage action, and shows conflict reasons", async () => {
+  const { treeRow } = await listing();
+  treeRow.focus();
+  await fireEvent.keyDown(treeRow, { key: "ArrowDown" });
+  await fireEvent.keyDown(treeRow, { key: "ArrowUp" });
+
+  await fireEvent.keyDown(treeRow, { key: "e" });
+  await screen.findByRole("button", { name: "Undo" });
+
+  // A failed triage action leaves Undo intact.
+  core.markSeen.mockResolvedValueOnce(refused("no database"));
+  await fireEvent.keyDown(treeRow, { key: "q" });
+  await screen.findByText("Tsugiki couldn't mark this item: no database");
+
+  // Ctrl+Z still calls undo, and a refusal explains why Undo is unavailable.
+  core.undo.mockResolvedValueOnce({
+    status: "ok",
+    data: {
+      kind: "refused",
+      reason: "Can't undo: this item's archived state changed since you archived it.",
+    },
+  });
+  await fireEvent.keyDown(treeRow, { key: "z", code: "KeyZ", ctrlKey: true });
+  await screen.findByText("Can't undo: this item's archived state changed since you archived it.");
+  expect(core.undo).toHaveBeenCalledTimes(1);
+
+  // Another Archive followed by a successful Mark Seen invalidates Undo.
+  await fireEvent.keyDown(treeRow, { key: "e" });
+  await screen.findByRole("button", { name: "Undo" });
+  await fireEvent.keyDown(treeRow, { key: "q" });
+  await vi.waitFor(() => expect(actionPanel().textContent).toBe("Issue #112564 marked seen"));
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  await fireEvent.keyDown(treeRow, { key: "z", code: "KeyZ", ctrlKey: true });
+  expect(core.undo).toHaveBeenCalledTimes(1);
 });

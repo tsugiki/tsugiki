@@ -367,6 +367,24 @@ describe("keyGuard", () => {
       ]).toEqual([true, false, false]);
     });
 
+    it("lets Ctrl+Z pass to a text box while owning it outside a text box", () => {
+      const undo = vi.fn();
+      const guard = keyGuard({ undo }, "other");
+      const box = document.createElement("input");
+      document.body.append(box);
+      const inBox = keydown({ key: "z", code: "KeyZ", ctrlKey: true });
+      box.addEventListener("keydown", guard, { once: true });
+      box.dispatchEvent(inBox);
+      box.remove();
+      expect(inBox.defaultPrevented).toBe(false);
+      expect(undo).not.toHaveBeenCalled();
+
+      const outside = keydown({ key: "z", code: "KeyZ", ctrlKey: true });
+      guard(outside);
+      expect(outside.defaultPrevented).toBe(true);
+      expect(undo).toHaveBeenCalledOnce();
+    });
+
     it("hands the bound action the press that ran it", () => {
       remapKeys({ archive: "a" });
       const archive = vi.fn();

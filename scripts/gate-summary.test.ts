@@ -1,0 +1,209 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  branchJobs,
+  executeGatePlan,
+  formatGateRunSummary,
+  gateFailureExcerpt,
+  isGateSuite,
+  partitionGates,
+  SUITE_GATES,
+} from "./gate-summary.ts";
+import { EVERY_JOB } from "./scope.ts";
+
+describe("isGateSuite", () => {
+  it("accepts preflight and check, and rejects other names", () => {
+    expect(isGateSuite("preflight")).toBe(true);
+    expect(isGateSuite("check")).toBe(true);
+    expect(isGateSuite("quick")).toBe(false);
+    expect(isGateSuite(undefined)).toBe(false);
+  });
+});
+
+describe("branchJobs", () => {
+  it("runs every job on main", () => {
+    const runGit = (...args: string[]) => (args[0] === "branch" ? "main" : "");
+    expect(branchJobs(runGit, () => [])).toEqual(EVERY_JOB);
+  });
+
+  it("asks scope.ts for a feature branch's changed and untracked files", () => {
+    const runGit = (...args: string[]) => {
+      if (args[0] === "branch") return "1180-summarize-preflight-check";
+      if (args[0] === "diff") return "scripts/gate-run.ts\n";
+      return "";
+    };
+    expect(branchJobs(runGit, () => ["scripts/gate-summary.ts"])).toEqual(["rust", "dependencies", "ui"]);
+  });
+
+  it("falls back to every job when git fails", () => {
+    const runGit = () => {
+      throw new Error("not a git repository");
+    };
+    expect(branchJobs(runGit, () => [])).toEqual(EVERY_JOB);
+  });
+});
+
+describe("partitionGates", () => {
+  it("skips Rust gates in preflight for a UI-only branch while preserving order", () => {
+    expect(partitionGates(SUITE_GATES.preflight, ["ui", "e2e"])).toEqual({
+      run: ["rustfmt", "prettier", "doc-width", "dupes", "typos", "svelte-check", "vitest"],
+      skipped: ["clippy", "rust-coverage"],
+    });
+  });
+
+  it("skips e2e in check for a scripts-only branch", () => {
+    expect(partitionGates(SUITE_GATES.check, ["rust", "dependencies", "ui"])).toEqual({
+      run: [
+        "lint",
+        "doc-width",
+        "dupes",
+        "svelte-check",
+        "vitest",
+        "clippy",
+        "rust-coverage",
+        "deny",
+        "machete",
+        "release-check",
+      ],
+      skipped: ["e2e"],
+    });
+  });
+
+  it("runs every gate in check when every job is needed", () => {
+    expect(partitionGates(SUITE_GATES.check, EVERY_JOB)).toEqual({
+      run: [...SUITE_GATES.check],
+      skipped: [],
+    });
+  });
+});
+
+describe("executeGatePlan", () => {
+  it("runs planned gates in order and never marks skipped gates as completed", () => {
+    const started: string[] = [];
+    const outcome = executeGatePlan(
+      { run: ["rustfmt", "prettier", "doc-width"], skipped: ["clippy", "rust-coverage"] },
+      (gate) => {
+        started.push(gate);
+        return { exitCode: 0 };
+      },
+    );
+    expect(started).toEqual(["rustfmt", "prettier", "doc-width"]);
+    expect(outcome).toEqual({
+      completed: ["rustfmt", "prettier", "doc-width"],
+      skipped: ["clippy", "rust-coverage"],
+      failedGate: undefined,
+      lastStep: { exitCode: 0 },
+    });
+  });
+
+  it("stops on the first failing gate, preserves its exit code, and never starts later gates", () => {
+    const started: string[] = [];
+    const outcome = executeGatePlan(
+      { run: ["lint", "doc-width", "dupes", "vitest"], skipped: ["e2e"] },
+      (gate) => {
+        started.push(gate);
+        return { exitCode: gate === "doc-width" ? 2 : 0 };
+      },
+    );
+    expect(started).toEqual(["lint", "doc-width"]);
+    expect(outcome).toEqual({
+      completed: ["lint"],
+      skipped: ["e2e"],
+      failedGate: "doc-width",
+      lastStep: { exitCode: 2 },
+    });
+  });
+
+  it("handles an empty run plan when every gate is skipped", () => {
+    const outcome = executeGatePlan({ run: [], skipped: ["e2e"] }, () => {
+      throw new Error("should not run");
+    });
+    expect(outcome).toEqual({
+      completed: [],
+      skipped: ["e2e"],
+      failedGate: undefined,
+      lastStep: undefined,
+    });
+  });
+});
+
+describe("gateFailureExcerpt", () => {
+  it("preserves a wrapped gate's child log and bounded summary without just's wrapper error", async () => {
+    const lines = [
+      "Result: failed | Recipe: vitest | Time: 4.2s | Exit: 1",
+      "Log: /repo/.temp/scratchpad/vitest-abc123/output.log",
+      "",
+      "Test Files  1 failed | 11 passed (12)",
+      "Tests  1 failed | 119 passed (120)",
+      " FAIL  scripts/gate-summary.test.ts > fails",
+      ...Array<string>(15).fill("extra detail"),
+      "error: Recipe `vitest` failed on line 165 with exit code 1",
+    ];
+    const excerpt = await gateFailureExcerpt(lines);
+    expect(excerpt).toHaveLength(12);
+    expect(excerpt[0]).toBe("Gate log: /repo/.temp/scratchpad/vitest-abc123/output.log");
+    expect(excerpt[1]).toBe("Test Files  1 failed | 11 passed (12)");
+    expect(excerpt).not.toContain("error: Recipe `vitest` failed on line 165 with exit code 1");
+  });
+
+  it("falls back when a wrapped header has no following Log line", async () => {
+    const lines = ["Result: failed | Recipe: clippy | Time: 1.0s | Exit: 1", "unexpected stderr line"];
+    expect(await gateFailureExcerpt(lines)).toEqual(["unexpected stderr line"]);
+  });
+
+  it("keeps the first diagnostic with leading context and strips ANSI codes", async () => {
+    const lines = [
+      "checking files",
+      "docs/guide.md",
+      "\u001b[31mdocs/guide.md:14 is 118 columns\u001b[0m",
+      ...Array<string>(20).fill("later output"),
+      "error: recipe `doc-width` failed on line 128 with exit code 1",
+    ];
+    const excerpt = await gateFailureExcerpt(lines);
+    expect(excerpt).toEqual([
+      "checking files",
+      "docs/guide.md",
+      "docs/guide.md:14 is 118 columns",
+      ...Array<string>(9).fill("later output"),
+    ]);
+  });
+
+  it("falls back to a bounded tail with line-length truncation when no diagnostic matches", async () => {
+    const long = "x".repeat(240);
+    const lines = [
+      "old line",
+      ...Array<string>(11).fill("plain output"),
+      `${long}extra`,
+      "error: Recipe `lint` failed on line 116 with exit code 1",
+    ];
+    expect(await gateFailureExcerpt(lines)).toEqual([...Array<string>(11).fill("plain output"), `${long}…`]);
+  });
+});
+
+describe("formatGateRunSummary", () => {
+  it("formats a passing run with and without skipped gates", () => {
+    expect(formatGateRunSummary({ completed: ["lint", "doc-width"], skipped: [] })).toEqual([
+      "Completed gates: lint, doc-width",
+    ]);
+    expect(formatGateRunSummary({ completed: ["lint"], skipped: ["e2e"] })).toEqual([
+      "Completed gates: lint",
+      "Skipped gates: e2e",
+    ]);
+  });
+
+  it("formats an early failure with completed, skipped, failed gate, and excerpt", () => {
+    expect(
+      formatGateRunSummary({
+        completed: [],
+        skipped: ["clippy", "rust-coverage"],
+        failedGate: "rustfmt",
+        excerpt: ["Diff in crates/core/src/lib.rs:10:"],
+      }),
+    ).toEqual([
+      "Completed gates: none",
+      "Skipped gates: clippy, rust-coverage",
+      "Failed gate: rustfmt",
+      "Diff in crates/core/src/lib.rs:10:",
+    ]);
+  });
+});

@@ -453,7 +453,7 @@ impl Keeper {
             }
             SessionMessage::Screen(moved) => {
                 if matches!(moved, ScreenMove::WindowLoaded) {
-                    self.set_undo(None);
+                    self.set_undo(None, None);
                 }
                 telling.to_github(GitHubMessage::Screen(moved));
             }
@@ -479,7 +479,7 @@ impl Keeper {
                 )]
                 let _ = reply.send(self.undo(store, repository, expected_id));
             }
-            SessionMessage::ClearUndo => self.set_undo(None),
+            SessionMessage::ClearUndo => self.set_undo(None, None),
         }
         ControlFlow::Continue(())
     }
@@ -629,9 +629,10 @@ impl Keeper {
         }
         let moved = ReachMove::of(&marked, store, &settings);
         let (saved, change) = keep_mark(store, &settings, marked);
+        let action_id = asked.as_ref().map(|asked| asked.id);
         let kept = match &saved {
             Ok(undo) => {
-                self.set_undo(undo.clone());
+                self.set_undo(undo.clone(), action_id);
                 true
             }
             Err(_) => false,
@@ -646,7 +647,7 @@ impl Keeper {
     }
 
     /// Replaces the held Undo entry and tells the window what is now undoable (#1071).
-    fn set_undo(&self, next: Option<HideUndo>) {
+    fn set_undo(&self, next: Option<HideUndo>, action_id: Option<u32>) {
         let held = next.map(|entry| {
             let id = self.next_undo_id.get().wrapping_add(1);
             self.next_undo_id.set(id);
@@ -654,6 +655,7 @@ impl Keeper {
         });
         let available = held.as_ref().map(|held| UndoAvailable {
             id: held.id,
+            action_id,
             repository: held.entry.repository.clone(),
             action: held.entry.action(),
             key: held.entry.key,
@@ -694,7 +696,7 @@ impl Keeper {
         let key = entry.key;
         match store.undo_hide(entry.clone()) {
             Ok(Ok(())) => {
-                self.set_undo(None);
+                self.set_undo(None, None);
                 if let Some(moved) = moved {
                     moved.follow(&self.fetching, store);
                 }
@@ -705,7 +707,7 @@ impl Keeper {
                 Ok(UndoOutcome::Undone { action, key })
             }
             Ok(Err(conflict)) => {
-                self.set_undo(None);
+                self.set_undo(None, None);
                 Ok(UndoOutcome::Refused {
                     reason: conflict.message().to_owned(),
                 })

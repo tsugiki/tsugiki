@@ -2733,6 +2733,7 @@ describe("WorkbenchState's Inbox", () => {
     });
     const entry = {
       id: 1,
+      action_id: 1,
       repository: "python/cpython",
       action: "archive" as const,
       key: { kind: "issue" as const, number: 7 },
@@ -2784,6 +2785,35 @@ describe("WorkbenchState's Inbox", () => {
     second.resolve(answer(3, 1, 2));
     await nextTask();
     expect(state.cursor?.number).toBe(3);
+    state.stop();
+  });
+
+  it("cancels Undo's pending cursor jump when a newer action or cursor move runs first", async () => {
+    vi.mocked(commands.workbench).mockResolvedValue(answer(1, 2));
+    vi.mocked(commands.archive).mockResolvedValue(done);
+    const state = new WorkbenchState("python/cpython");
+    await state.load();
+    state.moveCursor(1);
+    state.moveCursor(1);
+    expect(state.cursor?.number).toBe(2);
+
+    vi.mocked(commands.undo).mockResolvedValue({
+      status: "ok",
+      data: { kind: "undone", action: "archive", key: { kind: "pull_request", number: 3 } },
+    });
+    const pendingReload = Promise.withResolvers<ReturnType<typeof answer>>();
+    vi.mocked(commands.workbench).mockReturnValueOnce(pendingReload.promise);
+
+    const undoing = state.undo(1);
+    await nextTask();
+    // While Undo's reload is pending, the user archives item 2 and moves the cursor to item 1.
+    await state.archive({ key: { kind: "pull_request", number: 2 }, mark: seen(2).mark });
+    state.moveCursor(-1);
+    expect(state.cursor?.number).toBe(1);
+
+    pendingReload.resolve(answer(3, 1, 2));
+    await undoing;
+    expect(state.cursor?.number).toBe(1);
     state.stop();
   });
 });

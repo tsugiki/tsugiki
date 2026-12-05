@@ -116,6 +116,8 @@ pub enum UndoAction {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct UndoAvailable {
     pub id: u32,
+    /// The window's action ID (`Asked::id`) that created this entry, when the action carried one.
+    pub action_id: Option<u32>,
     pub repository: RepositoryName,
     pub action: UndoAction,
     pub key: ItemKey,

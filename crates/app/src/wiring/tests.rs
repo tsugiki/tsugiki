@@ -1292,7 +1292,7 @@ fn undo_reverts_the_last_archive_and_tells_the_window() {
     assert_eq!(
         available,
         Ok(
-            json!({ "id": 1, "repository": CPYTHON, "action": "archive", "key": { "kind": "issue", "number": 7 } })
+            json!({ "id": 1, "action_id": 1, "repository": CPYTHON, "action": "archive", "key": { "kind": "issue", "number": 7 } })
         )
     );
     assert_eq!(wrong_id, Ok(json!({ "kind": "nothing" })));

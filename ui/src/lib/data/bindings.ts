@@ -151,7 +151,7 @@ export const commands = {
 	 */
 	unpin: (repository: string, number: number, asked: Asked_Deserialize) => typedError<null, Error_Serialize>(__TAURI_INVOKE("unpin", { repository, number, asked })),
 	/**  Which Archive or Mute entry Undo currently holds in memory, if any (#1071). */
-	undoAvailable: () => __TAURI_INVOKE<UndoAvailable | null>("undo_available"),
+	undoAvailable: () => __TAURI_INVOKE<UndoAvailable_Serialize | null>("undo_available"),
 	/**
 	 *  Undoes the last successful Archive or Mute in `repository`, if one is held (#1071). This waits on the
 	 *  session's thread and the database, and never on GitHub.
@@ -4527,8 +4527,23 @@ export type Truncated = {
 export type UndoAction = "archive" | "mute";
 
 /**  The single in-memory Undo entry currently held by the session, if any (#1071). */
-export type UndoAvailable = {
+export type UndoAvailable = UndoAvailable_Serialize | UndoAvailable_Deserialize;
+
+/**  The single in-memory Undo entry currently held by the session, if any (#1071). */
+export type UndoAvailable_Deserialize = {
 	id: number,
+	/**  The window's action ID (`Asked::id`) that created this entry, when the action carried one. */
+	action_id?: number | null,
+	repository: RepositoryName,
+	action: UndoAction,
+	key: ItemKey,
+};
+
+/**  The single in-memory Undo entry currently held by the session, if any (#1071). */
+export type UndoAvailable_Serialize = {
+	id: number,
+	/**  The window's action ID (`Asked::id`) that created this entry, when the action carried one. */
+	action_id: number | null,
 	repository: RepositoryName,
 	action: UndoAction,
 	key: ItemKey,
@@ -4544,13 +4559,13 @@ export type UndoChanged = UndoChanged_Serialize | UndoChanged_Deserialize;
  *  Sent when the in-memory Undo entry changes after a store commit, Undo, Repository switch or reload
  *  (#1071).
  */
-export type UndoChanged_Deserialize = UndoAvailable | null;
+export type UndoChanged_Deserialize = UndoAvailable_Deserialize | null;
 
 /**
  *  Sent when the in-memory Undo entry changes after a store commit, Undo, Repository switch or reload
  *  (#1071).
  */
-export type UndoChanged_Serialize = UndoAvailable | null;
+export type UndoChanged_Serialize = UndoAvailable_Serialize | null;
 
 /**  What Undo did for the current Repository (#1071). */
 export type UndoOutcome = 

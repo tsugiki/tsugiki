@@ -574,9 +574,16 @@ export class WorkbenchState {
     this.#put(stop);
   }
 
-  /** Puts the cursor on line `stop`, or on none. */
+  /** Puts the cursor on line `stop`, or on none. Any cursor move cancels a pending Undo cursor jump
+   * (#1071). */
   #put(stop: Stop | undefined) {
     this.#cursor = stop;
+    this.#pendingUndoCursor = undefined;
+  }
+
+  /** The action ID assigned to the most recent user action sent to the core (#1071). */
+  get lastActionId(): number {
+    return this.#lastAsked;
   }
 
   /** The selected item: the item that holds the line under the cursor (#1052). */
@@ -591,6 +598,7 @@ export class WorkbenchState {
    * the item or the list has already taken it, and the rows the list shows after the item's own.
    */
   #asked(key: ItemKey | undefined, settles: boolean): Asked {
+    this.#pendingUndoCursor = undefined;
     const id = this.#lastAsked + 1;
     this.#lastAsked = id;
     const cursor = this.cursor;
@@ -1070,12 +1078,12 @@ export class WorkbenchState {
     this.#shownOrder = order;
     // A fold that empties closes, so the next item muted goes into it folded.
     if (muted.length === 0) this.#mutedOpen.delete(keyOf(view));
+    const undoCursor = this.#pendingUndoCursor;
+    this.#pendingUndoCursor = undefined;
     this.#placeCursor(this.#shownItems, same);
-    if (this.#pendingUndoCursor !== undefined) {
-      const target = this.#pendingUndoCursor;
-      this.#pendingUndoCursor = undefined;
+    if (undoCursor !== undefined) {
       const restored = this.#stops().find(
-        (stop) => stop.kind === target.kind && stop.number === target.number,
+        (stop) => stop.kind === undoCursor.kind && stop.number === undoCursor.number,
       );
       if (restored) this.#put(restored);
     }

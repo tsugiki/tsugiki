@@ -1,12 +1,6 @@
 <script lang="ts">
   import { onDestroy, tick } from "svelte";
-  import {
-    ActionNotice,
-    authorWords,
-    didWords,
-    undoneWords,
-    type UndoAction,
-  } from "$lib/state/action-notice.svelte";
+  import { ActionNotice, authorWords, didWords, undoneWords } from "$lib/state/action-notice.svelte";
   import type { GitHubItem } from "$lib/state/browser";
   import { lineOf, samePlace, type FileView, type HistoryPlace } from "$lib/state/file-view.svelte";
   import { hud } from "$lib/state/hud.svelte";
@@ -146,8 +140,8 @@
 
   /** What the last action on an item did, which the action panel says (#1072). */
   const notice = new ActionNotice();
-  /** The action and item the current action panel notice was shown for, if undoable (#1071). */
-  let noticeUndo = $state<{ action: UndoAction; key: ItemKey }>();
+  /** The action ID the current action panel notice was shown for, if undoable (#1071). */
+  let noticeActionId = $state<number>();
   /** Monotonic sequence of triage and Undo actions so a late Undo reload never overwrites a newer action
    * (#1071). */
   let actionSeq = 0;
@@ -163,11 +157,9 @@
   const canUndo = $derived(workbench.undoAvailable !== null);
   /** The committed Undo entry ID matching the current action panel notice, if any (#1071). */
   const panelUndoId = $derived(
-    noticeUndo !== undefined &&
+    noticeActionId !== undefined &&
       workbench.undoAvailable !== null &&
-      workbench.undoAvailable.action === noticeUndo.action &&
-      workbench.undoAvailable.key.kind === noticeUndo.key.kind &&
-      workbench.undoAvailable.key.number === noticeUndo.key.number
+      workbench.undoAvailable.action_id === noticeActionId
       ? workbench.undoAvailable.id
       : undefined,
   );
@@ -192,7 +184,7 @@
       links.forget();
       markProblem = undefined;
       undoProblem = undefined;
-      noticeUndo = undefined;
+      noticeActionId = undefined;
       actionSeq += 1;
       notice.clear();
     };
@@ -618,20 +610,22 @@
   async function sayMarkProblem(
     words: string,
     marking: (opened: WorkbenchState) => Promise<string | undefined>,
-    options?: { undo?: { action: UndoAction; key: ItemKey } },
+    options?: { undo?: boolean },
   ) {
     actionSeq += 1;
     const opened = workbench;
-    const problem = await marking(opened);
+    const running = marking(opened);
+    const actionId = options?.undo ? opened.lastActionId : undefined;
+    const problem = await running;
     if (workbench === opened) {
       markProblem = problem;
       undoProblem = undefined;
       // A refused action says why in the alert alone; the panel keeps no stale word of the last one (#1072).
       if (problem === undefined) {
-        noticeUndo = options?.undo;
-        notice.show(words, { undo: options?.undo !== undefined });
+        noticeActionId = actionId;
+        notice.show(words, { undo: actionId !== undefined });
       } else {
-        noticeUndo = undefined;
+        noticeActionId = undefined;
         notice.clear();
       }
     }
@@ -883,14 +877,14 @@
   /** Archive on `archived`, which moves the cursor on from the selected item (#1052). */
   async function archive(archived: Hiding) {
     await sayMarkProblem(didWords(archived.key, "archived"), (opened) => opened.archive(archived), {
-      undo: { action: "archive", key: archived.key },
+      undo: true,
     });
   }
 
   /** Mute on `muted`, which moves the cursor on from the selected item (#1052). */
   async function mute(muted: Hiding) {
     await sayMarkProblem(didWords(muted.key, "muted"), (opened) => opened.mute(muted), {
-      undo: { action: "mute", key: muted.key },
+      undo: true,
     });
   }
 
@@ -900,7 +894,7 @@
     const seq = ++actionSeq;
     const outcome = await opened.undo(expectedId);
     if (workbench !== opened || seq !== actionSeq) return;
-    noticeUndo = undefined;
+    noticeActionId = undefined;
     if (outcome.kind === "failed") {
       undoProblem = `Tsugiki couldn't undo: ${outcome.message}`;
       notice.clear();

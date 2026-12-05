@@ -1071,6 +1071,154 @@ const listing = async (settings: { diffFiles?: FilesMode; diffPeek?: PeekLayout 
   };
 };
 
+describe("Issue list row menu", () => {
+  const menu = () => within(screen.getByRole("menu"));
+  const entry = (name: string) => menu().getByRole<HTMLButtonElement>("menuitem", { name });
+
+  it("moves the cursor to a PR row and archives its holding Issue with Enter", async () => {
+    const { issueRow, treeRow } = await listing();
+    await fireEvent.contextMenu(issueRow);
+    await fireEvent.contextMenu(treeRow);
+
+    expect(treeRow.getAttribute("aria-current")).toBe("true");
+    expect(document.activeElement).toBe(entry("Archive"));
+    expect(menu().queryByRole("menuitem", { name: "Pin" })).toBeNull();
+    expect(core.pullRequest).not.toHaveBeenCalled();
+
+    await fireEvent.keyDown(entry("Archive"), { key: "Enter" });
+    expect(core.archive).toHaveBeenCalledExactlyOnceWith(
+      "python/cpython",
+      { key: issue.key, mark: issue.seen.mark },
+      expect.anything(),
+    );
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(treeRow);
+  });
+
+  it("mutes the PR's author from its row", async () => {
+    const { treeRow } = await listing();
+    await fireEvent.contextMenu(treeRow);
+    await fireEvent.click(entry("Mute author"));
+    expect(core.muteAuthor).toHaveBeenCalledExactlyOnceWith("python/cpython", row.author, expect.anything());
+  });
+
+  it("dismisses the menu when a sync takes out the row", async () => {
+    const changed = catchEveryListener();
+    const { issueRow } = await listing();
+    await fireEvent.contextMenu(issueRow);
+
+    core.workbench.mockResolvedValue(workbenchPage([{ ...standalone, attention: null }]));
+    changed("python/cpython", [issue.number]);
+    await waitFor(() => {
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect(issueRow.isConnected).toBe(false);
+    });
+  });
+
+  it("leaves menu keys alone with no cursor and closes the row menu when a dialog takes the keys", async () => {
+    const { issueRow, rerender } = await listing();
+    await fireEvent.keyDown(issueRow, { key: "ContextMenu" });
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    await fireEvent.contextMenu(issueRow);
+    await fireEvent.keyDown(entry("Archive"), { key: "Escape" });
+    await fireEvent.keyDown(issueRow, { key: "ContextMenu", repeat: true });
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    await fireEvent.contextMenu(issueRow);
+    await rerender({ keysActive: false });
+    const behindDialog = await screen.findByRole("button", { name: "#112564 GIL drop during collection" });
+    expect(await fireEvent.contextMenu(behindDialog)).toBe(true);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("opens on the cursor with either menu key, moves between entries, and returns focus", async () => {
+    const { issueRow, prRow } = await listing();
+    await fireEvent.contextMenu(issueRow.closest("[data-row]") as HTMLElement);
+    await fireEvent.keyDown(entry("Archive"), { key: "Escape" });
+    expect(document.activeElement).toBe(issueRow);
+
+    for (const key of [{ key: "F10", shiftKey: true }, { key: "ContextMenu" }]) {
+      await fireEvent.keyDown(issueRow, key);
+      expect(document.activeElement).toBe(entry("Archive"));
+      await fireEvent.keyDown(entry("Archive"), { key: "ArrowDown" });
+      expect(document.activeElement).toBe(entry("Mute"));
+      await fireEvent.keyDown(entry("Mute"), { key: "ArrowUp" });
+      expect(document.activeElement).toBe(entry("Archive"));
+      expect(prRow.getAttribute("aria-current")).toBeNull();
+
+      await fireEvent.pointerDown(document.body);
+      await fireEvent.focusOut(entry("Archive"), { relatedTarget: document.body });
+      await fireEvent.pointerUp(document.body);
+      await fireEvent.click(document.body);
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect(document.activeElement).toBe(issueRow);
+    }
+
+    await fireEvent.contextMenu(issueRow);
+    await fireEvent.click(entry("Pin"));
+    expect(core.pin).toHaveBeenCalledExactlyOnceWith("python/cpython", issue.number, expect.anything());
+  });
+
+  const filter = { name: "Mine", query: "is:open author:@me", on_workbench: true, count: 1, problem: null };
+  it.each([
+    ["Inbox", issue, "Mute", core.mute],
+    ["Mine 1", { ...issue, hidden: "archived" }, "Unarchive", core.unarchive],
+    ["Archived", { ...issue, hidden: "archived" }, "Unarchive", core.unarchive],
+    ["Pinned issues 0", { ...issue, pinned: true }, "Unpin", core.unpin],
+  ] as const)("opens the menu in %s and runs its action", async (view, item, action, command) => {
+    const items = [{ ...item, attention: null }];
+    core.workbench.mockImplementation(async (_: string, selected: { kind: string }) =>
+      workbenchPage(selected.kind === "whole" ? [] : items, { filters: [filter] }),
+    );
+    core.inbox.mockResolvedValue(inboxPage(items));
+    render(RepositoryHome, {
+      name: "python/cpython",
+      onpick: () => {},
+      onsettings: () => {},
+      onsavefilter: () => {},
+    });
+
+    await fireEvent.click(await screen.findByRole("button", { name: view }));
+    await fireEvent.contextMenu(
+      await screen.findByRole("button", { name: "#112564 GIL drop during collection" }),
+    );
+    await fireEvent.click(entry(action));
+    expect(command).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["muted", { kind: "off" }, "Unmute", core.unmute, issue.key],
+    [
+      "muted_author",
+      { kind: "unmute", login: "issue-author" },
+      "Unmute author",
+      core.unmuteAuthor,
+      "issue-author",
+    ],
+  ] as const)(
+    "offers the available undo on a %s row",
+    async (hidden, mute_author, action, command, target) => {
+      core.workbench.mockResolvedValue(workbenchPage([{ ...issue, hidden, mute_author, attention: null }]));
+      render(RepositoryHome, {
+        name: "python/cpython",
+        onpick: () => {},
+        onsettings: () => {},
+        onsavefilter: () => {},
+      });
+      await fireEvent.contextMenu(
+        await screen.findByRole("button", { name: "#112564 GIL drop during collection" }),
+      );
+
+      expect(entry("Archive").disabled).toBe(true);
+      expect(entry(hidden === "muted" ? "Mute author" : "Unmute").disabled).toBe(true);
+      expect(document.activeElement).toBe(entry(action));
+      await fireEvent.click(entry(action));
+      expect(command.mock.calls[0]?.slice(0, 2)).toEqual(["python/cpython", target]);
+    },
+  );
+});
+
 /** Unfolds each Issue the list shows, once it shows one, as each starts folded (#593). */
 const unfoldAll = async () => {
   await screen.findAllByRole("button", { name: /^PRs of #/ });

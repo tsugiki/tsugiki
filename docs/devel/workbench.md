@@ -147,9 +147,8 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
 - Each action on an item says what it did in a small panel in the window's bottom-right corner
   ([#1072](https://github.com/tsugiki/tsugiki/issues/1072)), once the core has kept it: "Issue #141148
   archived", "PR #162138 muted", "Muted some-author". Archive, Unarchive, Mute, Unmute, Mute author, Unmute
-  author, Mark Seen, Mark Unseen, Pin and Unpin say so, by key, button, the command palette or, once the
-  right-click menu lands ([#927](https://github.com/tsugiki/tsugiki/issues/927)), a right-click. A second
-  action replaces the words and starts the five seconds again; the panel goes after five, and the pointer
+  author, Mark Seen, Mark Unseen, Pin and Unpin say so when run. A second action replaces the words and
+  starts the five seconds again; the panel goes after five, and the pointer
   on it holds the countdown. A failed action shows the window's alert and no panel. The panel takes no
   focus, no click and no wheel, and holds no focusable element, so keys, clicks and the wheel still reach
   what it floats over. It offers no Undo, which

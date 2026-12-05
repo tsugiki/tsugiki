@@ -105,8 +105,13 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
     the focus in the Detail pane still archives. "View: Archived" in the command palette opens the view. `M`
     mutes the item `E` would archive, and the cursor moves on as for `E`; on a Muted item it unmutes it, and
     `Q`, `Shift+Q` and `E` do nothing. A row the list keeps while Muted says "Muted" beside its age. An item's
-    author can be **Muted** too. A footer under the list gives the legend and the list's keys (↑
-    ↓, ← →, E, M, `Alt+←`, `?` for all); it can be switched off.
+    author can be **Muted** too. A right-click moves the cursor to the row and opens its menu.
+    `Shift+F10` or the menu key opens it on the row under the cursor. Archive and Mute act on the
+    item that holds the row, and Mute author acts on the row's author. An Issue row also offers Pin.
+    Each entry shows its undo when available. ↑ and ↓ move between entries, `Enter` picks one, and
+    `Esc` or a click elsewhere closes the menu and returns focus to the row.
+    A footer under the list gives the legend and the list's keys (↑ ↓, ← →, E, M, `Alt+←`, `?` for all).
+    It can be switched off.
 
     `Ctrl+Alt+B`, or "Hide Issue List" in the command palette, hides the list with its footer and its edge,
     so the Detail pane gets its room. The same key, or "Show Issue List", brings it back at its width. In a

@@ -2289,6 +2289,20 @@ describe("a chord", () => {
     expect(document.activeElement).not.toBe(row);
   });
 
+  it("leaves the Issue list menu in charge of its keys", async () => {
+    core.workbench.mockResolvedValue(oneIssue);
+    render(Page);
+    const row = await screen.findByRole("button", { name: "#7 It crashes" });
+    await fireEvent.contextMenu(row);
+    const archive = screen.getByRole("menuitem", { name: "Archive" });
+
+    await fireEvent.keyDown(archive, { key: "k", code: "KeyK", ctrlKey: true });
+    expect(chord()).toBeNull();
+    await fireEvent.keyDown(archive, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(row);
+  });
+
   it("hands a chord of Go Back to the Repository's screen, as Go Back is the page's only on the Home page", async () => {
     listOnePr();
     core.workbench.mockResolvedValue(

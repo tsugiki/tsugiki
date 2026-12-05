@@ -64,6 +64,7 @@
   import type { PaletteAction, PaletteName } from "./Palette.svelte";
   import PaneEdge from "./PaneEdge.svelte";
   import PersonLink from "./PersonLink.svelte";
+  import PopupMenu, { type MenuClose, type MenuEntry } from "./PopupMenu.svelte";
   import PrDetail from "./PrDetail.svelte";
   import Sidebar from "./Sidebar.svelte";
   import SidebarIcons from "./SidebarIcons.svelte";
@@ -148,6 +149,7 @@
   const workbench = $derived(
     new WorkbenchState(name, { landed: cursorLanded, order: () => panes.order, changing: listChanging }),
   );
+  let rowMenu = $state<{ stop: Stop; view: SidebarView; x: number; y: number }>();
   const QUICK_OPEN_RECENT_LIMIT = 20;
   type DetailVisit = { place: HistoryPlace; issueScroll?: IssueViewState["scroll"] };
   /** The Issues, PRs and file views the Detail pane has shown, which Alt+← and Alt+→ go back and forward
@@ -167,6 +169,7 @@
       opened.stop();
       swap(undefined);
       links.forget();
+      rowMenu = undefined;
       markProblem = undefined;
       notice.clear();
     };
@@ -760,10 +763,14 @@
       const hiding = detailHiding();
       return hiding && { ...hiding, muted: detailMuted(), byAuthor: detailByMutedAuthor() };
     }
-    const stop = workbench.underCursor;
-    const hiding = stop && workbench.hidingBy(stop);
-    const byAuthor = stop !== undefined && workbench.hiddenHolding(stop, "muted_author") !== undefined;
-    return stop && hiding && { ...hiding, muted: workbench.mutedHolding(stop), byAuthor };
+    return rowHiding(workbench.underCursor);
+  }
+
+  function rowHiding(stop: Stop | undefined) {
+    if (!stop) return undefined;
+    const hiding = workbench.hidingBy(stop);
+    const byAuthor = workbench.hiddenHolding(stop, "muted_author") !== undefined;
+    return hiding && { ...hiding, muted: workbench.mutedHolding(stop), byAuthor };
   }
 
   /** What `E` does for a press `at`: on a row of the Archived view it unarchives the item that holds the row
@@ -781,7 +788,10 @@
   /** What `M` does for a press `at`: it unmutes a Muted item, and mutes any other, the item `keyHiding`
    * names (#492). On a Muted author's item it does nothing, as Unmute author is the way back (#494). */
   function keyMute(at: KeyTarget): (() => void) | undefined {
-    const hiding = keyHiding(at);
+    return muteRun(keyHiding(at));
+  }
+
+  function muteRun(hiding: ReturnType<typeof rowHiding>): (() => void) | undefined {
     if (!hiding || hiding.byAuthor) return undefined;
     return hiding.muted ? () => void unmute(hiding.key) : () => void mute(hiding);
   }
@@ -836,6 +846,57 @@
     const pin = forDetail(at) ? detailPin() : stop && workbench.pinOf(stop);
     return pin && (() => void togglePin(pin));
   }
+
+  function rowEntries(stop: Stop): MenuEntry[] {
+    const hiding = rowHiding(stop);
+    if (!hiding) return [];
+    const archived = workbench.hiddenHolding(stop, "archived") !== undefined;
+    const author = workbench.muteAuthorOf(stop);
+    const pin = stop.kind === "issue" ? workbench.pinOf(stop) : undefined;
+    const entries: MenuEntry[] = [
+      {
+        label: archived ? "Unarchive" : "Archive",
+        run: hiding.muted ? undefined : () => void (archived ? unarchive(hiding.key) : archive(hiding)),
+      },
+      { label: hiding.muted ? "Unmute" : "Mute", run: muteRun(hiding) },
+      {
+        label: author?.kind === "unmute" ? "Unmute author" : "Mute author",
+        run: author && muteAuthorRun(author, stop),
+      },
+    ];
+    if (pin) entries.push({ label: pin.pinned ? "Unpin" : "Pin", run: () => void togglePin(pin) });
+    return entries;
+  }
+
+  function showRowMenu(stop: Stop, x: number, y: number) {
+    workbench.moveTo(stop);
+    rowMenu = { stop, view: workbench.selected, x, y };
+  }
+
+  function rowContext(e: MouseEvent, stop: Stop) {
+    if (keysActive) {
+      e.preventDefault();
+      showRowMenu(stop, e.clientX, e.clientY);
+    }
+  }
+
+  function closeRowMenu(reason: MenuClose) {
+    const stop = rowMenu?.stop;
+    rowMenu = undefined;
+    if (reason !== "focus-away") rowOf(stop)?.line.focus({ preventScroll: true });
+  }
+
+  $effect(() => {
+    if (
+      rowMenu &&
+      (!keysActive ||
+        panes.hidden("list") ||
+        rowMenu.view !== workbench.selected ||
+        !sameStop(workbench.underCursor, rowMenu.stop))
+    ) {
+      rowMenu = undefined;
+    }
+  });
 
   /** Pins the Issue `pin` names, or unpins it if the user pinned it, which moves the cursor on from the
    * selected item where the pin or unpin takes it out of the view on show (#1052). */
@@ -1495,6 +1556,23 @@
    */
   function onkeydown(e: KeyboardEvent) {
     if (!keysActive) return;
+    if (
+      (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) &&
+      !e.altKey &&
+      !e.ctrlKey &&
+      !e.metaKey
+    ) {
+      const at = keyTarget(e.target, paneOf);
+      const row = !at.textBox && inList(at) && cursorRow();
+      if (row) {
+        e.preventDefault();
+        if (!e.repeat) {
+          const { left, bottom } = row.box.getBoundingClientRect();
+          showRowMenu(row.stop, left, bottom);
+        }
+        return;
+      }
+    }
     const key = keyName(e, currentOs());
     runKey(key, actionOn(key), e);
   }
@@ -1592,6 +1670,7 @@
     aria-labelledby={`title-${rowId}`}
     aria-describedby={icon ? `state-${rowId}` : undefined}
     aria-current={sameStop(workbench.cursor, stop) ? "true" : undefined}
+    aria-haspopup="menu"
     onclick={() => {
       open(stop);
     }}
@@ -1612,7 +1691,13 @@
 <!-- A PR's or a Backport's row in an unfolded tree: its headline, and its facts under it. -->
 {#snippet pullRequest(row: WorkbenchRow, issue: number | undefined)}
   {@const stop: Stop = { number: row.number, kind: "pull_request", issue }}
-  <div class={["row", { greyed: greyed(row) }]} data-row={lineName(stop)} title={updatedTip(row)}>
+  <div
+    class={["row", { greyed: greyed(row) }]}
+    role="presentation"
+    data-row={lineName(stop)}
+    title={updatedTip(row)}
+    oncontextmenu={(e) => rowContext(e, stop)}
+  >
     <span class="headline">
       {@render line(stop, row, false, prIcon(row))}
     </span>
@@ -1674,7 +1759,12 @@
     issue: undefined,
   }}
     <li class={["item", { attention: item.attention !== null }]}>
-      <div class={["row", { greyed: greyed(item) }]} data-row={lineName(stop)}>
+      <div
+        class={["row", { greyed: greyed(item) }]}
+        role="presentation"
+        data-row={lineName(stop)}
+        oncontextmenu={(e) => rowContext(e, stop)}
+      >
         <span class="people">
           {#if item.kind === "issue"}
             {#if item.people.length === 0}
@@ -1993,6 +2083,17 @@
         </p>
       {/if}
     </section>
+    {#if rowMenu}
+      {#key rowMenu}
+        <PopupMenu
+          x={rowMenu.x}
+          y={rowMenu.y}
+          label={`Actions for #${String(rowMenu.stop.number)}`}
+          entries={rowEntries(rowMenu.stop)}
+          onclose={closeRowMenu}
+        />
+      {/key}
+    {/if}
     {#if detail || unstored}
       <PaneEdge
         label="Workbench width"

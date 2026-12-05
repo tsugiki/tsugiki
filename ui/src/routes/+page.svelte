@@ -348,6 +348,7 @@
   };
   /** Reads each key before anything else, so the key that ends a chord's wait goes nowhere else. */
   const readKey = (e: KeyboardEvent) => {
+    if (e.target instanceof Element && e.target.closest('[role="menu"]')) return;
     if (!chord.read(e, (first) => chordStartAt(first, isTextBox(e.target)))) guard(e);
   };
   const endChord = () => {

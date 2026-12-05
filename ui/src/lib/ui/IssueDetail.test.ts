@@ -11,6 +11,7 @@ import IssueDetail from "./IssueDetail.svelte";
 const core = vi.hoisted(() => ({
   issue: vi.fn(),
   postComment: vi.fn(),
+  closeOnGithub: vi.fn(),
   openIssue: vi.fn(),
   openOnGithub: vi.fn(),
   openLink: vi.fn(),
@@ -23,6 +24,7 @@ vi.mock("$lib/data/bindings", async () => {
     commands: {
       issue: core.issue,
       postComment: core.postComment,
+      closeOnGithub: core.closeOnGithub,
       openIssue: core.openIssue,
       ...itemMoves(),
       openOnGithub: core.openOnGithub,
@@ -156,17 +158,50 @@ it("shows the title and author, the description and the recent comments", async 
   expect(screen.getByText("3 earlier comments are on GitHub.")).toBeTruthy();
 });
 
-it("sends a comment to the Issue in the pane", async () => {
+it("shows the comment and close in the Issue's Conversation after the core saves them", async () => {
   await shown(view);
-  core.postComment.mockResolvedValueOnce(done);
+  const changed = () =>
+    core.listen.mock.calls[0]?.[0]({ payload: { repository: "python/cpython", items: [7] } });
+  const content = view.content!;
+  const withComment = {
+    ...content,
+    comments: [
+      ...content.comments,
+      {
+        id: 2,
+        author: "some-reviewer",
+        body_html: "<p>Issue comment</p>",
+        created_at: NOW.toISOString(),
+        hidden: null,
+      },
+    ],
+  };
+  core.postComment.mockImplementationOnce(() => {
+    core.issue.mockResolvedValue(ok({ ...view, content: withComment }));
+    changed();
+    return done;
+  });
+  core.closeOnGithub.mockImplementationOnce(() => {
+    core.issue.mockResolvedValue(ok({ ...view, state: "CLOSED", content: withComment }));
+    changed();
+    return done;
+  });
   const draft = screen.getByRole("textbox", { name: "Comment" });
   await fireEvent.input(draft, { target: { value: "Issue comment" } });
-  await fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await fireEvent.click(screen.getByRole("button", { name: "Comment and close" }));
+  await fireEvent.click(screen.getByRole("button", { name: "Comment and close" }));
 
   expect(core.postComment).toHaveBeenCalledExactlyOnceWith(
     { repository: "python/cpython", number: 7, body: "Issue comment" },
     expect.anything(),
   );
+  expect(core.closeOnGithub).toHaveBeenCalledExactlyOnceWith(
+    { repository: "python/cpython", number: 7, action: { kind: "completed" } },
+    expect.anything(),
+  );
+  expect(await screen.findByText("Issue comment")).toBeTruthy();
+  expect(await screen.findByText("Comment posted. Issue closed.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Close issue" })).toBeNull();
 });
 
 it("names a deleted author on the byline where the login is gone", async () => {

@@ -72,20 +72,20 @@
     >
   {/each}
   <span class="current">{current}</span>
+  {#if menu !== undefined}
+    {@const { way, x, y } = menu}
+    {#key way}
+      <PopupMenu
+        {x}
+        {y}
+        label={way < 0 ? "Recent items back" : "Recent items forward"}
+        contextRegion={bar}
+        entries={entries(way)}
+        onclose={closeMenu}
+      />
+    {/key}
+  {/if}
 </nav>
-{#if menu !== undefined}
-  {@const { way, x, y } = menu}
-  {#key way}
-    <PopupMenu
-      {x}
-      {y}
-      label={way < 0 ? "Recent items back" : "Recent items forward"}
-      contextRegion={bar}
-      entries={entries(way)}
-      onclose={closeMenu}
-    />
-  {/key}
-{/if}
 
 <style>
   /* Stays at the top of the pane while a long Issue scrolls under it. */

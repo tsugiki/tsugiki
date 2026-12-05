@@ -3,7 +3,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 
-import { filesWithGaps, hasStaleBuilds, unrunRegions } from "./coverage-gaps.ts";
+import { failedCoverageThresholds, filesWithGaps, hasStaleBuilds, unrunRegions } from "./coverage-gaps.ts";
 
 // Stable Rust can't exclude a single function, so an exclusion is a whole file.
 const EXCLUDED = [
@@ -30,6 +30,7 @@ const EXCLUDED = [
 
 /** The report this gate leaves, which CI hands to Codecov. */
 const LCOV = "target/coverage/lcov.info";
+const REQUIRED = 100;
 
 mkdirSync("target/coverage", { recursive: true });
 const ignore = EXCLUDED.join("|").replaceAll("/", "[/\\\\]");
@@ -43,14 +44,16 @@ const args = [
   "--ignore-filename-regex",
   ignore,
   "--fail-under-lines",
-  "100",
+  String(REQUIRED),
   "--fail-under-functions",
-  "100",
+  String(REQUIRED),
   "--show-missing-lines",
 ];
 
 /** Says what never ran. A closure or a `?` can sit on a covered line, and then cargo-llvm-cov doesn't say. */
 function printGaps(): void {
+  const lcov = readFileSync(LCOV, "utf8");
+  for (const threshold of failedCoverageThresholds(lcov, REQUIRED)) console.error(threshold);
   const report = "target/coverage/report.txt";
   const made = spawnSync("cargo", [
     "llvm-cov",
@@ -65,7 +68,7 @@ function printGaps(): void {
     console.error("`cargo llvm-cov report` failed, so these are counts with no source lines.");
   }
   const text = made.status === 0 ? readFileSync(report, "utf8") : "";
-  for (const gap of filesWithGaps(readFileSync(LCOV, "utf8"))) {
+  for (const gap of filesWithGaps(lcov)) {
     console.error(`${gap.path}: lines ${gap.lines}, functions ${gap.functions}`);
     for (const { at, source, whole } of unrunRegions(text, gap.path)) {
       console.error(`  ${at}: ${whole ? "never ran" : "part never ran"}: ${source}`);

@@ -115,7 +115,8 @@ pub fn version_of(program: &Path, patience: Duration) -> io::Result<String> {
     let output = child.stdout().take().map(read_all);
     let errors = child.stderr().take().map(read_all);
     let until = Instant::now() + patience;
-    while child.try_wait()?.is_none() {
+    // Let the launcher exit before checking whether its descendants still hold its output.
+    while child.inner_mut().try_wait()?.is_none() {
         if Instant::now() >= until {
             #[expect(
                 clippy::let_underscore_must_use,
@@ -126,7 +127,7 @@ pub fn version_of(program: &Path, patience: Duration) -> io::Result<String> {
                 clippy::let_underscore_must_use,
                 reason = "the run fails for its patience either way, and this only reaps the killed process"
             )]
-            let _ = child.wait();
+            let _ = child.inner_mut().wait();
             let seconds = patience.as_secs();
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
@@ -209,7 +210,7 @@ pub fn set_up(
 #[cfg(windows)]
 pub fn windowless(command: &mut CommandWrap) -> &mut CommandWrap {
     command
-        .wrap(process_wrap::std::CreationFlags(CREATE_NO_WINDOW))
+        .wrap(process_wrap::std::CreationFlags(CREATE_NO_WINDOW.0))
         .wrap(process_wrap::std::JobObject)
 }
 

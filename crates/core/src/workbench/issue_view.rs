@@ -45,6 +45,20 @@ pub struct IssueView {
 }
 
 impl IssueView {
+    /// Open PR numbers in this Issue's PR tree, in display order, deduplicated (#1213).
+    pub(crate) fn open_pr_numbers(&self) -> Vec<u32> {
+        let mut seen = BTreeSet::new();
+        let mut numbers = Vec::new();
+        for entry in self.issue.pull_requests.iter().chain(&self.merged) {
+            for row in entry.rows() {
+                if row.state == PrState::Open && seen.insert(row.number) {
+                    numbers.push(row.number);
+                }
+            }
+        }
+        numbers
+    }
+
     /// Reads Issue `number`, or nothing if Tsugiki doesn't hold it or nobody has signed in yet. This waits
     /// on the database and never on GitHub, so the view opens on what was last read (ADR 0018). It reads the
     /// Issue's tree alone, through the links the store keeps (#842).

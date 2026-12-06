@@ -30,6 +30,10 @@ erDiagram
         TEXT head "nullable"
         TEXT base "nullable"
         INTEGER head_at "nullable"
+        TEXT mergeable "nullable"
+        TEXT mergeable_head "nullable"
+        TEXT mergeable_base "nullable"
+        INTEGER mergeable_at "nullable"
     }
     review_requests {
         TEXT repository PK, FK
@@ -167,6 +171,12 @@ erDiagram
         INTEGER found_at
         TEXT acknowledged_head "nullable"
     }
+    pr_superseded_pairs {
+        TEXT repository PK, FK
+        INTEGER number PK, FK
+        TEXT head PK
+        TEXT base PK
+    }
     review_requests }o--|| pull_requests : "repository, number"
     latest_reviews }o--|| pull_requests : "repository, number"
     assignees }o--|| pull_requests : "repository, number"
@@ -180,6 +190,7 @@ erDiagram
     review_threads }o--|| pr_reviews : "repository, number, review"
     review_thread_comments }o--|| review_threads : "repository, number, review, thread"
     file_patch_ids }o--|| patched_commits : "repository, commit_sha, target_branch"
+    pr_superseded_pairs }o--|| pull_requests : "repository, number"
 ```
 
 ### Issues, their timelines, the viewer and the open counts

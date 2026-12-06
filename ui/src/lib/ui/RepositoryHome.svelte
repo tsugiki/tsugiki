@@ -78,11 +78,13 @@
   import StateIcon from "./StateIcon.svelte";
   import UnstoredDetail from "./UnstoredDetail.svelte";
   import {
+    MERGE_CONFLICTS,
     actionTimeTip,
     actionWords,
     ago,
     ageTip,
     detailWords,
+    hasMergeConflicts,
     headline,
     offersMarkSeen,
     preview,
@@ -1797,12 +1799,13 @@
   </div>
 {/snippet}
 
-<!-- A PR's facts, with a Stale review in the danger colour and the files changed since the Review in its
-     hover. -->
+<!-- A PR's facts, with a Stale review and merge conflicts in the danger colour, and the files changed since
+     the Review in a Stale review's hover. -->
 {#snippet facts(row: WorkbenchRow)}
-  {#each detailWords(row) as { words, hover }, index (index)}{#if index > 0}{DOT}{/if}{#if hover}<span
+  {#each detailWords(row) as { words, hover, role }, index (index)}{#if index > 0}{DOT}{/if}{#if hover}<span
         class="stale"
         title={hover}>{words}</span
+      >{:else if role}<span class="conflicts" {role} aria-label={words}>{words}</span
       >{:else}{words}{/if}{/each}
 {/snippet}
 
@@ -1918,9 +1921,13 @@
           {/if}
         </span>
         <small class="facts"
-          >{#if item.attention}{preview(item.attention)}{:else if item.kind !== "issue"}{@render facts(
-              item,
-            )}{:else}{summary(item)}{/if}</small
+          >{#if item.attention}{preview(
+              item.attention,
+            )}{#if item.kind !== "issue" && hasMergeConflicts(item)}{DOT}<span
+                class="conflicts"
+                role="note"
+                aria-label={MERGE_CONFLICTS}>{MERGE_CONFLICTS}</span
+              >{/if}{:else if item.kind !== "issue"}{@render facts(item)}{:else}{summary(item)}{/if}</small
         >
       </div>
       {#if unfolded}
@@ -2502,7 +2509,8 @@
     align-self: center;
   }
 
-  .stale {
+  .stale,
+  .conflicts {
     color: var(--danger);
   }
 

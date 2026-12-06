@@ -547,3 +547,49 @@ fn a_hunk_without_its_start_has_no_rows_and_an_empty_line_is_context() {
         ])
     );
 }
+
+#[test]
+fn a_pr_content_read_carries_base_head_and_mergeable() {
+    let base = "1111111111111111111111111111111111111111";
+    let head = "2222222222222222222222222222222222222222";
+    let read_merge = |with_base: Option<&str>, mergeable: Option<&str>| {
+        let mut pr = pr_content(&json!({}));
+        pr["headRefOid"] = json!(head);
+        if let Some(value) = with_base {
+            pr["baseRefOid"] = json!(value);
+        }
+        if let Some(value) = mergeable {
+            pr["mergeable"] = json!(value);
+        }
+        let (script, _asked) = Scripted::new(vec![pull_request_answer(pr, RATE_LIMIT)]);
+        github(script)
+            .pull_request_content(&cpython(), 7)
+            .unwrap()
+            .merge
+    };
+
+    assert_eq!(
+        read_merge(Some(base), Some("CONFLICTING")),
+        MergeObservation {
+            head: CommitSha::parse(head),
+            base: CommitSha::parse(base),
+            mergeable: Some(MergeableState::Conflicting),
+        }
+    );
+    assert_eq!(
+        read_merge(Some(base), Some("MERGEABLE")).mergeable,
+        Some(MergeableState::Mergeable)
+    );
+    assert_eq!(
+        read_merge(Some(base), Some("UNKNOWN")).mergeable,
+        Some(MergeableState::Unknown)
+    );
+    assert_eq!(
+        read_merge(None, None),
+        MergeObservation {
+            head: CommitSha::parse(head),
+            base: None,
+            mergeable: None,
+        }
+    );
+}

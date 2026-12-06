@@ -15,9 +15,10 @@
 </script>
 
 <span class="words"
-  >{#each prStateWords(row) as { words, tone, hover }, index (words)}{#if index > 0}<span class="dot"
+  >{#each prStateWords(row) as { words, tone, hover, role }, index (words)}{#if index > 0}<span class="dot"
         >{DOT}</span
-      >{/if}<span class={tone} title={hover}>{words}</span>{/each}</span
+      >{/if}<span class={tone} title={hover} {role} aria-label={role ? words : undefined}>{words}</span
+    >{/each}</span
 >
 
 <style>

@@ -4794,6 +4794,8 @@ export type WorkbenchRow_Deserialize = {
 	is_draft: boolean,
 	target_branch: string,
 	ci?: CiState | null,
+	/**  True when the PR is open and GitHub confirmed merge conflicts for its current commit pair (#1213). */
+	merge_conflicts: boolean,
 	updated_at: string,
 	/**  Empty for a PR that another PR put on the Workbench, and for one no longer open. */
 	reasons: WorkReason[],
@@ -4814,6 +4816,8 @@ export type WorkbenchRow_Serialize = {
 	is_draft: boolean,
 	target_branch: string,
 	ci: CiState | null,
+	/**  True when the PR is open and GitHub confirmed merge conflicts for its current commit pair (#1213). */
+	merge_conflicts: boolean,
 	updated_at: string,
 	/**  Empty for a PR that another PR put on the Workbench, and for one no longer open. */
 	reasons: WorkReason[],

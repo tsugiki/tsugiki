@@ -2124,7 +2124,10 @@ fn named_for_github(message: GitHubMessage) -> String {
         GitHubMessage::FilterSearch { repository, query } => {
             SessionMessage::FilterSearch { repository, query }
         }
-        GitHubMessage::Size { .. } | GitHubMessage::Problem(_) | GitHubMessage::Stopped(_) => {
+        GitHubMessage::Size { .. }
+        | GitHubMessage::Problem(_)
+        | GitHubMessage::Stopped(_)
+        | GitHubMessage::DisplayedPullRequests { .. } => {
             return "other".to_owned();
         }
     };
@@ -5601,4 +5604,201 @@ fn session_records_successful_triage_actions_marks_undo_and_skips_failed_actions
             (item(ItemAction::Mute), true),
         ]
     );
+}
+
+#[test]
+fn a_pr_content_read_updates_merge_conflicts_and_publishes_a_change() {
+    use crate::fetching::DisplayedSurface;
+    use crate::workbench::inbox::{Inbox, InboxAsk, InboxPage};
+    use crate::workbench::pr_view::PrView;
+
+    let head = "1111111111111111111111111111111111111111";
+    let base = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let conflicting = pr_content(&json!({
+        "updatedAt": "2026-11-04T10:00:00Z",
+        "headRefOid": head,
+        "baseRefOid": base,
+        "mergeable": "CONFLICTING",
+    }));
+    let one = OneRead::new("pr-content-merge-conflicts", Some(head), vec![conflicting]);
+    let (sent, changed) = mpsc::channel();
+    let mut board = quiet_board().with_changes(Box::new(move |change: &Change| {
+        sent.send(change.clone()).unwrap();
+    }));
+    let read = Reading {
+        github: &one.github,
+        queue: &one.queue,
+        syncs: &one.syncs,
+    };
+
+    read_conversation(&mut board, &one.store, &read, &pr_7()).unwrap();
+
+    // Normal Change was published for PR 7 so header and rows update together.
+    let changes: Vec<Change> = changed.try_iter().collect();
+    assert!(
+        changes.iter().any(|change| change.items.contains(&7)),
+        "expected a Change for PR 7: {changes:?}"
+    );
+    let pr = one
+        .store
+        .pull_requests(&gcmon())
+        .unwrap()
+        .into_iter()
+        .find(|pr| pr.number == 7)
+        .unwrap();
+    assert!(pr.has_merge_conflicts());
+
+    let (to_open, reader) = crate::store::reader();
+    let open = to_open.open(&one._folder.join("tsugiki.db")).unwrap();
+    let view = PrView::read(&reader, &plain_gcmon(), 7).unwrap().unwrap();
+    assert!(view.row.merge_conflicts);
+    let inbox = Inbox::read(
+        &reader,
+        &plain_gcmon(),
+        InboxAsk {
+            page: InboxPage::All,
+            search: "",
+        },
+        OffsetDateTime::now_utc(),
+    )
+    .unwrap();
+    let row_conflicts = inbox.items.iter().any(|listed| {
+        matches!(
+            &listed.item,
+            crate::workbench::WorkbenchItem::StandalonePr(tree)
+                if tree.row.number == 7 && tree.row.merge_conflicts
+        )
+    });
+    assert!(row_conflicts);
+    open.close();
+    one.finish();
+
+    // DisplayedPullRequests, ScreenMove::Closed, and ScreenMove::WindowLoaded route through Keeper
+    // and both GitHubThread loops (wait_for_token and next_turn).
+    let (_sender, incoming) = mpsc::channel();
+    let mut board = quiet_board();
+    let (told, from_keeper) = telling(&mut board);
+    let keeper = Keeper::new(
+        incoming,
+        unheard(),
+        Reads {
+            settings: listed(vec![cpython_gcmon()]),
+            reader: unopened_reader(),
+        },
+        told,
+    );
+    let closed_item = Item {
+        repository: gcmon(),
+        number: 5,
+    };
+    assert!(
+        keeper
+            .take(
+                &empty_store(),
+                SessionMessage::DisplayedPullRequests {
+                    repository: gcmon(),
+                    surface: DisplayedSurface::Issue(5),
+                    numbers: vec![7],
+                },
+            )
+            .is_continue()
+    );
+    assert!(
+        keeper
+            .take(
+                &empty_store(),
+                SessionMessage::Screen(ScreenMove::Closed(closed_item.clone())),
+            )
+            .is_continue()
+    );
+    assert!(
+        keeper
+            .take(
+                &empty_store(),
+                SessionMessage::Screen(ScreenMove::WindowLoaded),
+            )
+            .is_continue()
+    );
+    let forwarded: Vec<String> = from_keeper.try_iter().map(named_for_github).collect();
+    assert_eq!(forwarded, vec!["other", "closed #5", "window loaded"]);
+
+    // Drive wait_for_token and next_turn with DisplayedPullRequests, Closed, and WindowLoaded.
+    let (to_token_loop, token_rx) = mpsc::channel();
+    let (demands, _incoming, _heard) = crate::fetching::testing::handle();
+    let listing = listed(vec![plain_gcmon()]);
+    let (refreshes, _done) = Refreshes::new(HOURLY, token_rx, demands, listing.clone());
+    let mut syncs = Syncs::new(listing);
+    syncs.add(gcmon());
+    to_token_loop
+        .send(GitHubMessage::DisplayedPullRequests {
+            repository: gcmon(),
+            surface: DisplayedSurface::Issue(5),
+            numbers: vec![7],
+        })
+        .unwrap();
+    to_token_loop
+        .send(GitHubMessage::Screen(ScreenMove::Closed(closed_item)))
+        .unwrap();
+    to_token_loop
+        .send(GitHubMessage::Screen(ScreenMove::WindowLoaded))
+        .unwrap();
+    to_token_loop.send(GitHubMessage::Stop).unwrap();
+    assert_eq!(
+        refreshes.wait_for_token(&mut quiet_board(), &empty_store(), &mut syncs),
+        None
+    );
+
+    let (to_turn_loop, turn_rx) = mpsc::channel();
+    let (demands2, _incoming2, _heard2) = crate::fetching::testing::handle();
+    let listing2 = listed(vec![plain_gcmon()]);
+    let (refreshes2, _done2) = Refreshes::new(HOURLY, turn_rx, demands2, listing2.clone());
+    let mut syncs2 = Syncs::new(listing2);
+    syncs2.add(gcmon());
+    let github = connect_alone(
+        &mut quiet_board(),
+        &empty_store(),
+        replying(vec![signed_in()]),
+    )
+    .unwrap();
+    to_turn_loop
+        .send(GitHubMessage::DisplayedPullRequests {
+            repository: gcmon(),
+            surface: DisplayedSurface::Workbench { whole: false },
+            numbers: vec![7],
+        })
+        .unwrap();
+    to_turn_loop
+        .send(GitHubMessage::DisplayedPullRequests {
+            repository: gcmon(),
+            surface: DisplayedSurface::Workbench { whole: true },
+            numbers: vec![7],
+        })
+        .unwrap();
+    to_turn_loop
+        .send(GitHubMessage::DisplayedPullRequests {
+            repository: gcmon(),
+            surface: DisplayedSurface::Inbox { append: false },
+            numbers: vec![7],
+        })
+        .unwrap();
+    to_turn_loop
+        .send(GitHubMessage::DisplayedPullRequests {
+            repository: gcmon(),
+            surface: DisplayedSurface::Inbox { append: true },
+            numbers: vec![8],
+        })
+        .unwrap();
+    to_turn_loop.send(GitHubMessage::Stop).unwrap();
+    let far = Instant::now() + Duration::from_secs(60);
+    assert!(matches!(
+        refreshes2.next_turn(
+            &github,
+            &mut syncs2,
+            Due {
+                status: far,
+                repository: far,
+            },
+        ),
+        Turn::Stop
+    ));
 }

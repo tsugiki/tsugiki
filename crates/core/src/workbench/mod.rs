@@ -369,6 +369,11 @@ pub struct Workbench {
 }
 
 impl Workbench {
+    /// Open PR numbers listed in this view, in display order, deduplicated (#1213).
+    pub(crate) fn open_pr_numbers(&self) -> Vec<u32> {
+        open_pr_numbers_in(self.items.iter().chain(&self.muted))
+    }
+
     /// Reads the view `view` of `repository`'s Workbench, its items in `order`. This waits on the database
     /// and never on a sync (ADR 0018).
     pub(crate) fn read(
@@ -605,6 +610,20 @@ fn candidates(
         }
     }
     items
+}
+
+/// Open PR numbers held by `items`, in display order, deduplicated (#1213).
+pub(super) fn open_pr_numbers_in<'a>(items: impl IntoIterator<Item = &'a ListedItem>) -> Vec<u32> {
+    let mut seen = BTreeSet::new();
+    let mut numbers = Vec::new();
+    for listed in items {
+        for row in listed.item.rows() {
+            if row.state == PrState::Open && seen.insert(row.number) {
+                numbers.push(row.number);
+            }
+        }
+    }
+    numbers
 }
 
 #[cfg(test)]

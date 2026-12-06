@@ -286,6 +286,7 @@ pub(super) fn blames_the_search(problem: &Error) -> bool {
         | ErrorKind::NoToken
         | ErrorKind::Unauthorized
         | ErrorKind::WriteRefused
+        | ErrorKind::WriteOutcomeUnknown
         | ErrorKind::RateLimited { .. }
         | ErrorKind::Conflict
         | ErrorKind::Internal => false,

@@ -53,6 +53,21 @@ fn main() {
         Box::new(Https::new()),
         read_token(TokenFrom::LIVE).expect("read the token"),
     );
+    if std::env::args().nth(1).as_deref() == Some("conversation-comment") {
+        let viewer = scout.viewer().expect("ask GitHub who the user is");
+        let recorder = Recorder::writes_only(
+            Box::new(Https::new()),
+            fixtures.clone(),
+            viewer.login.as_str(),
+        );
+        let github = GitHub::new(Box::new(recorder), token);
+        let scratch = tsugiki_test_git::temp_path("scratchpad/record-conversation-comment");
+        std::fs::create_dir_all(&scratch).expect("create the recording scratch folder");
+        tsugiki_core::session::write::record_fixture_comment(&github, &scratch.join("tsugiki.db"))
+            .expect("post a comment on the write fixture PR");
+        println!("Recorded to {}", fixtures.display());
+        return;
+    }
     let recorder = Recorder::new(Box::new(Https::new()), fixtures.clone());
     let github = GitHub::new(Box::new(recorder), token);
     if std::env::args().nth(1).as_deref() == Some("conversation") {

@@ -3,6 +3,7 @@
 pub mod activity;
 pub mod checks;
 pub mod clock;
+pub(crate) mod close;
 pub mod filters;
 mod gate;
 mod https;
@@ -42,14 +43,18 @@ use crate::repository::{
 };
 use crate::token::{Token, TokenFrom, TokenKind, WriteScope};
 use tsugiki_token::NodeId;
-pub use tsugiki_token::{RestPath, Selection, Write};
+pub use tsugiki_token::{IssueCloseReason, RestPath, Selection, Write};
 
 /// A write to an Issue or a PR, short of the item's ID, which [`Write`] names it by. The client takes the ID
 /// from the [`WritableRepository`] the write goes to, so no write can name another Repository's item.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToItem {
     /// A comment on an Issue, or on a PR's Conversation.
-    AddComment { body: String },
+    AddComment {
+        body: String,
+    },
+    CloseIssue(IssueCloseReason),
+    ClosePullRequest,
 }
 
 impl ToItem {
@@ -57,6 +62,8 @@ impl ToItem {
     fn on(self, subject: NodeId) -> Write {
         match self {
             Self::AddComment { body } => Write::AddComment { subject, body },
+            Self::CloseIssue(reason) => Write::CloseIssue { subject, reason },
+            Self::ClosePullRequest => Write::ClosePullRequest { subject },
         }
     }
 }
@@ -117,6 +124,7 @@ pub enum Unreachable {
     /// No network, no answer in time, or a connection that failed some other way, a certificate that failed
     /// for a reason other than its dates among them.
     Offline,
+    WriteOutcomeUnknown,
     /// GitHub's certificate isn't valid at this computer's date and time. The clock may be wrong, or the
     /// certificate may have expired, and the check can't tell which.
     CertificateDates,
@@ -129,6 +137,7 @@ pub enum Unreachable {
 impl From<Unreachable> for Error {
     fn from(unreachable: Unreachable) -> Self {
         match unreachable {
+            Unreachable::WriteOutcomeUnknown => Error::write_outcome_unknown(),
             Unreachable::Offline => Error::new(ErrorKind::Offline, "Tsugiki can't reach GitHub."),
             Unreachable::CertificateDates => Error::new(
                 ErrorKind::CertificateDates,
@@ -237,6 +246,7 @@ pub struct GitHub {
     /// The rate limit's gate, which each request passes. It holds while `points` are below the floor, and
     /// after GitHub refused a request for its rate limit.
     gate: Cell<Gate>,
+    last_write: Cell<Option<std::time::Instant>>,
     /// What the requests sent now ask, which the caller says through [`Self::asking`].
     asking: RefCell<Option<Asking>>,
     /// Hears each request as it goes and once it ends, so the status bar can show one GitHub is slow to
@@ -255,6 +265,7 @@ impl GitHub {
             clock: Cell::new(GitHubClock::default()),
             points: Cell::new(None),
             gate: Cell::new(Gate::default()),
+            last_write: Cell::new(None),
             asking: RefCell::new(None),
             announce_in_flight: RefCell::new(Box::new(|_| {})),
         }
@@ -386,6 +397,14 @@ impl GitHub {
         Ok(reply)
     }
 
+    /// Waits between writes before the caller checks whether its target is still writable.
+    pub(crate) fn space_writes(&self) {
+        if let Some(previous) = self.last_write.get() {
+            let gap = std::time::Duration::from_secs(1);
+            std::thread::sleep(gap.saturating_sub(previous.elapsed()));
+        }
+    }
+
     /// Does `write` to the item `writable` holds, its payload asked for `selection`, and reads its answer
     /// as a read's (ADR 0025). The write uses `writable` up, so the next write works out again whether it
     /// may go. The rate limit's floor, which holds a sync back, doesn't hold back a write the user sends
@@ -405,12 +424,38 @@ impl GitHub {
             return Err(rate_limited(Some(clock.local(until)), RATE_LIMITED));
         }
         let sent = (&write, selection);
-        let reply = self.in_flight(|| self.transport.write(&self.token, &writable, sent))?;
+        let reply = self.in_flight(|| {
+            self.last_write.set(Some(std::time::Instant::now()));
+            self.transport.write(&self.token, &writable, sent)
+        })?;
         if reply.status == 200 {
             self.set_clock(reply.date);
             self.grant.set(Some(reply.grant));
         }
-        self.answer(&reply)
+        self.answer(&reply).map_err(|problem| match problem.kind {
+            ErrorKind::RateLimited { .. } => {
+                let clock = self.clock.get();
+                let until = self
+                    .gate
+                    .get()
+                    .refused_until(clock.now())
+                    .map(|until| clock.local(until));
+                rate_limited(until, &problem.message)
+            }
+            ErrorKind::Internal if (400..500).contains(&reply.status) => {
+                Error::new(ErrorKind::WriteRefused, &problem.message)
+            }
+            ErrorKind::Internal => Error::write_outcome_unknown(),
+            ErrorKind::Offline
+            | ErrorKind::CertificateDates
+            | ErrorKind::NoToken
+            | ErrorKind::Unauthorized
+            | ErrorKind::WriteRefused
+            | ErrorKind::WriteOutcomeUnknown
+            | ErrorKind::NotFound
+            | ErrorKind::Conflict
+            | ErrorKind::QueryRefused => problem,
+        })
     }
 
     /// What GitHub's last answer said of the token: each answer, a read too, says what its scopes let it
@@ -561,6 +606,7 @@ impl GitHub {
             | ErrorKind::NoToken
             | ErrorKind::Unauthorized
             | ErrorKind::WriteRefused
+            | ErrorKind::WriteOutcomeUnknown
             | ErrorKind::RateLimited { .. }
             | ErrorKind::Conflict
             | ErrorKind::QueryRefused

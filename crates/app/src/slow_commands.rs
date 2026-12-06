@@ -15,11 +15,11 @@ use std::sync::Arc;
 use tauri::State;
 use tauri::async_runtime::spawn_blocking;
 use tauri::ipc::Channel;
-use tsugiki_core::calls::{Calls, ItemFetch, OnThisMachine, PrFiles};
+use tsugiki_core::calls::{Calls, CloseAction, ItemFetch, OnThisMachine, PrFiles, UndoOutcome};
 use tsugiki_core::definitions::{Answer, Index, ServerName, Waiting};
 use tsugiki_core::diff::{DiffRow, HeadLine};
 use tsugiki_core::error::{Error, ErrorKind};
-use tsugiki_core::facts::activity::ShowMuted;
+use tsugiki_core::facts::activity::{ActionHistory, ActionHistoryPage, ShowMuted};
 use tsugiki_core::filters::{FilterName, FilterQuery};
 use tsugiki_core::highlight::Span;
 use tsugiki_core::mirror::CloneRefusal;
@@ -74,6 +74,101 @@ pub(crate) async fn fetch_item(
     check_aside(move || crate::fetch_unstored(&repository, number, &calls)).await
 }
 
+#[derive(serde::Deserialize, specta::Type)]
+pub(crate) struct CommentInput {
+    repository: String,
+    number: u32,
+    body: String,
+}
+
+/// Posts a comment on an Issue or PR and waits for GitHub and the Store off the window's thread.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn post_comment(
+    input: CommentInput,
+    checking: Channel<bool>,
+    calls: State<'_, Calls>,
+) -> Result<(), Error> {
+    let CommentInput {
+        repository,
+        number,
+        body,
+    } = input;
+    let calls = calls.inner().clone();
+    check_aside(move || {
+        calls.post_comment(
+            (RepositoryName::parse(&repository)?, number),
+            body,
+            Some(tell_checking(checking)),
+        )
+    })
+    .await
+}
+
+fn tell_checking(checking: Channel<bool>) -> Box<dyn FnOnce() + Send> {
+    Box::new(move || {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "the window may have closed while the request was out"
+        )]
+        let _ = checking.send(true);
+    })
+}
+
+#[derive(serde::Deserialize, specta::Type)]
+pub(crate) struct CloseInput {
+    repository: RepositoryName,
+    number: u32,
+    action: CloseAction,
+}
+
+/// Closes an Issue or PR and waits for GitHub and the Store off the window's thread.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn close_on_github(
+    input: CloseInput,
+    checking: Channel<bool>,
+    calls: State<'_, Calls>,
+) -> Result<(), Error> {
+    let calls = calls.inner().clone();
+    check_aside(move || {
+        calls.close_on_github(
+            (input.repository, input.number),
+            input.action,
+            Some(tell_checking(checking)),
+        )
+    })
+    .await
+}
+
+/// Sends the Inbox search to GitHub ahead of the sync's next step (#465). Returns why it failed (#1109).
+/// A blank text sends nothing.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn search_inbox(
+    repository: String,
+    search: String,
+    calls: State<'_, Calls>,
+) -> Result<(), Error> {
+    let calls = calls.inner().clone();
+    check_aside(move || calls.search_inbox(RepositoryName::parse(&repository)?, &search)).await
+}
+
+/// Fills the Inbox's placeholders `numbers`, which the user scrolled to, in batches of 50, and keeps them in
+/// the cache (#466). Answers the numbers the core handled, so the window asks again for the rest. It waits
+/// for GitHub, so it stays off the thread that answers the window's other commands.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn fill_inbox_placeholders(
+    repository: String,
+    numbers: Vec<u32>,
+    calls: State<'_, Calls>,
+) -> Result<Vec<u32>, Error> {
+    let calls = calls.inner().clone();
+    check_aside(move || calls.fill_inbox_placeholders(RepositoryName::parse(&repository)?, numbers))
+        .await
+}
+
 /// Runs `check`, which asks GitHub, on a thread meant for blocking. A check can wait out a stuck request, and
 /// this leaves the threads that answer the window's other commands free.
 async fn check_aside<T: Send + 'static>(
@@ -123,6 +218,18 @@ pub(crate) fn save_filter(
     calls: State<'_, Calls>,
 ) -> Result<(), Error> {
     calls.save_filter(RepositoryName::parse(repository)?, name, query)
+}
+
+/// Undoes the last successful Archive or Mute in `repository`, if one is held (#1071). This waits on the
+/// session's thread and the database, and never on GitHub.
+#[tauri::command(async)]
+#[specta::specta]
+pub(crate) fn undo(
+    repository: &str,
+    expected_id: Option<u32>,
+    calls: State<'_, Calls>,
+) -> Result<UndoOutcome, Error> {
+    crate::undo_of(repository, expected_id, &calls)
 }
 
 /// Turns "Show muted" on the Inbox of `repository` to `show` (#825), and returns once the store has kept it,
@@ -312,6 +419,18 @@ pub(crate) fn inbox(
     calls: State<'_, Calls>,
 ) -> Result<Inbox, Error> {
     crate::read_inbox(repository, page, search, &calls)
+}
+
+/// Page `page` of a Repository's Action history, newest first (#1172). This waits on the database and
+/// never on GitHub (ADR 0018).
+#[tauri::command(async)]
+#[specta::specta]
+pub(crate) fn action_history(
+    repository: &str,
+    page: ActionHistoryPage,
+    calls: State<'_, Calls>,
+) -> Result<ActionHistory, Error> {
+    crate::read_action_history(repository, page, &calls)
 }
 
 /// The Issue view of Issue `number`, or nothing if Tsugiki doesn't hold it. This waits on the database and

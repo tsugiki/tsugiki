@@ -6,7 +6,7 @@
 #
 # `sh` is not on PATH in PowerShell on Windows, and `bash` there may be WSL, so recipes run through Windows
 # PowerShell. Keep every recipe a single command with no shell-specific syntax, so it works under both shells.
-set windows-shell := ["powershell.exe", "-NoProfile", "-Command"]
+set windows-shell := ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "RemoteSigned", "-Command"]
 
 # Someone is working on this computer while the checks run, so they leave cores free. Nextest starts a
 # process per test, and `tsugiki-core`'s tests take 62 seconds on four threads where two take 103 (#1099).
@@ -21,7 +21,9 @@ default:
 install:
     npm ci
 
-# After GitHub merges a PR, switch to main, pull, and delete the PR's local branch, by default the current one
+# After GitHub merges a PR, switch to main, pull, and delete the PR's local branch, by default the current
+# one. On main it only pulls, and it keeps a branch a worktree holds, saying which: `just worktree-remove`
+# deletes the branch with the worktree.
 merged branch="":
     node scripts/merged.ts {{quote(branch)}}
 
@@ -39,7 +41,7 @@ worktree-remove ticket:
 # `--check` runs `just check` in place of `just quick`, and `--release` ships a release/ branch: ask first.
 # Run `just quick`, then push the branch and open its PR
 ship *args:
-    node scripts/ship.ts {{args}}
+    node scripts/ship.ts {{args}}{{native_exit}}
 
 # Start a release's PR on a clean, current main: make the branch, set the version, rename CHANGELOG's WIP
 prepare-release version:
@@ -57,29 +59,45 @@ next:
 tree *tickets:
     node scripts/print-tree.ts {{tickets}}
 
+# Read a milestone's `## Waves` table back: `just waves` prints every wave of the release being built, and
+# `just waves 2` that wave. `just waves 2 0.3.7` reads that wave of the milestone named. `--bodies` adds each
+# ticket's title, state, labels and body, and `--json` prints the same for an agent.
+waves *args:
+    node scripts/print-waves.ts {{args}}
+
+# Replace a milestone's description with the contents of a file.
+milestone-description $milestone $description_file:
+    node scripts/milestone-description.ts
+
 # Run the app with hot reload
 dev:
     npm run dev
 
+# PowerShell's -Command maps a native failure to 1 unless the command exits explicitly.
+native_exit := if os() == "windows" { "; exit $LASTEXITCODE" } else { "" }
+
 # Build what a release ships for this computer: `tsg.exe` on Windows, the dmg on macOS
 build:
-    npm run build
+    @node scripts/build.ts{{native_exit}}
 
 # Build for Windows and zip the portable copy
-portable-zip: build
-    node scripts/portable-zip.ts
+portable-zip:
+    @node scripts/build.ts portable-zip{{native_exit}}
 
 # Format everything
 fmt:
     npm run fmt
+
+rust_test_gates := "clippy rust-coverage"
+rust_gates := rust_test_gates + " deny machete"
 
 # Run every test CI runs, once each, one at a time. The coverage gate runs the Rust tests and checks the
 # bindings, so `cargo-test` and `stale-bindings` stay out. It runs no doctests: nextest runs none, and the
 # workspace has none. `smoke` isn't one: it opens a window and presses real keys.
 # Like CI, it skips the Rust gates on a branch that changes only `ui/` and docs, and the Playwright specs on
 # one that changes only scripts and docs
-check: lint doc-width dupes svelte-check vitest rust-gates release-check
-    node scripts/gates.ts e2e
+check:
+    @node scripts/gate-run.ts check lint doc-width dupes svelte-check vitest {{rust_gates}} release-check e2e{{native_exit}}
 
 # The fastest gates go first. The Vitest and Rust tests run in full: their coverage gates count every file,
 # so a change can fail them in a file it never touched.
@@ -88,8 +106,8 @@ check: lint doc-width dupes svelte-check vitest rust-gates release-check
 # besides typos: zizmor, actionlint and the workflow and Dependabot schema checks. Those read only
 # `.github/`: a PR that changes its workflows ships with `just ship --check`, and CI checks the rest.
 # Run the gates a first push most often fails on, one at a time, and stop at the first that fails
-preflight: quick svelte-check vitest
-    node scripts/gates.ts clippy rust-coverage
+preflight:
+    @node scripts/gate-run.ts preflight svelte-check vitest {{rust_test_gates}}{{native_exit}}
 
 # `just ship` runs it before each push. Each of these failed CI on its own often enough to be worth seconds.
 # typos runs through pre-commit, which CONTRIBUTING.md says how to install. Its first run downloads the hook.
@@ -98,29 +116,29 @@ quick: rustfmt prettier doc-width dupes typos
 
 # Check the formatting, lint with ESLint, and run the pre-commit hooks on the workflows and the spelling
 lint:
-    npm run lint
+    npm run lint{{native_exit}}
 
 # Check the Rust formatting
 rustfmt:
-    npm run rustfmt
+    npm run rustfmt{{native_exit}}
 
 # Check the formatting of the UI, the scripts and the workflows with Prettier
 prettier:
-    npm run prettier
+    npm run prettier{{native_exit}}
 
 # Fail on a line of Markdown, a comment or a docstring past 110 columns
 doc-width:
-    npm run doc-width
+    npm run doc-width{{native_exit}}
 
 # Fail when two files hold the same block of code, unless scripts/copies.ts lets the repeat stay
 dupes:
-    npm run dupes
+    npm run dupes{{native_exit}}
 
 # It goes through pre-commit, as CI's `pre-commit` job does, so both run the typos that
 # `.pre-commit-config.yaml` pins, with `_typos.toml`.
 # Check the spelling with typos
 typos:
-    npm run typos
+    npm run typos{{native_exit}}
 
 # List the prose this branch adds that's worth rereading, or that of the files you name. It never fails.
 prose-check *files:
@@ -128,26 +146,26 @@ prose-check *files:
 
 # Type check with svelte-check, and lint Rust with Clippy
 typecheck:
-    npm run check
+    @node scripts/typecheck.ts typecheck
 
 # Type check the UI with svelte-check
 svelte-check:
-    npm run svelte-check
+    @node scripts/typecheck.ts svelte-check{{native_exit}}
 
 # Lint Rust with Clippy
 clippy:
-    npm run clippy
+    @node scripts/typecheck.ts clippy{{native_exit}}
 
 # Run Clippy, `rust-coverage`, `deny` and `machete`, unless the branch changes only `ui/` and docs
 rust-gates:
-    node scripts/gates.ts clippy rust-coverage deny machete
+    node scripts/gates.ts {{rust_gates}}
 
 # Run the Vitest and Rust tests, and check the generated bindings
 test: vitest cargo-test stale-bindings
 
 # Run the Vitest tests with their coverage gate
 vitest:
-    npm run vitest -- --maxWorkers=2
+    @node scripts/coverage-run.ts vitest{{native_exit}}
 
 # Run the Vitest files named, without the coverage gate, their paths relative to ui/
 vitest-file +files:
@@ -159,7 +177,7 @@ cargo-test:
 
 # Run one crate's tests the same way, and pass anything after the crate to nextest, as a filter or a flag
 test-crate crate *args:
-    node scripts/test-servers.ts cargo nextest run -p {{quote(crate)}} {{args}}
+    @node scripts/test-crate.ts {{quote(crate)}} {{args}}
 
 # Fetch the ty and clangd that the Rust tests start into target/tools, unless they are there, build their
 # fake server, and print the paths for TSUGIKI_TY, TSUGIKI_RUST_ANALYZER, TSUGIKI_CLANGD and
@@ -170,6 +188,10 @@ test-servers:
 # Check that the generated bindings match the Rust code
 stale-bindings:
     npm run stale-bindings
+
+# Post one comment to the dedicated test PR and record GitHub's scrubbed response
+record-conversation-comment:
+    npm run record -- conversation-comment
 
 # Regenerate the bindings
 bindings:
@@ -187,23 +209,23 @@ alias coverage := rust-coverage
 
 # Run the Rust tests with their coverage gate, and check the generated bindings
 rust-coverage:
-    npm run rust-coverage
+    @node scripts/coverage-run.ts rust-coverage{{native_exit}}
 
 # Check the Rust dependencies with cargo-deny
 deny:
-    npm run deny
+    npm run deny{{native_exit}}
 
 # Look for unused Rust dependencies
 machete:
-    npm run machete
+    npm run machete{{native_exit}}
 
 # Print a tag's release notes, or those of the version in Cargo.toml, and fail if they're missing
 release-check tag="":
-    node scripts/release-check.ts {{tag}}
+    node scripts/release-check.ts {{tag}}{{native_exit}}
 
 # Run the Playwright tests, all of them or the specs named, whose paths are relative to ui/
 e2e *args:
-    npm run e2e -- --workers=2 {{args}}
+    @npm run e2e:local -- {{args}}{{native_exit}}
 
 # Open a real window and press real keys, which takes the foreground. `just smoke --at 3520,80` places it.
 smoke *args:

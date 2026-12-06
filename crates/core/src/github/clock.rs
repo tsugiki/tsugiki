@@ -25,7 +25,11 @@ impl GitHubClock {
     /// GitHub's time now. It goes by the local clock and the skew, so a computer that slept comes back with
     /// the right time.
     pub fn now(self) -> OffsetDateTime {
-        let local = OffsetDateTime::now_utc();
+        self.at(OffsetDateTime::now_utc())
+    }
+
+    /// GitHub's time at a moment recorded by this computer.
+    pub(crate) fn at(self, local: OffsetDateTime) -> OffsetDateTime {
         self.skew.map_or(local, |skew| local + skew)
     }
 

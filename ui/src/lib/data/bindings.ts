@@ -8,6 +8,11 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 export const commands = {
 	about: () => __TAURI_INVOKE<About>("about"),
 	/**
+	 *  The typed search clicking the person `login` runs (#472), as the core spells it, for the window to put in
+	 *  the Inbox's search box. This waits on nothing.
+	 */
+	personQuery: (login: string) => typedError<string, Error_Serialize>(__TAURI_INVOKE("person_query", { login })),
+	/**
 	 *  Opens WebView2's DevTools for the window that asks, from the palette (#460). Only a development build
 	 *  has DevTools: a release turns the browser's keys off and refuses here too (ADR 0013).
 	 */
@@ -145,6 +150,13 @@ export const commands = {
 	 *  `acted` with the list it left (#1052).
 	 */
 	unpin: (repository: string, number: number, asked: Asked_Deserialize) => typedError<null, Error_Serialize>(__TAURI_INVOKE("unpin", { repository, number, asked })),
+	/**  Which Archive or Mute entry Undo currently holds in memory, if any (#1071). */
+	undoAvailable: () => __TAURI_INVOKE<UndoAvailable_Serialize | null>("undo_available"),
+	/**
+	 *  Undoes the last successful Archive or Mute in `repository`, if one is held (#1071). This waits on the
+	 *  session's thread and the database, and never on GitHub.
+	 */
+	undo: (repository: string, expectedId: number | null) => typedError<UndoOutcome, Error_Serialize>(__TAURI_INVOKE("undo", { repository, expectedId })),
 	/**
 	 *  Turns "Show muted" on the Inbox of `repository` to `show` (#825), and returns once the store has kept it,
 	 *  or says why it couldn't. The window then asks for the Inbox again. This waits on the session's thread
@@ -274,10 +286,21 @@ export const commands = {
 	 */
 	inbox: (repository: string, page: InboxPage_Deserialize, search: string) => typedError<Inbox_Serialize, Error_Serialize>(__TAURI_INVOKE("inbox", { repository, page, search })),
 	/**
-	 *  Sends the Inbox's search box text `search` to GitHub, which answers which rows it finds and how many,
-	 *  ahead of the sync's next step (#465), and returns at once. A blank text sends nothing.
+	 *  Page `page` of a Repository's Action history, newest first (#1172). This waits on the database and
+	 *  never on GitHub (ADR 0018).
+	 */
+	actionHistory: (repository: string, page: ActionHistoryPage) => typedError<ActionHistory_Serialize, Error_Serialize>(__TAURI_INVOKE("action_history", { repository, page })),
+	/**
+	 *  Sends the Inbox search to GitHub ahead of the sync's next step (#465). Returns why it failed (#1109).
+	 *  A blank text sends nothing.
 	 */
 	searchInbox: (repository: string, search: string) => typedError<null, Error_Serialize>(__TAURI_INVOKE("search_inbox", { repository, search })),
+	/**
+	 *  Fills the Inbox's placeholders `numbers`, which the user scrolled to, in batches of 50, and keeps them in
+	 *  the cache (#466). Answers the numbers the core handled, so the window asks again for the rest. It waits
+	 *  for GitHub, so it stays off the thread that answers the window's other commands.
+	 */
+	fillInboxPlaceholders: (repository: string, numbers: number[]) => typedError<number[], Error_Serialize>(__TAURI_INVOKE("fill_inbox_placeholders", { repository, numbers })),
 	/**
 	 *  The Issue view of Issue `number`, or nothing if Tsugiki doesn't hold it. This waits on the database and
 	 *  never on GitHub (ADR 0018).
@@ -338,6 +361,10 @@ export const commands = {
 	 *  whether it was an Issue or a PR, which the database now holds, or why nothing came (#981).
 	 */
 	fetchItem: (repository: string, number: number) => typedError<ItemFetch, Error_Serialize>(__TAURI_INVOKE("fetch_item", { repository, number })),
+	/**  Posts a comment on an Issue or PR and waits for GitHub and the Store off the window's thread. */
+	postComment: (input: CommentInput, checking: Channel<boolean>) => typedError<null, Error_Serialize>(__TAURI_INVOKE("post_comment", { input, checking })),
+	/**  Closes an Issue or PR and waits for GitHub and the Store off the window's thread. */
+	closeOnGithub: (input: CloseInput, checking: Channel<boolean>) => typedError<null, Error_Serialize>(__TAURI_INVOKE("close_on_github", { input, checking })),
 	/**
 	 *  Where the picked word is defined, which the Definition peek shows (#438). It waits on ty, which reads the
 	 *  Lookup checkout, and on ty's start if it hasn't started, and never on GitHub, so it works offline at any
@@ -420,6 +447,7 @@ export const events = {
 	statusChanged: makeEvent<StatusChanged_Serialize, StatusChanged_Deserialize>("status-changed"),
 	syncActivityChanged: makeEvent<SyncActivityChanged_Serialize, SyncActivityChanged_Deserialize>("sync-activity-changed"),
 	textSearchChanged: makeEvent<TextSearchChanged, TextSearchChanged>("text-search-changed"),
+	undoChanged: makeEvent<UndoChanged_Serialize, UndoChanged_Deserialize>("undo-changed"),
 };
 
 /* Types */
@@ -500,7 +528,58 @@ export type Acted_Serialize = Answered_Serialize;
  *  An action the user can bind a key to, named in `[keys]` as serde names it: `archive`,
  *  `local_mark`.
  */
-export type Action = "command_palette" | "quick_open" | "go_to_definition" | "peek_definition" | "next_change" | "previous_change" | "next_thread" | "previous_thread" | "find_in_diff" | "toggle_sidebar" | "toggle_issue_list" | "next_pane" | "previous_pane" | "unfold" | "fold" | "toggle_detail_only" | "toggle_diff_view" | "toggle_files_mode" | "unfold_unchanged" | "toggle_rail_files" | "search_in_rail" | "next_tab" | "previous_tab" | "next_file" | "previous_file" | "send_comment" | "open_in_editor" | "local_mark" | "pin" | "pick_theme" | "reload_themes" | "go_back" | "go_forward" | "open_on_github" | "switch_repository" | "go_home" | "reset_layout" | "archive" | "mute" | "mute_author" | "mark_seen" | "mark_unseen" | "open_settings" | "zoom_in" | "zoom_out" | "zoom_reset" | "toggle_hud" | "open_devtools" | "show_keys";
+export type Action = "command_palette" | "quick_open" | "go_to_definition" | "peek_definition" | "next_change" | "previous_change" | "next_thread" | "previous_thread" | "find_in_diff" | "toggle_sidebar" | "toggle_issue_list" | "next_pane" | "previous_pane" | "unfold" | "fold" | "toggle_detail_only" | "toggle_diff_view" | "toggle_files_mode" | "unfold_unchanged" | "toggle_rail_files" | "search_in_rail" | "next_tab" | "previous_tab" | "next_file" | "previous_file" | "send_comment" | "open_in_editor" | "local_mark" | "pin" | "pick_theme" | "reload_themes" | "go_back" | "go_forward" | "open_on_github" | "switch_repository" | "go_home" | "reset_layout" | "archive" | "mute" | "mute_author" | "undo" | "mark_seen" | "mark_unseen" | "open_settings" | "zoom_in" | "zoom_out" | "zoom_reset" | "toggle_hud" | "open_devtools" | "show_keys";
+
+/**  A page of a Repository's Action history (#1172). */
+export type ActionHistory = ActionHistory_Serialize | ActionHistory_Deserialize;
+
+/**  One recorded local triage action in a Repository's Action history (#1172). */
+export type ActionHistoryEntry = ActionHistoryEntry_Serialize | ActionHistoryEntry_Deserialize;
+
+/**  One recorded local triage action in a Repository's Action history (#1172). */
+export type ActionHistoryEntry_Deserialize = {
+	id: ActionHistoryId,
+	at: string,
+	undone: boolean,
+} & RecordedAction_Deserialize;
+
+/**  One recorded local triage action in a Repository's Action history (#1172). */
+export type ActionHistoryEntry_Serialize = {
+	id: ActionHistoryId,
+	at: string,
+	undone: boolean,
+} & RecordedAction_Serialize;
+
+/**
+ *  Monotonic Store row ID for a recorded local triage action, used as the paging cursor (#1172).
+ *  The window receives it as a JS number, which represents integers up to 2^53.
+ */
+export type ActionHistoryId = number;
+
+/**  The page of Action history the window asks for (#1172). */
+export type ActionHistoryPage = 
+/**  The newest batch of entries. */
+{ kind: "latest" } | 
+/**  The next older batch: entries older than `after`. */
+{ kind: "older"; after: ActionHistoryId } | 
+/**  Bounded refresh: entries newer than `after` plus updates to specific loaded `ids`. */
+{ kind: "updates"; after: ActionHistoryId; ids: ActionHistoryId[] };
+
+/**  A page of a Repository's Action history (#1172). */
+export type ActionHistory_Deserialize = {
+	/**  Recorded local triage actions, newest first. */
+	entries: ActionHistoryEntry_Deserialize[],
+	/**  Cursor for the next older page, or nothing once no older entry exists in the store. */
+	older?: ActionHistoryId | null,
+};
+
+/**  A page of a Repository's Action history (#1172). */
+export type ActionHistory_Serialize = {
+	/**  Recorded local triage actions, newest first. */
+	entries: ActionHistoryEntry_Serialize[],
+	/**  Cursor for the next older page, or nothing once no older entry exists in the store. */
+	older: ActionHistoryId | null,
+};
 
 /**  Whether the code under a thread has changed since it began. */
 export type Anchor = "current" | "outdated";
@@ -688,6 +767,10 @@ export type Asking =
 { kind: "read"; repository: RepositoryName; number: number } | 
 /**  An Issue or a PR the database lacks, which quick open fetches by its number. */
 { kind: "fetch"; repository: RepositoryName; number: number } | 
+/**  A comment sent to an Issue or a PR. */
+{ kind: "comment"; repository: RepositoryName; number: number } | 
+/**  An Issue or PR the user asked to close. */
+{ kind: "close"; repository: RepositoryName; number: number } | 
 /**  A search typed in the Inbox, which GitHub answers (#465). */
 { kind: "search"; repository: RepositoryName } | 
 /**  Add repository's check of a Repository. */
@@ -718,6 +801,9 @@ export type Attention_Serialize = {
 	/**  The newest first, each once. */
 	why: Why[],
 };
+
+/**  A local triage action taken on an author (#1172). */
+export type AuthorAction = "mute_author" | "unmute_author";
 
 /**  A Backport's kind: it shares its Origin PR's review state, or it gets a review of its own. */
 export type BackportKind = 
@@ -825,6 +911,15 @@ export type CloningChanged_Deserialize = Cloning | null;
 /**  Sent when a mirror's clone moves on, and when it ends, so the status bar can say. */
 export type CloningChanged_Serialize = Cloning | null;
 
+/**  The close actions the Detail pane can send to GitHub. */
+export type CloseAction = { kind: "completed" } | { kind: "not_planned" } | { kind: "duplicate"; repository: RepositoryName; number: number } | { kind: "pull_request" };
+
+export type CloseInput = {
+	repository: RepositoryName,
+	number: number,
+	action: CloseAction,
+};
+
 /**  Some lines of a hit's file. */
 export type Code = {
 	/**  How many lines the whole file has. */
@@ -871,6 +966,12 @@ export type Comment = Comment_Serialize | Comment_Deserialize;
  */
 export type CommentId = number;
 
+export type CommentInput = {
+	repository: string,
+	number: number,
+	body: string,
+};
+
 /**  What a comment says and who wrote it when, on an Issue, in a PR's Conversation or in a review thread. */
 export type Comment_Deserialize = {
 	/**  Nothing, for a comment whose author's account has gone. */
@@ -891,6 +992,16 @@ export type Comment_Serialize = {
 	body_html: string,
 	/**  The reason it is hidden on GitHub. Nothing, for a comment that isn't. */
 	hidden: HiddenReason | null,
+};
+
+/**  A commit an event names, as GitHub spells it. */
+export type CommitReference = {
+	/**  GitHub's short SHA. */
+	sha: string,
+	/**  The first line of its message. */
+	message: string,
+	/**  The address a click opens. */
+	url: string,
 };
 
 /**  Whether GitHub can be reached now. */
@@ -1140,34 +1251,44 @@ export type DiffThreads_Serialize =
 
 /**
  *  A Filter as a Repository's page leaves it. `was` is the search it had when the dialog read the files,
- *  which finds its table in the file, so each key the page doesn't show, such as `on_workbench`, stays with
- *  it through a new name, a new search or a move. It is none for a Filter Add filter added, which the file
- *  gets with its name and search alone, so it is off the Workbench (#819).
+ *  which finds its table in the file, so each key the page doesn't show stays with it through a new name, a
+ *  new search or a move. It is none for a Filter Add filter added, whose table the file gets with its name
+ *  and search alone, or with `on_workbench = true` when the user switched it on (#819, #535, #1017).
  */
 export type EditedFilter = EditedFilter_Serialize | EditedFilter_Deserialize;
 
 /**
  *  A Filter as a Repository's page leaves it. `was` is the search it had when the dialog read the files,
- *  which finds its table in the file, so each key the page doesn't show, such as `on_workbench`, stays with
- *  it through a new name, a new search or a move. It is none for a Filter Add filter added, which the file
- *  gets with its name and search alone, so it is off the Workbench (#819).
+ *  which finds its table in the file, so each key the page doesn't show stays with it through a new name, a
+ *  new search or a move. It is none for a Filter Add filter added, whose table the file gets with its name
+ *  and search alone, or with `on_workbench = true` when the user switched it on (#819, #535, #1017).
  */
 export type EditedFilter_Deserialize = {
 	name: FilterName,
 	query: FilterQuery,
 	was?: FilterQuery | null,
+	/**
+	 *  The "On the Workbench" switch the page leaves, or none when the page didn't change it: then the
+	 *  Filter's key stays as the user wrote it, and one Add filter added keeps none, so it is off (#1017).
+	 */
+	on_workbench?: OnWorkbench | null,
 };
 
 /**
  *  A Filter as a Repository's page leaves it. `was` is the search it had when the dialog read the files,
- *  which finds its table in the file, so each key the page doesn't show, such as `on_workbench`, stays with
- *  it through a new name, a new search or a move. It is none for a Filter Add filter added, which the file
- *  gets with its name and search alone, so it is off the Workbench (#819).
+ *  which finds its table in the file, so each key the page doesn't show stays with it through a new name, a
+ *  new search or a move. It is none for a Filter Add filter added, whose table the file gets with its name
+ *  and search alone, or with `on_workbench = true` when the user switched it on (#819, #535, #1017).
  */
 export type EditedFilter_Serialize = {
 	name: FilterName,
 	query: FilterQuery,
 	was: FilterQuery | null,
+	/**
+	 *  The "On the Workbench" switch the page leaves, or none when the page didn't change it: then the
+	 *  Filter's key stays as the user wrote it, and one Add filter added keeps none, so it is off (#1017).
+	 */
+	on_workbench: OnWorkbench | null,
 };
 
 /**  Whether a search has ended, and how. */
@@ -1195,7 +1316,9 @@ export type ErrorKind_Deserialize = { kind: "offline" } |
  */
 { kind: "no_token" } | 
 /**  GitHub refused the token. */
-{ kind: "unauthorized" } | { kind: "write_refused" } | { kind: "rate_limited"; 
+{ kind: "unauthorized" } | { kind: "write_refused" } | 
+/**  A write might have reached GitHub, which didn't confirm its outcome. */
+{ kind: "write_outcome_unknown" } | { kind: "rate_limited"; 
 /**
  *  The time Tsugiki can ask GitHub again, by this computer's clock, in seconds since the Unix epoch,
  *  if known.
@@ -1217,7 +1340,9 @@ export type ErrorKind_Serialize = { kind: "offline" } |
  */
 { kind: "no_token" } | 
 /**  GitHub refused the token. */
-{ kind: "unauthorized" } | { kind: "write_refused" } | { kind: "rate_limited"; 
+{ kind: "unauthorized" } | { kind: "write_refused" } | 
+/**  A write might have reached GitHub, which didn't confirm its outcome. */
+{ kind: "write_outcome_unknown" } | { kind: "rate_limited"; 
 /**
  *  The time Tsugiki can ask GitHub again, by this computer's clock, in seconds since the Unix epoch,
  *  if known.
@@ -1861,10 +1986,10 @@ export type IssueComment_Serialize = {
 	id: CommentId | null,
 } & Comment_Serialize;
 
-/**  An Issue's description and its recent comments. */
+/**  An Issue's description, its recent comments, and the events the Issue view shows. */
 export type IssueContent = IssueContent_Serialize | IssueContent_Deserialize;
 
-/**  An Issue's description and its recent comments. */
+/**  An Issue's description, its recent comments, and the events the Issue view shows. */
 export type IssueContent_Deserialize = {
 	/**  GitHub's rendering, written by a stranger. The webview's content security policy holds it (ADR 0005). */
 	body_html: string,
@@ -1873,13 +1998,20 @@ export type IssueContent_Deserialize = {
 	/**  The count of older comments that only GitHub shows. */
 	earlier_comments: number,
 	/**
+	 *  The events the Issue view shows, oldest first (#1067). Empty for a PR's Conversation, whose events
+	 *  wait for a later ticket.
+	 */
+	events: IssueEvent_Deserialize[],
+	/**  The count of older events that only GitHub shows. */
+	earlier_events: number,
+	/**
 	 *  The time its author opened it. Nothing, for a read kept from before Tsugiki asked, until the next
 	 *  read.
 	 */
 	opened_at: string | null,
 };
 
-/**  An Issue's description and its recent comments. */
+/**  An Issue's description, its recent comments, and the events the Issue view shows. */
 export type IssueContent_Serialize = {
 	/**  GitHub's rendering, written by a stranger. The webview's content security policy holds it (ADR 0005). */
 	body_html: string,
@@ -1888,11 +2020,77 @@ export type IssueContent_Serialize = {
 	/**  The count of older comments that only GitHub shows. */
 	earlier_comments: number,
 	/**
+	 *  The events the Issue view shows, oldest first (#1067). Empty for a PR's Conversation, whose events
+	 *  wait for a later ticket.
+	 */
+	events: IssueEvent_Serialize[],
+	/**  The count of older events that only GitHub shows. */
+	earlier_events: number,
+	/**
 	 *  The time its author opened it. Nothing, for a read kept from before Tsugiki asked, until the next
 	 *  read.
 	 */
 	opened_at: string | null,
 };
+
+/**  One thing that happened on an Issue, as the Issue view shows it between the comments. */
+export type IssueEvent = IssueEvent_Serialize | IssueEvent_Deserialize;
+
+/**
+ *  An event on an Issue, of the kinds the Issue view shows. The kinds it leaves out change none of the
+ *  fields it draws, as `docs/devel/layout.md` says.
+ */
+export type IssueEventKind = IssueEventKind_Serialize | IssueEventKind_Deserialize;
+
+/**
+ *  An event on an Issue, of the kinds the Issue view shows. The kinds it leaves out change none of the
+ *  fields it draws, as `docs/devel/layout.md` says.
+ */
+export type IssueEventKind_Deserialize = 
+/**  A PR or an Issue mentions this one. */
+{ kind: "cross-referenced"; reference: Reference } | 
+/**  A commit mentions this one. */
+{ kind: "referenced"; commit: CommitReference } | 
+/**  Someone linked a PR to this Issue by hand, in GitHub's Development panel. */
+{ kind: "connected"; reference: Reference } | 
+/**  Someone removed a PR's hand link. */
+{ kind: "disconnected"; reference: Reference } | { kind: "labeled"; label: Label } | { kind: "unlabeled"; label: Label } | { kind: "assigned"; assignee?: Login | null } | { kind: "unassigned"; assignee?: Login | null } | 
+/**  It closed. `completed` is false when it closed as not planned, a duplicate included. */
+{ kind: "closed"; completed: boolean } | { kind: "reopened" } | 
+/**  Its title changed, from `previous_title`. */
+{ kind: "renamed"; previous_title: string };
+
+/**
+ *  An event on an Issue, of the kinds the Issue view shows. The kinds it leaves out change none of the
+ *  fields it draws, as `docs/devel/layout.md` says.
+ */
+export type IssueEventKind_Serialize = 
+/**  A PR or an Issue mentions this one. */
+{ kind: "cross-referenced"; reference: Reference } | 
+/**  A commit mentions this one. */
+{ kind: "referenced"; commit: CommitReference } | 
+/**  Someone linked a PR to this Issue by hand, in GitHub's Development panel. */
+{ kind: "connected"; reference: Reference } | 
+/**  Someone removed a PR's hand link. */
+{ kind: "disconnected"; reference: Reference } | { kind: "labeled"; label: Label } | { kind: "unlabeled"; label: Label } | { kind: "assigned"; assignee: Login | null } | { kind: "unassigned"; assignee: Login | null } | 
+/**  It closed. `completed` is false when it closed as not planned, a duplicate included. */
+{ kind: "closed"; completed: boolean } | { kind: "reopened" } | 
+/**  Its title changed, from `previous_title`. */
+{ kind: "renamed"; previous_title: string };
+
+/**  One thing that happened on an Issue, as the Issue view shows it between the comments. */
+export type IssueEvent_Deserialize = {
+	/**  Nothing, for an event whose actor's account has gone. */
+	actor?: Login | null,
+	created_at: string,
+} & IssueEventKind_Deserialize;
+
+/**  One thing that happened on an Issue, as the Issue view shows it between the comments. */
+export type IssueEvent_Serialize = {
+	/**  Nothing, for an event whose actor's account has gone. */
+	actor: Login | null,
+	created_at: string,
+} & IssueEventKind_Serialize;
 
 /**  An Issue on the Workbench, with its tree: each PR Tsugiki knows that fixes it, whatever its state. */
 export type IssueItem = IssueItem_Serialize | IssueItem_Deserialize;
@@ -2013,6 +2211,9 @@ export type IssueView_Serialize = {
 	/**  Whether the Issue is Archived or Muted, so its buttons offer Unarchive (#490) or Unmute (#492). */
 	hidden: Hidden | null,
 } & IssueItem_Serialize;
+
+/**  A local triage action taken on an Issue or PR (#1172). */
+export type ItemAction = "archive" | "unarchive" | "mute" | "unmute" | "mark_seen" | "mark_unseen" | "pin" | "unpin";
 
 /**
  *  What a fetch of an Issue or a PR the database lacks found (#981). GitHub shares one number space between
@@ -2860,13 +3061,13 @@ export type Place =
 
 /**
  *  A result a search on GitHub found that the cache lacks (#465). The Inbox shows its number and whether it
- *  is an Issue or a PR; a later ticket fetches what it says as the user scrolls to it.
+ *  is an Issue or a PR; as the user scrolls to it, a fill fetches what it says (#466).
  */
 export type Placeholder = Placeholder_Serialize | Placeholder_Deserialize;
 
 /**
  *  A result a search on GitHub found that the cache lacks (#465). The Inbox shows its number and whether it
- *  is an Issue or a PR; a later ticket fetches what it says as the user scrolls to it.
+ *  is an Issue or a PR; as the user scrolls to it, a fill fetches what it says (#466).
  */
 export type Placeholder_Deserialize = {
 	number: number,
@@ -2878,7 +3079,7 @@ export type Placeholder_Deserialize = {
 
 /**
  *  A result a search on GitHub found that the cache lacks (#465). The Inbox shows its number and whether it
- *  is an Issue or a PR; a later ticket fetches what it says as the user scrolls to it.
+ *  is an Issue or a PR; as the user scrolls to it, a fill fetches what it says (#466).
  */
 export type Placeholder_Serialize = {
 	number: number,
@@ -2893,8 +3094,11 @@ export type Placement = Placement_Serialize | Placement_Deserialize;
 
 /**  Where Files shows a thread. A file is named by its place among the diff's files. */
 export type Placement_Deserialize = 
-/**  Under the diff's row `row`, which shows its line. */
-{ kind: "row"; row: number } | 
+/**
+ *  Under the diff's row `row`, which shows its line, on `side`: `LEFT` or `RIGHT`, whose column of the
+ *  side-by-side view holds the thread.
+ */
+{ kind: "row"; row: number; side: Side } | 
 /**  At the top of file `file`, as it is on the whole file, above the file's Outdated threads. */
 { kind: "file"; file: number } | 
 /**
@@ -2904,9 +3108,10 @@ export type Placement_Deserialize =
 { kind: "outdated"; file: number; code?: ThreadCode | null } | 
 /**
  *  Under line `head_line` of file `file` at the head, which no hunk shows, so the gap or the end of the
- *  file around it opens to show it. `line` is the line as the thread's side counts it.
+ *  file around it opens to show it. `line` is the line as the thread's side counts it, and `side` which
+ *  column of the side-by-side view holds the thread.
  */
-{ kind: "outside"; file: number; line: number; head_line: number } | 
+{ kind: "outside"; file: number; line: number; head_line: number; side: Side } | 
 /**
  *  After the last file, on file `path`, which the diff no longer holds, with the code it was written
  *  against.
@@ -2915,8 +3120,11 @@ export type Placement_Deserialize =
 
 /**  Where Files shows a thread. A file is named by its place among the diff's files. */
 export type Placement_Serialize = 
-/**  Under the diff's row `row`, which shows its line. */
-{ kind: "row"; row: number } | 
+/**
+ *  Under the diff's row `row`, which shows its line, on `side`: `LEFT` or `RIGHT`, whose column of the
+ *  side-by-side view holds the thread.
+ */
+{ kind: "row"; row: number; side: Side } | 
 /**  At the top of file `file`, as it is on the whole file, above the file's Outdated threads. */
 { kind: "file"; file: number } | 
 /**
@@ -2926,9 +3134,10 @@ export type Placement_Serialize =
 { kind: "outdated"; file: number; code: ThreadCode | null } | 
 /**
  *  Under line `head_line` of file `file` at the head, which no hunk shows, so the gap or the end of the
- *  file around it opens to show it. `line` is the line as the thread's side counts it.
+ *  file around it opens to show it. `line` is the line as the thread's side counts it, and `side` which
+ *  column of the side-by-side view holds the thread.
  */
-{ kind: "outside"; file: number; line: number; head_line: number } | 
+{ kind: "outside"; file: number; line: number; head_line: number; side: Side } | 
 /**
  *  After the last file, on file `path`, which the diff no longer holds, with the code it was written
  *  against.
@@ -3217,6 +3426,26 @@ export type ReadOnly =
 export type ReadOnlyChoice = {
 	repository: RepositoryName,
 	read_only: boolean,
+};
+
+/**  Recorded local triage action and its target (#1172). */
+export type RecordedAction = RecordedAction_Serialize | RecordedAction_Deserialize;
+
+/**  Recorded local triage action and its target (#1172). */
+export type RecordedAction_Deserialize = { target: "item"; action: ItemAction; key: ItemKey; title?: string | null } | { target: "author"; action: AuthorAction; author: Login };
+
+/**  Recorded local triage action and its target (#1172). */
+export type RecordedAction_Serialize = { target: "item"; action: ItemAction; key: ItemKey; title: string | null } | { target: "author"; action: AuthorAction; author: Login };
+
+/**  A PR or an Issue that an event names: a cross-reference, or the PR a hand link connected. */
+export type Reference = {
+	/**  Its Repository, as `owner/name`. */
+	repository: RepositoryName,
+	number: number,
+	/**  Its title, so the line says what it is. */
+	title: string,
+	/**  The address a click opens. */
+	url: string,
 };
 
 /**  The background refreshes that ran while the window drew frames. */
@@ -4365,6 +4594,59 @@ export type Truncated = {
 	total: number,
 };
 
+/**  Which local hiding action an undo entry reverts (#1071). */
+export type UndoAction = "archive" | "mute";
+
+/**  The single in-memory Undo entry currently held by the session, if any (#1071). */
+export type UndoAvailable = UndoAvailable_Serialize | UndoAvailable_Deserialize;
+
+/**  The single in-memory Undo entry currently held by the session, if any (#1071). */
+export type UndoAvailable_Deserialize = {
+	id: number,
+	/**  The window's action ID (`Asked::id`) that created this entry, when the action carried one. */
+	action_id?: number | null,
+	repository: RepositoryName,
+	action: UndoAction,
+	key: ItemKey,
+};
+
+/**  The single in-memory Undo entry currently held by the session, if any (#1071). */
+export type UndoAvailable_Serialize = {
+	id: number,
+	/**  The window's action ID (`Asked::id`) that created this entry, when the action carried one. */
+	action_id: number | null,
+	repository: RepositoryName,
+	action: UndoAction,
+	key: ItemKey,
+};
+
+/**
+ *  Sent when the in-memory Undo entry changes after a store commit, Undo, Repository switch or reload
+ *  (#1071).
+ */
+export type UndoChanged = UndoChanged_Serialize | UndoChanged_Deserialize;
+
+/**
+ *  Sent when the in-memory Undo entry changes after a store commit, Undo, Repository switch or reload
+ *  (#1071).
+ */
+export type UndoChanged_Deserialize = UndoAvailable_Deserialize | null;
+
+/**
+ *  Sent when the in-memory Undo entry changes after a store commit, Undo, Repository switch or reload
+ *  (#1071).
+ */
+export type UndoChanged_Serialize = UndoAvailable_Serialize | null;
+
+/**  What Undo did for the current Repository (#1071). */
+export type UndoOutcome = 
+/**  Restored the item's local state from before `action`. */
+{ kind: "undone"; action: UndoAction; key: ItemKey } | 
+/**  Refused because a newer local change conflicted with what Undo would restore. */
+{ kind: "refused"; reason: string } | 
+/**  No undo entry was held for this Repository. */
+{ kind: "nothing" };
+
 /**
  *  The reason PR heads aren't in a mirror once the worker stopped fetching them, for a Files tab waiting for
  *  one (#233, #213).
@@ -4473,8 +4755,8 @@ export type WorkbenchItem_Deserialize = {
 	kind: "standalone_backport",
 } & BackportRow_Deserialize | 
 /**
- *  A result a search on GitHub found that the cache lacks, in its place in the list until a later ticket
- *  fills it (#465).
+ *  A result a search on GitHub found that the cache lacks, in its place in the list until the user
+ *  scrolls to it and a fetch fills it (#465, #466).
  */
 {
 	kind: "placeholder",
@@ -4493,8 +4775,8 @@ export type WorkbenchItem_Serialize = {
 	kind: "standalone_backport",
 } & BackportRow_Serialize | 
 /**
- *  A result a search on GitHub found that the cache lacks, in its place in the list until a later ticket
- *  fills it (#465).
+ *  A result a search on GitHub found that the cache lacks, in its place in the list until the user
+ *  scrolls to it and a fetch fills it (#465, #466).
  */
 {
 	kind: "placeholder",

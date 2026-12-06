@@ -1,11 +1,14 @@
 // The Workbench's words for what the core says about an Issue or a PR.
 import {
   treeRows,
+  type ActionHistoryEntry,
   type Attention,
+  type AuthorAction,
   type BackportKind,
   type CantCheck,
   type CiState,
   type IssueItem,
+  type ItemAction,
   type ListedItem,
   type MuteAuthor,
   type PrState,
@@ -17,6 +20,7 @@ import {
   type YourReview,
 } from "$lib/state/workbench.svelte";
 import { counted } from "$lib/state/counted";
+import { showsAsDraft } from "./octicons";
 import { elapsed, stampOf } from "./time";
 
 const REASONS: Record<WorkReason, string> = {
@@ -98,6 +102,30 @@ export function ago(updatedAt: string, now: Date): string {
   return time.unit === "now" ? "just now" : `${String(time.count)}${AGO_UNITS[time.unit]} ago`;
 }
 
+const ITEM_ACTION_WORDS: Record<ItemAction, string> = {
+  archive: "Archived",
+  unarchive: "Unarchived",
+  mute: "Muted",
+  unmute: "Unmuted",
+  mark_seen: "Marked seen",
+  mark_unseen: "Marked unseen",
+  pin: "Pinned",
+  unpin: "Unpinned",
+};
+
+const AUTHOR_ACTION_WORDS: Record<AuthorAction, string> = {
+  mute_author: "Muted author",
+  unmute_author: "Unmuted author",
+};
+
+/** The words for a recorded local triage action in Action history (#1172). */
+export function actionWords(entry: ActionHistoryEntry): string {
+  return entry.target === "item" ? ITEM_ACTION_WORDS[entry.action] : AUTHOR_ACTION_WORDS[entry.action];
+}
+
+/** A recorded triage action's date and time, for its tooltip beside its "… ago" (#1172). */
+export const actionTimeTip = (entry: { at: string }) => stampOf(entry.at);
+
 /** A PR's or a Backport's update, for the tooltip beside its "… ago". */
 export const updatedTip = (row: { updated_at: string }) => `Updated ${stampOf(row.updated_at)}`;
 
@@ -124,13 +152,6 @@ export const commentCount = (count: number) => counted(count, "comment", "commen
 export const headline = (item: { number: number; title: string }) => `#${String(item.number)} ${item.title}`;
 
 const prCount = (count: number) => counted(count, "PR", "PRs");
-
-/** An item's first line: the people an Issue involves, a dash once they have all gone, or a PR's author. */
-export function peopleOf(item: ListedItem): string {
-  if (item.kind === "placeholder") return "";
-  if (item.kind !== "issue") return item.author ?? "deleted user";
-  return item.people.length > 0 ? item.people.join(", ") : "—";
-}
 
 /** How many PRs an Issue's tree holds, Backports included. */
 export const treeCount = (issue: IssueItem) => prCount(treeRows(issue.pull_requests).length);
@@ -229,7 +250,7 @@ export function detailWords(row: WorkbenchRow & { backport?: BackportKind }): St
     plain(row.author ?? "deleted user"),
     plain(`into ${row.target_branch}`),
     plain(STATES[row.state]),
-    ...(row.is_draft ? [plain("Draft")] : []),
+    ...(showsAsDraft(row) ? [plain("Draft")] : []),
     ...(row.ci ? [plain(CI[row.ci])] : []),
   ];
 }
@@ -252,7 +273,7 @@ const CI_TONES: Record<CiState, WordTone> = {
 export function prStateWords(row: WorkbenchRow): StateWord[] {
   return [
     { words: STATES[row.state], tone: "plain" as const },
-    ...(row.is_draft ? [{ words: "Draft", tone: "plain" as const }] : []),
+    ...(showsAsDraft(row) ? [{ words: "Draft", tone: "plain" as const }] : []),
     ...(row.ci ? [{ words: CI[row.ci], tone: CI_TONES[row.ci] }] : []),
     ...(row.reasons.includes("review_request")
       ? [{ words: REASONS.review_request, tone: "request" as const }]

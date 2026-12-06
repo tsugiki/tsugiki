@@ -6,10 +6,13 @@
   import { LinkOpener } from "$lib/state/link-opener.svelte";
   import type { RepositoryState } from "$lib/state/repository-state.svelte";
   import { isMuted, treeRows, type TreeEntry } from "$lib/state/workbench.svelte";
+  import CloseItem from "./CloseItem.svelte";
   import Conversation from "./Conversation.svelte";
+  import ConversationComposer from "./ConversationComposer.svelte";
   import HideButtons from "./HideButtons.svelte";
   import MarkButton from "./MarkButton.svelte";
   import { issueIcon, prIcon, type Octicon } from "./octicons";
+  import PersonLink from "./PersonLink.svelte";
   import ReadOnlyNote from "./ReadOnlyNote.svelte";
   import StateIcon from "./StateIcon.svelte";
   import StateWords from "./StateWords.svelte";
@@ -26,6 +29,7 @@
     onmute,
     onmuteauthor,
     onpin,
+    onperson = () => {},
     focusable = false,
     header,
     repositoryState,
@@ -46,6 +50,8 @@
     onmuteauthor: (view: IssueView) => void;
     /** Pin, or Unpin on a Pinned issue, as the header's ★ offers for the view on show (#488). */
     onpin: (view: IssueView) => void;
+    /** Fills the Inbox's search box with the search for a clicked name (#472). */
+    onperson?: (login: string) => void;
     /** Whether the pane takes the focus itself: while the Issue list is hidden, and while the list shows
      * after a click in its controls or a press of F6. Otherwise a click on its background drops the focus to
      * the page, which the list's keys take, so Enter still opens the row under the cursor. */
@@ -128,19 +134,21 @@
   /** The line the fully merged PRs fold into, which says what a click does (#588). */
   const mergedWords = (shown: boolean, count: number) =>
     `${shown ? "Hide" : "Show"} ${counted(count, "merged PR", "merged PRs")}`;
+
+  const hasView = $derived(issue.view != null);
 </script>
 
-<!-- The pane mounts afresh each time the view shows, so it goes back to where the view says it was. -->
 <section
   class="detail-pane"
   aria-label="Issue view"
   tabindex={focusable ? -1 : undefined}
   data-pane="detail"
   {@attach (pane) => {
-    pane.scrollTop = issue.scrollTop;
+    // A view loaded from the cache needs its contents before the pane can scroll.
+    if (hasView) pane.scrollTop = issue.scroll.top;
   }}
   onscroll={(e) => {
-    issue.scrollTop = e.currentTarget.scrollTop;
+    if (hasView) issue.scroll.top = e.currentTarget.scrollTop;
   }}
 >
   {@render header?.()}
@@ -172,7 +180,13 @@
           {headline(view)}
         </button>
       </h2>
-      <p class="byline"><span title={by.title}><b>{by.who}</b>{by.words}</span>{restOfLine(view)}</p>
+      <p class="byline">
+        <span title={by.title}
+          ><b
+            >{#if view.author}<PersonLink login={view.author} onopen={onperson} />{:else}{by.who}{/if}</b
+          >{by.words}</span
+        >{restOfLine(view)}
+      </p>
       <div class="meta">
         {#if view.labels.length > 0}
           <ul class="labels" role="list" aria-label="Labels">
@@ -193,6 +207,16 @@
         </MarkButton>
       </div>
 
+      {#key `${repository}#${String(issue.number)}`}
+        <CloseItem
+          {repository}
+          number={issue.number}
+          kind="issue"
+          open={view.state === "OPEN"}
+          {repositoryState}
+        />
+      {/key}
+
       {#snippet tree(entries: TreeEntry[], name: string)}
         <ul role="list" aria-label={name}>
           {#each entries as entry (entry.number)}
@@ -205,7 +229,9 @@
                   title={entry.title}
                   onclick={openPr(entry.number)}>{@render numbered(entry)}</button
                 >
-                <small class="who">{entry.author ?? "deleted user"}</small>
+                <small class="who"
+                  >{#if entry.author}<PersonLink login={entry.author} onopen={onperson} />{:else}deleted user{/if}</small
+                >
                 <StateWords row={entry} />
               </span>
               {#if entry.kind === "pr" && entry.backports.length > 0}
@@ -267,7 +293,21 @@
       {/if}
 
       {#if view.content}
-        <Conversation content={view.content} {now} onlink={(address) => void links.openLink(address)} />
+        <Conversation
+          content={view.content}
+          {now}
+          {onperson}
+          onlink={(address) => void links.openLink(address)}
+        />
+        {#key `${repository}#${String(issue.number)}`}
+          <ConversationComposer
+            {repository}
+            number={issue.number}
+            kind="issue"
+            open={view.state === "OPEN"}
+            {repositoryState}
+          />
+        {/key}
       {:else}
         <p class="byline">{UNREAD[issue.failedRead ?? "reading"]}</p>
       {/if}

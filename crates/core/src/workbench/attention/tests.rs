@@ -177,7 +177,7 @@ impl World {
     /// The session keeps `marked`.
     fn marks(&self, marked: Marked) {
         let (saved, _) = keep_mark(&self.db.store, &cpython_settings(), marked);
-        saved.unwrap();
+        drop(saved.unwrap());
     }
 
     fn view(&self, view: &WorkbenchView) -> Workbench {

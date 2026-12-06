@@ -37,14 +37,15 @@ waves. Step 3 writes its Start, and step 8 the other cells from the entry:
 - **Conflicts**: how many merges of main conflicted, with the hardest in brackets, as `2 (1 moderate)`, or
   `0`.
 
-Read and write the description with `gh api repos/tsugiki/tsugiki/milestones/<number> --jq .description`
-and `gh api -X PATCH repos/tsugiki/tsugiki/milestones/<number> -F description=@<file>`, from a file in
-`.temp/scratchpad/`.
+Read the description with `gh api repos/tsugiki/tsugiki/milestones/<number> --jq .description`.
+Save the edited description in `.temp/scratchpad/` and publish it with
+`just milestone-description <number> <file>`.
 
 ### 1. Check the wave
 
-Take the tickets from wave N's row in `## Waves`. For each, check that it's open and list its open blockers
-with `just tree --up <n>`.
+Take the tickets with `just waves N --json --bodies`, which reads wave N's row of the milestone description's
+`## Waves` table; name the milestone when it isn't the release being built: `just waves N 0.3.7 --json
+--bodies`. For each, check that it's open and list its open blockers with `just tree --up <n>`.
 
 A ticket blocked by a ticket outside the wave can't start. Offer the user a ready ticket from a later wave
 for its **slot**, one that shares no lane with the other siblings. A ticket blocked by a sibling starts on a
@@ -57,6 +58,11 @@ way. `gh api repos/tsugiki/tsugiki/issues/<n>/dependencies/blocked_by` lists the
 and `gh issue view <blocker> --json closedByPullRequestsReferences` names the PR. Where a blocker built part
 of the ticket, or moved the code the ticket names, tell the user and fill in the "What a blocker built"
 section of [builder.md](builder.md). A ticket its blockers finished goes back to the user, not to a builder.
+
+A ticket that builds a view, reader or query path may duplicate machinery the code already has: #472's person
+view repeated the Inbox's typed search, and the user rejected it after the build. Check each such ticket
+against the existing machinery, and raise one that duplicates it with the user before a builder starts, so
+the build reuses the existing path.
 
 Done when the user has agreed to the wave's tickets, each open and with no open blocker outside the wave,
 and has heard what their merged blockers already built.
@@ -98,6 +104,7 @@ with the change to ask for, and the rule in AGENTS.md it follows where there is 
 - Flags out of step: one value whose variants carry their data (make invalid states unrepresentable).
 - Code that guesses which async answer belongs to which action: remove the guess.
 - A second queue or scheduler beside one the code already has: fold its work into the existing one.
+- A second view or reader beside machinery the code already has: route the ticket through the existing one.
 - An owner's data reaching another thread out of save order: the owner sends it (one writer, many readers).
 - A ticket that only moves code, with bugs main has too: keep main's behaviour and file a ticket for them.
 - Code working around an answer it didn't read in full: read it where it enters (parse at the boundary).
@@ -148,10 +155,11 @@ resolution rewrote code, a moderate or hard conflict, where a failed CI round tr
 
 ### 7. Look for copies the siblings made
 
-Once the wave's last PR has merged, run `just merged` and then `just dupes` on main. Each PR passed against
-the main it started from, so a helper two siblings each wrote shows up only once both are in. Fold each copy
-it finds into one place both use, in one small PR, and wait for it to merge before the next wave starts. If a
-repeat has to stay, the PR adds it to `ALLOWED` in `scripts/copies.ts` with why.
+Once the wave's last PR has merged, run `just merged` and then `just dupes` in the main checkout. The main
+checkout is on main, so `just merged` only pulls: the worktrees and their branches go in step 8. Each PR
+passed against the main it started from, so a helper two siblings each wrote shows up only once both are in.
+Fold each copy it finds into one place both use, in one small PR, and wait for it to merge before the next
+wave starts. If a repeat has to stay, the PR adds it to `ALLOWED` in `scripts/copies.ts` with why.
 
 Done when `just dupes` passes on main.
 

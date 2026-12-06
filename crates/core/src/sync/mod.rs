@@ -301,14 +301,10 @@ impl Step {
 /// `archived_by_closing` judges it, and forgets the closings. Only a step that saved can have closed one. A
 /// Pinned issue's closing stays for its unpin (#488).
 /// A failure leaves the closings to the next step that saves.
-fn archive_closings(
+pub(crate) fn archive_closings(
     store: &Store,
     (repository, settings): (&RepositoryName, &RepositorySettings),
-    step: &Step,
 ) -> Result<(), Error> {
-    if !matches!(step, Step::Saved { .. }) {
-        return Ok(());
-    }
     let closings = store.closings(repository)?;
     if closings.is_empty() {
         return Ok(());
@@ -415,7 +411,9 @@ impl UserWorkSync {
             None => self.advance(github, store, settings)?,
         };
         // The window must hear of what the step saved, and the closings wait for the next step that saves.
-        if let Err(problem) = archive_closings(store, (&self.repository, settings), &step) {
+        if matches!(step, Step::Saved { .. })
+            && let Err(problem) = archive_closings(store, (&self.repository, settings))
+        {
             log::warn!(
                 "Tsugiki couldn't archive what closed in {}: {}",
                 self.repository,

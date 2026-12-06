@@ -10,6 +10,8 @@ import IssueDetail from "./IssueDetail.svelte";
 
 const core = vi.hoisted(() => ({
   issue: vi.fn(),
+  postComment: vi.fn(),
+  closeOnGithub: vi.fn(),
   openIssue: vi.fn(),
   openOnGithub: vi.fn(),
   openLink: vi.fn(),
@@ -21,6 +23,8 @@ vi.mock("$lib/data/bindings", async () => {
   return {
     commands: {
       issue: core.issue,
+      postComment: core.postComment,
+      closeOnGithub: core.closeOnGithub,
       openIssue: core.openIssue,
       ...itemMoves(),
       openOnGithub: core.openOnGithub,
@@ -29,6 +33,8 @@ vi.mock("$lib/data/bindings", async () => {
     events: { changed: { listen: core.listen }, readFailed: { listen: core.listen } },
   };
 });
+
+vi.mock("$lib/data/channel", () => ({ Channel: class {} }));
 
 /** PR `number`'s row, merged and reviewed. */
 const row = (number: number) =>
@@ -88,6 +94,8 @@ const view: IssueView = {
       { id: null, author: null, created_at: "2026-11-04T10:00:00Z", body_html: "<p>Gone</p>", hidden: null },
     ],
     earlier_comments: 3,
+    events: [],
+    earlier_events: 0,
     opened_at: "2026-10-22T10:00:00Z",
   },
 };
@@ -96,6 +104,8 @@ const content = (body_html: string, earlier_comments: number) => ({
   body_html,
   comments: [],
   earlier_comments,
+  events: [],
+  earlier_events: 0,
   opened_at: null,
 });
 
@@ -112,13 +122,20 @@ const shown = async (
   onmute = vi.fn(),
   onmuteauthor = vi.fn(),
   onpin = vi.fn(),
+  onperson?: (login: string) => void,
 ) => {
   core.issue.mockResolvedValue(ok(answer));
   const state = new IssueViewState("python/cpython", 7);
   await state.load();
   const issue = state;
   const on = { onopenpr, onmark, onarchive, onmute, onmuteauthor, onpin };
-  render(IssueDetail, { repository: "python/cpython", issue, now: NOW, ...on });
+  render(IssueDetail, {
+    repository: "python/cpython",
+    issue,
+    now: NOW,
+    ...on,
+    ...(onperson === undefined ? {} : { onperson }),
+  });
   state.stop();
   return state;
 };
@@ -139,6 +156,90 @@ it("shows the title and author, the description and the recent comments", async 
   const headers = [...document.querySelectorAll("article > header")].map((header) => header.textContent);
   expect(headers).toEqual(["some-reviewer · 2h ago", "deleted user · 1h ago"]);
   expect(screen.getByText("3 earlier comments are on GitHub.")).toBeTruthy();
+});
+
+it("shows the comment and close in the Issue's Conversation after the core saves them", async () => {
+  await shown(view);
+  const changed = () =>
+    core.listen.mock.calls[0]?.[0]({ payload: { repository: "python/cpython", items: [7] } });
+  const content = view.content!;
+  const withComment = {
+    ...content,
+    comments: [
+      ...content.comments,
+      {
+        id: 2,
+        author: "some-reviewer",
+        body_html: "<p>Issue comment</p>",
+        created_at: NOW.toISOString(),
+        hidden: null,
+      },
+    ],
+  };
+  core.postComment.mockImplementationOnce(() => {
+    core.issue.mockResolvedValue(ok({ ...view, content: withComment }));
+    changed();
+    return done;
+  });
+  core.closeOnGithub.mockImplementationOnce(() => {
+    core.issue.mockResolvedValue(ok({ ...view, state: "CLOSED", content: withComment }));
+    changed();
+    return done;
+  });
+  const draft = screen.getByRole("textbox", { name: "Comment" });
+  await fireEvent.input(draft, { target: { value: "Issue comment" } });
+  await fireEvent.click(screen.getByRole("button", { name: "Comment and close" }));
+  await fireEvent.click(screen.getByRole("button", { name: "Comment and close" }));
+
+  expect(core.postComment).toHaveBeenCalledExactlyOnceWith(
+    { repository: "python/cpython", number: 7, body: "Issue comment" },
+    expect.anything(),
+  );
+  expect(core.closeOnGithub).toHaveBeenCalledExactlyOnceWith(
+    { repository: "python/cpython", number: 7, action: { kind: "completed" } },
+    expect.anything(),
+  );
+  expect(await screen.findByText("Issue comment")).toBeTruthy();
+  expect(await screen.findByText("Comment posted. Issue closed.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Close issue" })).toBeNull();
+});
+
+it("names a deleted author on the byline where the login is gone", async () => {
+  await shown({ ...view, author: null });
+
+  expect(document.querySelector("p.byline b")?.textContent).toBe("deleted user");
+});
+
+it("names a deleted author of a PR in its tree", async () => {
+  const pull_requests = view.pull_requests.map((entry) =>
+    entry.kind === "pr" ? { ...entry, author: null } : entry,
+  );
+  await shown({ ...view, pull_requests });
+
+  expect([...document.querySelectorAll(".who")].map((who) => who.textContent)).toContain("deleted user");
+});
+
+it("fills the Inbox's search box from a PR's author in the Issue's tree", async () => {
+  const onperson = vi.fn();
+  await shown(view, vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn(), onperson);
+
+  const authors = screen.getAllByRole("button", { name: "some-author" });
+  expect(authors.length).toBeGreaterThan(0);
+  await fireEvent.click(authors[0] as HTMLElement);
+
+  expect(onperson).toHaveBeenCalledExactlyOnceWith("some-author");
+});
+
+it("fills the Inbox's search box from the Issue's author, and does nothing unless the page listens", async () => {
+  const onperson = vi.fn();
+  await shown(view, vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn(), onperson);
+
+  await fireEvent.click(screen.getByRole("button", { name: "issue-author" }));
+  expect(onperson).toHaveBeenCalledExactlyOnceWith("issue-author");
+  cleanup();
+
+  await shown(view);
+  await fireEvent.click(screen.getByRole("button", { name: "issue-author" }));
 });
 
 it("offers Mark Seen in its header while something is new or it is Marked unseen, and Mark Unseen otherwise", async () => {
@@ -289,6 +390,17 @@ it("shows each Origin PR's state, CI and review state, and folds its Backports i
   const backports = screen.getByText(/Backports:/);
   expect(backports.textContent).toContain("3.14 Merged");
   expect(backports.textContent).toContain("3.13 Open");
+});
+
+it("says Draft on an Origin PR's line only while the PR is open", async () => {
+  const openDraft: TreeEntry = { ...opened, is_draft: true, number: 21 };
+  const closedDraft: TreeEntry = { ...opened, is_draft: true, number: 22, state: "CLOSED" };
+  await shown({ ...view, pull_requests: [openDraft, closedDraft] });
+
+  const words = [...document.querySelectorAll(".words")].map((line) => line.textContent);
+  expect(words).toContain("Open · Draft · CI passed");
+  expect(words).toContain("Closed · CI passed");
+  expect(words).not.toContain("Closed · Draft · CI passed");
 });
 
 it("gives each PR in the Origin PRs table its update in a tooltip, and each Backport its own", async () => {
@@ -620,7 +732,16 @@ it("keeps how far down the user scrolled its pane", async () => {
 
   await fireEvent.scroll(pane);
 
-  expect(state.scrollTop).toBe(300);
+  expect(state.scroll.top).toBe(300);
+});
+
+it("keeps the saved scroll position while the Issue is unavailable", async () => {
+  const state = await shown(null);
+  state.scroll = { top: 300 };
+
+  await fireEvent.scroll(screen.getByRole("region", { name: "Issue view" }));
+
+  expect(state.scroll.top).toBe(300);
 });
 
 it("says why it can't show the Issue", async () => {

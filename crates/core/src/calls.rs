@@ -19,10 +19,10 @@ use crate::diff::{DiffOf, DiffRow, Diffs, Found, HeadLine, Highlighter};
 use crate::disk::FolderSize;
 use crate::error::{Error, ErrorKind};
 use crate::facts::CommitSha;
-use crate::facts::activity::{ItemKey, ShowMuted};
+use crate::facts::activity::{ActionHistory, ActionHistoryPage, ItemKey, ShowMuted};
 use crate::facts::pull_requests::HeadInMirror;
+pub use crate::fetching::{CloseAction, ItemFetch, ItemUnfetched, Queued, UndoOutcome};
 use crate::fetching::{Fetched, Fetching, Item, NoHead, ScreenMove};
-pub use crate::fetching::{ItemFetch, ItemUnfetched, Queued};
 use crate::filters::{Filter, FilterName, FilterQuery, OnWorkbench};
 use crate::folders::Folders;
 use crate::highlight::Span;
@@ -172,13 +172,41 @@ impl Calls {
         )
     }
 
+    /// Page `page` of `repository`'s Action history, newest first (#1172).
+    pub fn action_history(
+        &self,
+        repository: &RepositoryName,
+        page: ActionHistoryPage,
+    ) -> Result<ActionHistory, Error> {
+        self.reader.action_history(repository, page)
+    }
+
     /// Sends the Inbox's search box text `text` to GitHub, which answers which results it finds and how many,
     /// ahead of the sync's next step (#465). The `changed` event follows the answer, and the Inbox then reads
-    /// the rows it listed. A blank text sends nothing.
-    pub fn search_inbox(&self, repository: RepositoryName, text: &str) {
+    /// the rows it listed. Returns why a search failed (#1109). A blank text sends nothing.
+    pub fn search_inbox(&self, repository: RepositoryName, text: &str) -> Result<(), Error> {
         let text = text.trim();
-        if !text.is_empty() {
-            self.fetching.search(repository, text.to_owned());
+        if text.is_empty() {
+            Ok(())
+        } else {
+            self.fetching.search(repository, text.to_owned())
+        }
+    }
+
+    /// Fetches the placeholders `numbers` of the Inbox, which the user scrolled to, in batches of 50, and
+    /// keeps them in the cache (#466). The `changed` event follows, and the Inbox then draws their rows in
+    /// the placeholders' places. Answers the numbers the core handled, so the window asks again for the rest.
+    /// A number the core handled is asked for once, and one it couldn't handle comes back for a later ask.
+    /// Placeholders the user never scrolled to cost no request.
+    pub fn fill_inbox_placeholders(
+        &self,
+        repository: RepositoryName,
+        numbers: Vec<u32>,
+    ) -> Result<Vec<u32>, Error> {
+        if numbers.is_empty() {
+            Ok(Vec::new())
+        } else {
+            self.fetching.fill_placeholders(repository, numbers)
         }
     }
 
@@ -409,6 +437,33 @@ impl Calls {
         settings.map(|view| view.loaded)
     }
 
+    /// Posts a Conversation comment and waits until the Store has kept GitHub's answer.
+    pub fn post_comment(
+        &self,
+        item: (RepositoryName, u32),
+        body: String,
+        checking: Option<Box<dyn FnOnce() + Send>>,
+    ) -> Result<(), Error> {
+        if body.trim().is_empty() {
+            return Err(Error::new(
+                ErrorKind::QueryRefused,
+                "Write a comment before sending.",
+            ));
+        }
+        self.fetching.send_comment(item, body, checking)
+    }
+
+    /// Closes an Issue or PR and waits until the Store has kept GitHub's answer.
+    pub fn close_on_github(
+        &self,
+        item: (RepositoryName, u32),
+        close: CloseAction,
+        checking: Option<Box<dyn FnOnce() + Send>>,
+    ) -> Result<(), Error> {
+        self.fetching
+            .write_item(item, crate::fetching::WriteAction::Close(close), checking)
+    }
+
     /// Refreshes the open Repository now.
     pub fn refresh(&self) {
         self.fetching.refresh();
@@ -528,6 +583,15 @@ impl Calls {
         self.fetching.switch_show_muted(repository, show)
     }
 
+    /// Undoes the last successful Archive or Mute in `repository`, if one is held (#1071).
+    pub fn undo(
+        &self,
+        repository: RepositoryName,
+        expected_id: Option<u32>,
+    ) -> Result<UndoOutcome, Error> {
+        self.fetching.undo(repository, expected_id)
+    }
+
     /// Says the Repository the user typed is one Tsugiki has, or else asks GitHub what adding it would load,
     /// and waits for its answer.
     pub fn check_repository(&self, typed: RepositoryName) -> Result<NameCheck, Error> {
@@ -549,6 +613,7 @@ impl Calls {
         source: MirrorSource,
     ) -> Result<Home, Error> {
         let view = self.settings.add_repository(repository, source)?;
+        self.fetching.clear_undo();
         self.start(&view);
         Ok(view.home)
     }
@@ -558,6 +623,7 @@ impl Calls {
     /// gave since, which `machine.toml` may have failed to keep.
     pub fn open_repository(&self, repository: RepositoryName) -> Result<Home, Error> {
         let view = self.settings.open_repository(repository)?;
+        self.fetching.clear_undo();
         if let Home::Repository { repository, .. } = &view.home {
             self.open(&repository.name, None);
         }

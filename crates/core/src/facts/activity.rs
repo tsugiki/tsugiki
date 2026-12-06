@@ -8,6 +8,7 @@ use specta::Type;
 use time::OffsetDateTime;
 
 use crate::login::Login;
+use crate::repository::RepositoryName;
 
 /// The kinds of thing a person, or a backport bot's failure, adds to a timeline.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -101,6 +102,116 @@ pub enum ShowMuted {
     #[default]
     Off,
     On,
+}
+
+/// Which local hiding action an undo entry reverts (#1071).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum UndoAction {
+    Archive,
+    Mute,
+}
+
+/// The single in-memory Undo entry currently held by the session, if any (#1071).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct UndoAvailable {
+    pub id: u32,
+    /// The window's action ID (`Asked::id`) that created this entry, when the action carried one.
+    pub action_id: Option<u32>,
+    pub repository: RepositoryName,
+    pub action: UndoAction,
+    pub key: ItemKey,
+}
+
+/// Monotonic Store row ID for a recorded local triage action, used as the paging cursor (#1172).
+/// The window receives it as a JS number, which represents integers up to 2^53.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type,
+)]
+#[serde(transparent)]
+pub struct ActionHistoryId(#[specta(type = specta_typescript::Number)] i64);
+
+impl ActionHistoryId {
+    pub const fn new(id: i64) -> Self {
+        Self(id)
+    }
+
+    pub const fn get(self) -> i64 {
+        self.0
+    }
+}
+
+/// A local triage action taken on an Issue or PR (#1172).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ItemAction {
+    Archive,
+    Unarchive,
+    Mute,
+    Unmute,
+    MarkSeen,
+    MarkUnseen,
+    Pin,
+    Unpin,
+}
+
+/// A local triage action taken on an author (#1172).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthorAction {
+    MuteAuthor,
+    UnmuteAuthor,
+}
+
+/// Recorded local triage action and its target (#1172).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "target", rename_all = "snake_case")]
+pub enum RecordedAction {
+    Item {
+        action: ItemAction,
+        key: ItemKey,
+        title: Option<String>,
+    },
+    Author {
+        action: AuthorAction,
+        author: Login,
+    },
+}
+
+/// One recorded local triage action in a Repository's Action history (#1172).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct ActionHistoryEntry {
+    pub id: ActionHistoryId,
+    #[serde(flatten)]
+    pub action: RecordedAction,
+    #[serde(with = "time::serde::rfc3339")]
+    #[specta(type = String)]
+    pub at: OffsetDateTime,
+    pub undone: bool,
+}
+
+/// The page of Action history the window asks for (#1172).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ActionHistoryPage {
+    /// The newest batch of entries.
+    Latest,
+    /// The next older batch: entries older than `after`.
+    Older { after: ActionHistoryId },
+    /// Bounded refresh: entries newer than `after` plus updates to specific loaded `ids`.
+    Updates {
+        after: ActionHistoryId,
+        ids: Vec<ActionHistoryId>,
+    },
+}
+
+/// A page of a Repository's Action history (#1172).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct ActionHistory {
+    /// Recorded local triage actions, newest first.
+    pub entries: Vec<ActionHistoryEntry>,
+    /// Cursor for the next older page, or nothing once no older entry exists in the store.
+    pub older: Option<ActionHistoryId>,
 }
 
 /// The facts New activity and Needs attention read about a Repository's items, all in one go, so ranking a

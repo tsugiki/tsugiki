@@ -77,6 +77,13 @@
   <button aria-current={current({ kind: "archived" })} onclick={() => onselect({ kind: "archived" })}>
     <span>Archived</span>
   </button>
+  <!-- Action history is an inspection log of local triage actions, so it has no count (#1172). -->
+  <button
+    aria-current={current({ kind: "action_history" })}
+    onclick={() => onselect({ kind: "action_history" })}
+  >
+    <span>Action history</span>
+  </button>
   {#if filters.length > 0}
     <h2 class="small-heading">Filters</h2>
   {/if}

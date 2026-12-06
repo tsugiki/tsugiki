@@ -2894,7 +2894,7 @@ fn unpinning(harness: &Harness, settings: &RepositorySettings, number: u32) {
         number,
     };
     let (saved, change) = keep_mark(&harness.db.store, settings, marked);
-    saved.unwrap();
+    drop(saved.unwrap());
     assert_eq!(change.items, [number]);
 }
 

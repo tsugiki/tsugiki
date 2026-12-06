@@ -74,11 +74,11 @@ export function worksInTextBox(action: Action): boolean {
   return IN_TEXT_BOX.has(action);
 }
 
-/** Whether `name` types in a text box: a plain key, Backspace and Delete, a capital letter such as Shift+Q,
- * and Ctrl+Alt with a key that types, which AltGr sends on Windows, as on Ctrl+Alt+B or a German Ctrl+Alt+Q,
- * unless its action works in a text box. */
+/** Whether `name` types or edits in a text box: a plain key, Backspace and Delete, a capital letter such as
+ * Shift+Q, Ctrl+Z for the box's own undo (#1071), and Ctrl+Alt with a key that types, which AltGr sends on
+ * Windows, as on Ctrl+Alt+B or a German Ctrl+Alt+Q, unless its action works in a text box. */
 export function typesInTextBox(name: string): boolean {
-  if (/^(?:shift\+)?(?:.|backspace|delete)$/.test(name)) return true;
+  if (name === "ctrl+z" || /^(?:shift\+)?(?:.|backspace|delete)$/.test(name)) return true;
   const action = actionOn(name);
   return /^ctrl\+alt\+(?:shift\+)?.$/.test(name) && (action === undefined || !IN_TEXT_BOX.has(action));
 }

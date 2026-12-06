@@ -3,6 +3,7 @@
 pub mod activity;
 pub mod checks;
 pub mod clock;
+pub(crate) mod close;
 pub mod filters;
 mod gate;
 mod https;
@@ -42,14 +43,18 @@ use crate::repository::{
 };
 use crate::token::{Token, TokenFrom, TokenKind, WriteScope};
 use tsugiki_token::NodeId;
-pub use tsugiki_token::{RestPath, Selection, Write};
+pub use tsugiki_token::{IssueCloseReason, RestPath, Selection, Write};
 
 /// A write to an Issue or a PR, short of the item's ID, which [`Write`] names it by. The client takes the ID
 /// from the [`WritableRepository`] the write goes to, so no write can name another Repository's item.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToItem {
     /// A comment on an Issue, or on a PR's Conversation.
-    AddComment { body: String },
+    AddComment {
+        body: String,
+    },
+    CloseIssue(IssueCloseReason),
+    ClosePullRequest,
 }
 
 impl ToItem {
@@ -57,6 +62,8 @@ impl ToItem {
     fn on(self, subject: NodeId) -> Write {
         match self {
             Self::AddComment { body } => Write::AddComment { subject, body },
+            Self::CloseIssue(reason) => Write::CloseIssue { subject, reason },
+            Self::ClosePullRequest => Write::ClosePullRequest { subject },
         }
     }
 }

@@ -1,6 +1,12 @@
 <script lang="ts">
   import { onDestroy, tick } from "svelte";
-  import { ActionNotice, authorWords, didWords } from "$lib/state/action-notice.svelte";
+  import {
+    ActionNotice,
+    authorWords,
+    didWords,
+    itemName,
+    undoneWords,
+  } from "$lib/state/action-notice.svelte";
   import type { GitHubItem } from "$lib/state/browser";
   import { lineOf, samePlace, type FileView, type HistoryPlace } from "$lib/state/file-view.svelte";
   import { hud } from "$lib/state/hud.svelte";
@@ -32,6 +38,7 @@
     isMuted,
     sameStop,
     WorkbenchState,
+    type ActionHistoryEntry,
     type Hiding,
     type ItemKey,
     type Landing,
@@ -64,12 +71,15 @@
   import type { PaletteAction, PaletteName } from "./Palette.svelte";
   import PaneEdge from "./PaneEdge.svelte";
   import PersonLink from "./PersonLink.svelte";
+  import PopupMenu, { type MenuClose, type MenuEntry } from "./PopupMenu.svelte";
   import PrDetail from "./PrDetail.svelte";
   import Sidebar from "./Sidebar.svelte";
   import SidebarIcons from "./SidebarIcons.svelte";
   import StateIcon from "./StateIcon.svelte";
   import UnstoredDetail from "./UnstoredDetail.svelte";
   import {
+    actionTimeTip,
+    actionWords,
     ago,
     ageTip,
     detailWords,
@@ -98,6 +108,7 @@
     review_requests: "Nobody has asked you for a review.",
     stale_reviews: "No Review of yours is stale.",
     archived: "Nothing archived. E archives the item under the cursor.",
+    action_history: "No triage actions recorded for this Repository yet.",
     inbox: "Nothing open here yet. The first sync lists the open Issues and PRs as it finds them.",
     /** Names the key that pins as the user bound it, or none while it has none (#489). The words hold too
      * when each pin is Muted, which the view leaves out. */
@@ -140,6 +151,13 @@
 
   /** What the last action on an item did, which the action panel says (#1072). */
   const notice = new ActionNotice();
+  /** The action ID the current action panel notice was shown for, if undoable (#1071). */
+  let noticeActionId = $state<number>();
+  /** Monotonic sequence of triage and Undo actions so a late Undo reload never overwrites a newer action
+   * (#1071). */
+  let actionSeq = 0;
+  /** Undo entry ID currently in flight, so a repeat press for the same entry is ignored (#1071). */
+  let undoingId: number | undefined;
 
   // A window can stay open between syncs, so "3h ago" moves on by itself.
   const clock = minuteClock();
@@ -148,13 +166,23 @@
   const workbench = $derived(
     new WorkbenchState(name, { landed: cursorLanded, order: () => panes.order, changing: listChanging }),
   );
+  /** The committed Undo entry ID matching the current action panel notice, if any (#1071). */
+  const panelUndoId = $derived(
+    noticeActionId !== undefined &&
+      workbench.undoAvailable !== null &&
+      workbench.undoAvailable.action_id === noticeActionId
+      ? workbench.undoAvailable.id
+      : undefined,
+  );
+  let rowMenu = $state<{ stop: Stop; view: SidebarView; x: number; y: number }>();
   const QUICK_OPEN_RECENT_LIMIT = 20;
+  type DetailVisit = { place: HistoryPlace; issueScroll?: IssueViewState["scroll"] };
   /** The Issues, PRs and file views the Detail pane has shown, which Alt+← and Alt+→ go back and forward
    * through. Each Repository has its own. */
   const visits = $derived.by(() => {
     void name;
-    return new Visits<HistoryPlace>(samePlace, {
-      key: (place) => lineOf(place).number,
+    return new Visits<DetailVisit>((one, other) => samePlace(one.place, other.place), {
+      key: ({ place }) => lineOf(place).number,
       limit: QUICK_OPEN_RECENT_LIMIT + 1,
     });
   });
@@ -166,7 +194,12 @@
       opened.stop();
       swap(undefined);
       links.forget();
+      rowMenu = undefined;
       markProblem = undefined;
+      undoProblem = undefined;
+      noticeActionId = undefined;
+      undoingId = undefined;
+      actionSeq += 1;
       notice.clear();
     };
   });
@@ -198,6 +231,8 @@
   const links = new LinkOpener();
   /** The reason the last Mark Seen or Mark Unseen didn't reach the core. */
   let markProblem = $state<string>();
+  /** Why Undo couldn't run or was refused, if it was (#1071). */
+  let undoProblem = $state<string>();
   let list = $state<HTMLElement>();
   let home = $state<HTMLElement>();
 
@@ -243,6 +278,7 @@
   // again.
   $effect(() => {
     void workbench.items;
+    void workbench.actionHistory;
     readOlderNearEnd();
     fillPlaceholdersNearScreen();
   });
@@ -272,14 +308,14 @@
     const shown = detail?.number;
     return visits
       .recent()
-      .map(lineOf)
+      .map(({ place }) => lineOf(place))
       .filter((stop) => stop.number !== shown)
       .slice(0, QUICK_OPEN_RECENT_LIMIT)
       .map((stop) => ({ stop, title: headlineOf(stop.number) }));
   }
 
   /** A place's name in the history's lists: its item's headline, after the path for a file view. */
-  const placeName = (place: HistoryPlace) =>
+  const placeName = ({ place }: DetailVisit) =>
     place.kind === "file"
       ? `${place.view.place.path} · ${headlineOf(place.line.number)}`
       : headlineOf(place.number);
@@ -290,8 +326,8 @@
    * nothing open once the user finished with the last item of the list, the history is still at that item,
    * so a step back opens it again (#982). */
   function goThrough(steps: number) {
-    const place = visits.go(detail === undefined && steps < 0 ? steps + 1 : steps);
-    if (place) open(place, "through");
+    const visit = visits.go(detail === undefined && steps < 0 ? steps + 1 : steps);
+    if (visit) showVisit(visit, "through");
   }
 
   /** What hears of each file view the user opens over PR `line`'s Files tab, or closes with Back or Esc,
@@ -300,7 +336,7 @@
   function fileViewMoved(line: Stop) {
     const history = visits;
     return (view: FileView | undefined) => {
-      history.visit(view ? { kind: "file", line, view } : line);
+      history.visit({ place: view ? { kind: "file", line, view } : line });
     };
   }
 
@@ -318,11 +354,19 @@
     if (e.type === "mouseup" && keysActive) goThrough(e.button === 3 ? -1 : 1);
   }
 
+  function open(place: HistoryPlace, how: "open" | "back" | "pick" = "open") {
+    const visit = visits.visit({ place });
+    if (place.kind === "issue") {
+      const resumed = how === "back" && kept?.number === place.number ? kept : undefined;
+      visit.issueScroll = { top: resumed?.scroll.top ?? 0 };
+    }
+    showVisit(visit, how);
+  }
+
   /**
    * Shows the Issue or PR on line `stop` in the Detail pane. The PR already on show switches tabs instead,
-   * and the Issue already on show reads GitHub again. Each counts as a visit, unless the history went
-   * `"through"` the visits to it. Going `"back"` to the Issue the PR on show came from, or through the
-   * visits to it, shows its view as it was and counts as no new opening. Both move the focus with the
+   * and the Issue already on show reads GitHub again. Going `"back"` to the Issue the PR on show came
+   * from, or through history to that Issue, resumes its hidden view. Both move the focus with the
    * cursor, so the row the user left doesn't look selected too, and Enter doesn't open it again. A pick
    * from the history's list can land on the item on show, which then only takes the cursor.
    *
@@ -336,10 +380,9 @@
    * A `"pick"` from quick open opens as a click does, except that the cursor takes the focus, as the palette
    * has just handed it back, and the PR on show stays on its tab.
    */
-  function open(place: HistoryPlace, how: "open" | "back" | "through" | "pick" = "open") {
+  function showVisit({ place, issueScroll }: DetailVisit, how: "open" | "back" | "through" | "pick") {
     const stop = lineOf(place);
     const fileView = place.kind === "file" ? place.view : undefined;
-    if (how !== "through") visits.visit(place);
     workbench.moveTo(stop);
     if (how !== "open" && fileView === undefined) focusCursor();
     if (stop.kind === "pull_request" && detail instanceof PrViewState && sameStop(detail.line, stop)) {
@@ -347,20 +390,20 @@
       showFileView(detail, fileView);
       return;
     }
-    if (stop.kind === "issue" && kept?.number === stop.number) {
+    if (issueScroll && kept?.number === stop.number) {
       const resumed = kept;
+      resumed.scroll = issueScroll;
       swap(resumed);
       if (how === "back" || how === "through") {
         resumed.show();
         return;
       }
-      // Opening the Issue from the list starts at the top. Going back to it leaves the user where they were.
-      resumed.scrollTop = 0;
     }
     const onShow =
       stop.kind === "issue" && detail instanceof IssueViewState && detail.number === stop.number
         ? detail
         : undefined;
+    if (onShow && issueScroll) onShow.scroll = issueScroll;
     if (how === "through" && onShow) return;
     hud.issueOpened(stop.number);
     if (onShow) {
@@ -382,9 +425,16 @@
             fileViewMoved(stop),
             () => diffPeek,
           );
+    if (next instanceof IssueViewState && issueScroll) next.scroll = issueScroll;
     swap(next);
     void next.load();
     if (next instanceof PrViewState) showFileView(next, fileView);
+  }
+
+  /** Opens the Issue or PR targeted by an Action history entry in the Detail pane (#1172). */
+  function openHistoryItem(entry: Extract<ActionHistoryEntry, { target: "item" }>) {
+    if (entry.title !== null) titles.set(entry.key.number, entry.title);
+    open({ number: entry.key.number, kind: entry.key.kind, issue: undefined });
   }
 
   /** Saves the Inbox's search as a Filter named `name` that searches `query`, and answers the core's reason
@@ -576,19 +626,29 @@
   }
 
   /** Says what went wrong with a mark that `marking` makes, unless the window has left the Repository it
-   * was made in by the time it's done, and gives it back. Once the core has kept it, says what `words` did
-   * in the action panel (#1072). */
+   * was made in by the time it's done, and gives it back. Once queued, says what `words` did in the action
+   * panel (#1072). Undo availability itself comes from the core after the store commits (#1071). */
   async function sayMarkProblem(
     words: string,
     marking: (opened: WorkbenchState) => Promise<string | undefined>,
+    options?: { undo?: boolean },
   ) {
+    actionSeq += 1;
     const opened = workbench;
-    const problem = await marking(opened);
+    const running = marking(opened);
+    const actionId = options?.undo ? WorkbenchState.lastActionId : undefined;
+    const problem = await running;
     if (workbench === opened) {
       markProblem = problem;
+      undoProblem = undefined;
       // A refused action says why in the alert alone; the panel keeps no stale word of the last one (#1072).
-      if (problem === undefined) notice.show(words);
-      else notice.clear();
+      if (problem === undefined) {
+        noticeActionId = actionId;
+        notice.show(words, { undo: actionId !== undefined });
+      } else {
+        noticeActionId = undefined;
+        notice.clear();
+      }
     }
     return problem;
   }
@@ -751,10 +811,14 @@
       const hiding = detailHiding();
       return hiding && { ...hiding, muted: detailMuted(), byAuthor: detailByMutedAuthor() };
     }
-    const stop = workbench.underCursor;
-    const hiding = stop && workbench.hidingBy(stop);
-    const byAuthor = stop !== undefined && workbench.hiddenHolding(stop, "muted_author") !== undefined;
-    return stop && hiding && { ...hiding, muted: workbench.mutedHolding(stop), byAuthor };
+    return rowHiding(workbench.underCursor);
+  }
+
+  function rowHiding(stop: Stop | undefined) {
+    if (!stop) return undefined;
+    const hiding = workbench.hidingBy(stop);
+    const byAuthor = workbench.hiddenHolding(stop, "muted_author") !== undefined;
+    return hiding && { ...hiding, muted: workbench.mutedHolding(stop), byAuthor };
   }
 
   /** What `E` does for a press `at`: on a row of the Archived view it unarchives the item that holds the row
@@ -772,7 +836,10 @@
   /** What `M` does for a press `at`: it unmutes a Muted item, and mutes any other, the item `keyHiding`
    * names (#492). On a Muted author's item it does nothing, as Unmute author is the way back (#494). */
   function keyMute(at: KeyTarget): (() => void) | undefined {
-    const hiding = keyHiding(at);
+    return muteRun(keyHiding(at));
+  }
+
+  function muteRun(hiding: ReturnType<typeof rowHiding>): (() => void) | undefined {
     if (!hiding || hiding.byAuthor) return undefined;
     return hiding.muted ? () => void unmute(hiding.key) : () => void mute(hiding);
   }
@@ -828,6 +895,57 @@
     return pin && (() => void togglePin(pin));
   }
 
+  function rowEntries(stop: Stop): MenuEntry[] {
+    const hiding = rowHiding(stop);
+    if (!hiding) return [];
+    const archived = workbench.hiddenHolding(stop, "archived") !== undefined;
+    const author = workbench.muteAuthorOf(stop);
+    const pin = stop.kind === "issue" ? workbench.pinOf(stop) : undefined;
+    const entries: MenuEntry[] = [
+      {
+        label: archived ? "Unarchive" : "Archive",
+        run: hiding.muted ? undefined : () => void (archived ? unarchive(hiding.key) : archive(hiding)),
+      },
+      { label: hiding.muted ? "Unmute" : "Mute", run: muteRun(hiding) },
+      {
+        label: author?.kind === "unmute" ? "Unmute author" : "Mute author",
+        run: author && muteAuthorRun(author, stop),
+      },
+    ];
+    if (pin) entries.push({ label: pin.pinned ? "Unpin" : "Pin", run: () => void togglePin(pin) });
+    return entries;
+  }
+
+  function showRowMenu(stop: Stop, x: number, y: number) {
+    workbench.moveTo(stop);
+    rowMenu = { stop, view: workbench.selected, x, y };
+  }
+
+  function rowContext(e: MouseEvent, stop: Stop) {
+    if (keysActive) {
+      e.preventDefault();
+      showRowMenu(stop, e.clientX, e.clientY);
+    }
+  }
+
+  function closeRowMenu(reason: MenuClose) {
+    const stop = rowMenu?.stop;
+    rowMenu = undefined;
+    if (reason !== "focus-away") rowOf(stop)?.line.focus({ preventScroll: true });
+  }
+
+  $effect(() => {
+    if (
+      rowMenu &&
+      (!keysActive ||
+        panes.hidden("list") ||
+        rowMenu.view !== workbench.selected ||
+        !sameStop(workbench.underCursor, rowMenu.stop))
+    ) {
+      rowMenu = undefined;
+    }
+  });
+
   /** Pins the Issue `pin` names, or unpins it if the user pinned it, which moves the cursor on from the
    * selected item where the pin or unpin takes it out of the view on show (#1052). */
   async function togglePin({ number, pinned }: Pin) {
@@ -837,12 +955,48 @@
 
   /** Archive on `archived`, which moves the cursor on from the selected item (#1052). */
   async function archive(archived: Hiding) {
-    await sayMarkProblem(didWords(archived.key, "archived"), (opened) => opened.archive(archived));
+    await sayMarkProblem(didWords(archived.key, "archived"), (opened) => opened.archive(archived), {
+      undo: true,
+    });
   }
 
   /** Mute on `muted`, which moves the cursor on from the selected item (#1052). */
   async function mute(muted: Hiding) {
-    await sayMarkProblem(didWords(muted.key, "muted"), (opened) => opened.mute(muted));
+    await sayMarkProblem(didWords(muted.key, "muted"), (opened) => opened.mute(muted), {
+      undo: true,
+    });
+  }
+
+  /** Undoes the last successful Archive or Mute in this Repository (#1071). */
+  async function undo(id: number | undefined, expectedId?: number) {
+    if (id === undoingId) return;
+    undoingId = id;
+    const opened = workbench;
+    const seq = ++actionSeq;
+    const outcome = await opened.undo(expectedId);
+    if (undoingId === id) undoingId = undefined;
+    if (workbench !== opened || seq !== actionSeq) return;
+    noticeActionId = undefined;
+    if (outcome.kind === "failed") {
+      undoProblem = `Tsugiki couldn't undo: ${outcome.message}`;
+      notice.clear();
+      return;
+    }
+    if (outcome.kind === "refused") {
+      undoProblem = outcome.reason;
+      notice.clear();
+      return;
+    }
+    if (outcome.kind === "nothing") {
+      notice.clear();
+      return;
+    }
+    markProblem = undefined;
+    undoProblem = undefined;
+    notice.show(undoneWords(outcome.key, outcome.action));
+    if (followsCursor(document.activeElement)) {
+      focusCursor();
+    }
   }
 
   /** Unmutes the item `key` names. */
@@ -1067,8 +1221,11 @@
   }
 
   /** Whether the view selected keeps its own order, and so has no switch of order: the Inbox, the latest
-   * update first, and Archived, the last archived first. */
-  const ownOrder = () => workbench.selected.kind === "inbox" || workbench.selected.kind === "archived";
+   * update first, Archived, the last archived first, and Action history, newest first. */
+  const ownOrder = () =>
+    workbench.selected.kind === "inbox" ||
+    workbench.selected.kind === "archived" ||
+    workbench.selected.kind === "action_history";
 
   /** Whether the list greys the row of `row`: in the Inbox, each row a Muted author wrote that it shows
    * (#825). */
@@ -1088,6 +1245,7 @@
       { title: "View: Inbox", run: () => showView({ kind: "inbox" }) },
       { title: "View: Stale Reviews", run: () => showView({ kind: "stale_reviews" }) },
       { title: "View: Archived", run: () => showView({ kind: "archived" }) },
+      { title: "View: Action History", run: () => showView({ kind: "action_history" }) },
       { title: "View: Pinned Issues", run: () => showView({ kind: "pinned" }) },
       // Each shape but the one on show, so a hidden Sidebar offers both.
       ...(panes.hidden("sidebar") || !panes.sidebarIcons
@@ -1278,6 +1436,10 @@
     mute: (at) => once(keyMute(at)),
     // It has no key unless `[keys]` gives it one (#494).
     mute_author: (at) => once(keyMuteAuthor(at)),
+    undo: () => {
+      const id = workbench.undoAvailable?.id;
+      return id !== undefined ? once(() => void undo(id)) : undefined;
+    },
     pin: (at) => once(keyPin(at)),
     toggle_issue_list: () => (held) => {
       if (!held) void toggleListByKey();
@@ -1486,6 +1648,23 @@
    */
   function onkeydown(e: KeyboardEvent) {
     if (!keysActive) return;
+    if (
+      (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) &&
+      !e.altKey &&
+      !e.ctrlKey &&
+      !e.metaKey
+    ) {
+      const at = keyTarget(e.target, paneOf);
+      const row = !at.textBox && inList(at) && cursorRow();
+      if (row) {
+        e.preventDefault();
+        if (!e.repeat) {
+          const { left, bottom } = row.box.getBoundingClientRect();
+          showRowMenu(row.stop, left, bottom);
+        }
+        return;
+      }
+    }
     const key = keyName(e, currentOs());
     runKey(key, actionOn(key), e);
   }
@@ -1524,7 +1703,7 @@
     } else if ((key === "home" || key === "end") && forDetail(at)) {
       e.preventDefault();
       scrollDetailTo(key === "home" ? "start" : "end");
-    } else if (key === "arrowdown" || key === "arrowup") {
+    } else if ((key === "arrowdown" || key === "arrowup") && workbench.shown.kind !== "action_history") {
       e.preventDefault();
       moveCursor(key === "arrowdown" ? 1 : -1);
     } else if (
@@ -1583,6 +1762,7 @@
     aria-labelledby={`title-${rowId}`}
     aria-describedby={icon ? `state-${rowId}` : undefined}
     aria-current={sameStop(workbench.cursor, stop) ? "true" : undefined}
+    aria-haspopup="menu"
     onclick={() => {
       open(stop);
     }}
@@ -1603,7 +1783,13 @@
 <!-- A PR's or a Backport's row in an unfolded tree: its headline, and its facts under it. -->
 {#snippet pullRequest(row: WorkbenchRow, issue: number | undefined)}
   {@const stop: Stop = { number: row.number, kind: "pull_request", issue }}
-  <div class={["row", { greyed: greyed(row) }]} data-row={lineName(stop)} title={updatedTip(row)}>
+  <div
+    class={["row", { greyed: greyed(row) }]}
+    role="presentation"
+    data-row={lineName(stop)}
+    title={updatedTip(row)}
+    oncontextmenu={(e) => rowContext(e, stop)}
+  >
     <span class="headline">
       {@render line(stop, row, false, prIcon(row))}
     </span>
@@ -1665,7 +1851,12 @@
     issue: undefined,
   }}
     <li class={["item", { attention: item.attention !== null }]}>
-      <div class={["row", { greyed: greyed(item) }]} data-row={lineName(stop)}>
+      <div
+        class={["row", { greyed: greyed(item) }]}
+        role="presentation"
+        data-row={lineName(stop)}
+        oncontextmenu={(e) => rowContext(e, stop)}
+      >
         <span class="people">
           {#if item.kind === "issue"}
             {#if item.people.length === 0}
@@ -1761,6 +1952,9 @@
   {#if markProblem}
     <p role="alert">{`Tsugiki couldn't mark this item: ${markProblem}`}</p>
   {/if}
+  {#if undoProblem}
+    <p role="alert">{undoProblem}</p>
+  {/if}
   {#if workbench.switchProblem}
     <p role="alert">{`Tsugiki couldn't save the Filter's switch: ${workbench.switchProblem}`}</p>
   {/if}
@@ -1768,7 +1962,11 @@
     <p role="alert">{`Tsugiki couldn't switch Show muted: ${workbench.showMutedProblem}`}</p>
   {/if}
   {#if workbench.olderError}
-    <p role="alert">{`Tsugiki can't read the Inbox's older items: ${workbench.olderError}`}</p>
+    <p role="alert">
+      {workbench.shown.kind === "action_history"
+        ? `Tsugiki can't read older Action history: ${workbench.olderError}`
+        : `Tsugiki can't read the Inbox's older items: ${workbench.olderError}`}
+    </p>
   {/if}
   {#if panes.problem}
     <p role="alert">{panes.problem}</p>
@@ -1865,9 +2063,13 @@
     />
   {/if}
   {#if !panes.hidden("list")}
+    {@const isActionHistory = workbench.shown.kind === "action_history"}
     {@const searchProgress = workbench.selected.kind === "inbox" ? workbench.searchProgress : undefined}
-    {@const noRows = workbench.items?.length === 0 && workbench.muted.length === 0}
-    {@const emptySearch = noRows && workbench.selected.kind === "inbox" && workbench.search.trim() !== ""}
+    {@const noRows = isActionHistory
+      ? workbench.actionHistory?.length === 0
+      : workbench.items?.length === 0 && workbench.muted.length === 0}
+    {@const emptySearch =
+      !isActionHistory && noRows && workbench.selected.kind === "inbox" && workbench.search.trim() !== ""}
     <!-- The list keeps the width the user gave it beside the Detail pane, and fills the window without
          one. -->
     <section
@@ -1951,6 +2153,42 @@
         {#if !emptySearch}
           <p>{EMPTY[workbench.selected.kind]}</p>
         {/if}
+      {:else if isActionHistory && workbench.actionHistory}
+        <ul class="lazy action-history" aria-label="Action history">
+          {#each workbench.actionHistory as entry (entry.id)}
+            <li class={["item", "history-item", { undone: entry.undone }]}>
+              <div class="row">
+                <span class="history-meta">
+                  <span class="history-action">
+                    <span>{actionWords(entry)}</span>
+                    {#if entry.undone}
+                      <small class="undone-badge">Undone</small>
+                    {/if}
+                  </span>
+                  <small class="age" title={actionTimeTip(entry)}>{ago(entry.at, clock.now)}</small>
+                </span>
+                <span class="headline">
+                  {#if entry.target === "item"}
+                    <button
+                      class="link title"
+                      onclick={() => {
+                        openHistoryItem(entry);
+                      }}
+                    >
+                      <span class="title-text">
+                        <code>{itemName(entry.key)}</code>{#if entry.title !== null}{` ${entry.title}`}{/if}
+                      </span>
+                    </button>
+                  {:else}
+                    <span class="history-author">
+                      <PersonLink login={entry.author} onopen={openPerson} />
+                    </span>
+                  {/if}
+                </span>
+              </div>
+            </li>
+          {/each}
+        </ul>
       {:else if workbench.items}
         <!-- The Inbox can hold every open item the cache does, so the browser draws only its rows on
              screen. -->
@@ -1984,6 +2222,17 @@
         </p>
       {/if}
     </section>
+    {#if rowMenu}
+      {#key rowMenu}
+        <PopupMenu
+          x={rowMenu.x}
+          y={rowMenu.y}
+          label={`Actions for #${String(rowMenu.stop.number)}`}
+          entries={rowEntries(rowMenu.stop)}
+          onclose={closeRowMenu}
+        />
+      {/key}
+    {/if}
     {#if detail || unstored}
       <PaneEdge
         label="Workbench width"
@@ -2056,7 +2305,14 @@
 
 <!-- Says what the last action on an item did (#1072). It stays in the page while it says nothing, so a
      screen reader announces each change. -->
-<ActionPanel {notice} {hud} {statusBarHeight} onclearance={(room) => (panelClearance = room)} />
+<ActionPanel
+  {notice}
+  {hud}
+  {statusBarHeight}
+  canUndo={panelUndoId !== undefined}
+  onclearance={(room) => (panelClearance = room)}
+  onundo={() => void undo(panelUndoId, panelUndoId)}
+/>
 
 <style>
   /* The panes take the window's height, and each scrolls by itself. The wheel stops at a pane's end, even
@@ -2375,6 +2631,38 @@
     padding: 7px 10px 7px 15px;
     font-size: 12px;
     color: var(--fg-muted);
+  }
+
+  /* Action history entries: action and timestamp above the target Item or author (#1172). */
+  .history-meta {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--fg-muted);
+  }
+
+  .history-action {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  .history-item.undone .history-action {
+    color: var(--fg-muted);
+  }
+
+  .undone-badge {
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--fg-muted);
+  }
+
+  .history-author {
+    font-size: 13px;
   }
 
   /* Windows' contrast themes draw every border in their own colour, the clear ones too, and drop the

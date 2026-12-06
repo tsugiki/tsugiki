@@ -173,6 +173,45 @@ fn full_scans(connection: &Connection, sql: &str) -> Vec<String> {
     scans
 }
 
+/// Runs all Action history page queries so the query-plan check sees every SQL path (#1172).
+fn read_action_history_pages(
+    connection: &Connection,
+    repository: &RepositoryName,
+    history_id: crate::facts::activity::ActionHistoryId,
+) {
+    assert_eq!(
+        action_history::read(connection, repository, ActionHistoryPage::Latest)
+            .unwrap()
+            .entries
+            .len(),
+        1
+    );
+    assert!(
+        action_history::read(
+            connection,
+            repository,
+            ActionHistoryPage::Older { after: history_id },
+        )
+        .unwrap()
+        .entries
+        .is_empty()
+    );
+    assert_eq!(
+        action_history::read(
+            connection,
+            repository,
+            ActionHistoryPage::Updates {
+                after: history_id,
+                ids: vec![history_id],
+            },
+        )
+        .unwrap()
+        .entries
+        .len(),
+        1
+    );
+}
+
 /// Each statement the reads a screen waits on run, as SQLite traces them. One row in each table makes a
 /// query inside a loop over rows run too. A query behind a condition these rows don't meet stays unseen.
 fn view_statements(connection: &mut Connection) -> Vec<String> {
@@ -336,6 +375,21 @@ fn view_statements(connection: &mut Connection) -> Vec<String> {
         }],
     });
     patch_ids::save(connection, &cpython, &patched).unwrap();
+    let history_id = {
+        let tx = connection.transaction().unwrap();
+        let id = action_history::record(
+            &tx,
+            &cpython,
+            action_history::ActionEntry::Item(
+                crate::facts::activity::ItemAction::Archive,
+                ItemKey::Issue { number: 1 },
+            ),
+            saved_at,
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        id
+    };
     let (seen, statements) = mpsc::channel();
     let trace = move |event: TraceEvent<'_>| {
         if let TraceEvent::Stmt(_, sql) = event {
@@ -347,6 +401,7 @@ fn view_statements(connection: &mut Connection) -> Vec<String> {
     let read = read_work_facts(connection, &cpython).unwrap();
     assert_eq!(read.pull_requests.len(), 1);
     assert_eq!(read_titled(connection, &cpython).unwrap().len(), 2);
+    read_action_history_pages(connection, &cpython, history_id);
     let snapshot = Snapshot {
         transaction: connection.transaction().unwrap(),
         repository: cpython.clone(),
@@ -429,8 +484,9 @@ fn the_plan_check_sees_each_table_a_view_reads() {
         "file_patch_ids",
         "pr_fixes",
         "pr_origins",
+        "action_history",
     ];
-    assert_eq!(tables.map(reads), [true; 22]);
+    assert_eq!(tables.map(reads), [true; 23]);
 }
 
 #[test]

@@ -91,3 +91,8 @@ export function failureSummary(log: string): string {
   const failed = lines.filter((line) => /recipe `[\w-]+` failed/.test(line));
   return [...lines.slice(-30), "", ...failed].join("\n");
 }
+
+/** The full log path a summarized child recipe printed, or `undefined` when it wrote to stdout itself. */
+export function failureLogPath(log: string): string | undefined {
+  return /^Log: (.+)$/m.exec(log)?.[1]?.trim();
+}

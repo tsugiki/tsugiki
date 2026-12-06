@@ -116,7 +116,9 @@ fn a_write_to_a_writable_repository_names_the_item_by_the_id_its_last_read_gave_
     let (github, asked) = answering_once();
     let settings = listed(vec![chosen_read_only(cpython())]);
 
-    let answered: Value = send(&github, &settings, &db.reader, thanks_to(gcmon(), 7)).unwrap();
+    let answered: Value = send(&github, &settings, &db.reader, thanks_to(gcmon(), 7))
+        .unwrap()
+        .answer;
 
     assert_eq!(answered["addComment"], comment_made()["addComment"]);
     let input = json!({ "input": { "subjectId": "I_gcmon", "body": "Thanks" } });

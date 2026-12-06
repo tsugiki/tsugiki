@@ -7,44 +7,64 @@
     | { kind: "uncertain"; message: string };
 
   type Draft = { body: string; status: Status };
-  // Issue and PR detail views are keyed by item and may be closed while a send is pending.
-  const sending = new SvelteMap<string, Draft>();
+  // Keep the draft if a send fails after the user leaves the Conversation.
+  const drafts = new SvelteMap<string, Draft>();
 </script>
 
 <script lang="ts">
   import { untrack } from "svelte";
   import { pointsBackIn } from "$lib/state/answer";
-  import { postComment } from "$lib/state/conversation";
+  import { postComment } from "$lib/state/item-write";
+  import type { RepositoryState } from "$lib/state/repository-state.svelte";
+  import CloseItem from "./CloseItem.svelte";
   import { stampOf } from "./time";
 
-  let { repository, number }: { repository: string; number: number } = $props();
+  let {
+    repository,
+    number,
+    kind,
+    open,
+    repositoryState,
+  }: {
+    repository: string;
+    number: number;
+    kind: "issue" | "pull_request";
+    open: boolean;
+    repositoryState?: RepositoryState | undefined;
+  } = $props();
   const item = untrack(() => `${repository.toLowerCase()}#${String(number)}`);
   const empty = $state<Draft>({ body: "", status: { kind: "ready" } });
-  const draft = sending.get(item) ?? empty;
+  const draft = drafts.get(item) ?? empty;
   const locked = $derived(
     draft.status.kind === "sending" || draft.status.kind === "checking" || draft.status.kind === "uncertain",
   );
   const cannotSend = $derived(locked || draft.body.trim() === "");
 
-  async function send(event: SubmitEvent) {
+  function send(event: SubmitEvent) {
     event.preventDefault();
-    if (cannotSend) return;
+    void post();
+  }
+
+  async function post(): Promise<boolean> {
+    if (cannotSend) return false;
     draft.status = { kind: "sending" };
-    sending.set(item, draft);
+    const sent = draft.status;
+    drafts.set(item, draft);
     const answer = await postComment(repository, number, draft.body, () => {
-      if (draft.status.kind === "sending") draft.status = { kind: "checking" };
+      if (draft.status === sent) draft.status = { kind: "checking" };
     });
-    sending.delete(item);
     if (answer.status === "ok") {
       draft.body = "";
       draft.status = { kind: "ready" };
-      return;
+      drafts.delete(item);
+      return true;
     }
     const { error } = answer;
     draft.status =
       !("kind" in error) || error.kind === "write_outcome_unknown"
         ? { kind: "uncertain", message: error.message }
         : { kind: "refused", message: error.message, resetsAt: pointsBackIn(error) };
+    return false;
   }
 </script>
 
@@ -56,7 +76,10 @@
       rows="4"
       readonly={locked}
       oninput={() => {
-        if (draft.status.kind === "refused") draft.status = { kind: "ready" };
+        if (draft.status.kind === "refused") {
+          draft.status = { kind: "ready" };
+          drafts.delete(item);
+        }
       }}></textarea>
   </label>
   <div class="actions">
@@ -75,6 +98,8 @@
     <button type="submit" disabled={cannotSend}>Send</button>
   </div>
 </form>
+
+<CloseItem {repository} {number} {kind} {open} {repositoryState} comment={{ disabled: cannotSend, post }} />
 
 <style>
   form {

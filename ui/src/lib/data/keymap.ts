@@ -243,6 +243,12 @@ export const KEYMAP = [
     "context": "anywhere"
   },
   {
+    "action": "undo",
+    "title": "Undo",
+    "key": "ctrl+z",
+    "context": "anywhere"
+  },
+  {
     "action": "mark_seen",
     "title": "Mark Seen",
     "key": "q",

@@ -10,6 +10,8 @@ import type {
 import { placeholderItem, workbenchRow } from "$lib/testing/fixtures";
 import { stampOf } from "./time";
 import {
+  actionTimeTip,
+  actionWords,
   ago,
   ageTip,
   backportWords,
@@ -450,4 +452,29 @@ it.each([
 
 it("names a Backport by its branch and state", () => {
   expect(backportWords({ ...row, state: "MERGED", target_branch: "3.14" })).toBe("3.14 Merged");
+});
+
+it("names each local triage action and formats its tooltip timestamp", () => {
+  const at = "2026-11-04T10:00:00Z";
+  const key = { kind: "issue" as const, number: 10 };
+  expect(
+    (["archive", "unarchive", "mute", "unmute", "mark_seen", "mark_unseen", "pin", "unpin"] as const).map(
+      (action) => actionWords({ id: 1, target: "item", action, key, title: null, at, undone: false }),
+    ),
+  ).toEqual([
+    "Archived",
+    "Unarchived",
+    "Muted",
+    "Unmuted",
+    "Marked seen",
+    "Marked unseen",
+    "Pinned",
+    "Unpinned",
+  ]);
+  expect(
+    (["mute_author", "unmute_author"] as const).map((action) =>
+      actionWords({ id: 2, target: "author", action, author: "some-author", at, undone: false }),
+    ),
+  ).toEqual(["Muted author", "Unmuted author"]);
+  expect(actionTimeTip({ at })).toBe(stampOf(at));
 });

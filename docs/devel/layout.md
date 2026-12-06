@@ -36,8 +36,8 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
       then the rest by last update.
     - **By last update**: each item newest first by its last update.
 
-    The Inbox, Archived and Muted keep their own order and show no switch. The items with nothing waiting
-    on the user stay in the one list, with no heading or fold of their own.
+    The Inbox, Archived, Action history and Muted keep their own order and show no switch. The items with
+    nothing waiting on the user stay in the one list, with no heading or fold of their own.
 
     One rule moves the cursor and the Detail pane when the selected item leaves its place, in every list
     ([#1052](https://github.com/tsugiki/tsugiki/issues/1052)). Its terms:
@@ -105,8 +105,13 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
     the focus in the Detail pane still archives. "View: Archived" in the command palette opens the view. `M`
     mutes the item `E` would archive, and the cursor moves on as for `E`; on a Muted item it unmutes it, and
     `Q`, `Shift+Q` and `E` do nothing. A row the list keeps while Muted says "Muted" beside its age. An item's
-    author can be **Muted** too. A footer under the list gives the legend and the list's keys (↑
-    ↓, ← →, E, M, `Alt+←`, `?` for all); it can be switched off.
+    author can be **Muted** too. A right-click moves the cursor to the row and opens its menu.
+    `Shift+F10` or the menu key opens it on the row under the cursor. Archive and Mute act on the
+    item that holds the row, and Mute author acts on the row's author. An Issue row also offers Pin.
+    Each entry shows its undo when available. ↑ and ↓ move between entries, `Enter` picks one, and
+    `Esc` or a click elsewhere closes the menu and returns focus to the row.
+    A footer under the list gives the legend and the list's keys (↑ ↓, ← →, E, M, `Alt+←`, `?` for all).
+    It can be switched off.
 
     `Ctrl+Alt+B`, or "Hide Issue List" in the command palette, hides the list with its footer and its edge,
     so the Detail pane gets its room. The same key, or "Show Issue List", brings it back at its width. In a
@@ -124,6 +129,11 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
     is open.
 
   - **Detail pane** (right): the selected item. That is either an **Issue view** or a **PR view**.
+    - An open Issue offers Completed, Not planned and Duplicate. For Duplicate, enter the canonical Issue
+      as `owner/repo#123` or `#123` in the same Repository. The confirmation shows its Repository and
+      number before sending. An open PR offers Close pull request.
+    - The close action follows Read-only and Offline. The pane shows GitHub's refusal. If the answer is
+      lost, the action waits for Tsugiki to check the item's state before offering another close.
     - Under the title, a button reads "Mark Seen" while the item has New activity or is Marked unseen, and
       "Mark Unseen" otherwise. The command palette's "Mark Seen" and "Mark Unseen" act on what `Q` and
       `Shift+Q` would where the focus was as it opened: the item on show from the Detail pane or with the

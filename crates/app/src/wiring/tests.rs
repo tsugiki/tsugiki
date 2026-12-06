@@ -394,6 +394,10 @@ fn a_conversation_write_goes_to_the_session_and_back_with_its_error() {
         "post_comment",
         json!({ "input": {"repository": CPYTHON, "number": 12, "body": "  ", "revision": 1}, "checking": "__CHANNEL__:8" }),
     );
+    let bad_comment_rev = wired.ask(
+        "post_comment",
+        json!({ "input": {"repository": CPYTHON, "number": 12, "body": "Thanks", "revision": 0}, "checking": "__CHANNEL__:10" }),
+    );
     let saved = wired.ask(
         "save_unsent_text",
         json!({
@@ -420,6 +424,7 @@ fn a_conversation_write_goes_to_the_session_and_back_with_its_error() {
 
     assert_eq!(answer.unwrap_err()["kind"], "conflict");
     assert_eq!(empty.unwrap_err()["kind"], "query_refused");
+    assert_eq!(bad_comment_rev.unwrap_err()["kind"], "query_refused");
     assert!(saved.is_ok());
     assert_eq!(bad_rev.unwrap_err()["kind"], "query_refused");
     assert_eq!(close.unwrap_err()["kind"], "conflict");

@@ -109,12 +109,8 @@ pub(super) fn save_accepted_comment(
         save_comment(&transaction, repository, (number, position), comment)?;
     }
     if let Some(revision) = revision {
-        unsent::clear_accepted(
-            &transaction,
-            repository,
-            &UnsentPlace::Conversation { number },
-            revision,
-        )?;
+        let place = UnsentPlace::Conversation { number };
+        unsent::clear_accepted(&transaction, repository, &place, revision)?;
     }
     transaction.commit()
 }

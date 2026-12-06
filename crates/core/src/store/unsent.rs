@@ -187,31 +187,33 @@ pub(super) fn save_pending_check(
     transaction.commit()
 }
 
+const PENDING_CHECKS_SQL: &str = "SELECT repository, place, revision, subject, since, body
+    FROM pending_comment_checks
+    ORDER BY rowid";
+
 /// Persisted pending comment read-backs in the Store, oldest first.
 pub(super) fn pending_checks(
     connection: &Connection,
 ) -> rusqlite::Result<Vec<PendingCommentCheck>> {
-    let mut statement = connection.prepare(
-        "SELECT repository, place, revision, subject, since, body
-         FROM pending_comment_checks
-         ORDER BY rowid",
-    )?;
-    let rows = statement.query_map([], |row| {
-        let PlaceColumn(place) = row.get("place")?;
-        let NodeColumn(subject) = row.get("subject")?;
-        let UnixTime(since) = row.get("since")?;
-        Ok(PendingCommentCheck {
-            key: UnsentKey {
-                repository: row.get("repository")?,
-                place,
-            },
-            revision: row.get("revision")?,
-            subject,
-            since,
-            body: row.get("body")?,
-        })
-    })?;
+    let mut statement = connection.prepare(PENDING_CHECKS_SQL)?;
+    let rows = statement.query_map([], pending_check_in)?;
     rows.collect()
+}
+
+fn pending_check_in(row: &rusqlite::Row<'_>) -> rusqlite::Result<PendingCommentCheck> {
+    let PlaceColumn(place) = row.get("place")?;
+    let NodeColumn(subject) = row.get("subject")?;
+    let UnixTime(since) = row.get("since")?;
+    Ok(PendingCommentCheck {
+        key: UnsentKey {
+            repository: row.get("repository")?,
+            place,
+        },
+        revision: row.get("revision")?,
+        subject,
+        since,
+        body: row.get("body")?,
+    })
 }
 
 /// Completes a pending comment check that found no matching comment on GitHub: deletes the check and marks

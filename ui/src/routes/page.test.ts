@@ -113,6 +113,8 @@ vi.mock("$lib/data/bindings", async () => {
       lastSync: async () => ({ repository: "some-maintainer/gcmon", at: null }),
       syncActivity: async () => null,
       hourPoints: async () => null,
+      undoAvailable: async () => null,
+      actionHistory: async () => ({ status: "ok", data: { entries: [], older: null } }),
       pointsBack: async () => null,
       inFlight: async () => null,
       cloning: async () => null,
@@ -133,6 +135,7 @@ vi.mock("$lib/data/bindings", async () => {
         },
       },
       acted: { listen: async () => () => {} },
+      undoChanged: { listen: async () => () => {} },
       statusChanged: {
         // The status bar listens, and so does the open Repository's state.
         listen: async (callback: (event: { payload: unknown }) => void) => {
@@ -1618,6 +1621,7 @@ describe("every action in the palette", () => {
       ["View: Inbox", null],
       ["View: Stale Reviews", null],
       ["View: Archived", null],
+      ["View: Action History", null],
       ["View: Pinned Issues", null],
       ["View: Sidebar as Icons", null],
     ]);
@@ -1674,6 +1678,7 @@ describe("every action in the palette", () => {
       ["View: Inbox", null],
       ["View: Stale Reviews", null],
       ["View: Archived", null],
+      ["View: Action History", null],
       ["View: Pinned Issues", null],
       ["View: Sidebar as Icons", null],
     ]);
@@ -2287,6 +2292,20 @@ describe("a chord", () => {
 
     expect(chord()).toBeNull();
     expect(document.activeElement).not.toBe(row);
+  });
+
+  it("leaves the Issue list menu in charge of its keys", async () => {
+    core.workbench.mockResolvedValue(oneIssue);
+    render(Page);
+    const row = await screen.findByRole("button", { name: "#7 It crashes" });
+    await fireEvent.contextMenu(row);
+    const archive = screen.getByRole("menuitem", { name: "Archive" });
+
+    await fireEvent.keyDown(archive, { key: "k", code: "KeyK", ctrlKey: true });
+    expect(chord()).toBeNull();
+    await fireEvent.keyDown(archive, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(row);
   });
 
   it("hands a chord of Go Back to the Repository's screen, as Go Back is the page's only on the Home page", async () => {

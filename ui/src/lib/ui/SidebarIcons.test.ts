@@ -61,6 +61,7 @@ it("lists the initials, an icon for each entry with its count and name, then ⚙
     ["Review requests (4)", "Review requests", "4"],
     ["Stale reviews", "Stale reviews", ""],
     ["Archived", "Archived", ""],
+    ["Action history", "Action history", ""],
     ["Mine (3)", "Mine", "3"],
     ["Involved", "Involved", ""],
     ["Pinned issues (2)", "Pinned issues", "2"],
@@ -90,6 +91,7 @@ it("asks for each entry's view on a click, and for the full Sidebar on a click o
     "Review requests (4)",
     "Stale reviews",
     "Archived",
+    "Action history",
     "Mine (3)",
     "Pinned issues (2)",
   ];
@@ -105,6 +107,7 @@ it("asks for each entry's view on a click, and for the full Sidebar on a click o
     [{ kind: "review_requests" }],
     [{ kind: "stale_reviews" }],
     [{ kind: "archived" }],
+    [{ kind: "action_history" }],
     [{ kind: "filter", query: mine.query }],
     [{ kind: "pinned" }],
   ]);

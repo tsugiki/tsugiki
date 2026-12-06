@@ -6,6 +6,7 @@
   import { LinkOpener } from "$lib/state/link-opener.svelte";
   import type { RepositoryState } from "$lib/state/repository-state.svelte";
   import { isMuted, treeRows, type TreeEntry } from "$lib/state/workbench.svelte";
+  import CloseItem from "./CloseItem.svelte";
   import Conversation from "./Conversation.svelte";
   import ConversationComposer from "./ConversationComposer.svelte";
   import HideButtons from "./HideButtons.svelte";
@@ -133,19 +134,21 @@
   /** The line the fully merged PRs fold into, which says what a click does (#588). */
   const mergedWords = (shown: boolean, count: number) =>
     `${shown ? "Hide" : "Show"} ${counted(count, "merged PR", "merged PRs")}`;
+
+  const hasView = $derived(issue.view != null);
 </script>
 
-<!-- The pane mounts afresh each time the view shows, so it goes back to where the view says it was. -->
 <section
   class="detail-pane"
   aria-label="Issue view"
   tabindex={focusable ? -1 : undefined}
   data-pane="detail"
   {@attach (pane) => {
-    pane.scrollTop = issue.scrollTop;
+    // A view loaded from the cache needs its contents before the pane can scroll.
+    if (hasView) pane.scrollTop = issue.scroll.top;
   }}
   onscroll={(e) => {
-    issue.scrollTop = e.currentTarget.scrollTop;
+    if (hasView) issue.scroll.top = e.currentTarget.scrollTop;
   }}
 >
   {@render header?.()}
@@ -203,6 +206,16 @@
           <HideButtons {view} {onarchive} {onmute} {onmuteauthor} />
         </MarkButton>
       </div>
+
+      {#key `${repository}#${String(issue.number)}`}
+        <CloseItem
+          {repository}
+          number={issue.number}
+          kind="issue"
+          open={view.state === "OPEN"}
+          {repositoryState}
+        />
+      {/key}
 
       {#snippet tree(entries: TreeEntry[], name: string)}
         <ul role="list" aria-label={name}>
@@ -287,7 +300,13 @@
           onlink={(address) => void links.openLink(address)}
         />
         {#key `${repository}#${String(issue.number)}`}
-          <ConversationComposer {repository} number={issue.number} />
+          <ConversationComposer
+            {repository}
+            number={issue.number}
+            kind="issue"
+            open={view.state === "OPEN"}
+            {repositoryState}
+          />
         {/key}
       {:else}
         <p class="byline">{UNREAD[issue.failedRead ?? "reading"]}</p>

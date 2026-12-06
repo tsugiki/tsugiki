@@ -150,6 +150,13 @@ export const commands = {
 	 *  `acted` with the list it left (#1052).
 	 */
 	unpin: (repository: string, number: number, asked: Asked_Deserialize) => typedError<null, Error_Serialize>(__TAURI_INVOKE("unpin", { repository, number, asked })),
+	/**  Which Archive or Mute entry Undo currently holds in memory, if any (#1071). */
+	undoAvailable: () => __TAURI_INVOKE<UndoAvailable_Serialize | null>("undo_available"),
+	/**
+	 *  Undoes the last successful Archive or Mute in `repository`, if one is held (#1071). This waits on the
+	 *  session's thread and the database, and never on GitHub.
+	 */
+	undo: (repository: string, expectedId: number | null) => typedError<UndoOutcome, Error_Serialize>(__TAURI_INVOKE("undo", { repository, expectedId })),
 	/**
 	 *  Turns "Show muted" on the Inbox of `repository` to `show` (#825), and returns once the store has kept it,
 	 *  or says why it couldn't. The window then asks for the Inbox again. This waits on the session's thread
@@ -279,6 +286,11 @@ export const commands = {
 	 */
 	inbox: (repository: string, page: InboxPage_Deserialize, search: string) => typedError<Inbox_Serialize, Error_Serialize>(__TAURI_INVOKE("inbox", { repository, page, search })),
 	/**
+	 *  Page `page` of a Repository's Action history, newest first (#1172). This waits on the database and
+	 *  never on GitHub (ADR 0018).
+	 */
+	actionHistory: (repository: string, page: ActionHistoryPage) => typedError<ActionHistory_Serialize, Error_Serialize>(__TAURI_INVOKE("action_history", { repository, page })),
+	/**
 	 *  Sends the Inbox search to GitHub ahead of the sync's next step (#465). Returns why it failed (#1109).
 	 *  A blank text sends nothing.
 	 */
@@ -351,6 +363,8 @@ export const commands = {
 	fetchItem: (repository: string, number: number) => typedError<ItemFetch, Error_Serialize>(__TAURI_INVOKE("fetch_item", { repository, number })),
 	/**  Posts a comment on an Issue or PR and waits for GitHub and the Store off the window's thread. */
 	postComment: (input: CommentInput, checking: Channel<boolean>) => typedError<null, Error_Serialize>(__TAURI_INVOKE("post_comment", { input, checking })),
+	/**  Closes an Issue or PR and waits for GitHub and the Store off the window's thread. */
+	closeOnGithub: (input: CloseInput, checking: Channel<boolean>) => typedError<null, Error_Serialize>(__TAURI_INVOKE("close_on_github", { input, checking })),
 	/**
 	 *  Where the picked word is defined, which the Definition peek shows (#438). It waits on ty, which reads the
 	 *  Lookup checkout, and on ty's start if it hasn't started, and never on GitHub, so it works offline at any
@@ -433,6 +447,7 @@ export const events = {
 	statusChanged: makeEvent<StatusChanged_Serialize, StatusChanged_Deserialize>("status-changed"),
 	syncActivityChanged: makeEvent<SyncActivityChanged_Serialize, SyncActivityChanged_Deserialize>("sync-activity-changed"),
 	textSearchChanged: makeEvent<TextSearchChanged, TextSearchChanged>("text-search-changed"),
+	undoChanged: makeEvent<UndoChanged_Serialize, UndoChanged_Deserialize>("undo-changed"),
 };
 
 /* Types */
@@ -513,7 +528,58 @@ export type Acted_Serialize = Answered_Serialize;
  *  An action the user can bind a key to, named in `[keys]` as serde names it: `archive`,
  *  `local_mark`.
  */
-export type Action = "command_palette" | "quick_open" | "go_to_definition" | "peek_definition" | "next_change" | "previous_change" | "next_thread" | "previous_thread" | "find_in_diff" | "toggle_sidebar" | "toggle_issue_list" | "next_pane" | "previous_pane" | "unfold" | "fold" | "toggle_detail_only" | "toggle_diff_view" | "toggle_files_mode" | "unfold_unchanged" | "toggle_rail_files" | "search_in_rail" | "next_tab" | "previous_tab" | "next_file" | "previous_file" | "send_comment" | "open_in_editor" | "local_mark" | "pin" | "pick_theme" | "reload_themes" | "go_back" | "go_forward" | "open_on_github" | "switch_repository" | "go_home" | "reset_layout" | "archive" | "mute" | "mute_author" | "mark_seen" | "mark_unseen" | "open_settings" | "zoom_in" | "zoom_out" | "zoom_reset" | "toggle_hud" | "open_devtools" | "show_keys";
+export type Action = "command_palette" | "quick_open" | "go_to_definition" | "peek_definition" | "next_change" | "previous_change" | "next_thread" | "previous_thread" | "find_in_diff" | "toggle_sidebar" | "toggle_issue_list" | "next_pane" | "previous_pane" | "unfold" | "fold" | "toggle_detail_only" | "toggle_diff_view" | "toggle_files_mode" | "unfold_unchanged" | "toggle_rail_files" | "search_in_rail" | "next_tab" | "previous_tab" | "next_file" | "previous_file" | "send_comment" | "open_in_editor" | "local_mark" | "pin" | "pick_theme" | "reload_themes" | "go_back" | "go_forward" | "open_on_github" | "switch_repository" | "go_home" | "reset_layout" | "archive" | "mute" | "mute_author" | "undo" | "mark_seen" | "mark_unseen" | "open_settings" | "zoom_in" | "zoom_out" | "zoom_reset" | "toggle_hud" | "open_devtools" | "show_keys";
+
+/**  A page of a Repository's Action history (#1172). */
+export type ActionHistory = ActionHistory_Serialize | ActionHistory_Deserialize;
+
+/**  One recorded local triage action in a Repository's Action history (#1172). */
+export type ActionHistoryEntry = ActionHistoryEntry_Serialize | ActionHistoryEntry_Deserialize;
+
+/**  One recorded local triage action in a Repository's Action history (#1172). */
+export type ActionHistoryEntry_Deserialize = {
+	id: ActionHistoryId,
+	at: string,
+	undone: boolean,
+} & RecordedAction_Deserialize;
+
+/**  One recorded local triage action in a Repository's Action history (#1172). */
+export type ActionHistoryEntry_Serialize = {
+	id: ActionHistoryId,
+	at: string,
+	undone: boolean,
+} & RecordedAction_Serialize;
+
+/**
+ *  Monotonic Store row ID for a recorded local triage action, used as the paging cursor (#1172).
+ *  The window receives it as a JS number, which represents integers up to 2^53.
+ */
+export type ActionHistoryId = number;
+
+/**  The page of Action history the window asks for (#1172). */
+export type ActionHistoryPage = 
+/**  The newest batch of entries. */
+{ kind: "latest" } | 
+/**  The next older batch: entries older than `after`. */
+{ kind: "older"; after: ActionHistoryId } | 
+/**  Bounded refresh: entries newer than `after` plus updates to specific loaded `ids`. */
+{ kind: "updates"; after: ActionHistoryId; ids: ActionHistoryId[] };
+
+/**  A page of a Repository's Action history (#1172). */
+export type ActionHistory_Deserialize = {
+	/**  Recorded local triage actions, newest first. */
+	entries: ActionHistoryEntry_Deserialize[],
+	/**  Cursor for the next older page, or nothing once no older entry exists in the store. */
+	older?: ActionHistoryId | null,
+};
+
+/**  A page of a Repository's Action history (#1172). */
+export type ActionHistory_Serialize = {
+	/**  Recorded local triage actions, newest first. */
+	entries: ActionHistoryEntry_Serialize[],
+	/**  Cursor for the next older page, or nothing once no older entry exists in the store. */
+	older: ActionHistoryId | null,
+};
 
 /**  Whether the code under a thread has changed since it began. */
 export type Anchor = "current" | "outdated";
@@ -703,6 +769,8 @@ export type Asking =
 { kind: "fetch"; repository: RepositoryName; number: number } | 
 /**  A comment sent to an Issue or a PR. */
 { kind: "comment"; repository: RepositoryName; number: number } | 
+/**  An Issue or PR the user asked to close. */
+{ kind: "close"; repository: RepositoryName; number: number } | 
 /**  A search typed in the Inbox, which GitHub answers (#465). */
 { kind: "search"; repository: RepositoryName } | 
 /**  Add repository's check of a Repository. */
@@ -733,6 +801,9 @@ export type Attention_Serialize = {
 	/**  The newest first, each once. */
 	why: Why[],
 };
+
+/**  A local triage action taken on an author (#1172). */
+export type AuthorAction = "mute_author" | "unmute_author";
 
 /**  A Backport's kind: it shares its Origin PR's review state, or it gets a review of its own. */
 export type BackportKind = 
@@ -839,6 +910,15 @@ export type CloningChanged_Deserialize = Cloning | null;
 
 /**  Sent when a mirror's clone moves on, and when it ends, so the status bar can say. */
 export type CloningChanged_Serialize = Cloning | null;
+
+/**  The close actions the Detail pane can send to GitHub. */
+export type CloseAction = { kind: "completed" } | { kind: "not_planned" } | { kind: "duplicate"; repository: RepositoryName; number: number } | { kind: "pull_request" };
+
+export type CloseInput = {
+	repository: RepositoryName,
+	number: number,
+	action: CloseAction,
+};
 
 /**  Some lines of a hit's file. */
 export type Code = {
@@ -2132,6 +2212,9 @@ export type IssueView_Serialize = {
 	hidden: Hidden | null,
 } & IssueItem_Serialize;
 
+/**  A local triage action taken on an Issue or PR (#1172). */
+export type ItemAction = "archive" | "unarchive" | "mute" | "unmute" | "mark_seen" | "mark_unseen" | "pin" | "unpin";
+
 /**
  *  What a fetch of an Issue or a PR the database lacks found (#981). GitHub shares one number space between
  *  Issues and PRs, so the number turns out to be either.
@@ -3345,6 +3428,15 @@ export type ReadOnlyChoice = {
 	read_only: boolean,
 };
 
+/**  Recorded local triage action and its target (#1172). */
+export type RecordedAction = RecordedAction_Serialize | RecordedAction_Deserialize;
+
+/**  Recorded local triage action and its target (#1172). */
+export type RecordedAction_Deserialize = { target: "item"; action: ItemAction; key: ItemKey; title?: string | null } | { target: "author"; action: AuthorAction; author: Login };
+
+/**  Recorded local triage action and its target (#1172). */
+export type RecordedAction_Serialize = { target: "item"; action: ItemAction; key: ItemKey; title: string | null } | { target: "author"; action: AuthorAction; author: Login };
+
 /**  A PR or an Issue that an event names: a cross-reference, or the PR a hand link connected. */
 export type Reference = {
 	/**  Its Repository, as `owner/name`. */
@@ -4501,6 +4593,59 @@ export type Truncated = {
 	/**  How many the search reaches. */
 	total: number,
 };
+
+/**  Which local hiding action an undo entry reverts (#1071). */
+export type UndoAction = "archive" | "mute";
+
+/**  The single in-memory Undo entry currently held by the session, if any (#1071). */
+export type UndoAvailable = UndoAvailable_Serialize | UndoAvailable_Deserialize;
+
+/**  The single in-memory Undo entry currently held by the session, if any (#1071). */
+export type UndoAvailable_Deserialize = {
+	id: number,
+	/**  The window's action ID (`Asked::id`) that created this entry, when the action carried one. */
+	action_id?: number | null,
+	repository: RepositoryName,
+	action: UndoAction,
+	key: ItemKey,
+};
+
+/**  The single in-memory Undo entry currently held by the session, if any (#1071). */
+export type UndoAvailable_Serialize = {
+	id: number,
+	/**  The window's action ID (`Asked::id`) that created this entry, when the action carried one. */
+	action_id: number | null,
+	repository: RepositoryName,
+	action: UndoAction,
+	key: ItemKey,
+};
+
+/**
+ *  Sent when the in-memory Undo entry changes after a store commit, Undo, Repository switch or reload
+ *  (#1071).
+ */
+export type UndoChanged = UndoChanged_Serialize | UndoChanged_Deserialize;
+
+/**
+ *  Sent when the in-memory Undo entry changes after a store commit, Undo, Repository switch or reload
+ *  (#1071).
+ */
+export type UndoChanged_Deserialize = UndoAvailable_Deserialize | null;
+
+/**
+ *  Sent when the in-memory Undo entry changes after a store commit, Undo, Repository switch or reload
+ *  (#1071).
+ */
+export type UndoChanged_Serialize = UndoAvailable_Serialize | null;
+
+/**  What Undo did for the current Repository (#1071). */
+export type UndoOutcome = 
+/**  Restored the item's local state from before `action`. */
+{ kind: "undone"; action: UndoAction; key: ItemKey } | 
+/**  Refused because a newer local change conflicted with what Undo would restore. */
+{ kind: "refused"; reason: string } | 
+/**  No undo entry was held for this Repository. */
+{ kind: "nothing" };
 
 /**
  *  The reason PR heads aren't in a mirror once the worker stopped fetching them, for a Files tab waiting for

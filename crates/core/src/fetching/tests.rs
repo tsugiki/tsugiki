@@ -28,10 +28,10 @@ fn a_comment_distinguishes_a_closed_session_from_a_lost_reply() {
         let received = incoming
             .recv_timeout(std::time::Duration::from_secs(5))
             .unwrap();
-        let SessionMessage::Comment(ask) = &received else {
+        let SessionMessage::Write(ask) = &received else {
             panic!("expected a comment request");
         };
-        assert_eq!(format!("{:?}", ask.checking), "CheckingComment { .. }");
+        assert_eq!(format!("{:?}", ask.wait.checking), "CheckingWrite { .. }");
         assert_eq!(named(received), "comment");
         assert_eq!(command.join().unwrap(), ErrorKind::WriteOutcomeUnknown);
     });

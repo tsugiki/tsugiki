@@ -394,10 +394,17 @@ fn a_conversation_write_goes_to_the_session_and_back_with_its_error() {
         "post_comment",
         json!({ "input": {"repository": CPYTHON, "number": 12, "body": "  "}, "checking": "__CHANNEL__:8" }),
     );
+    let close = wired.ask(
+        "close_on_github",
+        json!({ "input": {
+            "repository": CPYTHON, "number": 12, "action": { "kind": "not_planned" }
+        }, "checking": "__CHANNEL__:9" }),
+    );
     drop(wired.stop());
 
     assert_eq!(answer.unwrap_err()["kind"], "conflict");
     assert_eq!(empty.unwrap_err()["kind"], "query_refused");
+    assert_eq!(close.unwrap_err()["kind"], "conflict");
 }
 
 #[test]
@@ -1250,6 +1257,54 @@ fn switch_show_muted_answers_once_saved_and_the_inbox_read_next_says_it_stands()
     assert_eq!(switched, Ok(Value::Null));
     assert_eq!(inbox.unwrap()["show_muted"], "on");
     assert!(refused.is_err(), "a switch that is neither on nor off");
+    assert!(unnamed.is_err(), "a Repository name that isn't one");
+}
+
+#[test]
+fn undo_reverts_the_last_archive_and_tells_the_window() {
+    let (folders, _root) = temp_folders("wired-undo");
+    let wired = Wired::start(Ok(folders), no_network());
+    let hiding = json!({
+        "key": { "kind": "issue", "number": 7 },
+        "mark": { "numbers": [7], "up_to": null, "findings": [] },
+    });
+
+    assert_eq!(
+        wired.ask(
+            "archive",
+            json!({ "repository": CPYTHON, "hiding": hiding, "asked": asking(1) }),
+        ),
+        Ok(Value::Null)
+    );
+    drop(wired.workbenches.recv_timeout(PLENTY).unwrap());
+    let available = wired.ask("undo_available", json!({}));
+    let wrong_id = wired.ask("undo", json!({ "repository": CPYTHON, "expectedId": 999 }));
+    let undone = wired.ask("undo", json!({ "repository": CPYTHON, "expectedId": 1 }));
+    let changed = wired.workbenches.recv_timeout(PLENTY).unwrap();
+    let cleared = wired.ask("undo_available", json!({}));
+    let again = wired.ask("undo", json!({ "repository": CPYTHON, "expectedId": null }));
+    let unnamed = wired.ask(
+        "undo",
+        json!({ "repository": "no-slash", "expectedId": null }),
+    );
+    drop(wired.stop());
+
+    assert_eq!(
+        available,
+        Ok(
+            json!({ "id": 1, "action_id": 1, "repository": CPYTHON, "action": "archive", "key": { "kind": "issue", "number": 7 } })
+        )
+    );
+    assert_eq!(wrong_id, Ok(json!({ "kind": "nothing" })));
+    assert_eq!(
+        undone,
+        Ok(
+            json!({ "kind": "undone", "action": "archive", "key": { "kind": "issue", "number": 7 } })
+        )
+    );
+    assert_eq!(changed, json!({ "repository": CPYTHON, "items": [7] }));
+    assert_eq!(cleared, Ok(Value::Null));
+    assert_eq!(again, Ok(json!({ "kind": "nothing" })));
     assert!(unnamed.is_err(), "a Repository name that isn't one");
 }
 
@@ -3003,4 +3058,59 @@ fn a_placeholder_the_window_scrolled_to_is_filled_and_an_empty_batch_asks_nothin
     assert_eq!(filled, Ok(json!([])));
     assert_eq!(empty, Ok(json!([])));
     assert!(unknown.is_err(), "{unknown:?}");
+}
+
+#[test]
+fn action_history_lists_local_triage_actions_and_marks_undone_entries() {
+    let (folders, _root) = temp_folders("wired-action-history");
+    let wired = Wired::start(Ok(folders), no_network());
+
+    let asked = json!({ "id": 1, "listing": { "kind": "workbench", "view": { "kind": "whole" } } });
+    let hiding = json!({
+        "key": { "kind": "issue", "number": 7 },
+        "mark": { "numbers": [7], "up_to": null, "findings": [] }
+    });
+    assert_eq!(
+        wired.ask(
+            "archive",
+            json!({ "repository": CPYTHON, "hiding": hiding, "asked": asked }),
+        ),
+        Ok(Value::Null)
+    );
+    heard_until(&wired.acted, |answered| (answered["id"] == 1).then_some(()));
+
+    let before_undo = wired
+        .ask(
+            "action_history",
+            json!({ "repository": CPYTHON, "page": { "kind": "latest" } }),
+        )
+        .unwrap();
+    assert_eq!(before_undo["entries"].as_array().map(Vec::len), Some(1));
+    assert_eq!(before_undo["entries"][0]["action"], "archive");
+    assert_eq!(before_undo["entries"][0]["undone"], false);
+
+    let undone = wired
+        .ask("undo", json!({ "repository": CPYTHON, "expectedId": null }))
+        .unwrap();
+    assert_eq!(undone["kind"], "undone");
+
+    let after_undo = wired
+        .ask(
+            "action_history",
+            json!({ "repository": CPYTHON, "page": { "kind": "latest" } }),
+        )
+        .unwrap();
+    assert_eq!(after_undo["entries"].as_array().map(Vec::len), Some(1));
+    assert_eq!(
+        after_undo["entries"][0]["id"],
+        before_undo["entries"][0]["id"]
+    );
+    assert_eq!(after_undo["entries"][0]["undone"], true);
+
+    let invalid = wired.ask(
+        "action_history",
+        json!({ "repository": "not-a-repo", "page": { "kind": "latest" } }),
+    );
+    drop(wired.stop());
+    assert!(invalid.is_err(), "{invalid:?}");
 }

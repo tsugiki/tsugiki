@@ -11,6 +11,7 @@
   import type { PrTab, PrView, PrViewState } from "$lib/state/pr-view.svelte";
   import { RAIL_TABS, type RailTab, railTabLabel, type RailTabId } from "$lib/state/rail.svelte";
   import type { RepositoryState } from "$lib/state/repository-state.svelte";
+  import CloseItem from "./CloseItem.svelte";
   import Conversation from "./Conversation.svelte";
   import ConversationComposer from "./ConversationComposer.svelte";
   import FilesTab from "./FilesTab.svelte";
@@ -225,6 +226,15 @@
         <HideButtons {view} {onarchive} {onmute} {onmuteauthor} />
       {/if}
     </MarkButton>
+    {#key `${repository}#${String(pr.number)}`}
+      <CloseItem
+        {repository}
+        number={pr.number}
+        kind="pull_request"
+        open={view.state === "OPEN"}
+        {repositoryState}
+      />
+    {/key}
 
     <!-- The tabs, and at the right a button for each of the rail's tabs, which opens the rail beside them on
          that tab, or closes it there. -->
@@ -301,7 +311,13 @@
               }}
             />
             {#key `${repository}#${String(pr.number)}`}
-              <ConversationComposer {repository} number={pr.number} />
+              <ConversationComposer
+                {repository}
+                number={pr.number}
+                kind="pull_request"
+                open={view.state === "OPEN"}
+                {repositoryState}
+              />
             {/key}
           {:else}
             <p class="byline">{PR_UNREAD[pr.failedRead ?? "reading"]}</p>

@@ -9,6 +9,10 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   Tsugiki checks for the comment. While the check has to wait, the box says “May have been sent · checking
   when the connection is back”. If the check finds no matching comment, the box says “Not sent” and keeps
   the text.
+- On an open Issue or PR, Comment and close posts the comment and waits for GitHub to confirm it before
+  sending the close. An Issue offers Completed, Not planned and Duplicate. If the close fails after the
+  comment posts, the Conversation gives the reason and offers Retry close while the item is open and
+  writable. If GitHub's close answer is lost, Tsugiki checks the item's state before offering a retry.
 - Comments can cover a single line or a range of lines within one hunk. They go into the user's GitHub
   **Pending review**, which is then submitted as Approve, Request changes, or Comment.
 - The user can reply to threads, resolve and unresolve them, post `suggestion` blocks, and leave comments on

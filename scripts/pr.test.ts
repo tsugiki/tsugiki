@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { type Pr, branchRefusal, failureSummary, shipArgs, unmergedReason } from "./pr.ts";
+import { type Pr, branchRefusal, failureLogPath, failureSummary, shipArgs, unmergedReason } from "./pr.ts";
 
 describe("shipArgs", () => {
   it.each([
@@ -43,6 +43,21 @@ describe("failureSummary", () => {
     const summary = failureSummary(`${lines.join("\r\n")}\n`).split("\n");
     expect(summary.slice(0, 30)).toEqual(lines.slice(10));
     expect(summary.slice(30)).toEqual(["", "error: recipe `lint` failed on line 59 with exit code 1"]);
+  });
+});
+
+describe("failureLogPath", () => {
+  it("reads the full log path from a summarized child recipe", () => {
+    const output = [
+      "Result: failed | Recipe: check | Time: 3.2s | Exit: 1",
+      "Log: /repo/.temp/scratchpad/check-abc123/output.log",
+      "Failed gate: dupes",
+    ].join("\r\n");
+    expect(failureLogPath(output)).toBe("/repo/.temp/scratchpad/check-abc123/output.log");
+  });
+
+  it("returns undefined when the child wrote output directly", () => {
+    expect(failureLogPath("Diff in crates/core/src/lib.rs:1:\n")).toBeUndefined();
   });
 });
 

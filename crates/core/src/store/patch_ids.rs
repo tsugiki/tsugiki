@@ -306,6 +306,93 @@ pub(super) fn acknowledge_in(
     Ok(())
 }
 
+/// The deduplicated subset of `findings` currently held in `stale_reviews` without acknowledgement, which
+/// `acknowledge_in` will transition to acknowledged in the same transaction (#1071).
+pub(super) fn unacknowledged_findings_in(
+    transaction: &Transaction<'_>,
+    repository: &RepositoryName,
+    findings: &[StaleFinding],
+) -> rusqlite::Result<Vec<StaleFinding>> {
+    let mut statement = transaction.prepare(
+        "SELECT 1 FROM stale_reviews
+         WHERE repository = :repository AND number = :number AND reviewed_commit = :reviewed
+           AND head_commit = :head AND found_at = :found_at AND acknowledged_head IS NULL",
+    )?;
+    let mut captured = Vec::new();
+    for finding in findings {
+        if captured.contains(finding) {
+            continue;
+        }
+        let row = named_params! {
+            ":repository": repository,
+            ":number": finding.number,
+            ":reviewed": finding.reviewed,
+            ":head": finding.head,
+            ":found_at": finding.found_at.unix_timestamp(),
+        };
+        if statement.query_row(row, |_| Ok(())).optional()?.is_some() {
+            captured.push(finding.clone());
+        }
+    }
+    Ok(captured)
+}
+
+/// Whether every finding in `findings` that the store still holds unchanged is still acknowledged (#1071). A
+/// finding that a later check replaced or ended is left alone and does not conflict.
+pub(super) fn verify_acknowledged_in(
+    transaction: &Transaction<'_>,
+    repository: &RepositoryName,
+    findings: &[StaleFinding],
+) -> rusqlite::Result<bool> {
+    let mut statement = transaction.prepare(
+        "SELECT acknowledged_head FROM stale_reviews
+         WHERE repository = :repository AND number = :number AND reviewed_commit = :reviewed
+           AND head_commit = :head AND found_at = :found_at",
+    )?;
+    for finding in findings {
+        let row = named_params! {
+            ":repository": repository,
+            ":number": finding.number,
+            ":reviewed": finding.reviewed,
+            ":head": finding.head,
+            ":found_at": finding.found_at.unix_timestamp(),
+        };
+        let acknowledged: Option<Option<CommitSha>> = statement
+            .query_row(row, |record| record.get("acknowledged_head"))
+            .optional()?;
+        if let Some(current) = acknowledged
+            && current.as_ref() != Some(&finding.head)
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Clears `acknowledged_head` for each finding in `findings` that the store still holds unchanged (#1071).
+pub(super) fn unacknowledge_in(
+    transaction: &Transaction<'_>,
+    repository: &RepositoryName,
+    findings: &[StaleFinding],
+) -> rusqlite::Result<()> {
+    let mut statement = transaction.prepare(
+        "UPDATE stale_reviews SET acknowledged_head = NULL
+         WHERE repository = :repository AND number = :number AND reviewed_commit = :reviewed
+           AND head_commit = :head AND found_at = :found_at",
+    )?;
+    for finding in findings {
+        let row = named_params! {
+            ":repository": repository,
+            ":number": finding.number,
+            ":reviewed": finding.reviewed,
+            ":head": finding.head,
+            ":found_at": finding.found_at.unix_timestamp(),
+        };
+        statement.execute(row).map(drop)?;
+    }
+    Ok(())
+}
+
 /// The review facts of `pull_requests`: the reviewed commit of each, and, where the head moved on from it,
 /// the patch-ids held of both commits against its Target branch, why the worker can't read those it can't,
 /// the PR's last check of the same Review with the patch-ids of the head it compared, and its last finding

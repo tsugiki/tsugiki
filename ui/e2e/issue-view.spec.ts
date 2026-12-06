@@ -417,6 +417,39 @@ test("the Issue view comes back where the user left it after a PR from its tree"
   expect([afterEsc, await scrolled(pane)]).toEqual([300, 200]);
 });
 
+test("Back and Forward restore each Issue visit, and a fresh list click starts at the top", async ({
+  page,
+}) => {
+  const pane = await longIssue(page);
+  const seven = inList(page, "#7 Issue 7");
+  const eight = inList(page, "#8 Issue 8");
+  await scrollTo(pane, 300);
+  await eight.click();
+  await expect(pane).toContainText("Paragraph 59");
+  await scrollTo(pane, 200);
+  await seven.click();
+  await expect(pane).toContainText("Paragraph 59");
+  expect(await scrolled(pane)).toBe(0);
+  await scrollTo(pane, 100);
+
+  for (const [direction, row, top] of [
+    ["Left", eight, 200],
+    ["Left", seven, 300],
+    ["Right", eight, 200],
+    ["Right", seven, 100],
+  ] as const) {
+    await page.keyboard.press(`Alt+Arrow${direction}`);
+    await expect(row).toBeFocused();
+    await expect.poll(() => scrolled(pane)).toBe(top);
+  }
+
+  await inList(page, "#10 gh-7: Fix it").click();
+  const history = page.getByRole("navigation", { name: "History" });
+  await history.getByRole("button", { name: "Back" }).click({ button: "right" });
+  await history.getByRole("menuitem", { name: "#7 Issue 7" }).last().click();
+  await expect.poll(() => scrolled(pane)).toBe(300);
+});
+
 test("the wheel scrolls the pane under the pointer, and stops at the pane's end", async ({ page }) => {
   await page.setViewportSize({ width: 1000, height: 400 });
   const paragraphs = Array.from({ length: 60 }, (_, at) => `<p>Paragraph ${String(at)}</p>`).join("");

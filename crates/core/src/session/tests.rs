@@ -60,11 +60,53 @@ use time::OffsetDateTime;
 use tsugiki_test_git::{pass_on, wait_for_message};
 use tsugiki_token::testing::NO_GH;
 
+mod close;
 mod comment;
 mod held;
 mod in_flight;
 mod no_token;
 mod rate_limit;
+
+fn seeded_for_writes(name: &str) -> (Folders, TempPath) {
+    let (folders, folder) = temp_folders(name);
+    let db = Store::open(&folders.database()).unwrap();
+    db.save_issue_content(
+        &gcmon(),
+        7,
+        IssueContent {
+            id: Some(crate::facts::pull_requests::NodeId::new("I_7".to_owned())),
+            ..empty_conversation()
+        },
+    )
+    .unwrap();
+    db.save_pull_request_content(
+        &gcmon(),
+        8,
+        (
+            PullRequestContent {
+                conversation: IssueContent {
+                    id: Some(crate::facts::pull_requests::NodeId::new("PR_8".to_owned())),
+                    ..empty_conversation()
+                },
+                reviews: Vec::new(),
+                earlier_reviews: 0,
+                head: None,
+                pending: Vec::new(),
+            },
+            hours_ago(2),
+        ),
+    )
+    .unwrap();
+    db.close();
+    (folders, folder)
+}
+
+fn access(transport: impl Transport + 'static) -> GitHubAccess {
+    GitHubAccess {
+        transport: Box::new(transport),
+        token_from: SIGNED_IN,
+    }
+}
 
 /// A real store that keeps nothing once it closes.
 fn empty_store() -> Store {
@@ -1491,6 +1533,7 @@ fn telling_through(
     Telling {
         changes: board.changes(),
         acted: Box::new(|_| {}),
+        undo: RefCell::new(Box::new(|_| {})),
         github,
         shown: board.shown(),
         refreshes_done,
@@ -2062,7 +2105,7 @@ fn named_for_github(message: GitHubMessage) -> String {
         GitHubMessage::Check { name, reply } => SessionMessage::Check { name, reply },
         GitHubMessage::Sync { repository } => SessionMessage::Sync { repository },
         GitHubMessage::Refresh => SessionMessage::Refresh,
-        GitHubMessage::Comment(ask, _) => SessionMessage::Comment(ask),
+        GitHubMessage::Write(ask, _) => SessionMessage::Write(ask),
         GitHubMessage::Fetch(fetched) => SessionMessage::Fetch(fetched),
         GitHubMessage::Screen(moved) => SessionMessage::Screen(moved),
         GitHubMessage::FetchUnstored { item, reply } => {
@@ -5247,4 +5290,315 @@ fn a_session_refills_stale_links_the_open_repository_first_and_tells_the_window(
         assert_eq!(store.stale_links().unwrap(), None);
         assert_eq!(kept_fixes(&store), refilled_fixes());
     }
+}
+
+#[test]
+fn session_undo_reverts_archive_and_mute_and_invalidates_on_other_actions_or_clear() {
+    use crate::facts::activity::UndoAction;
+
+    let store = empty_store();
+    stores_issue_5_with_its_prs(&store);
+    let now = OffsetDateTime::now_utc();
+    let archive_5 = Marked::Archived {
+        repository: gcmon(),
+        key: ItemKey::Issue { number: 5 },
+        mark: SeenMark {
+            numbers: vec![5, 8],
+            up_to: Some(now),
+            findings: vec![],
+        },
+        put_away: PutAway::Now,
+        at: now,
+    };
+    let (tx1, rx1) = mpsc::channel();
+    let (tx2, rx2) = mpsc::channel();
+    let (tx3, rx3) = mpsc::channel();
+    let (tx4, rx4) = mpsc::channel();
+    let (tx5, rx5) = mpsc::channel();
+    let (tx6, rx6) = mpsc::channel();
+    let (tx7, rx7) = mpsc::channel();
+    let messages = vec![
+        // 1. Archive #5 -> Undo succeeds -> second Undo returns Nothing.
+        SessionMessage::Mark {
+            marked: archive_5,
+            asked: None,
+        },
+        SessionMessage::Undo {
+            repository: gcmon(),
+            expected_id: Some(1),
+            reply: tx1,
+        },
+        SessionMessage::Undo {
+            repository: gcmon(),
+            expected_id: None,
+            reply: tx2,
+        },
+        // 2. Mute #5 -> ClearUndo -> Undo returns Nothing.
+        SessionMessage::Mark {
+            marked: mute_5(),
+            asked: None,
+        },
+        SessionMessage::ClearUndo,
+        SessionMessage::Undo {
+            repository: gcmon(),
+            expected_id: None,
+            reply: tx3,
+        },
+        // 3. Mute #5 -> WindowLoaded clears undo -> Undo returns Nothing.
+        SessionMessage::Mark {
+            marked: mute_5(),
+            asked: None,
+        },
+        SessionMessage::Screen(ScreenMove::WindowLoaded),
+        SessionMessage::Undo {
+            repository: gcmon(),
+            expected_id: None,
+            reply: tx4,
+        },
+        // 4. Mute #5 -> Mark Seen clears undo -> Undo returns Nothing.
+        SessionMessage::Mark {
+            marked: mute_5(),
+            asked: None,
+        },
+        SessionMessage::Mark {
+            marked: Marked::Seen {
+                repository: gcmon(),
+                mark: SeenMark {
+                    numbers: vec![5],
+                    up_to: Some(now),
+                    findings: vec![],
+                },
+            },
+            asked: None,
+        },
+        SessionMessage::Undo {
+            repository: gcmon(),
+            expected_id: None,
+            reply: tx5,
+        },
+        // 5. Mute #5 -> Undo in different repo or with a mismatched entry ID returns Nothing.
+        SessionMessage::Mark {
+            marked: mute_5(),
+            asked: None,
+        },
+        SessionMessage::Undo {
+            repository: cpython(),
+            expected_id: None,
+            reply: tx6,
+        },
+        SessionMessage::Undo {
+            repository: gcmon(),
+            expected_id: Some(1),
+            reply: tx7,
+        },
+    ];
+    let keeper = quiet_keeper(0, cpython_gcmon(), messages);
+    keeper.run(&store);
+
+    assert_eq!(
+        rx1.recv().unwrap().unwrap(),
+        UndoOutcome::Undone {
+            action: UndoAction::Archive,
+            key: ItemKey::Issue { number: 5 },
+        }
+    );
+    assert_eq!(rx2.recv().unwrap().unwrap(), UndoOutcome::Nothing);
+    assert_eq!(rx3.recv().unwrap().unwrap(), UndoOutcome::Nothing);
+    assert_eq!(rx4.recv().unwrap().unwrap(), UndoOutcome::Nothing);
+    assert_eq!(rx5.recv().unwrap().unwrap(), UndoOutcome::Nothing);
+    assert_eq!(rx6.recv().unwrap().unwrap(), UndoOutcome::Nothing);
+    assert_eq!(rx7.recv().unwrap().unwrap(), UndoOutcome::Nothing);
+    assert!(issue_5_muted(&store));
+}
+
+#[test]
+fn session_undo_reverts_mute_with_reach_move_and_reports_conflict_or_store_error() {
+    use crate::facts::activity::UndoAction;
+
+    // 1. Mute #5 -> Undo reverts Mute and moves Reach back.
+    let store = empty_store();
+    stores_issue_5_with_its_prs(&store);
+    let (tx_mute, rx_mute) = mpsc::channel();
+    let messages = vec![
+        SessionMessage::Mark {
+            marked: mute_5(),
+            asked: None,
+        },
+        SessionMessage::Undo {
+            repository: gcmon(),
+            expected_id: None,
+            reply: tx_mute,
+        },
+    ];
+    quiet_keeper(0, cpython_gcmon(), messages).run(&store);
+    assert_eq!(
+        rx_mute.recv().unwrap().unwrap(),
+        UndoOutcome::Undone {
+            action: UndoAction::Mute,
+            key: ItemKey::Issue { number: 5 },
+        }
+    );
+    assert!(!issue_5_muted(&store));
+
+    // 2. Mute #5 -> external unmute -> Undo returns Refused with a reason.
+    // 3. Mute #5 -> closed store -> Undo returns Err(problem).
+    let store = empty_store();
+    stores_issue_5_with_its_prs(&store);
+    let (_sender, incoming) = mpsc::channel();
+    let mut board = quiet_board();
+    let (told, _github) = telling(&mut board);
+    let keeper = Keeper::new(
+        incoming,
+        unheard(),
+        Reads {
+            settings: listed(vec![cpython_gcmon()]),
+            reader: unopened_reader(),
+        },
+        told,
+    );
+    let (tx_conflict, rx_conflict) = mpsc::channel();
+    let (tx_err, rx_err) = mpsc::channel();
+    assert!(
+        keeper
+            .take(
+                &store,
+                SessionMessage::Mark {
+                    marked: mute_5(),
+                    asked: None,
+                },
+            )
+            .is_continue()
+    );
+    store
+        .unmute(&gcmon(), ItemKey::Issue { number: 5 })
+        .unwrap();
+    assert!(
+        keeper
+            .take(
+                &store,
+                SessionMessage::Undo {
+                    repository: gcmon(),
+                    expected_id: None,
+                    reply: tx_conflict,
+                },
+            )
+            .is_continue()
+    );
+    assert!(
+        keeper
+            .take(
+                &store,
+                SessionMessage::Mark {
+                    marked: mute_5(),
+                    asked: None,
+                },
+            )
+            .is_continue()
+    );
+    assert!(
+        keeper
+            .take(
+                &Store::stopped(),
+                SessionMessage::Undo {
+                    repository: gcmon(),
+                    expected_id: None,
+                    reply: tx_err,
+                },
+            )
+            .is_continue()
+    );
+
+    let refused = rx_conflict.recv().unwrap().unwrap();
+    assert!(matches!(refused, UndoOutcome::Refused { .. }));
+    assert!(rx_err.recv().unwrap().is_err());
+}
+
+#[test]
+fn session_records_successful_triage_actions_marks_undo_and_skips_failed_actions() {
+    use crate::facts::activity::{ActionHistoryPage, ItemAction, RecordedAction, UndoAction};
+
+    let store = empty_store();
+    stores_issue_5_with_its_prs(&store);
+    let (tx_undo, rx_undo) = mpsc::channel();
+    let (tx_refused, rx_refused) = mpsc::channel();
+    let messages = vec![
+        SessionMessage::Mark {
+            marked: mute_5(),
+            asked: None,
+        },
+        SessionMessage::Undo {
+            repository: gcmon(),
+            expected_id: None,
+            reply: tx_undo,
+        },
+        SessionMessage::Mark {
+            marked: mute_5(),
+            asked: None,
+        },
+        SessionMessage::Mark {
+            marked: Marked::Unmuted {
+                repository: gcmon(),
+                key: ItemKey::Issue { number: 5 },
+            },
+            asked: None,
+        },
+        SessionMessage::Undo {
+            repository: gcmon(),
+            expected_id: None,
+            reply: tx_refused,
+        },
+    ];
+    quiet_keeper(0, cpython_gcmon(), messages).run(&store);
+
+    assert_eq!(
+        rx_undo.recv().unwrap().unwrap(),
+        UndoOutcome::Undone {
+            action: UndoAction::Mute,
+            key: ItemKey::Issue { number: 5 },
+        }
+    );
+    // Unmute cleared the held Undo entry, so Undo returns Nothing and leaves history untouched.
+    assert_eq!(rx_refused.recv().unwrap().unwrap(), UndoOutcome::Nothing);
+
+    // A failed triage action against a stopped store leaves no entry.
+    let (_sender, incoming) = mpsc::channel();
+    let mut board = quiet_board();
+    let (told, _github) = telling(&mut board);
+    let keeper = Keeper::new(
+        incoming,
+        unheard(),
+        Reads {
+            settings: listed(vec![cpython_gcmon()]),
+            reader: unopened_reader(),
+        },
+        told,
+    );
+    assert!(
+        keeper
+            .take(
+                &Store::stopped(),
+                SessionMessage::Mark {
+                    marked: mute_5(),
+                    asked: None,
+                },
+            )
+            .is_continue()
+    );
+
+    let history = store
+        .action_history(&gcmon(), ActionHistoryPage::Latest)
+        .unwrap();
+    let item = |action| RecordedAction::Item {
+        action,
+        key: ItemKey::Issue { number: 5 },
+        title: Some(issue_facts(5).title),
+    };
+    assert_eq!(
+        crate::testing::history_actions(history),
+        vec![
+            (item(ItemAction::Unmute), false),
+            (item(ItemAction::Mute), false),
+            (item(ItemAction::Mute), true),
+        ]
+    );
 }

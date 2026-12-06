@@ -13,12 +13,12 @@ use std::path::Path;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use specta::Type;
 use time::OffsetDateTime;
 
 use crate::error::{Error, ErrorKind};
-use crate::facts::activity::{ItemKey, PutAway, ShowMuted};
+use crate::facts::activity::{ItemKey, PutAway, ShowMuted, UndoAction};
 use crate::facts::patch_ids::PatchesOf;
 use crate::facts::pull_requests::{HeadInMirror, PrHead, ReviewedCommit};
 use crate::filters::FilterQuery;
@@ -63,23 +63,49 @@ pub struct MirrorWant {
     pub patches: Vec<PatchesOf>,
 }
 
-/// Sends a comment to an Issue or PR and replies after the Store commits it.
+/// The close actions the Detail pane can send to GitHub.
+#[derive(Debug, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CloseAction {
+    Completed,
+    NotPlanned,
+    Duplicate {
+        repository: RepositoryName,
+        number: u32,
+    },
+    PullRequest,
+}
+
 #[derive(Debug)]
-pub(crate) struct CommentAsk {
+pub(crate) enum WriteAction {
+    Comment {
+        body: String,
+        sent_at: OffsetDateTime,
+    },
+    Close(CloseAction),
+}
+
+/// Sends a write to an Issue or PR and replies after the Store commits it.
+#[derive(Debug)]
+pub(crate) struct WriteAsk {
     pub(crate) item: Item,
-    pub(crate) body: String,
+    pub(crate) action: WriteAction,
+    pub(crate) wait: WriteWait,
+}
+
+#[derive(Debug)]
+pub(crate) struct WriteWait {
     pub(crate) reply: Sender<Result<(), Error>>,
-    pub(crate) sent_at: OffsetDateTime,
-    pub(crate) checking: CheckingComment,
+    pub(crate) checking: CheckingWrite,
 }
 
 /// Tells the caller an unresolved send is waiting for a read-back.
 #[derive(Default)]
-pub(crate) struct CheckingComment(pub(crate) Option<Box<dyn FnOnce() + Send>>);
+pub(crate) struct CheckingWrite(pub(crate) Option<Box<dyn FnOnce() + Send>>);
 
-impl std::fmt::Debug for CheckingComment {
+impl std::fmt::Debug for CheckingWrite {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("CheckingComment").finish_non_exhaustive()
+        f.debug_struct("CheckingWrite").finish_non_exhaustive()
     }
 }
 
@@ -277,7 +303,7 @@ pub(crate) enum SessionMessage {
     },
     /// The user asked to refresh the open Repository now.
     Refresh,
-    Comment(CommentAsk),
+    Write(WriteAsk),
     /// The user saved the Filter that searches `query` in `repository`, whose first whole search runs ahead
     /// of the sync's next step (#471).
     FilterSearch {
@@ -325,6 +351,27 @@ pub(crate) enum SessionMessage {
         show: ShowMuted,
         reply: Sender<Result<(), Error>>,
     },
+    /// Undoes the last successful Archive or Mute in `repository`, if one is held (#1071). When
+    /// `expected_id` is given, only that specific entry may be undone.
+    Undo {
+        repository: RepositoryName,
+        expected_id: Option<u32>,
+        reply: Sender<Result<UndoOutcome, Error>>,
+    },
+    /// Clears any held undo entry, as when switching Repositories (#1071).
+    ClearUndo,
+}
+
+/// What Undo did for the current Repository (#1071).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum UndoOutcome {
+    /// Restored the item's local state from before `action`.
+    Undone { action: UndoAction, key: ItemKey },
+    /// Refused because a newer local change conflicted with what Undo would restore.
+    Refused { reason: String },
+    /// No undo entry was held for this Repository.
+    Nothing,
 }
 
 /// What a fetch of an Issue or a PR the database lacks found (#981). GitHub shares one number space between
@@ -642,6 +689,24 @@ impl Fetching {
         })
     }
 
+    /// Undoes the last successful Archive or Mute in `repository`, waiting for the session (#1071).
+    pub fn undo(
+        &self,
+        repository: RepositoryName,
+        expected_id: Option<u32>,
+    ) -> Result<UndoOutcome, Error> {
+        answered(&self.session, |reply| SessionMessage::Undo {
+            repository,
+            expected_id,
+            reply,
+        })
+    }
+
+    /// Clears any held undo entry (#1071).
+    pub fn clear_undo(&self) {
+        self.to_session(SessionMessage::ClearUndo);
+    }
+
     /// The user typed the Inbox search `text` in `repository`: the session asks GitHub for its results ahead
     /// of the sync's next step. The `changed` event follows a saved answer (#465), and the reply tells
     /// the caller of a failure (#1109).
@@ -684,18 +749,35 @@ impl Fetching {
 
     pub(crate) fn send_comment(
         &self,
-        (repository, number): (RepositoryName, u32),
+        item: (RepositoryName, u32),
         body: String,
+        checking: Option<Box<dyn FnOnce() + Send>>,
+    ) -> Result<(), Error> {
+        self.write_item(
+            item,
+            WriteAction::Comment {
+                body,
+                sent_at: OffsetDateTime::now_utc(),
+            },
+            checking,
+        )
+    }
+
+    pub(crate) fn write_item(
+        &self,
+        (repository, number): (RepositoryName, u32),
+        action: WriteAction,
         checking: Option<Box<dyn FnOnce() + Send>>,
     ) -> Result<(), Error> {
         let (reply, answer) = mpsc::channel();
         self.session
-            .send(SessionMessage::Comment(CommentAsk {
+            .send(SessionMessage::Write(WriteAsk {
                 item: Item { repository, number },
-                body,
-                reply,
-                sent_at: OffsetDateTime::now_utc(),
-                checking: CheckingComment(checking),
+                action,
+                wait: WriteWait {
+                    reply,
+                    checking: CheckingWrite(checking),
+                },
             }))
             .map_err(|_closed| Error::new(ErrorKind::Offline, NOT_CONNECTED))?;
         // Once the session took the request, a lost reply cannot prove GitHub did not accept the write.

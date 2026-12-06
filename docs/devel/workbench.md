@@ -103,12 +103,21 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   it is how many PRs the view holds, and for Review requests, how many items. The Muted view, once built
   ([#493](https://github.com/tsugiki/tsugiki/issues/493) and
   [#495](https://github.com/tsugiki/tsugiki/issues/495)), counts its items that Need attention: those
-  with a Review request or an assignment to the user that started after the mute. The Inbox and Archived
-  have no count: an Archived item that comes to Need attention leaves Archived, so nothing there waits on
-  the user.
+  with a Review request or an assignment to the user that started after the mute. The Inbox, Archived and
+  Action history have no count: an Archived item that comes to Need attention leaves Archived, so nothing
+  there waits on the user, and Action history is an inspection log.
 - **Built-in views**: Stale reviews, New activity, Review requests, Archived (the Archived items, the last
-  archived first, each with Unarchive) and Muted (the Muted items with Unmute, then the Muted authors in this
-  Repository and the items they hide, with Unmute author).
+  archived first, each with Unarchive), Action history (the current Repository's successful local triage
+  actions, newest first) and Muted (the Muted items with Unmute, then the Muted authors in this Repository
+  and the items they hide, with Unmute author).
+- **Action history** ([#1172](https://github.com/tsugiki/tsugiki/issues/1172)) lists the current Repository's
+  successful local triage actions newest first, kept in the database across restarts and paged as the user
+  scrolls. Each entry names the action, its time and the Issue or PR number and title where available, or
+  the author for an author-level action. Failed actions leave no entry. Clicking an Issue or PR entry opens
+  it in the Detail pane even after Archive or Mute removes it from the current list. A successful Undo
+  ([#1071](https://github.com/tsugiki/tsugiki/issues/1071)) marks the original entry Undone in the same
+  transaction and keeps its original position; a refused Undo leaves the entry as it was. The view is for
+  inspection, and "View: Action History" in the command palette opens it.
 - The Sidebar's **Pinned issues**, below the Filters, opens a view of the Pinned issues
   ([#489](https://github.com/tsugiki/tsugiki/issues/489)): each one the Workbench shows, in the Workbench's
   order, and the Archived ones too, each in its place, marked Archived as a Filter's view marks it. A Muted
@@ -147,13 +156,15 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
 - Each action on an item says what it did in a small panel in the window's bottom-right corner
   ([#1072](https://github.com/tsugiki/tsugiki/issues/1072)), once the core has kept it: "Issue #141148
   archived", "PR #162138 muted", "Muted some-author". Archive, Unarchive, Mute, Unmute, Mute author, Unmute
-  author, Mark Seen, Mark Unseen, Pin and Unpin say so, by key, button, the command palette or, once the
-  right-click menu lands ([#927](https://github.com/tsugiki/tsugiki/issues/927)), a right-click. A second
-  action replaces the words and starts the five seconds again; the panel goes after five, and the pointer
+  author, Mark Seen, Mark Unseen, Pin and Unpin say so when run. A second action replaces the words and
+  starts the five seconds again; the panel goes after five, and the pointer
   on it holds the countdown. A failed action shows the window's alert and no panel. The panel takes no
   focus, no click and no wheel, and holds no focusable element, so keys, clicks and the wheel still reach
-  what it floats over. It offers no Undo, which
-  [#1071](https://github.com/tsugiki/tsugiki/issues/1071) adds to it.
+  what it floats over, except for the Undo button it offers after Archive or Mute
+  ([#1071](https://github.com/tsugiki/tsugiki/issues/1071)). `Ctrl+Z` outside text inputs uses the same
+  in-memory undo entry, which has no timer or redo, restores the local state Archive or Mute changed in one
+  Store transaction while preserving newer activity, refuses conflicting local changes with a reason, and
+  clears on another successful local triage action, a Repository switch or closing the window.
 - A PR that fixes no Issue is a **Standalone PR**: its own item in the Issue list.
 - A row's age, as "3h ago", measures GitHub's `updatedAt`: a PR's own update on a PR's row, and on an
   Issue's row the latest of the Issue's own update and each PR's in its tree, Backports included, which is

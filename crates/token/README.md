@@ -61,6 +61,8 @@ These are the writes Tsugiki may send:
 | `Write` | GitHub mutation | What it changes |
 |---|---|---|
 | `AddComment` | [`addComment`](https://docs.github.com/en/graphql/reference/mutations#addcomment) | Adds a comment, as you, to an Issue or to a PR's Conversation. |
+| `CloseIssue` | [`closeIssue`](https://docs.github.com/en/graphql/reference/issues#closeissue) | Closes an Issue as completed, not planned or a duplicate of another Issue. |
+| `ClosePullRequest` | [`closePullRequest`](https://docs.github.com/en/graphql/reference/pulls#closepullrequest) | Closes a PR without merging it. |
 
 ## What Tsugiki asks without a token
 

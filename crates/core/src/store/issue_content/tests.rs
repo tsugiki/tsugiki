@@ -45,7 +45,7 @@ fn an_accepted_comment_joins_the_conversation_once() {
         .unwrap();
     for _ in 0..2 {
         db.store
-            .save_accepted_comment(&cpython(), 1, added.clone())
+            .save_accepted_comment((&cpython(), 1), added.clone(), None)
             .unwrap();
     }
 

@@ -49,6 +49,7 @@ flowchart LR
     gh[GitHub] <-->|GraphQL, one request at a time| github
     app -->|each screen's call, the user's actions| calls[Calls<br>a handle, no thread]
     calls -->|the user's demands: Repository and PR opened, the diff's ends, refresh, marks| fetching
+    calls -->|Unsent text saves| store
     session -->|the rules' wants: heads, reviewed commits, patch-ids; heads saved| fetching
     github -->|facts saved, a Conversation's head| fetching
     fetching[fetching<br>a handle, no thread] -->|the session's queue| session
@@ -87,7 +88,7 @@ flowchart LR
 |---|---|---|
 | Session | The Repositories the window opened since launch, and what the rules make of the stored facts: the Mirror worker's wants and the kept checks of the Stale review check. Takes each message at once: saves the marks and the patch-ids the Mirror worker read itself, follows each change to the settings, works out the wants again after the GitHub thread saves facts, and passes each demand on GitHub to the GitHub thread's queue. It answers at once a Fetch #N while GitHub can't be reached or the rate limit's gate holds, and a Refresh while one it passed still waits or runs, from `latest` copies of the status board's state and of the refreshes the GitHub thread finished. When the store kept its links under rules other than the set the build runs, it works them out again a batch of a Repository's PRs at a time while no message waits, the Repository on screen first (`session/refill.rs`). | `core/src/session.rs` |
 | GitHub | The token, the GitHub client with its clock and the hour's points it sums from each answer's cost, the rate limit's gate, and the sync queue. Runs the syncs and the demands with blocking calls, one request at a time, takes the user's demands ahead of the next sync step, and answers the Mirror worker's question of a Repository's size. Reads the Issue or PR on screen again each minute while the user can see it, and reads ahead the Conversations the rules want. After each turn it judges from the scopes on GitHub's last answer which Repositories the token can't write to, and saves their Read-only marks (`session/read_only.rs`). It writes the status, the sync's activity, the hour's points, the request in flight and the last syncs. The client announces the request in flight itself, as the thread waits while it is out. | `core/src/session/github_thread.rs` |
-| Store | The one writing SQLite connection. Only the session's two threads send it jobs. | `core/src/store/mod.rs` |
+| Store | The one writing SQLite connection. The session's two threads send it jobs, and `Calls` sends **Unsent text** saves straight to it without going through the session thread. | `core/src/store/mod.rs` |
 | StoreReader | A read-only connection that the core's calls share. | `core/src/store/mod.rs` |
 | Mirror worker | Every write to the Mirrors: clones, fetches of PR heads, the commits the user's Reviews covered, upkeep, and each Repository's Lookup checkout, which it moves to the PR on screen and tells readers where it is once it stops moving. Between git jobs it reads the per-file patch-ids the Stale review check compares, and hands them to the session to save, with the commits it can't read and why. It holds its queue as `fetching` says, and asks `mirror_queue` which job runs next: the user's demands first, a move of the Lookup checkout and then the heads of the PRs they opened, in a fetch of their own; then the rules' wants, each the whole set for a Repository, which replaces the last; then clones and upkeep. | `core/src/mirror.rs`, `core/src/mirror_queue.rs` |
 | Highlighter | The parsed trees of the open PR's files, and of the few other files the Definition peek and the file view showed whole last. | `core/src/diff/highlighter.rs` |
@@ -173,11 +174,18 @@ remaps come with the settings: `core/src/keys.rs` reads each line of `[keys]` in
 window's settings hand them to `ui/src/lib/state/keymap.svelte.ts`, which lays them over the defaults.
 Screens bind actions, and that module finds the action on a key.
 
+To save **Unsent text**, the window calls a command through `Calls` that sends the save straight to the Store
+thread, without going through the session thread. View models read the saved text and any pending read-back
+check through `StoreReader`.
+
 To post a Conversation comment, the window sends a command through the session to the GitHub thread.
 That thread takes writes before other queued requests and spaces them one second apart. It checks the
 Repository's current Read-only reasons and resolves the item's node ID before sending. The Store commits
-the comment GitHub returned. The GitHub thread then announces a change and replies to the command, so the
-Conversation rereads the Store even if a sync is paused. See
+the comment GitHub returned and clears the matching **Unsent text** revision and pending check in the same
+transaction. If GitHub's answer is uncertain, the GitHub thread persists the pending read-back check in the
+Store so a restart restores the locked composer and resumes the check once reads are possible. The GitHub
+thread then announces a change and replies to the command, so the Conversation rereads the Store even if a
+sync is paused. See
 [ADR 0026](adr/0026-github-writes-go-first-and-are-acknowledged-after-the-store-commit.md).
 
 Closing an Issue or PR uses the same write queue. The GitHub thread resolves a duplicate's canonical Issue,

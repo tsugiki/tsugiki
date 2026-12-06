@@ -36,6 +36,7 @@ const view: PrView = {
     key: { kind: "pull_request", number: 11 },
     mark: { numbers: [11], up_to: null, findings: [] },
   },
+  unsent: null,
 };
 
 describe("PrViewState", () => {

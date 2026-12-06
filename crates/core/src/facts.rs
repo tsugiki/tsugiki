@@ -13,6 +13,7 @@ pub mod patch_ids;
 pub mod pull_request_content;
 pub mod pull_requests;
 pub mod references;
+pub mod unsent;
 
 use std::collections::BTreeMap;
 

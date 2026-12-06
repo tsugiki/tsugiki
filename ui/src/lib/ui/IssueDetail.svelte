@@ -306,6 +306,8 @@
             kind="issue"
             open={view.state === "OPEN"}
             {repositoryState}
+            unsent={view.unsent}
+            onunsent={(saved) => issue.noteUnsent(saved)}
           />
         {/key}
       {:else}

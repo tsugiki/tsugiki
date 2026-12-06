@@ -11,6 +11,7 @@ use crate::error::{Error, ErrorKind};
 use crate::facts::issue_content::IssueComment;
 use crate::facts::issues::IssueState;
 use crate::facts::pull_requests::{NodeId, PrState};
+use crate::facts::unsent::UnsentRevision;
 use crate::fetching::{CloseAction, Item};
 use crate::github::close::{Close, CloseAnswer, CloseFacts};
 use crate::github::in_flight::Asking;
@@ -258,9 +259,14 @@ pub(super) fn close_item(
     })
 }
 
-pub(super) fn save_comment(store: &Store, item: &Item, comment: IssueComment) -> Result<(), Error> {
+pub(super) fn save_comment(
+    store: &Store,
+    item: &Item,
+    comment: IssueComment,
+    revision: Option<UnsentRevision>,
+) -> Result<(), Error> {
     store
-        .save_accepted_comment(&item.repository, item.number, comment)
+        .save_accepted_comment((&item.repository, item.number), comment, revision)
         .map_err(|problem| {
             Error::new(
                 ErrorKind::WriteOutcomeUnknown,
@@ -318,7 +324,7 @@ pub fn record_fixture_comment(github: &GitHub, path: &std::path::Path) -> Result
                 (&item, "Conversation write fixture."),
             )
             .map_err(SendFailure::problem)
-            .and_then(|comment| save_comment(&store, &item, comment))
+            .and_then(|comment| save_comment(&store, &item, comment, None))
         });
     open.close();
     store.close();

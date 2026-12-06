@@ -36,7 +36,7 @@ use crate::settings::SettingsView;
 use crate::status::{Announced, Change, Shown, StatusBoard};
 use crate::store::{
     self, Archiving, AuthorMuting, Flagging, HideUndo, Muting, OpenReader, ReaderToOpen, Seeing,
-    Store, StoreReader,
+    Store, StoreReader, UnsentWriter, WriterToOpen,
 };
 use crate::work::{MirrorWork, ReachFrom, SeenMark, checks_to_keep, findings_to_keep, moved};
 use crate::workbench::{Answered, Asked, Authored, Page, authored_by};
@@ -71,6 +71,8 @@ pub struct Session {
     fetching: Fetching,
     finished: Receiver<()>,
     reader: StoreReader,
+    /// Sends Unsent text saves straight to the Store thread, bypassing the session thread (#394).
+    unsent_writer: UnsentWriter,
     /// The status board's copy of whether GitHub can be asked now.
     shown: LatestReader<Shown>,
 }
@@ -160,7 +162,12 @@ impl Session {
         fetching.hand_patch_ids_to_session();
         let (finishing, finished) = mpsc::channel::<()>();
         let (to_open, reader) = store::reader();
-        let database = Database { folders, to_open };
+        let (writer_to_open, unsent_writer) = store::writer();
+        let database = Database {
+            folders,
+            to_open,
+            writer_to_open,
+        };
         let (refreshes, refreshes_done) =
             Refreshes::new(intervals, github_queue, fetching.clone(), settings.clone());
         let reads = Reads {
@@ -198,6 +205,7 @@ impl Session {
             fetching,
             finished,
             reader,
+            unsent_writer,
             shown,
         }
     }
@@ -216,6 +224,11 @@ impl Session {
     /// The read-only connection, which doesn't wait for anything this session is doing (ADR 0018).
     pub(crate) fn reader(&self) -> StoreReader {
         self.reader.clone()
+    }
+
+    /// Sends Unsent text saves straight to the Store thread without going through the session thread (#394).
+    pub(crate) fn unsent_writer(&self) -> UnsentWriter {
+        self.unsent_writer.clone()
     }
 
     /// Tells the session to finish, and gives it up to `patience` to close the database.
@@ -737,13 +750,14 @@ impl Keeper {
 struct Database {
     folders: Result<Folders, Error>,
     to_open: ReaderToOpen,
+    writer_to_open: WriterToOpen,
 }
 
 impl Database {
     /// The writer first, since it moves the file to the current schema, and then the read-only connection.
     fn open(self) -> Result<(Store, OpenReader), Error> {
         let path = self.folders?.database();
-        let store = Store::open(&path)?;
+        let store = self.writer_to_open.open(&path)?;
         // They said how the mirrors stood in the last run, and the Mirror worker says again for this one.
         store.forget_unchecked()?;
         let reader = self.to_open.open(&path)?;

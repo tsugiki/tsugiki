@@ -152,6 +152,7 @@ fn waiting_writes_go_ahead_of_refresh_and_conversation_reads_in_order() {
             item: item(number),
             action: WriteAction::Comment {
                 body: "Thanks".to_owned(),
+                revision: UnsentRevision::new(1),
                 sent_at: OffsetDateTime::now_utc(),
             },
             wait: WriteWait {

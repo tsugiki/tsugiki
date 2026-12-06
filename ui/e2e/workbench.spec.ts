@@ -168,6 +168,7 @@ test("an item with nothing waiting sits in the one list below what does, and Alt
     hidden: null,
     issues: [],
     holding: { key: own.key, mark: own.seen.mark },
+    unsent: null,
   };
   await mockCore(page, {
     home,
@@ -182,6 +183,7 @@ test("an item with nothing waiting sits in the one list below what does, and Alt
       labels: [],
       content: null,
       needs_attention: [],
+      unsent: null,
     }),
     openPullRequest: done,
     pullRequest: ok(ownView),
@@ -420,6 +422,7 @@ async function openFarDown(page: Page) {
       issues: [],
       hidden: null,
       holding: { key: { kind: "pull_request", number: 1020 }, mark: reviewRow.seen.mark },
+      unsent: null,
     }),
   });
   await page.goto("/");

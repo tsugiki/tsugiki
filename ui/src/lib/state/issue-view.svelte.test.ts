@@ -30,6 +30,7 @@ const view = (title: string): IssueView => ({
   labels: [],
   needs_attention: [],
   hidden: null,
+  unsent: null,
   content: null,
   seen: { mark: { numbers: [7], up_to: null, findings: [] }, state: "seen" },
 });
@@ -316,6 +317,48 @@ describe("IssueViewState", () => {
     await Promise.resolve();
 
     expect(state.view?.title).toBe("Newer");
+    state.stop();
+  });
+
+  it("keeps a newer local Unsent text revision when a delayed read returns an older one", async () => {
+    const { send } = catchChanged();
+    const state = new IssueViewState("python/cpython", 7);
+    state.noteUnsent({ revision: 1, state: { kind: "empty" } });
+    await state.load();
+
+    state.noteUnsent({ revision: 3, state: { kind: "draft", body: "Local edit", not_sent: false } });
+    // An older local note is ignored.
+    state.noteUnsent({ revision: 2, state: { kind: "draft", body: "Stale note", not_sent: false } });
+    expect(state.view?.unsent).toEqual({
+      revision: 3,
+      state: { kind: "draft", body: "Local edit", not_sent: false },
+    });
+
+    // A read returning an older revision preserves the newer local Unsent text.
+    vi.mocked(commands.issue).mockResolvedValueOnce(
+      ok({
+        ...view("Updated"),
+        unsent: { revision: 2, state: { kind: "draft", body: "Older", not_sent: false } },
+      }),
+    );
+    send("python/cpython");
+    await vi.waitFor(() => {
+      expect(state.view?.title).toBe("Updated");
+    });
+    expect(state.view?.unsent).toEqual({
+      revision: 3,
+      state: { kind: "draft", body: "Local edit", not_sent: false },
+    });
+
+    // A read returning a newer revision replaces it.
+    vi.mocked(commands.issue).mockResolvedValueOnce(
+      ok({ ...view("Cleared"), unsent: { revision: 4, state: { kind: "empty" } } }),
+    );
+    send("python/cpython");
+    await vi.waitFor(() => {
+      expect(state.view?.title).toBe("Cleared");
+    });
+    expect(state.view?.unsent).toEqual({ revision: 4, state: { kind: "empty" } });
     state.stop();
   });
 });

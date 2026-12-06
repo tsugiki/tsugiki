@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { beforeEach, expect, it, vi } from "vitest";
 import { IssueViewState, type IssueView } from "$lib/state/issue-view.svelte";
 import { settingsAsk } from "$lib/state/settings-ask.svelte";
@@ -10,6 +10,7 @@ import IssueDetail from "./IssueDetail.svelte";
 
 const core = vi.hoisted(() => ({
   issue: vi.fn(),
+  saveUnsentText: vi.fn(),
   postComment: vi.fn(),
   closeOnGithub: vi.fn(),
   openIssue: vi.fn(),
@@ -23,6 +24,7 @@ vi.mock("$lib/data/bindings", async () => {
   return {
     commands: {
       issue: core.issue,
+      saveUnsentText: core.saveUnsentText,
       postComment: core.postComment,
       closeOnGithub: core.closeOnGithub,
       openIssue: core.openIssue,
@@ -63,6 +65,7 @@ const view: IssueView = {
   labels: [],
   needs_attention: [],
   hidden: null,
+  unsent: null,
   pull_requests: [
     {
       kind: "pr",
@@ -176,6 +179,7 @@ it("shows the comment and close in the Issue's Conversation after the core saves
       },
     ],
   };
+  core.saveUnsentText.mockResolvedValue(done);
   core.postComment.mockImplementationOnce(() => {
     core.issue.mockResolvedValue(ok({ ...view, content: withComment }));
     changed();
@@ -191,13 +195,17 @@ it("shows the comment and close in the Issue's Conversation after the core saves
   await fireEvent.click(screen.getByRole("button", { name: "Comment and close" }));
   await fireEvent.click(screen.getByRole("button", { name: "Comment and close" }));
 
-  expect(core.postComment).toHaveBeenCalledExactlyOnceWith(
-    { repository: "python/cpython", number: 7, body: "Issue comment" },
-    expect.anything(),
+  await waitFor(() =>
+    expect(core.postComment).toHaveBeenCalledExactlyOnceWith(
+      { repository: "python/cpython", number: 7, body: "Issue comment", revision: 1 },
+      expect.anything(),
+    ),
   );
-  expect(core.closeOnGithub).toHaveBeenCalledExactlyOnceWith(
-    { repository: "python/cpython", number: 7, action: { kind: "completed" } },
-    expect.anything(),
+  await waitFor(() =>
+    expect(core.closeOnGithub).toHaveBeenCalledExactlyOnceWith(
+      { repository: "python/cpython", number: 7, action: { kind: "completed" } },
+      expect.anything(),
+    ),
   );
   expect(await screen.findByText("Issue comment")).toBeTruthy();
   expect(await screen.findByText("Comment posted. Issue closed.")).toBeTruthy();

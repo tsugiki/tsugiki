@@ -71,6 +71,8 @@ export const mockCore = (page: Page, answers: CoreAnswers, unanswered: (keyof Co
       fillInboxPlaceholders: [],
       // Saving a search as a Filter writes it to `settings.toml`, and the Inbox's view reads it back (#471).
       saveFilter: { status: "ok", data: null },
+      // Saving composer Unsent text writes straight to the Store (#394).
+      saveUnsentText: { status: "ok", data: null },
       themes: {
         status: "ok",
         data: {

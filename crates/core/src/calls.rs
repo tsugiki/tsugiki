@@ -21,6 +21,7 @@ use crate::error::{Error, ErrorKind};
 use crate::facts::CommitSha;
 use crate::facts::activity::{ActionHistory, ActionHistoryPage, ItemKey, ShowMuted};
 use crate::facts::pull_requests::HeadInMirror;
+use crate::facts::unsent::{UnsentKey, UnsentRevision};
 pub use crate::fetching::{CloseAction, ItemFetch, ItemUnfetched, Queued, UndoOutcome};
 use crate::fetching::{Fetched, Fetching, Item, NoHead, ScreenMove};
 use crate::filters::{Filter, FilterName, FilterQuery, OnWorkbench};
@@ -37,7 +38,7 @@ use crate::session::Session;
 use crate::session::write::read_only_reasons;
 use crate::settings::{Home, LoadedSettings, SettingsChanges, SettingsOwner, SettingsView};
 use crate::status::{ItemUnread, Shown};
-use crate::store::StoreReader;
+use crate::store::{StoreReader, UnsentWriter};
 use crate::work::{Hiding, SeenMark, Unseen};
 use crate::workbench::inbox::{Inbox, InboxAsk, InboxPage};
 use crate::workbench::issue_view::IssueView;
@@ -56,6 +57,7 @@ use crate::workbench::{Asked, Workbench, WorkbenchView};
 pub struct Calls {
     fetching: Fetching,
     reader: StoreReader,
+    unsent_writer: UnsentWriter,
     /// The status board's copy of whether GitHub can be asked now, which each Repository's state reads.
     shown: LatestReader<Shown>,
     settings: SettingsOwner,
@@ -79,17 +81,23 @@ impl Calls {
     /// The handle on `session` and `parts`, with a Highlighter of its own, once it has started what the
     /// window opens on. Make one per run: each starts the syncs and the clones again.
     pub fn new(session: &Session, parts: CallParts) -> Self {
-        Self::launched(session.fetching(), session.reader(), session.shown(), parts)
+        Self::launched(
+            session.fetching(),
+            (session.reader(), session.unsent_writer()),
+            session.shown(),
+            parts,
+        )
     }
 
-    /// The handle on `fetching`, `reader`, `shown` and `parts`, once it has started what the window opens
-    /// on: the open Repository's sync, and its Mirror's clone ahead of the others. From here the settings
-    /// owner hands the session each Repository's settings it saves otherwise, before the window can ask for
-    /// a change. The Repositories added before 0.2 have no Mirror yet, and get theirs after the open one's.
-    /// One the user hasn't said where its objects come from asks when its turn comes.
+    /// The handle on `fetching`, `store` (`reader` and `unsent_writer`), `shown` and `parts`, once it has
+    /// started what the window opens on: the open Repository's sync, and its Mirror's clone ahead of the
+    /// others. From here the settings owner hands the session each Repository's settings it saves otherwise,
+    /// before the window can ask for a change. The Repositories added before 0.2 have no Mirror yet, and get
+    /// theirs after the open one's. One the user hasn't said where its objects come from asks when its turn
+    /// comes.
     fn launched(
         fetching: Fetching,
-        reader: StoreReader,
+        (reader, unsent_writer): (StoreReader, UnsentWriter),
         shown: LatestReader<Shown>,
         parts: CallParts,
     ) -> Self {
@@ -101,6 +109,7 @@ impl Calls {
         let calls = Self {
             fetching,
             reader,
+            unsent_writer,
             shown,
             settings,
             folders,
@@ -437,11 +446,28 @@ impl Calls {
         settings.map(|view| view.loaded)
     }
 
+    /// Saves or clears a composer's Unsent text straight on the Store thread, bypassing the session thread
+    /// (#394).
+    pub fn save_unsent_text(
+        &self,
+        key: UnsentKey,
+        body: Option<String>,
+        revision: UnsentRevision,
+    ) -> Result<(), Error> {
+        if revision.get() <= 0 {
+            return Err(Error::new(
+                ErrorKind::QueryRefused,
+                "Unsent text revision must be positive.",
+            ));
+        }
+        self.unsent_writer.save_unsent_text(key, body, revision)
+    }
+
     /// Posts a Conversation comment and waits until the Store has kept GitHub's answer.
     pub fn post_comment(
         &self,
         item: (RepositoryName, u32),
-        body: String,
+        (body, revision): (String, UnsentRevision),
         checking: Option<Box<dyn FnOnce() + Send>>,
     ) -> Result<(), Error> {
         if body.trim().is_empty() {
@@ -450,7 +476,13 @@ impl Calls {
                 "Write a comment before sending.",
             ));
         }
-        self.fetching.send_comment(item, body, checking)
+        if revision.get() <= 0 {
+            return Err(Error::new(
+                ErrorKind::QueryRefused,
+                "Unsent text revision must be positive.",
+            ));
+        }
+        self.fetching.send_comment(item, (body, revision), checking)
     }
 
     /// Closes an Issue or PR and waits until the Store has kept GitHub's answer.

@@ -385,4 +385,19 @@ erDiagram
         TEXT repository PK
         INTEGER number PK
     }
+    unsent_text {
+        TEXT repository PK
+        TEXT place PK
+        TEXT body "nullable"
+        INTEGER revision
+        INTEGER not_sent
+    }
+    pending_comment_checks {
+        TEXT repository PK
+        TEXT place PK
+        INTEGER revision
+        TEXT subject
+        INTEGER since
+        TEXT body
+    }
 ```

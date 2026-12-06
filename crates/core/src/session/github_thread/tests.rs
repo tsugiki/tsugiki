@@ -14,6 +14,52 @@ use crate::testing::{cpython, cpython_settings, listed};
 const AN_HOUR: Duration = Duration::from_secs(3600);
 
 #[test]
+fn closing_rejects_an_answer_for_another_repository_or_a_failed_save() {
+    let fetching = Fetching::new(
+        mpsc::channel().0,
+        HeardRequests::new().0,
+        Headless::default(),
+    );
+    let (refreshes, _) = Refreshes::new(
+        Intervals {
+            status: AN_HOUR,
+            repository: AN_HOUR,
+            on_screen: AN_HOUR,
+        },
+        mpsc::channel().1,
+        fetching,
+        listed(vec![]),
+    );
+    let context = WriteContext {
+        refreshes: &refreshes,
+        syncs: &mut Syncs::default(),
+        status_due: Instant::now(),
+    };
+    let item = Item {
+        repository: cpython(),
+        number: 7,
+    };
+    let store = Store::stopped();
+    let mut board = quiet_board();
+    let failure = |repository, board: &mut StatusBoard| {
+        let observed = CloseFacts::Issue {
+            facts: crate::testing::issue_facts(7),
+            activity: crate::facts::activity::ItemActivity {
+                number: 7,
+                events: vec![],
+            },
+            duplicate: None,
+            repository,
+        };
+        let error = keep_close(board, &store, &context, (&item, observed)).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::WriteOutcomeUnknown);
+        error.message
+    };
+    assert!(failure(crate::testing::gcmon(), &mut board).contains("different item"));
+    assert!(failure(cpython(), &mut board).contains("couldn't save the result"));
+}
+
+#[test]
 fn an_answer_to_a_search_typed_past_changes_nothing() {
     let db = OpenStore::new("github-thread-stale-search");
     let (to_github, incoming) = mpsc::channel();
@@ -35,10 +81,11 @@ fn an_answer_to_a_search_typed_past_changes_nothing() {
     // A query typed after the one GitHub is answering waits in the thread's queue.
     to_github.send(GitHubMessage::Refresh).unwrap();
     to_github
-        .send(GitHubMessage::Search {
+        .send(GitHubMessage::Search(InboxSearchAsk {
             repository: cpython(),
             text: "newer".to_owned(),
-        })
+            reply: mpsc::channel().0,
+        }))
         .unwrap();
     let (script, _asked) = Scripted::new(vec![filter_page(0, &[], None, RATE_LIMIT)]);
     let github = github(script);
@@ -53,11 +100,13 @@ fn an_answer_to_a_search_typed_past_changes_nothing() {
         queue: &refreshes,
         syncs: &mut syncs,
         due: &due,
-        request: SearchRequest {
+        request: &InboxSearchAsk {
             repository: cpython(),
             text: "older".to_owned(),
+            reply: mpsc::channel().0,
         },
-    });
+    })
+    .unwrap();
 
     let answer = db
         .reader
@@ -65,6 +114,88 @@ fn an_answer_to_a_search_typed_past_changes_nothing() {
         .unwrap();
     db.close();
     assert!(answer.is_none(), "the newer query's answer alone counts");
+}
+
+#[test]
+fn waiting_writes_go_ahead_of_refresh_and_conversation_reads_in_order() {
+    let db = OpenStore::new("github-thread-comment-priority");
+    let (to_github, incoming) = mpsc::channel();
+    let fetching = Fetching::new(
+        mpsc::channel().0,
+        HeardRequests::new().0,
+        Headless::default(),
+    );
+    let (refreshes, _) = Refreshes::new(
+        Intervals {
+            status: AN_HOUR,
+            repository: AN_HOUR,
+            on_screen: AN_HOUR,
+        },
+        incoming,
+        fetching,
+        listed(vec![]),
+    );
+    let item = |number| Item {
+        repository: cpython(),
+        number,
+    };
+    let reply = || mpsc::channel().0;
+    to_github.send(GitHubMessage::Refresh).unwrap();
+    to_github
+        .send(GitHubMessage::FetchUnstored {
+            item: item(1),
+            reply: mpsc::channel().0,
+        })
+        .unwrap();
+    for number in [2, 3] {
+        let comment = WriteAsk {
+            item: item(number),
+            action: WriteAction::Comment {
+                body: "Thanks".to_owned(),
+                sent_at: OffsetDateTime::now_utc(),
+            },
+            wait: WriteWait {
+                reply: reply(),
+                checking: Default::default(),
+            },
+        };
+        to_github
+            .send(GitHubMessage::Write(comment, db.reader.clone()))
+            .unwrap();
+    }
+    let (script, _) = Scripted::new(Vec::new());
+    let github = github(script);
+    let mut syncs = Syncs::default();
+    let due = Due::starting_at(Instant::now(), refreshes.intervals);
+    let mut turn = || refreshes.next_turn(&github, &mut syncs, due);
+
+    let [
+        Turn::Write(first, _),
+        Turn::Write(second, _),
+        Turn::RefreshNow,
+        Turn::FetchUnstored(read, _),
+    ] = [turn(), turn(), turn(), turn()]
+    else {
+        panic!("expected the writes first, then refresh, then read");
+    };
+    assert_eq!(
+        [first.item.number, second.item.number, read.number],
+        [2, 3, 1]
+    );
+    to_github.send(GitHubMessage::Stop).unwrap();
+    let late = WriteAsk {
+        item: item(4),
+        action: WriteAction::Close(crate::fetching::CloseAction::PullRequest),
+        wait: WriteWait {
+            reply: reply(),
+            checking: Default::default(),
+        },
+    };
+    to_github
+        .send(GitHubMessage::Write(late, db.reader.clone()))
+        .unwrap();
+    assert!(matches!(turn(), Turn::Stop));
+    db.close();
 }
 
 #[test]

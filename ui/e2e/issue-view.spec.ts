@@ -12,7 +12,7 @@ import {
   home,
   palette,
 } from "./fixtures.ts";
-import { changeAnswer, emitFromCore, mockCore } from "./mock-core.ts";
+import { callsOf, changeAnswer, emitFromCore, mockCore } from "./mock-core.ts";
 import { cspViolations, imageHosts, serveUnderTauriCsp, watchCspViolations } from "./tauri-csp.ts";
 import { themes } from "./themes.ts";
 
@@ -46,7 +46,7 @@ const issue = (number: number, waiting: boolean, pullRequests: TreeEntry[] = [])
 
 const listing = (waiting: boolean) => workbenchPage([issue(7, waiting), issue(8, false)]);
 
-const view = (bodyHtml: string): IssueView => ({
+const view = (bodyHtml: string, commentHtml = "<p>Which build?</p>"): IssueView => ({
   number: 7,
   title: "Issue 7",
   state: "OPEN",
@@ -78,11 +78,13 @@ const view = (bodyHtml: string): IssueView => ({
         id: 1,
         author: "some-reviewer",
         created_at: "2026-11-04T09:00:00Z",
-        body_html: "<p>Which build?</p>",
+        body_html: commentHtml,
         hidden: null,
       },
     ],
     earlier_comments: 0,
+    events: [],
+    earlier_events: 0,
     opened_at: "2026-11-01T09:00:00Z",
   },
 });
@@ -118,6 +120,88 @@ test("an Issue opens in the Detail pane and stops looking unread", async ({ page
   await changeAnswer(page, "workbench", listing(false));
   await emitFromCore(page, "changed", { repository: "python/cpython", items: [7] });
   await expect(page.getByRole("button", { name: "#7 Issue 7" }).locator("strong")).toHaveCount(0);
+});
+
+test("a posted comment appears in the Issue after the Store announces the change", async ({ page }) => {
+  const description = "<p>It crashes</p>";
+  await mockCore(page, { ...answers(description), postComment: done });
+  await page.goto("/");
+  await page.getByRole("button", { name: "#7 Issue 7" }).click();
+
+  const pane = page.getByRole("region", { name: "Issue view" });
+  const comment = pane.getByRole("textbox", { name: "Comment" });
+  await comment.fill("Thanks for checking.");
+
+  await changeAnswer(page, "issue", ok(view(description, "<p>Extra details</p>")));
+  await emitFromCore(page, "changed", { repository: "python/cpython", items: [7] });
+  await expect(pane.getByText("Extra details")).toBeVisible();
+  await expect(comment).toHaveValue("Thanks for checking.");
+
+  await pane.getByRole("button", { name: "Send" }).click();
+
+  await expect(comment).toHaveValue("");
+  expect(await callsOf(page, "postComment")).toBe(1);
+  await changeAnswer(page, "issue", ok(view(description, "<p>Thanks for checking.</p>")));
+  await emitFromCore(page, "changed", { repository: "python/cpython", items: [7] });
+  await expect(pane.getByText("Thanks for checking.")).toBeVisible();
+});
+
+test("an Issue's events show between the comments, naming what they point at", async ({ page }) => {
+  const withEvents: IssueView = {
+    ...view("<p>It crashes</p>"),
+    content: {
+      body_html: "<p>It crashes</p>",
+      comments: [
+        {
+          id: 1,
+          author: "some-reviewer",
+          created_at: "2026-11-04T09:00:00Z",
+          body_html: "<p>Which build?</p>",
+          hidden: null,
+        },
+      ],
+      earlier_comments: 0,
+      events: [
+        {
+          actor: "some-author",
+          created_at: "2026-11-04T08:00:00Z",
+          kind: "labeled",
+          label: "type-bug",
+        },
+        {
+          actor: "some-author",
+          created_at: "2026-11-04T10:00:00Z",
+          kind: "cross-referenced",
+          reference: {
+            repository: "python/cpython",
+            number: 12,
+            title: "Fix it",
+            url: "https://github.com/python/cpython/pull/12",
+          },
+        },
+      ],
+      earlier_events: 2,
+      opened_at: "2026-11-01T09:00:00Z",
+    },
+  };
+  await mockCore(page, { ...answers("<p>It crashes</p>"), issue: ok(withEvents) });
+  await page.goto("/");
+  await page.getByRole("button", { name: "#7 Issue 7" }).click();
+
+  const pane = page.getByRole("region", { name: "Issue view" });
+  await expect(pane.locator(".event").first()).toContainText("some-author added the type-bug label");
+  await expect(pane.locator(".event").last()).toContainText(
+    "some-author mentioned this in python/cpython#12 Fix it",
+  );
+  await expect(pane.getByText("2 earlier events are on GitHub.")).toBeVisible();
+  // The event's link says where it goes, as any link in the window does (#1079).
+  const link = pane.getByRole("link", { name: "python/cpython#12" });
+  await expect(link).toHaveAttribute(
+    "title",
+    "Open in the browser: https://github.com/python/cpython/pull/12",
+  );
+  await link.click();
+  expect(await callsOf(page, "openLink")).toBe(1);
 });
 
 test("a title that wraps keeps the state icon on its first line", async ({ page }) => {
@@ -333,6 +417,39 @@ test("the Issue view comes back where the user left it after a PR from its tree"
   expect([afterEsc, await scrolled(pane)]).toEqual([300, 200]);
 });
 
+test("Back and Forward restore each Issue visit, and a fresh list click starts at the top", async ({
+  page,
+}) => {
+  const pane = await longIssue(page);
+  const seven = inList(page, "#7 Issue 7");
+  const eight = inList(page, "#8 Issue 8");
+  await scrollTo(pane, 300);
+  await eight.click();
+  await expect(pane).toContainText("Paragraph 59");
+  await scrollTo(pane, 200);
+  await seven.click();
+  await expect(pane).toContainText("Paragraph 59");
+  expect(await scrolled(pane)).toBe(0);
+  await scrollTo(pane, 100);
+
+  for (const [direction, row, top] of [
+    ["Left", eight, 200],
+    ["Left", seven, 300],
+    ["Right", eight, 200],
+    ["Right", seven, 100],
+  ] as const) {
+    await page.keyboard.press(`Alt+Arrow${direction}`);
+    await expect(row).toBeFocused();
+    await expect.poll(() => scrolled(pane)).toBe(top);
+  }
+
+  await inList(page, "#10 gh-7: Fix it").click();
+  const history = page.getByRole("navigation", { name: "History" });
+  await history.getByRole("button", { name: "Back" }).click({ button: "right" });
+  await history.getByRole("menuitem", { name: "#7 Issue 7" }).last().click();
+  await expect.poll(() => scrolled(pane)).toBe(300);
+});
+
 test("the wheel scrolls the pane under the pointer, and stops at the pane's end", async ({ page }) => {
   await page.setViewportSize({ width: 1000, height: 400 });
   const paragraphs = Array.from({ length: 60 }, (_, at) => `<p>Paragraph ${String(at)}</p>`).join("");
@@ -400,6 +517,31 @@ test("the Issue view starts at the top when the user opens it from the list", as
   await expect(pane).toBeVisible();
   expect(await scrolled(pane)).toBe(0);
 });
+
+for (const duplicate of [false, true]) {
+  test(`a footnote reference scrolls to its comment's footnote${duplicate ? " despite a repeated ID" : ""}`, async ({
+    page,
+  }) => {
+    const body = duplicate
+      ? '<p id="user-content-fn-1">A footnote in the description.</p>'
+      : "<p>It crashes</p>";
+    const paragraphs = "<p>Details of the crash</p>".repeat(60);
+    const comment = `
+        <p>A build failed.<sup><a href="#user-content-fn-1">1</a></sup></p>
+        ${paragraphs}
+        <ol><li id="user-content-fn-1">The debug build.</li></ol>`;
+    await mockCore(page, { ...answers(""), issue: ok(view(body, comment)) });
+    await page.goto("/");
+    await inList(page, "#7 Issue 7").click();
+    const footnote = page.getByText("The debug build.");
+    await expect(footnote).not.toBeInViewport();
+
+    await page.getByRole("link", { name: "1", exact: true }).click();
+
+    await expect(footnote).toBeInViewport();
+    expect(await callsOf(page, "openLink")).toBe(0);
+  });
+}
 
 test("a link in a description leaves the window where it is", async ({ page }) => {
   await mockCore(page, answers('<p><a href="https://github.com/python/cpython">the code</a></p>'));

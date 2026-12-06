@@ -7,10 +7,16 @@ use serde::{Deserialize, Deserializer};
 use serde_json::json;
 use time::OffsetDateTime;
 
+use super::issues::StateReason;
+use super::labels::LabelWire;
 use super::pull_requests::{Person, RateLimit};
-use super::{GitHub, RATE_LIMIT_FIELDS, Request};
+use super::references::NamedRepository;
+use super::{GitHub, RATE_LIMIT_FIELDS, Request, Selection};
 use crate::error::{Error, ErrorKind};
-use crate::facts::issue_content::{Comment, CommentId, HiddenReason, IssueComment, IssueContent};
+use crate::facts::issue_content::{
+    Comment, CommentId, CommitReference, HiddenReason, IssueComment, IssueContent, IssueEvent,
+    IssueEventKind, Reference,
+};
 use crate::facts::pull_requests::NodeId;
 use crate::repository::RepositoryName;
 
@@ -47,7 +53,7 @@ impl Thread {
 
     const fn more_fields(self) -> &'static str {
         match self {
-            Self::Issue => "",
+            Self::Issue => EVENTS_FIELDS,
             Self::PullRequest => super::pull_request_content::REVIEW_FIELDS,
         }
     }
@@ -56,7 +62,7 @@ impl Thread {
         format!(
             "query {}($owner: String!, $name: String!, $number: Int!) {{ \
              repository(owner: $owner, name: $name) {{ {}(number: $number) {{ {CONVERSATION_FIELDS}{} }} }} \
-             {RATE_LIMIT_FIELDS} }}",
+             {RATE_LIMIT_FIELDS} }} {COMMENT_FRAGMENT}",
             self.operation(),
             self.field(),
             self.more_fields(),
@@ -67,8 +73,73 @@ impl Thread {
 /// The fields an Issue and a PR share: its ID, which a write names it by, the description, when it was
 /// opened, and the last 30 comments.
 pub(super) const CONVERSATION_FIELDS: &str = "id bodyHTML createdAt comments(last: 30) { totalCount \
-                                              nodes { fullDatabaseId author { login } createdAt bodyHTML \
-                                              isMinimized minimizedReason } }";
+                                              nodes { ...ConversationComment } }";
+
+const COMMENT_FRAGMENT: &str = "fragment ConversationComment on IssueComment { fullDatabaseId \
+    author { login } createdAt bodyHTML isMinimized minimizedReason }";
+
+pub(crate) const ADDED_COMMENT: Selection<'_> = Selection {
+    payload: "{ commentEdge { node { ...ConversationComment } } }",
+    fragments: COMMENT_FRAGMENT,
+};
+
+/// GitHub can answer the mutation with a null payload, edge or node.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AddedComment {
+    add_comment: Option<CommentPayload>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CommentPayload {
+    comment_edge: Option<CommentEdge>,
+}
+
+#[derive(Deserialize)]
+struct CommentEdge {
+    node: Option<CommentWire>,
+}
+
+impl AddedComment {
+    pub(crate) fn comment(self) -> Result<IssueComment, Error> {
+        self.add_comment
+            .and_then(|payload| payload.comment_edge)
+            .and_then(|edge| edge.node)
+            .map(IssueComment::from)
+            .ok_or_else(|| Error::new(ErrorKind::QueryRefused, "GitHub returned no comment."))
+    }
+}
+
+/// The events the Issue view shows, the last 30 of the kinds it draws, in time order (#1067). They come from
+/// `timelineItems`, whose own connection keeps the count of the older ones GitHub still holds.
+pub(super) const EVENTS_FIELDS: &str = "events: timelineItems(last: 30, itemTypes: [\
+     CROSS_REFERENCED_EVENT, REFERENCED_EVENT, CONNECTED_EVENT, DISCONNECTED_EVENT, LABELED_EVENT, \
+     UNLABELED_EVENT, ASSIGNED_EVENT, UNASSIGNED_EVENT, CLOSED_EVENT, REOPENED_EVENT, RENAMED_TITLE_EVENT]) \
+     { totalCount nodes { __typename \
+     ... on CrossReferencedEvent { createdAt actor { login } source { __typename \
+       ... on Issue { number title url repository { nameWithOwner } } \
+       ... on PullRequest { number title url repository { nameWithOwner } } } } \
+     ... on ReferencedEvent { createdAt actor { login } commit { abbreviatedOid messageHeadline url } } \
+     ... on ConnectedEvent { createdAt actor { login } source { __typename \
+       ... on Issue { number title url repository { nameWithOwner } } \
+       ... on PullRequest { number title url repository { nameWithOwner } } } subject { __typename \
+       ... on Issue { number title url repository { nameWithOwner } } \
+       ... on PullRequest { number title url repository { nameWithOwner } } } } \
+     ... on DisconnectedEvent { createdAt actor { login } source { __typename \
+       ... on Issue { number title url repository { nameWithOwner } } \
+       ... on PullRequest { number title url repository { nameWithOwner } } } subject { __typename \
+       ... on Issue { number title url repository { nameWithOwner } } \
+       ... on PullRequest { number title url repository { nameWithOwner } } } } \
+     ... on LabeledEvent { createdAt actor { login } label { name } } \
+     ... on UnlabeledEvent { createdAt actor { login } label { name } } \
+     ... on AssignedEvent { createdAt actor { login } assignee { ... on User { login } \
+       ... on Bot { login } ... on Organization { login } ... on Mannequin { login } } } \
+     ... on UnassignedEvent { createdAt actor { login } assignee { ... on User { login } \
+       ... on Bot { login } ... on Organization { login } ... on Mannequin { login } } } \
+     ... on ClosedEvent { createdAt actor { login } stateReason } \
+     ... on ReopenedEvent { createdAt actor { login } } \
+     ... on RenamedTitleEvent { createdAt actor { login } previousTitle } } }";
 
 /// GitHub's `BigInt`, such as a `fullDatabaseId`, which it sends as a string of digits. Its `databaseId` is
 /// a 32-bit `Int`, too small for the numbers of comments and Reviews today. Nothing, for null.
@@ -128,11 +199,293 @@ struct CommentWire {
     minimized: MinimizedWire,
 }
 
+impl From<CommentWire> for IssueComment {
+    fn from(wire: CommentWire) -> Self {
+        Self {
+            id: wire.full_database_id.map(CommentId::new),
+            comment: Comment {
+                author: wire.author.map(|person| person.login),
+                created_at: wire.created_at,
+                body_html: wire.body_html,
+                hidden: wire.minimized.reason(),
+            },
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CommentsWire {
     total_count: u32,
     nodes: Vec<Option<CommentWire>>,
+}
+
+/// A PR or an Issue that kind of event points at. Both carry the same fields, so the kind only says whether
+/// a hand link names a PR.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SubjectWire {
+    #[serde(rename = "__typename")]
+    kind: SubjectKind,
+    number: u32,
+    title: String,
+    url: String,
+    repository: NamedRepository,
+}
+
+#[derive(Deserialize)]
+enum SubjectKind {
+    Issue,
+    PullRequest,
+}
+
+impl SubjectWire {
+    fn reference(self) -> Reference {
+        Reference {
+            repository: self.repository.name_with_owner,
+            number: self.number,
+            title: self.title,
+            url: self.url,
+        }
+    }
+
+    fn is_pull_request(&self) -> bool {
+        matches!(self.kind, SubjectKind::PullRequest)
+    }
+}
+
+/// The PR of a hand link. GitHub puts the PR on one side of the event, so this names whichever side is one.
+fn linked(source: SubjectWire, subject: SubjectWire) -> Reference {
+    if source.is_pull_request() {
+        source.reference()
+    } else {
+        subject.reference()
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CommitReferenceWire {
+    abbreviated_oid: String,
+    message_headline: String,
+    url: String,
+}
+
+/// One item of the Issue's `timelineItems`, of the kinds [`EVENTS_FIELDS`] asks for.
+#[derive(Deserialize)]
+#[expect(
+    clippy::enum_variant_names,
+    reason = "GitHub's `__typename` names each kind, and each ends with Event"
+)]
+#[serde(tag = "__typename", rename_all_fields = "camelCase")]
+enum EventWire {
+    CrossReferencedEvent {
+        #[serde(with = "time::serde::rfc3339")]
+        created_at: OffsetDateTime,
+        actor: Option<Person>,
+        source: SubjectWire,
+    },
+    ReferencedEvent {
+        #[serde(with = "time::serde::rfc3339")]
+        created_at: OffsetDateTime,
+        actor: Option<Person>,
+        commit: Option<CommitReferenceWire>,
+    },
+    ConnectedEvent {
+        #[serde(with = "time::serde::rfc3339")]
+        created_at: OffsetDateTime,
+        actor: Option<Person>,
+        source: SubjectWire,
+        subject: SubjectWire,
+    },
+    DisconnectedEvent {
+        #[serde(with = "time::serde::rfc3339")]
+        created_at: OffsetDateTime,
+        actor: Option<Person>,
+        source: SubjectWire,
+        subject: SubjectWire,
+    },
+    LabeledEvent {
+        #[serde(with = "time::serde::rfc3339")]
+        created_at: OffsetDateTime,
+        actor: Option<Person>,
+        label: LabelWire,
+    },
+    UnlabeledEvent {
+        #[serde(with = "time::serde::rfc3339")]
+        created_at: OffsetDateTime,
+        actor: Option<Person>,
+        label: LabelWire,
+    },
+    AssignedEvent {
+        #[serde(with = "time::serde::rfc3339")]
+        created_at: OffsetDateTime,
+        actor: Option<Person>,
+        assignee: Option<Person>,
+    },
+    UnassignedEvent {
+        #[serde(with = "time::serde::rfc3339")]
+        created_at: OffsetDateTime,
+        actor: Option<Person>,
+        assignee: Option<Person>,
+    },
+    ClosedEvent {
+        #[serde(with = "time::serde::rfc3339")]
+        created_at: OffsetDateTime,
+        actor: Option<Person>,
+        state_reason: Option<StateReason>,
+    },
+    ReopenedEvent {
+        #[serde(with = "time::serde::rfc3339")]
+        created_at: OffsetDateTime,
+        actor: Option<Person>,
+    },
+    RenamedTitleEvent {
+        #[serde(with = "time::serde::rfc3339")]
+        created_at: OffsetDateTime,
+        actor: Option<Person>,
+        previous_title: String,
+    },
+}
+
+impl EventWire {
+    fn event(self) -> Option<IssueEvent> {
+        let (created_at, actor, kind) = match self {
+            Self::CrossReferencedEvent {
+                created_at,
+                actor,
+                source,
+            } => (
+                created_at,
+                actor,
+                IssueEventKind::CrossReferenced {
+                    reference: source.reference(),
+                },
+            ),
+            Self::ReferencedEvent {
+                created_at,
+                actor,
+                commit,
+            } => {
+                // The commit a reference named can have gone, and the line has nothing to say without it.
+                let commit = commit?;
+                (
+                    created_at,
+                    actor,
+                    IssueEventKind::Referenced {
+                        commit: CommitReference {
+                            sha: commit.abbreviated_oid,
+                            message: commit.message_headline,
+                            url: commit.url,
+                        },
+                    },
+                )
+            }
+            Self::ConnectedEvent {
+                created_at,
+                actor,
+                source,
+                subject,
+            } => (
+                created_at,
+                actor,
+                IssueEventKind::Connected {
+                    reference: linked(source, subject),
+                },
+            ),
+            Self::DisconnectedEvent {
+                created_at,
+                actor,
+                source,
+                subject,
+            } => (
+                created_at,
+                actor,
+                IssueEventKind::Disconnected {
+                    reference: linked(source, subject),
+                },
+            ),
+            Self::LabeledEvent {
+                created_at,
+                actor,
+                label,
+            } => (
+                created_at,
+                actor,
+                IssueEventKind::Labeled { label: label.name },
+            ),
+            Self::UnlabeledEvent {
+                created_at,
+                actor,
+                label,
+            } => (
+                created_at,
+                actor,
+                IssueEventKind::Unlabeled { label: label.name },
+            ),
+            Self::AssignedEvent {
+                created_at,
+                actor,
+                assignee,
+            } => (
+                created_at,
+                actor,
+                IssueEventKind::Assigned {
+                    assignee: assignee.map(|assignee| assignee.login),
+                },
+            ),
+            Self::UnassignedEvent {
+                created_at,
+                actor,
+                assignee,
+            } => (
+                created_at,
+                actor,
+                IssueEventKind::Unassigned {
+                    assignee: assignee.map(|assignee| assignee.login),
+                },
+            ),
+            Self::ClosedEvent {
+                created_at,
+                actor,
+                state_reason,
+            } => (
+                created_at,
+                actor,
+                IssueEventKind::Closed {
+                    completed: !matches!(
+                        state_reason,
+                        Some(StateReason::NotPlanned | StateReason::Duplicate)
+                    ),
+                },
+            ),
+            Self::ReopenedEvent { created_at, actor } => {
+                (created_at, actor, IssueEventKind::Reopened)
+            }
+            Self::RenamedTitleEvent {
+                created_at,
+                actor,
+                previous_title,
+            } => (
+                created_at,
+                actor,
+                IssueEventKind::Renamed { previous_title },
+            ),
+        };
+        Some(IssueEvent {
+            actor: actor.map(|actor| actor.login),
+            created_at,
+            kind,
+        })
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct EventsWire {
+    total_count: u32,
+    #[serde(default)]
+    nodes: Vec<Option<EventWire>>,
 }
 
 /// The answer to [`CONVERSATION_FIELDS`].
@@ -144,6 +497,9 @@ pub(super) struct IssueWire {
     #[serde(rename = "createdAt", with = "time::serde::rfc3339")]
     created_at: OffsetDateTime,
     comments: CommentsWire,
+    /// A PR's query asks for no events, so its Conversation keeps none until an Issue's ticket adds them.
+    #[serde(default)]
+    events: EventsWire,
 }
 
 impl From<IssueWire> for IssueContent {
@@ -153,28 +509,115 @@ impl From<IssueWire> for IssueContent {
             .nodes
             .into_iter()
             .flatten()
-            .map(|comment| IssueComment {
-                id: comment.full_database_id.map(CommentId::new),
-                comment: Comment {
-                    author: comment.author.map(|person| person.login),
-                    created_at: comment.created_at,
-                    body_html: comment.body_html,
-                    hidden: comment.minimized.reason(),
-                },
-            })
+            .map(IssueComment::from)
             .collect();
         let held = u32::try_from(comments.len()).unwrap_or(u32::MAX);
+        // A referenced event whose commit GitHub no longer has is dropped, but it was still one of the
+        // events this read brought, so it doesn't count as an older one.
+        let fetched_events = wire.events.nodes.iter().flatten().count();
+        let events: Vec<IssueEvent> = wire
+            .events
+            .nodes
+            .into_iter()
+            .flatten()
+            .filter_map(EventWire::event)
+            .collect();
+        let held_events = u32::try_from(fetched_events).unwrap_or(u32::MAX);
         Self {
             id: Some(wire.id),
             body_html: wire.body_html,
             comments,
             earlier_comments: wire.comments.total_count.saturating_sub(held),
+            events,
+            earlier_events: wire.events.total_count.saturating_sub(held_events),
             opened_at: Some(wire.created_at),
         }
     }
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReadBackComment {
+    #[serde(flatten)]
+    comment: CommentWire,
+    body: String,
+    viewer_did_author: bool,
+}
+
 impl GitHub {
+    /// Looks for a comment by the authenticated user with the same Markdown body.
+    pub(crate) fn find_posted_comment(
+        &self,
+        subject: &NodeId,
+        body: &str,
+        since: OffsetDateTime,
+    ) -> Result<Option<IssueComment>, Error> {
+        #[derive(Deserialize)]
+        struct Data {
+            node: Option<Subject>,
+        }
+        #[derive(Deserialize)]
+        struct Subject {
+            comments: Connection,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Connection {
+            nodes: Vec<Option<ReadBackComment>>,
+            page_info: PageInfo,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct PageInfo {
+            has_previous_page: bool,
+            start_cursor: Option<String>,
+        }
+
+        let comments = "comments(last: 30, before: $before) {
+            nodes { ...ConversationComment body viewerDidAuthor }
+            pageInfo { hasPreviousPage startCursor }
+        }";
+        let query = format!(
+            "query ReadBackComment($id: ID!, $before: String) {{ node(id: $id) {{
+                ... on Issue {{ {comments} }}
+                ... on PullRequest {{ {comments} }}
+            }} {RATE_LIMIT_FIELDS} }} {COMMENT_FRAGMENT}"
+        );
+        let mut before = None;
+        loop {
+            let Data { node } = self.query(&Request {
+                operation: "ReadBackComment",
+                query: query.as_str().into(),
+                variables: json!({ "id": subject, "before": before }),
+            })?;
+            let Some(Subject { comments }) = node else {
+                return Err(Error::new(
+                    ErrorKind::NotFound,
+                    "GitHub no longer returns the Conversation.",
+                ));
+            };
+            for candidate in comments.nodes.into_iter().rev().flatten() {
+                if candidate.comment.created_at < since {
+                    return Ok(None);
+                }
+                if candidate.viewer_did_author && candidate.body == body {
+                    return Ok(Some(candidate.comment.into()));
+                }
+            }
+            if !comments.page_info.has_previous_page {
+                return Ok(None);
+            }
+            let cursor = comments.page_info.start_cursor;
+            if cursor.is_none() || cursor == before {
+                return Err(Error::new(
+                    ErrorKind::QueryRefused,
+                    "GitHub returned no earlier comment page.",
+                ));
+            }
+            before = cursor;
+        }
+    }
+
     /// The description and recent comments of Issue `number`.
     pub fn issue_content(
         &self,

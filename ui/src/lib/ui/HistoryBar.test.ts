@@ -27,7 +27,7 @@ it("goes one step on a click, and as many as the item picked from the list", asy
   expect(ongo).toHaveBeenLastCalledWith(-1);
 
   await fireEvent.contextMenu(bar.getByRole("button", { name: "Forward" }));
-  const menu = within(screen.getByRole("menu", { name: "Recent items forward" }));
+  const menu = within(bar.getByRole("menu", { name: "Recent items forward" }));
   expect(document.activeElement?.textContent).toBe("#4 Ahead");
   await fireEvent.click(menu.getByRole("menuitem", { name: "#5 Last" }));
 

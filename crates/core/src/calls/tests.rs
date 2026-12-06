@@ -79,11 +79,15 @@ impl Setup {
                 | SessionMessage::Stop
                 | SessionMessage::Check { .. }
                 | SessionMessage::FetchUnstored { .. }
-                | SessionMessage::Search { .. }
+                | SessionMessage::Search(_)
+                | SessionMessage::FillPlaceholders { .. }
                 | SessionMessage::FilterSearch { .. }
                 | SessionMessage::ShowMuted { .. }
+                | SessionMessage::Undo { .. }
+                | SessionMessage::ClearUndo
                 | SessionMessage::Sync { .. }
                 | SessionMessage::Refresh
+                | SessionMessage::Write(_)
                 | SessionMessage::SettingsChanged(..)
                 | SessionMessage::Mark { .. }
                 | SessionMessage::Patched(..)
@@ -212,10 +216,14 @@ fn synced_and_saved(messages: &Receiver<SessionMessage>) -> Vec<String> {
             | SessionMessage::Stop
             | SessionMessage::Check { .. }
             | SessionMessage::FetchUnstored { .. }
-            | SessionMessage::Search { .. }
+            | SessionMessage::Search(_)
+            | SessionMessage::FillPlaceholders { .. }
             | SessionMessage::FilterSearch { .. }
             | SessionMessage::ShowMuted { .. }
+            | SessionMessage::Undo { .. }
+            | SessionMessage::ClearUndo
             | SessionMessage::Refresh
+            | SessionMessage::Write(_)
             | SessionMessage::Mark { .. }
             | SessionMessage::Patched(..)
             | SessionMessage::Saved(_) => None,
@@ -392,6 +400,21 @@ fn a_fetch_of_an_unstored_item_asks_the_session_and_is_offline_once_it_drops_the
             why: ItemUnfetched::Offline
         }
     );
+}
+
+#[test]
+fn a_fill_of_inbox_placeholders_sends_their_numbers_to_the_session() {
+    let calls = Setup::new("fill-placeholders");
+    let fetching = calls.fetching.clone();
+    let repository = calls.world.repository();
+
+    let asking = std::thread::spawn(move || fetching.fill_placeholders(repository, vec![7, 8]));
+    let heard = named(calls.session.recv_timeout(Duration::from_secs(10)).unwrap());
+    let answer = asking.join().unwrap();
+
+    calls.finish();
+    assert_eq!(heard, "fill placeholders [7, 8]");
+    assert!(answer.is_err(), "the session dropped the reply");
 }
 
 #[test]
@@ -746,10 +769,53 @@ fn a_search_the_window_types_goes_to_the_session_with_its_text_and_a_blank_one_s
     };
     let calls = Calls::launched(fetching, db.reader.clone(), copy, parts);
 
-    calls.search_inbox(cpython(), "  review:approved  ");
-    calls.search_inbox(cpython(), "   ");
+    calls.search_inbox(cpython(), "   ").unwrap();
+    let searching =
+        std::thread::spawn(move || calls.search_inbox(cpython(), "  review:approved  "));
+    let SessionMessage::Search(ask) = session.recv_timeout(Duration::from_secs(10)).unwrap() else {
+        panic!("expected the Inbox search");
+    };
+    ask.reply.send(Ok(())).unwrap();
+    searching.join().unwrap().unwrap();
     db.close();
 
-    let sent: Vec<String> = (session.try_iter()).map(named).collect();
-    assert_eq!(sent, ["search review:approved"]);
+    assert_eq!(ask.repository, cpython());
+    assert_eq!(named(SessionMessage::Search(ask)), "search review:approved");
+    assert_eq!(session.try_iter().count(), 0);
+}
+
+#[test]
+fn action_history_reads_recorded_entries_from_the_store_reader() {
+    use crate::facts::activity::{ActionHistoryPage, ItemAction, ItemKey, RecordedAction};
+
+    let root = temp_path("calls-action-history");
+    fs::create_dir_all(&root).unwrap();
+    let folders = one_folder(&root);
+    let settings = SettingsOwner::start(Ok(SettingsFiles::load(folders.clone())));
+    let (fetching, _session, _heard, _headless) = handle_with_headless();
+    let db = OpenStore::new("calls-action-history-store");
+    db.store.pin(&cpython(), 42).unwrap();
+    let (_status, copy) = shown(Account::Offline);
+    let parts = CallParts {
+        folders: Ok(folders),
+        settings,
+        definitions: no_servers(),
+    };
+    let calls = Calls::launched(fetching, db.reader.clone(), copy, parts);
+
+    let history = calls
+        .action_history(&cpython(), ActionHistoryPage::Latest)
+        .unwrap();
+    db.close();
+
+    assert_eq!(history.older, None);
+    assert_eq!(history.entries.len(), 1);
+    assert_eq!(
+        history.entries[0].action,
+        RecordedAction::Item {
+            action: ItemAction::Pin,
+            key: ItemKey::Issue { number: 42 },
+            title: None,
+        }
+    );
 }

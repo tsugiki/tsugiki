@@ -10,6 +10,8 @@ import type {
 import { placeholderItem, workbenchRow } from "$lib/testing/fixtures";
 import { stampOf } from "./time";
 import {
+  actionTimeTip,
+  actionWords,
   ago,
   ageTip,
   backportWords,
@@ -17,7 +19,6 @@ import {
   detailWords,
   foldedTip,
   headline,
-  peopleOf,
   preview,
   prStateWords,
   staleReviewLine,
@@ -79,9 +80,15 @@ it("lists every reason", () => {
   );
 });
 
-it("says when a PR is a draft", () => {
+it("says a PR is a draft only while it is open", () => {
   expect(details({ ...row, is_draft: true })).toBe(
     "Review request · some-author · into main · Open · Draft · CI passed",
+  );
+  expect(details({ ...row, is_draft: true, state: "CLOSED" })).toBe(
+    "Review request · some-author · into main · Closed · CI passed",
+  );
+  expect(details({ ...row, is_draft: true, state: "MERGED" })).toBe(
+    "Review request · some-author · into main · Merged · CI passed",
   );
 });
 
@@ -234,18 +241,6 @@ it("starts an Issue with its number and title", () => {
   expect(headline(issue)).toBe("#112564 GIL drop during collection");
 });
 
-it("names the people an Issue involves, or a PR's author", () => {
-  expect(peopleOf({ kind: "issue", ...issue, ...unmarked })).toBe("issue-author, some-author");
-  expect(peopleOf({ kind: "standalone_pr", ...row, backports: [], ...unmarked })).toBe("some-author");
-  expect(peopleOf({ kind: "standalone_backport", ...row, author: null, backport: "bot", ...unmarked })).toBe(
-    "deleted user",
-  );
-});
-
-it("shows a dash for an Issue whose people have all gone", () => {
-  expect(peopleOf({ kind: "issue", ...issue, people: [], ...unmarked })).toBe("—");
-});
-
 it("says an Issue has no PR yet, and gives a PR's facts", () => {
   expect(summary({ kind: "issue", ...issue, pull_requests: [], ...unmarked })).toBe("No PR yet");
   expect(summary({ kind: "standalone_pr", ...row, backports: [], ...unmarked })).toBe(details(row));
@@ -254,7 +249,6 @@ it("says an Issue has no PR yet, and gives a PR's facts", () => {
 it("says nothing of a placeholder, as the cache holds nothing of it", () => {
   const placeholder = placeholderItem(4242, "pull_request");
   expect(ageTip(placeholder)).toBe("");
-  expect(peopleOf(placeholder)).toBe("");
   expect(summary(placeholder)).toBe("");
 });
 
@@ -296,6 +290,8 @@ it("says a PR's state, CI and where the user stands in the Issue view, each with
     "Reviewed",
   ]);
   expect(words({ reasons: [], is_draft: true, ci: null })).toEqual(["Open", "Draft"]);
+  expect(words({ reasons: [], is_draft: true, ci: null, state: "CLOSED" })).toEqual(["Closed"]);
+  expect(words({ reasons: [], is_draft: true, ci: null, state: "MERGED" })).toEqual(["Merged"]);
 });
 
 const stale: WorkbenchRow = {
@@ -456,4 +452,29 @@ it.each([
 
 it("names a Backport by its branch and state", () => {
   expect(backportWords({ ...row, state: "MERGED", target_branch: "3.14" })).toBe("3.14 Merged");
+});
+
+it("names each local triage action and formats its tooltip timestamp", () => {
+  const at = "2026-11-04T10:00:00Z";
+  const key = { kind: "issue" as const, number: 10 };
+  expect(
+    (["archive", "unarchive", "mute", "unmute", "mark_seen", "mark_unseen", "pin", "unpin"] as const).map(
+      (action) => actionWords({ id: 1, target: "item", action, key, title: null, at, undone: false }),
+    ),
+  ).toEqual([
+    "Archived",
+    "Unarchived",
+    "Muted",
+    "Unmuted",
+    "Marked seen",
+    "Marked unseen",
+    "Pinned",
+    "Unpinned",
+  ]);
+  expect(
+    (["mute_author", "unmute_author"] as const).map((action) =>
+      actionWords({ id: 2, target: "author", action, author: "some-author", at, undone: false }),
+    ),
+  ).toEqual(["Muted author", "Unmuted author"]);
+  expect(actionTimeTip({ at })).toBe(stampOf(at));
 });

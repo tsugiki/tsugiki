@@ -105,6 +105,33 @@ fn a_write_records_under_its_operation_and_replays_by_it() {
 }
 
 #[test]
+fn a_recorded_conversation_write_scrubs_the_comment() {
+    let dir = temp_dir("comment-write");
+    let body = json!({ "data": { "addComment": { "commentEdge": { "node": {
+        "author": { "login": "commenter" },
+        "bodyHTML": "<p>Private words</p>"
+    } } } } });
+    let recorder = Recorder::writes_only(
+        Box::new(Canned(Ok(reply(&body.to_string())))),
+        dir.to_path_buf(),
+        "commenter",
+    );
+    drop(recorder.post(&token(), &REQUEST).unwrap());
+    assert!(!dir.join("Op.json").exists());
+    let sent = (&a_comment(), COMMENT_ID);
+
+    drop(recorder.write(&token(), &writable(), sent).unwrap());
+    let replayed = Replayer::new(dir.to_path_buf())
+        .write(&token(), &writable(), sent)
+        .unwrap();
+
+    let saved: Value = serde_json::from_str(&replayed.body).unwrap();
+    let node = &saved["data"]["addComment"]["commentEdge"]["node"];
+    assert_eq!(node["author"]["login"], "octocat");
+    assert_eq!(node["bodyHTML"], "Lorem ipsum dolor si");
+}
+
+#[test]
 fn a_write_whose_selection_the_token_crate_refuses_is_refused_unsent_and_unrecorded() {
     let dir = temp_dir("refused-write");
     let recorder = Recorder::new(Box::new(Canned(Ok(reply("{}")))), dir.to_path_buf());

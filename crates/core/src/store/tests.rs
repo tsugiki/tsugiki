@@ -2,6 +2,7 @@ use super::file::{Contents, contents};
 use super::testing::{V1, V2, backups, has_table, migrated, temp_database, user_version};
 use super::*;
 use crate::facts::CommitSha;
+use crate::facts::activity::ItemActivity;
 use crate::facts::filters::FilterProblem;
 use crate::facts::issue_content::Comment;
 use crate::facts::issues::IssueState;
@@ -10,6 +11,7 @@ use crate::facts::pull_request_content::{
     ThreadComment, ThreadCommentId, ThreadId, ThreadLine,
 };
 use crate::facts::pull_requests::{CiState, LatestReview, OffDefault, PrState, ReviewState};
+use crate::testing::{cpython, issue_facts, pr_facts};
 use rusqlite::trace::{TraceEvent, TraceEventCodes};
 use time::OffsetDateTime;
 
@@ -171,6 +173,45 @@ fn full_scans(connection: &Connection, sql: &str) -> Vec<String> {
     scans
 }
 
+/// Runs all Action history page queries so the query-plan check sees every SQL path (#1172).
+fn read_action_history_pages(
+    connection: &Connection,
+    repository: &RepositoryName,
+    history_id: crate::facts::activity::ActionHistoryId,
+) {
+    assert_eq!(
+        action_history::read(connection, repository, ActionHistoryPage::Latest)
+            .unwrap()
+            .entries
+            .len(),
+        1
+    );
+    assert!(
+        action_history::read(
+            connection,
+            repository,
+            ActionHistoryPage::Older { after: history_id },
+        )
+        .unwrap()
+        .entries
+        .is_empty()
+    );
+    assert_eq!(
+        action_history::read(
+            connection,
+            repository,
+            ActionHistoryPage::Updates {
+                after: history_id,
+                ids: vec![history_id],
+            },
+        )
+        .unwrap()
+        .entries
+        .len(),
+        1
+    );
+}
+
 /// Each statement the reads a screen waits on run, as SQLite traces them. One row in each table makes a
 /// query inside a loop over rows run too. A query behind a condition these rows don't meet stays unseen.
 fn view_statements(connection: &mut Connection) -> Vec<String> {
@@ -227,6 +268,8 @@ fn view_statements(connection: &mut Connection) -> Vec<String> {
         body_html: "<p>It crashes</p>".to_owned(),
         comments: Vec::new(),
         earlier_comments: 0,
+        events: Vec::new(),
+        earlier_events: 0,
         opened_at: Some(saved_at),
     };
     let review = Review {
@@ -332,6 +375,21 @@ fn view_statements(connection: &mut Connection) -> Vec<String> {
         }],
     });
     patch_ids::save(connection, &cpython, &patched).unwrap();
+    let history_id = {
+        let tx = connection.transaction().unwrap();
+        let id = action_history::record(
+            &tx,
+            &cpython,
+            action_history::ActionEntry::Item(
+                crate::facts::activity::ItemAction::Archive,
+                ItemKey::Issue { number: 1 },
+            ),
+            saved_at,
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        id
+    };
     let (seen, statements) = mpsc::channel();
     let trace = move |event: TraceEvent<'_>| {
         if let TraceEvent::Stmt(_, sql) = event {
@@ -343,6 +401,7 @@ fn view_statements(connection: &mut Connection) -> Vec<String> {
     let read = read_work_facts(connection, &cpython).unwrap();
     assert_eq!(read.pull_requests.len(), 1);
     assert_eq!(read_titled(connection, &cpython).unwrap().len(), 2);
+    read_action_history_pages(connection, &cpython, history_id);
     let snapshot = Snapshot {
         transaction: connection.transaction().unwrap(),
         repository: cpython.clone(),
@@ -425,8 +484,9 @@ fn the_plan_check_sees_each_table_a_view_reads() {
         "file_patch_ids",
         "pr_fixes",
         "pr_origins",
+        "action_history",
     ];
-    assert_eq!(tables.map(reads), [true; 22]);
+    assert_eq!(tables.map(reads), [true; 23]);
 }
 
 #[test]
@@ -500,4 +560,94 @@ fn the_plan_check_finds_a_full_scan_of_a_large_table() {
     assert_eq!(full_scans(&connection, by_key), [""; 0]);
     assert_eq!(full_scans(&connection, by_index), [""; 0]);
     assert_eq!(full_scans(&connection, small), [""; 0]);
+}
+
+#[test]
+fn a_placeholder_fill_saves_both_kinds_and_skips_the_numbers_the_store_holds() {
+    let (path, _folder) = temp_database("placeholder-fill");
+    let store = Store::open(&path).unwrap();
+    let repository = cpython();
+    store
+        .save_issues(&repository, vec![issue_facts(7)])
+        .unwrap();
+
+    assert_eq!(
+        store.numbers_lacking(&repository, &[7, 8, 9]).unwrap(),
+        [8, 9],
+        "the store holds 7, so a fill asks GitHub for the rest alone"
+    );
+
+    let issue = issue_facts(8);
+    let issue_activity = ItemActivity {
+        number: 8,
+        events: vec![],
+    };
+    let pull_request = pr_facts(9);
+    let pull_request_activity = ItemActivity {
+        number: 9,
+        events: vec![],
+    };
+    store
+        .save_fetched_items(
+            &repository,
+            (vec![issue], vec![issue_activity]),
+            vec![(pull_request, pull_request_activity)],
+        )
+        .unwrap();
+
+    assert!(
+        store
+            .numbers_lacking(&repository, &[7, 8, 9])
+            .unwrap()
+            .is_empty()
+    );
+    let facts = store.work_facts(&repository).unwrap();
+    assert!(facts.issues.iter().any(|issue| issue.number == 8));
+    assert!(facts.pull_requests.iter().any(|pr| pr.number == 9));
+    store.close();
+}
+
+#[test]
+fn a_placeholder_pr_updated_since_the_last_sync_may_have_opened() {
+    let (path, _folder) = temp_database("placeholder-opened");
+    let store = Store::open(&path).unwrap();
+    let repository = cpython();
+    let now = OffsetDateTime::now_utc();
+    store
+        .save_sync_state(
+            &repository,
+            SyncState {
+                started_at: now - time::Duration::hours(1),
+                finished_at: now - time::Duration::hours(1),
+                check: ChangeCheck::Skipped,
+                refresh_under_way: false,
+            },
+        )
+        .unwrap();
+    let mut facts = pr_facts(9);
+    facts.updated_at = now;
+
+    store
+        .save_fetched_items(
+            &repository,
+            (vec![], vec![]),
+            vec![(
+                facts,
+                ItemActivity {
+                    number: 9,
+                    events: vec![],
+                },
+            )],
+        )
+        .unwrap();
+
+    assert!(
+        store
+            .work_facts(&repository)
+            .unwrap()
+            .pull_requests
+            .iter()
+            .any(|pr| pr.number == 9)
+    );
+    store.close();
 }

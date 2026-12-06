@@ -40,9 +40,10 @@ triage actions. Quick open starts with recent items, and Detail history restores
 
 ### Database
 
-0.3.8 upgrades the database and keeps a backup as `tsugiki.db.v46.bak`. Older versions can't open the
-upgraded file. To go back, close Tsugiki and put the backup in place of `tsugiki.db`. The existing cache stays
-in place and needs no full resync.
+0.3.8 upgrades the database and keeps a backup named for the schema before the upgrade: `tsugiki.db.v46.bak`
+when upgrading from 0.3.7, or `tsugiki.db.v<N>.bak` for an earlier release's starting schema number. Older
+versions can't open the upgraded file. To go back, close Tsugiki and put the backup in place of `tsugiki.db`.
+The existing cache stays in place and needs no full resync.
 
 ## Version 0.3.7 (2026-11-29)
 

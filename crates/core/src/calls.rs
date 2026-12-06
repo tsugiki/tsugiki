@@ -155,13 +155,13 @@ impl Calls {
         let settings = self.settings.view();
         let repository = settings.repository(repository);
         let workbench = Workbench::read(&self.reader, &repository, view, settings.panes.order)?;
-        self.fetching.displayed_pull_requests(
-            repository.name,
-            DisplayedSurface::Workbench {
-                whole: matches!(view, WorkbenchView::Whole),
-            },
-            workbench.open_pr_numbers(),
-        );
+        if *view != WorkbenchView::Counts {
+            self.fetching.displayed_pull_requests(
+                repository.name,
+                DisplayedSurface::Workbench,
+                workbench.open_pr_numbers(),
+            );
+        }
         Ok(workbench)
     }
 

@@ -1134,14 +1134,14 @@ fn save_probed_pull_requests_handles_empty_missing_lagging_and_read_ahead_rules(
     assert!(db.store.read_ahead_owed(&cpython()).unwrap().contains(&1));
 
     // Direct call to keep_mergeability on an unstored PR or an older observation returns false.
+    let obs = MergeObservation {
+        head: Some(sha("3333333333333333333333333333333333333333")),
+        base: Some(sha("cccccccccccccccccccccccccccccccccccccccc")),
+        mergeable: None,
+    };
     let unstored = db
         .store
-        .call(|connection| {
-            let obs = MergeObservation {
-                head: Some(sha("3333333333333333333333333333333333333333")),
-                base: None,
-                mergeable: None,
-            };
+        .call(move |connection| {
             let missing_row = super::keep_mergeability(
                 connection,
                 &cpython(),
@@ -1167,5 +1167,191 @@ fn save_probed_pull_requests_handles_empty_missing_lagging_and_read_ahead_rules(
         .unwrap()
         .unwrap();
     assert_eq!(unstored, (false, false));
+    db.close();
+}
+
+#[test]
+fn partial_response_leaves_confirmed_conflicts_and_current_pair_untouched() {
+    use crate::facts::pull_requests::{MergeObservation, Mergeability, Mergeable, MergeableState};
+    use crate::github::refresh::PrProbe;
+
+    let db = OpenStore::new("pr-mergeability-partial");
+    let h1 = sha("1111111111111111111111111111111111111111");
+    let h2 = sha("2222222222222222222222222222222222222222");
+    let b1 = sha("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    let b2 = sha("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+    let fixed_at = OffsetDateTime::from_unix_timestamp(10).unwrap();
+    let probe_with = |merge: MergeObservation| PrProbe {
+        number: 1,
+        updated_at: Some(fixed_at),
+        ci: Some(CiState::Success),
+        review_requests: vec![Login::new("Octocat")],
+        latest_reviews: vec![LatestReview {
+            author: Login::new("some-reviewer"),
+            state: ReviewState::Approved,
+        }],
+        merge,
+    };
+    let read_pr = || {
+        db.reader
+            .work_facts(&cpython())
+            .unwrap()
+            .pull_requests
+            .remove(0)
+    };
+
+    let initial = PullRequestFacts {
+        head: Some(h2.clone()),
+        base: Some(b2.clone()),
+        mergeability: Some(Mergeability {
+            state: Mergeable::Conflicting,
+            head: h2.clone(),
+            base: b2.clone(),
+        }),
+        ..at(10, facts(1))
+    };
+    db.store
+        .save_pull_requests(&cpython(), vec![initial])
+        .unwrap();
+
+    // Delayed partial responses with only old base or only old head must not erase or supersede (h2, b2).
+    assert_eq!(
+        db.store
+            .save_probed_pull_requests(
+                &cpython(),
+                vec![
+                    probe_with(MergeObservation {
+                        head: None,
+                        base: Some(b1),
+                        mergeable: None,
+                    }),
+                    probe_with(MergeObservation {
+                        head: Some(h1),
+                        base: None,
+                        mergeable: None,
+                    }),
+                ],
+                vec![],
+            )
+            .unwrap(),
+        Vec::<u32>::new()
+    );
+    let kept = read_pr();
+    assert_eq!(kept.base, Some(b2.clone()));
+    assert!(kept.has_merge_conflicts());
+
+    // Subsequent complete response for (h2, b2) still applies at the same updatedAt.
+    assert_eq!(
+        db.store
+            .save_probed_pull_requests(
+                &cpython(),
+                vec![merge_probe(fixed_at, &h2, &b2, MergeableState::Mergeable)],
+                vec![],
+            )
+            .unwrap(),
+        vec![1]
+    );
+    assert!(!read_pr().has_merge_conflicts());
+    db.close();
+}
+
+#[test]
+fn target_branch_reset_recovers_on_consecutive_observations_with_fixed_updated_at() {
+    use crate::facts::pull_requests::{Mergeability, Mergeable, MergeableState};
+
+    let db = OpenStore::new("pr-mergeability-target-reset");
+    let h1 = sha("1111111111111111111111111111111111111111");
+    let b1 = sha("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    let b2 = sha("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+    let fixed_at = OffsetDateTime::from_unix_timestamp(10).unwrap();
+    let read_pr = || {
+        db.reader
+            .work_facts(&cpython())
+            .unwrap()
+            .pull_requests
+            .remove(0)
+    };
+
+    let initial = PullRequestFacts {
+        head: Some(h1.clone()),
+        base: Some(b1.clone()),
+        mergeability: Some(Mergeability {
+            state: Mergeable::Conflicting,
+            head: h1.clone(),
+            base: b1.clone(),
+        }),
+        ..at(10, facts(1))
+    };
+    db.store
+        .save_pull_requests(&cpython(), vec![initial])
+        .unwrap();
+
+    // Target moves b1 -> b2, superseding (h1, b1).
+    assert_eq!(
+        db.store
+            .save_probed_pull_requests(
+                &cpython(),
+                vec![merge_probe(fixed_at, &h1, &b2, MergeableState::Unknown)],
+                vec![],
+            )
+            .unwrap(),
+        vec![1]
+    );
+    assert_eq!(read_pr().base, Some(b2.clone()));
+
+    // A single late (h1, b1) is rejected; a current (h1, b2) read clears the candidate.
+    assert_eq!(
+        db.store
+            .save_probed_pull_requests(
+                &cpython(),
+                vec![merge_probe(fixed_at, &h1, &b1, MergeableState::Conflicting)],
+                vec![],
+            )
+            .unwrap(),
+        Vec::<u32>::new()
+    );
+    assert_eq!(
+        db.store
+            .save_probed_pull_requests(
+                &cpython(),
+                vec![merge_probe(fixed_at, &h1, &b2, MergeableState::Unknown)],
+                vec![],
+            )
+            .unwrap(),
+        Vec::<u32>::new()
+    );
+
+    // Target resets b2 -> b1: first observation records candidate, consecutive second confirms it.
+    assert_eq!(
+        db.store
+            .save_probed_pull_requests(
+                &cpython(),
+                vec![merge_probe(fixed_at, &h1, &b1, MergeableState::Conflicting)],
+                vec![],
+            )
+            .unwrap(),
+        Vec::<u32>::new()
+    );
+    assert_eq!(read_pr().base, Some(b2));
+    assert_eq!(
+        db.store
+            .save_probed_pull_requests(
+                &cpython(),
+                vec![merge_probe(fixed_at, &h1, &b1, MergeableState::Conflicting)],
+                vec![],
+            )
+            .unwrap(),
+        vec![1]
+    );
+    let recovered = read_pr();
+    assert_eq!(recovered.base, Some(b1.clone()));
+    assert_eq!(
+        recovered.mergeability,
+        Some(Mergeability {
+            state: Mergeable::Conflicting,
+            head: h1,
+            base: b1,
+        })
+    );
     db.close();
 }

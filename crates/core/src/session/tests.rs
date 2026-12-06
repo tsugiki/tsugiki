@@ -5763,14 +5763,7 @@ fn a_pr_content_read_updates_merge_conflicts_and_publishes_a_change() {
     to_turn_loop
         .send(GitHubMessage::DisplayedPullRequests {
             repository: gcmon(),
-            surface: DisplayedSurface::Workbench { whole: false },
-            numbers: vec![7],
-        })
-        .unwrap();
-    to_turn_loop
-        .send(GitHubMessage::DisplayedPullRequests {
-            repository: gcmon(),
-            surface: DisplayedSurface::Workbench { whole: true },
+            surface: DisplayedSurface::Workbench,
             numbers: vec![7],
         })
         .unwrap();

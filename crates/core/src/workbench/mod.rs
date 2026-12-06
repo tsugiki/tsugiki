@@ -346,6 +346,8 @@ pub enum WorkbenchView {
     Archived,
     /// The Pinned issues (#489).
     Pinned,
+    /// Sidebar counts and Filter lines only, read while another list such as Inbox is on screen (#1213).
+    Counts,
 }
 
 /// A Repository's Workbench or one of its views, with what the Sidebar shows beside it.
@@ -385,8 +387,8 @@ impl Workbench {
         let facts = reader.work_facts(&repository.name)?;
         let workbench = Self::from_facts(facts, repository, view);
         Ok(match view {
-            // Archived keeps its own order, the last archived first.
-            WorkbenchView::Archived => workbench,
+            // Archived keeps its own order, the last archived first; Counts returns no items.
+            WorkbenchView::Archived | WorkbenchView::Counts => workbench,
             WorkbenchView::Whole
             | WorkbenchView::Filter { .. }
             | WorkbenchView::ReviewRequests
@@ -421,7 +423,10 @@ impl Workbench {
         let filters = FilterFacts::new(repository, std::mem::take(&mut facts.filters));
         let matched = filters.matched();
         let selected = match view {
-            WorkbenchView::Whole | WorkbenchView::Archived | WorkbenchView::Pinned => None,
+            WorkbenchView::Whole
+            | WorkbenchView::Archived
+            | WorkbenchView::Pinned
+            | WorkbenchView::Counts => None,
             WorkbenchView::Filter { query } => Some(filters.numbers_of(query)),
             WorkbenchView::ReviewRequests => Some(&causes.review_requests),
             WorkbenchView::StaleReviews => Some(&causes.stale_reviews),
@@ -500,6 +505,7 @@ impl Workbench {
             WorkbenchView::StaleReviews => (shown_of(&unhidden), Vec::new()),
             WorkbenchView::Archived => (last_archived_first(&listed, &causes), Vec::new()),
             WorkbenchView::Pinned => (shown_of(&in_pinned), Vec::new()),
+            WorkbenchView::Counts => (Vec::new(), Vec::new()),
         };
         Self {
             items,

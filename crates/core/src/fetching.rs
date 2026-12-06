@@ -265,9 +265,8 @@ impl Fetched {
 /// even when they lie outside the user's tracked set (#1213).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DisplayedSurface {
-    /// The Workbench, a Filter, a Built-in view or Pinned issues. `whole` is true for the Workbench view
-    /// itself, which the Inbox also reads in parallel for Sidebar counts.
-    Workbench { whole: bool },
+    /// The Workbench, a Filter, a Built-in view or Pinned issues.
+    Workbench,
     /// The Inbox list. `append` is true when loading an older page below existing pages.
     Inbox { append: bool },
     /// An Issue view's PR tree.

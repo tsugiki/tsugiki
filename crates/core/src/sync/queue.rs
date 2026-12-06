@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use time::OffsetDateTime;
 
 use super::issues::fetch_issue_batch;
-use super::{DISPLAYED_PROBE_LIMIT, Link, Step, UserWorkSync};
+use super::{Link, Step, UserWorkSync};
 use crate::error::{Error, ErrorKind};
 use crate::filters::FilterQuery;
 use crate::github::GitHub;
@@ -140,13 +140,6 @@ fn unfinished(step: Step) -> Option<Stepped> {
     })
 }
 
-/// Whether a Workbench read came from the whole Workbench (including Sidebar counts) or another view (#1213).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WorkbenchDisplay {
-    Whole,
-    View,
-}
-
 /// Whether an Inbox read replaced the visible list or appended an older batch (#1213).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InboxDisplay {
@@ -154,101 +147,68 @@ pub enum InboxDisplay {
     Append,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ListSurface {
-    Workbench,
-    Inbox,
-}
-
-/// Bounded open PR numbers displayed on screens of the open Repository (#1213).
+/// Open PR numbers displayed on screens of the open Repository (#1213).
+/// Keeps all deduplicated numbers so refresh can drop already-tracked PRs before applying its probe cap.
 #[derive(Default)]
 struct DisplayedPrs {
-    workbench: Vec<u32>,
-    inbox: Vec<u32>,
+    list: Vec<u32>,
     issues: BTreeMap<u32, Vec<u32>>,
-    last_list: Option<ListSurface>,
 }
 
 impl DisplayedPrs {
     fn clear(&mut self) {
-        self.workbench.clear();
-        self.inbox.clear();
+        self.list.clear();
         self.issues.clear();
-        self.last_list = None;
     }
 
-    fn set_workbench(&mut self, scope: WorkbenchDisplay, numbers: Vec<u32>) {
-        self.workbench = bounded_unique(numbers);
-        match scope {
-            WorkbenchDisplay::View => {
-                self.inbox.clear();
-                self.last_list = Some(ListSurface::Workbench);
-            }
-            WorkbenchDisplay::Whole => {
-                if self.last_list.is_none() {
-                    self.last_list = Some(ListSurface::Workbench);
-                }
-            }
-        }
+    fn set_list(&mut self, numbers: Vec<u32>) {
+        self.list = unique_numbers(numbers);
     }
 
     fn set_inbox(&mut self, mode: InboxDisplay, numbers: Vec<u32>) {
         match mode {
             InboxDisplay::Append => {
-                let mut seen: BTreeSet<u32> = self.inbox.iter().copied().collect();
-                push_unique_bounded(&mut self.inbox, &mut seen, &numbers);
+                let mut seen: BTreeSet<u32> = self.list.iter().copied().collect();
+                push_unique(&mut self.list, &mut seen, &numbers);
             }
             InboxDisplay::Replace => {
-                self.inbox = bounded_unique(numbers);
+                self.list = unique_numbers(numbers);
             }
         }
-        self.last_list = Some(ListSurface::Inbox);
     }
 
     fn set_issue(&mut self, issue: u32, numbers: Vec<u32>) {
-        let _ = self.issues.insert(issue, bounded_unique(numbers));
+        let _ = self.issues.insert(issue, unique_numbers(numbers));
     }
 
     fn closed_issue(&mut self, issue: u32) {
         let _ = self.issues.remove(&issue);
     }
 
-    /// Up to [`DISPLAYED_PROBE_LIMIT`] open PR numbers across the open Issue views and the active list.
+    /// Deduplicated open PR numbers across open Issue views first, then the active list.
     fn numbers(&self) -> Vec<u32> {
         let mut seen = BTreeSet::new();
         let mut out = Vec::new();
         for numbers in self.issues.values() {
-            push_unique_bounded(&mut out, &mut seen, numbers);
+            push_unique(&mut out, &mut seen, numbers);
         }
-        match self.last_list {
-            Some(ListSurface::Inbox) => {
-                push_unique_bounded(&mut out, &mut seen, &self.inbox);
-                push_unique_bounded(&mut out, &mut seen, &self.workbench);
-            }
-            Some(ListSurface::Workbench) | None => {
-                push_unique_bounded(&mut out, &mut seen, &self.workbench);
-                push_unique_bounded(&mut out, &mut seen, &self.inbox);
-            }
-        }
+        push_unique(&mut out, &mut seen, &self.list);
         out
     }
 }
 
-fn push_unique_bounded(target: &mut Vec<u32>, seen: &mut BTreeSet<u32>, source: &[u32]) {
+fn push_unique(target: &mut Vec<u32>, seen: &mut BTreeSet<u32>, source: &[u32]) {
     for &number in source {
-        if target.len() >= DISPLAYED_PROBE_LIMIT {
-            break;
-        }
         if seen.insert(number) {
             target.push(number);
         }
     }
 }
 
-fn bounded_unique(numbers: Vec<u32>) -> Vec<u32> {
+fn unique_numbers(numbers: Vec<u32>) -> Vec<u32> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
-    push_unique_bounded(&mut out, &mut seen, &numbers);
+    push_unique(&mut out, &mut seen, &numbers);
     out
 }
 
@@ -435,14 +395,9 @@ impl Syncs {
     }
 
     /// Records open PRs shown in a Workbench, Filter, Built-in or Pinned view (#1213).
-    pub fn set_displayed_workbench(
-        &mut self,
-        repository: &RepositoryName,
-        scope: WorkbenchDisplay,
-        numbers: Vec<u32>,
-    ) {
+    pub fn set_displayed_workbench(&mut self, repository: &RepositoryName, numbers: Vec<u32>) {
         if self.is_open(repository) {
-            self.displayed.set_workbench(scope, numbers);
+            self.displayed.set_list(numbers);
         }
     }
 

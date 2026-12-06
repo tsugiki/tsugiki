@@ -864,6 +864,9 @@ fn workbench_inbox_and_issue_reads_report_displayed_open_prs() {
     let calls = Calls::launched(fetching, db.reader.clone(), copy, parts);
 
     drop(calls.workbench(cpython(), &WorkbenchView::Whole).unwrap());
+    let counts = calls.workbench(cpython(), &WorkbenchView::Counts).unwrap();
+    assert!(counts.items.is_empty());
+    assert!(counts.muted.is_empty());
     drop(calls.inbox(cpython(), InboxPage::All, "").unwrap());
     drop(calls.issue(cpython(), 10).unwrap());
     db.close();
@@ -881,8 +884,9 @@ fn workbench_inbox_and_issue_reads_report_displayed_open_prs() {
             }
         })
         .collect();
+    // WorkbenchView::Counts reports nothing so Inbox stays active during Sidebar count refreshes.
     assert_eq!(reported.len(), 3);
-    assert_eq!(reported[0].0, DisplayedSurface::Workbench { whole: true });
+    assert_eq!(reported[0].0, DisplayedSurface::Workbench);
     assert!(reported[0].1.contains(&11));
     assert!(reported[0].1.contains(&13));
     assert!(!reported[0].1.contains(&12));

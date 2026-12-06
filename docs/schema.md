@@ -176,6 +176,7 @@ erDiagram
         INTEGER number PK, FK
         TEXT head PK
         TEXT base PK
+        INTEGER seen_again
     }
     review_requests }o--|| pull_requests : "repository, number"
     latest_reviews }o--|| pull_requests : "repository, number"

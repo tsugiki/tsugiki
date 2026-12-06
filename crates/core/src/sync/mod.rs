@@ -15,7 +15,7 @@ mod refresh;
 mod searches;
 mod trees;
 
-pub use queue::{InboxDisplay, Progress, Syncs, WorkbenchDisplay};
+pub use queue::{InboxDisplay, Progress, Syncs};
 pub use searches::WORK_SEARCHES;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -42,7 +42,7 @@ use filters::{FilterWalk, walk_filters};
 use issues::{fetch_issues, fetch_named_issues};
 use loading::{Loading, load};
 use origins::fetch_origin;
-use refresh::{Changed, DISPLAYED_PROBE_LIMIT, Poll, Probing};
+use refresh::{Changed, Poll, Probing};
 use searches::search;
 use trees::read_cross_references;
 

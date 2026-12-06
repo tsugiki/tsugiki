@@ -4834,7 +4834,9 @@ export type WorkbenchView = { kind: "whole" } | { kind: "filter"; query: FilterQ
 /**  The Archived items, the last archived first (#491). */
 { kind: "archived" } | 
 /**  The Pinned issues (#489). */
-{ kind: "pinned" };
+{ kind: "pinned" } | 
+/**  Sidebar counts and Filter lines only, read while another list such as Inbox is on screen (#1213). */
+{ kind: "counts" };
 
 /**  A Repository's Workbench or one of its views, with what the Sidebar shows beside it. */
 export type Workbench_Deserialize = {

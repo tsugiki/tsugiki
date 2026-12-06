@@ -3364,3 +3364,52 @@ fn fetched_unknown_mergeability_on_same_commit_pair_keeps_confirmed_without_mark
     assert!(!pr_facts_moved(&kept, &incoming_older));
     assert!(pr_facts_moved(&kept, &incoming_title));
 }
+
+#[test]
+fn tracked_displayed_prs_do_not_consume_untracked_displayed_probe_budget() {
+    use crate::testing::pr_facts;
+
+    let harness = after_a_sync("displayed-probe-budget", vec![]);
+    let mut prs = Vec::new();
+    // 55 tracked open PRs (authored by viewer), followed by 55 untracked colleague open PRs.
+    let tracked_count = u32::try_from(DISPLAYED_PROBE_LIMIT).unwrap() + 5;
+    for number in 1..=tracked_count {
+        let mut pr = pr_facts(number);
+        pr.author = Some(me());
+        prs.push(pr);
+    }
+    let first_untracked = tracked_count + 1;
+    let last_untracked = tracked_count + u32::try_from(DISPLAYED_PROBE_LIMIT).unwrap() + 5;
+    for number in first_untracked..=last_untracked {
+        let mut pr = pr_facts(number);
+        pr.author = Some(Login::new("colleague"));
+        prs.push(pr);
+    }
+    harness
+        .db
+        .store
+        .save_pull_requests(&cpython(), prs)
+        .unwrap();
+
+    let repo = cpython();
+    let link = Link {
+        github: &harness.github,
+        store: &harness.db.store,
+        repository: &repo,
+        filters: &[],
+        keep_filters: Vec::new(),
+        window_since: None,
+    };
+    let displayed: Vec<u32> = (1..=last_untracked).collect();
+    let targets = probe_targets(&link, &BTreeSet::new(), &displayed).unwrap();
+
+    // All tracked PRs are included (newest/highest first from the store), plus DISPLAYED_PROBE_LIMIT
+    // untracked displayed PRs in display order.
+    let expected_untracked_end = first_untracked + u32::try_from(DISPLAYED_PROBE_LIMIT).unwrap();
+    let expected: Vec<u32> = (1..=tracked_count)
+        .rev()
+        .chain(first_untracked..expected_untracked_end)
+        .collect();
+    assert_eq!(targets, expected);
+    harness.finish();
+}

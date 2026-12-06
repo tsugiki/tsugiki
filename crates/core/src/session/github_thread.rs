@@ -1398,16 +1398,11 @@ fn record_displayed(
     surface: DisplayedSurface,
     numbers: Vec<u32>,
 ) {
-    use crate::sync::{InboxDisplay, WorkbenchDisplay};
+    use crate::sync::InboxDisplay;
 
     match surface {
-        DisplayedSurface::Workbench { whole } => {
-            let scope = if whole {
-                WorkbenchDisplay::Whole
-            } else {
-                WorkbenchDisplay::View
-            };
-            syncs.set_displayed_workbench(repository, scope, numbers);
+        DisplayedSurface::Workbench => {
+            syncs.set_displayed_workbench(repository, numbers);
         }
         DisplayedSurface::Inbox { append } => {
             let mode = if append {

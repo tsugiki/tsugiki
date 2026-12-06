@@ -8,7 +8,7 @@ use rusqlite::{Row, Transaction, named_params};
 use time::OffsetDateTime;
 
 use super::Connection;
-use super::columns::UnixMillis;
+use super::columns::{UnixMillis, json_integers};
 use crate::facts::activity::{
     ActionHistory, ActionHistoryEntry, ActionHistoryId, ActionHistoryPage, AuthorAction,
     ItemAction, ItemKey, RecordedAction,
@@ -304,8 +304,7 @@ fn read_ids_in_batches(
     let mut statement = connection.prepare(&by_ids_sql)?;
     let mut entries = Vec::with_capacity(ids.len());
     for chunk in ids.chunks(batch_size) {
-        let joined: Vec<String> = chunk.iter().map(i64::to_string).collect();
-        let json = format!("[{}]", joined.join(","));
+        let json = json_integers(chunk.iter().copied());
         let params = named_params! { ":repository": repository, ":ids": json };
         let rows = statement.query_map(params, entry_in)?;
         entries.extend(collect_entries(rows)?);

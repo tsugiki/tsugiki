@@ -104,17 +104,19 @@ impl FromSql for EventColumn {
     }
 }
 
+/// Encodes integers as a JSON array string for SQLite's `json_each`.
+pub(super) fn json_integers(values: impl IntoIterator<Item = i64>) -> String {
+    let listed: Vec<String> = values.into_iter().map(|value| value.to_string()).collect();
+    format!("[{}]", listed.join(","))
+}
+
 /// Some Issue and PR numbers as one parameter: a JSON array, which a query reads with `json_each`, so one
 /// statement asks for all of them. A caller that asks with the same numbers more than once builds it once.
 pub struct Numbers(String);
 
 impl Numbers {
     pub fn of(numbers: impl IntoIterator<Item = u32>) -> Self {
-        let listed: Vec<String> = numbers
-            .into_iter()
-            .map(|number| number.to_string())
-            .collect();
-        Self(format!("[{}]", listed.join(",")))
+        Self(json_integers(numbers.into_iter().map(i64::from)))
     }
 }
 

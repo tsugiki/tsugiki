@@ -30,10 +30,11 @@ use crate::repository::RepositoryName;
 use crate::repository_settings::RepositoryCheck;
 use crate::settings::SettingsView;
 use crate::status::{
-    Account, Change, FailedRead, ItemUnread, LastSync, ReadFailure, Status, StatusBoard,
+    Account, Change, FailedRead, ItemUnread, LastSync, ReadFailure, RefreshSchedule, RefreshState,
+    Status, StatusBoard,
 };
 use crate::store::{ConversationSaved, HeadKept, Store, StoreReader};
-use crate::sync::{Progress, Syncs};
+use crate::sync::{OpenRefresh, Progress, Syncs};
 use crate::token::TokenReads;
 
 use super::on_screen::OnScreen;
@@ -222,18 +223,45 @@ pub(super) struct Refreshes {
     pub(super) done_copy: RefCell<LatestWriter<u64>>,
 }
 
+/// The current automatic Workbench refresh window for the open Repository, pairing the monotonic deadline
+/// the scheduler sleeps on with the wall-clock bounds the status bar draws (#1214).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct RefreshWindow {
+    pub(super) started_at: OffsetDateTime,
+    pub(super) due_at: OffsetDateTime,
+    pub(super) due: Instant,
+}
+
+impl RefreshWindow {
+    pub(super) fn starting_at(now: Instant, wall: OffsetDateTime, interval: Duration) -> Self {
+        Self {
+            started_at: wall,
+            due_at: wall + interval,
+            due: now + interval,
+        }
+    }
+
+    pub(super) fn starting_now(interval: Duration) -> Self {
+        Self::starting_at(Instant::now(), OffsetDateTime::now_utc(), interval)
+    }
+}
+
 /// When the next of each kind of question is due.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Due {
     pub(super) status: Instant,
-    pub(super) repository: Instant,
+    pub(super) repository: RefreshWindow,
 }
 
 impl Due {
     pub(super) fn starting_at(now: Instant, intervals: Intervals) -> Self {
         Self {
             status: now + intervals.status,
-            repository: now + intervals.repository,
+            repository: RefreshWindow::starting_at(
+                now,
+                OffsetDateTime::now_utc(),
+                intervals.repository,
+            ),
         }
     }
 }
@@ -489,7 +517,7 @@ impl Refreshes {
     /// Waits for the next refresh or the next step of a sync, answering what's asked meanwhile, so a step
     /// doesn't keep anyone waiting for longer than one request.
     pub(super) fn next_turn(&self, github: &GitHub, syncs: &mut Syncs, due: Due) -> Turn {
-        let next_refresh = due.status.min(due.repository);
+        let next_refresh = due.status.min(due.repository.due);
         loop {
             let hour_check = hour_check(github);
             let reread = self.on_screen.borrow().wake();
@@ -571,7 +599,7 @@ impl Refreshes {
             }
             return Turn::Fetch(read);
         }
-        if now >= due.repository {
+        if now >= due.repository.due {
             return Turn::RefreshRepository;
         }
         if hour_check.is_some_and(|at| now >= at) {
@@ -971,7 +999,17 @@ pub(super) fn watch(
     // A visibility GitHub couldn't answer waits as long as the next status check, which shows it back.
     let mut writes = WriteJudge::new(intervals.status);
     let mut due = Due::starting_at(Instant::now(), intervals);
+    let mut schedule = RefreshTracker::for_open(store, &syncs, intervals.repository);
     let mut pending = ReadBackQueue::default();
+    schedule.publish(
+        ThreadParts {
+            board,
+            store,
+            github: &github,
+        },
+        &syncs,
+        due.repository,
+    );
     loop {
         if pending.check_next(
             ThreadParts {
@@ -1007,7 +1045,7 @@ pub(super) fn watch(
             }
             Turn::RefreshRepository => {
                 syncs.refresh_open(store);
-                due.repository = Instant::now() + intervals.repository;
+                due.repository = RefreshWindow::starting_now(intervals.repository);
             }
             // Only asking who is signed in sets the status back online, so offline a click asks that first,
             // and the status bar says "Connecting…" until GitHub answers. While GitHub stays away, the syncs
@@ -1026,7 +1064,7 @@ pub(super) fn watch(
                 } else {
                     syncs.refresh_now();
                 }
-                due.repository = Instant::now() + intervals.repository;
+                due.repository = RefreshWindow::starting_now(intervals.repository);
                 // The session drops a click until this one is done, so it's done before the window hears the
                 // answer: a click once the status says offline again asks again (#987).
                 refreshes.refresh_done();
@@ -1047,7 +1085,10 @@ pub(super) fn watch(
                 },
                 (&reader, ask),
             ),
-            Turn::Opened(repository) => show_last_sync(board, store, repository),
+            Turn::Opened(repository) => {
+                schedule.opened(board, store, repository);
+                due.repository = RefreshWindow::starting_now(intervals.repository);
+            }
             Turn::Problem(problem) => board.problem(problem),
             // The board hears of it below, as after each turn.
             Turn::CheckHour | Turn::Asked => {}
@@ -1139,20 +1180,132 @@ pub(super) fn watch(
             Turn::SyncStep if !matches!(store.last_login(), Ok(Some(_))) => {
                 syncs.wait_until(due.status);
             }
-            Turn::SyncStep => match syncs.step(&github, store) {
-                Ok(progress) => tell_progress(board, &refreshes.fetching, &syncs, progress),
-                // The next refresh shows whether GitHub is back, and the sync carries on from there.
-                Err(failure) => {
-                    let given_up = syncs.after_failure(&failure, due.status);
-                    tell_progress(board, &refreshes.fetching, &syncs, given_up);
-                    tell_problem(board, failure.problem, store);
+            Turn::SyncStep => {
+                schedule.starting_step(
+                    ThreadParts {
+                        board,
+                        store,
+                        github: &github,
+                    },
+                    &syncs,
+                );
+                match syncs.step(&github, store) {
+                    Ok(progress) => {
+                        schedule.after_step(&syncs, &progress, &mut due.repository);
+                        tell_progress(board, &refreshes.fetching, &syncs, progress);
+                    }
+                    // The next refresh shows whether GitHub is back, and the sync carries on from there.
+                    Err(failure) => {
+                        let given_up = syncs.after_failure(&failure, due.status);
+                        tell_progress(board, &refreshes.fetching, &syncs, given_up);
+                        tell_problem(board, failure.problem, store);
+                    }
                 }
-            },
+            }
         }
         board.sync_activity(syncs.activity());
         // Whichever turn asked GitHub, a sync, a read of what's on screen or the status, counts.
         board.hour_points(github.hour_points());
         board.points_back(github.points_back());
+        schedule.publish(
+            ThreadParts {
+                board,
+                store,
+                github: &github,
+            },
+            &syncs,
+            due.repository,
+        );
+    }
+}
+
+/// Whether automatic Workbench refreshes can run under `account`: not while Offline, reconnecting, waiting
+/// for a token, refused, connecting or stopped (#1214).
+fn can_schedule_refresh(account: &Account) -> bool {
+    !account.is_offline()
+        && !matches!(
+            account,
+            Account::Connecting
+                | Account::ConnectingAs { .. }
+                | Account::NoToken { .. }
+                | Account::Refused { .. }
+                | Account::Stopped
+        )
+}
+
+/// Tracks whether the open Repository has finished a sync and publishes its automatic Workbench refresh
+/// schedule on the status board (#1214).
+struct RefreshTracker {
+    has_synced: bool,
+    interval: Duration,
+}
+
+impl RefreshTracker {
+    fn for_open(store: &Store, syncs: &Syncs, interval: Duration) -> Self {
+        let has_synced = syncs
+            .open_repository()
+            .is_some_and(|repository| matches!(store.sync_state(repository), Ok(Some(_))));
+        Self {
+            has_synced,
+            interval,
+        }
+    }
+
+    fn opened(&mut self, board: &mut StatusBoard, store: &Store, repository: RepositoryName) {
+        self.has_synced = announce_last_sync(board, store, repository);
+    }
+
+    fn after_step(
+        &mut self,
+        syncs: &Syncs,
+        progress: &Option<Progress>,
+        window: &mut RefreshWindow,
+    ) {
+        if matches!(
+            progress,
+            Some(Progress::Finished(last_sync)) if syncs.is_open(&last_sync.repository)
+        ) {
+            self.has_synced = true;
+            *window = RefreshWindow::starting_now(self.interval);
+        }
+    }
+
+    fn starting_step(&self, parts: ThreadParts<'_>, syncs: &Syncs) {
+        if self.can_publish(parts.board, parts.github, syncs)
+            && syncs.will_step_open_refresh()
+            && let Some(repository) = syncs.open_repository()
+        {
+            parts.board.refresh_schedule(Some(RefreshSchedule {
+                repository: repository.clone(),
+                state: RefreshState::Running,
+            }));
+        }
+    }
+
+    fn publish(&self, parts: ThreadParts<'_>, syncs: &Syncs, window: RefreshWindow) {
+        let schedule = self
+            .can_publish(parts.board, parts.github, syncs)
+            .then(|| {
+                let repository = syncs.open_repository()?.clone();
+                let state = match syncs.open_refresh() {
+                    Some(OpenRefresh::Queued) => RefreshState::Queued,
+                    Some(OpenRefresh::Running) => RefreshState::Running,
+                    None => RefreshState::Scheduled {
+                        started_at: window.started_at,
+                        due_at: window.due_at,
+                    },
+                };
+                Some(RefreshSchedule { repository, state })
+            })
+            .flatten();
+        parts.board.refresh_schedule(schedule);
+    }
+
+    fn can_publish(&self, board: &StatusBoard, github: &GitHub, syncs: &Syncs) -> bool {
+        self.has_synced
+            && can_schedule_refresh(&board.status().account)
+            && github.points_back().is_none()
+            && !syncs.is_paused()
     }
 }
 
@@ -1573,12 +1726,25 @@ fn keep_conversation(
 
 /// Tells the window when `repository` last finished a sync, so the status bar can say.
 pub(super) fn show_last_sync(board: &mut StatusBoard, store: &Store, repository: RepositoryName) {
+    let _has_synced = announce_last_sync(board, store, repository);
+}
+
+/// Tells the window when `repository` last finished a sync, and returns whether the store holds a finished
+/// sync for it.
+fn announce_last_sync(board: &mut StatusBoard, store: &Store, repository: RepositoryName) -> bool {
     match store.sync_state(&repository) {
-        Ok(state) => board.last_sync(&LastSync {
-            repository,
-            at: state.map(|state| state.finished_at),
-        }),
-        Err(problem) => board.problem(problem),
+        Ok(state) => {
+            let has_synced = state.is_some();
+            board.last_sync(&LastSync {
+                repository,
+                at: state.map(|state| state.finished_at),
+            });
+            has_synced
+        }
+        Err(problem) => {
+            board.problem(problem);
+            false
+        }
     }
 }
 

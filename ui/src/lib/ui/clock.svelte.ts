@@ -1,27 +1,43 @@
 // Clocks that move words such as "3m ago" and "4 s" on by themselves.
 import { MINUTE_MS, SECOND_MS } from "./time";
 
-/** The time now in milliseconds, set as the moment `since` gives changes, then again `after` milliseconds
- * past that moment and on each whole second after it, while it gives one and the component that calls this
- * as it starts is on screen, so a count of seconds since then moves on by itself once it shows. */
-export function secondClock(since: () => string | null, after: number): { readonly now: number } {
+/** The span a `secondClock` ticks across: a start moment alone, or a start-to-end window. */
+export type ClockSpan = string | { started_at: string; due_at: string };
+
+/** The time now in milliseconds, set as the span `since` gives changes, then again `after` milliseconds past
+ * its start and on each whole second after it, while it gives one and the component that calls this as it
+ * starts is on screen, so a count of seconds since then moves on by itself once it shows. For a start-to-end
+ * window, the clock stops once `now` reaches `due_at`, waking on the exact boundary if it falls between whole
+ * seconds. */
+export function secondClock(since: () => ClockSpan | null, after: number): { readonly now: number } {
   let now = $state(Date.now());
   $effect(() => {
-    const from = since();
-    if (from === null) return;
-    const start = Date.parse(from);
+    const span = since();
+    if (span === null) return;
+    const start = Date.parse(typeof span === "string" ? span : span.started_at);
+    const end = typeof span === "string" ? null : Date.parse(span.due_at);
     let ticking: ReturnType<typeof setTimeout> | undefined;
     const tick = () => {
       const at = Date.now();
       now = at;
+      if (end !== null && at >= end) return;
       const waited = at - start;
       // To `after`, then to the next whole second after `start`, which a late timer doesn't push back.
-      const next = waited < after ? after - waited : SECOND_MS - (waited % SECOND_MS);
+      const step = waited < after ? after - waited : SECOND_MS - (waited % SECOND_MS);
+      const next = end === null ? step : Math.min(step, end - at);
       ticking = setTimeout(tick, next);
     };
+    const refresh = () => {
+      clearTimeout(ticking);
+      tick();
+    };
     tick();
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("focus", refresh);
     return () => {
       clearTimeout(ticking);
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("focus", refresh);
     };
   });
   return {

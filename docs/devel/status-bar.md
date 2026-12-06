@@ -52,9 +52,16 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
     the same place ([token.md](token.md)).
   - Sync status, which a click refreshes: "Synced 2 min ago", with the date and time of the last sync in
     its tooltip, or "Not synced yet" for the open Repository, and a first sync's part and progress in its
-    place ([sync.md](sync.md)). The background work follows
-    ("· python/peps syncing", "· Cloning python/cpython 42%", "· Cloning python/cpython starts once GitHub
-    answers"). It shows once a Repository is open.
+    place ([sync.md](sync.md)). Once the open Repository has a scheduled automatic Workbench refresh, a
+    small decorative ring beside the sync time fills across the interval until the next refresh, and the
+    tooltip adds the coarse time remaining ("Next automatic refresh in about 1 min", or "in under 1 min"
+    below a minute), which is also exposed to assistive technology while keeping the item keyboard-usable
+    for Refresh. At the deadline, or while the refresh waits its turn, "Refresh queued" replaces the ring;
+    while the refresh runs, "Refreshing" replaces it; and when it finishes, the ring draws from the
+    scheduler's next window. The ring hides on Home, when no automatic Workbench refresh is scheduled, and
+    while Offline, rate-limited, or waiting for a token, leaving the existing reason in place. The
+    background work follows ("· python/peps syncing", "· Cloning python/cpython 42%", "· Cloning
+    python/cpython starts once GitHub answers"). It shows once a Repository is open.
   - Unsent **Pending reviews** in any Repository, which a click opens on the PR.
   - The hour's GitHub points ("1,240 points left · resets 14:32"). The part shows from GitHub's first answer
     of the run, since until then Tsugiki doesn't know them, and goes at the reset, by GitHub's clock, until

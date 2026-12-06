@@ -268,6 +268,34 @@ pub struct PointsBack {
 
 type AnnouncePointsBack = Box<dyn FnMut(Option<&PointsBack>) + Send>;
 
+/// The open Repository's scheduled automatic Workbench refresh, owned by the GitHub thread (#1214).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct RefreshSchedule {
+    pub repository: RepositoryName,
+    pub state: RefreshState,
+}
+
+/// State of the open Repository's automatic Workbench refresh.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RefreshState {
+    /// Counting down from `started_at` until `due_at`, when the next automatic Workbench refresh runs.
+    Scheduled {
+        #[serde(with = "time::serde::rfc3339")]
+        #[specta(type = String)]
+        started_at: OffsetDateTime,
+        #[serde(with = "time::serde::rfc3339")]
+        #[specta(type = String)]
+        due_at: OffsetDateTime,
+    },
+    /// A Workbench refresh for the open Repository is queued and waiting to run.
+    Queued,
+    /// A Workbench refresh for the open Repository is running.
+    Running,
+}
+
+type AnnounceRefreshSchedule = Box<dyn FnMut(Option<&RefreshSchedule>) + Send>;
+
 /// Tells the window of each `T` as it happens, from whichever thread announces it: the GitHub thread for
 /// what GitHub answered, the session for what the user marked (ADR 0008), and the session for what an action
 /// did to the list the window showed (#1052).
@@ -319,6 +347,8 @@ pub struct StatusBoard {
     announce_hour_points: AnnouncePoints,
     points_back: Option<PointsBack>,
     announce_points_back: AnnouncePointsBack,
+    refresh_schedule: Option<RefreshSchedule>,
+    announce_refresh_schedule: AnnounceRefreshSchedule,
     /// The copy of the status and the gate's hold, once someone asked for it.
     shown: Option<LatestWriter<Shown>>,
     /// Hears of the request to GitHub in flight, until the GitHub client takes it.
@@ -340,6 +370,8 @@ impl StatusBoard {
             announce_hour_points: Box::new(|_| {}),
             points_back: None,
             announce_points_back: Box::new(|_| {}),
+            refresh_schedule: None,
+            announce_refresh_schedule: Box::new(|_| {}),
             shown: None,
             announce_in_flight: None,
         }
@@ -431,6 +463,22 @@ impl StatusBoard {
             // The copy first, so the session reads the gate no later than the window hears it.
             self.copy_shown();
             (self.announce_points_back)(self.points_back.as_ref());
+        }
+    }
+
+    /// Also tells `announce` of the open Repository's automatic Workbench refresh schedule whenever it
+    /// changes, or nothing when no refresh is scheduled (#1214).
+    #[must_use]
+    pub fn with_refresh_schedule(mut self, announce: AnnounceRefreshSchedule) -> Self {
+        self.announce_refresh_schedule = announce;
+        self
+    }
+
+    /// Announces `schedule` if it changed, or nothing when no automatic Workbench refresh is scheduled.
+    pub(crate) fn refresh_schedule(&mut self, schedule: Option<RefreshSchedule>) {
+        if self.refresh_schedule != schedule {
+            self.refresh_schedule = schedule;
+            (self.announce_refresh_schedule)(self.refresh_schedule.as_ref());
         }
     }
 
@@ -526,6 +574,7 @@ impl StatusBoard {
     /// Says Tsugiki asks GitHub nothing more this run, and `problem` why, after a start that failed for good
     /// or a thread that stopped (#1070).
     pub(crate) fn stopped(&mut self, problem: Error) {
+        self.refresh_schedule(None);
         self.set(Status {
             account: Account::Stopped,
             problem: Some(problem),

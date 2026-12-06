@@ -8,6 +8,7 @@ vi.mock("$lib/data/bindings", () => ({
     status: vi.fn(),
     lastSync: vi.fn(),
     syncActivity: vi.fn(),
+    refreshSchedule: vi.fn(),
     hourPoints: vi.fn(),
     pointsBack: vi.fn(),
     inFlight: vi.fn(),
@@ -23,6 +24,7 @@ vi.mock("$lib/data/bindings", () => ({
     statusChanged: { listen: vi.fn() },
     lastSyncChanged: { listen: vi.fn() },
     syncActivityChanged: { listen: vi.fn() },
+    refreshScheduleChanged: { listen: vi.fn() },
     hourPointsChanged: { listen: vi.fn() },
     pointsBackChanged: { listen: vi.fn() },
     inFlightChanged: { listen: vi.fn() },
@@ -116,6 +118,58 @@ describe("StatusState's last sync", () => {
       const state = new StatusState();
       await state.load();
       expect(state.syncActivity).toBeNull();
+    });
+  });
+
+  describe("the refresh schedule", () => {
+    const schedule = {
+      repository: "python/cpython",
+      state: {
+        kind: "scheduled",
+        started_at: "2026-11-05T12:00:00Z",
+        due_at: "2026-11-05T12:03:00Z",
+      },
+    } as const;
+    const catchSchedule = () => {
+      const listener = vi.fn<(payload: typeof schedule | null) => void>();
+      vi.mocked(events.refreshScheduleChanged.listen).mockImplementation(async (callback) => {
+        listener.mockImplementation((payload) => {
+          callback({ event: "refresh-schedule-changed", id: 1, payload });
+        });
+        return () => {};
+      });
+      return listener;
+    };
+
+    it("holds what the core says when the window loads", async () => {
+      catchLastSync();
+      catchSchedule();
+      vi.mocked(commands.refreshSchedule).mockResolvedValue(schedule);
+      const state = new StatusState();
+      await state.load();
+      expect(state.refreshSchedule).toEqual(schedule);
+    });
+
+    it("follows the core, down to nothing", async () => {
+      catchLastSync();
+      const changed = catchSchedule();
+      vi.mocked(commands.refreshSchedule).mockResolvedValue(schedule);
+      const state = new StatusState();
+      await state.load();
+      changed(null);
+      expect(state.refreshSchedule).toBeNull();
+    });
+
+    it("lets an event that arrives while asking win, even one that says nothing", async () => {
+      catchLastSync();
+      const changed = catchSchedule();
+      vi.mocked(commands.refreshSchedule).mockImplementation(async () => {
+        changed(null);
+        return schedule;
+      });
+      const state = new StatusState();
+      await state.load();
+      expect(state.refreshSchedule).toBeNull();
     });
   });
 

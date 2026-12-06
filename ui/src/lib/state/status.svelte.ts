@@ -11,6 +11,8 @@ import {
   type MirrorState_Serialize as MirrorState,
   type NewVersion,
   type PointsBack_Serialize as PointsBack,
+  type RefreshSchedule,
+  type RefreshState,
   type RepositoryMirror_Serialize as RepositoryMirror,
   type Status_Serialize as Status,
   type SyncActivity,
@@ -26,6 +28,8 @@ export type {
   MirrorState,
   NewVersion,
   PointsBack,
+  RefreshSchedule,
+  RefreshState,
   RepositoryMirror,
   Status,
   SyncActivity,
@@ -62,6 +66,9 @@ export class StatusState {
   syncActivity = $state<SyncActivity | null>(null);
   /** An event has said, so an answer asked for before it is out of date. */
   #heardActivity = false;
+  /** The open Repository's automatic Workbench refresh schedule. Nothing, while none is scheduled. */
+  refreshSchedule = $state<RefreshSchedule | null>(null);
+  #heardRefreshSchedule = false;
   /**
    * The hour's GitHub points. Nothing, until GitHub's first answer of the run says, and from the hour's reset
    * until an answer of the next hour says.
@@ -105,6 +112,10 @@ export class StatusState {
         this.syncActivity = payload;
         this.#heardActivity = true;
       });
+      await events.refreshScheduleChanged.listen(({ payload }) => {
+        this.refreshSchedule = payload;
+        this.#heardRefreshSchedule = true;
+      });
       await events.hourPointsChanged.listen(({ payload }) => {
         this.hourPoints = payload;
         this.#heardPoints = true;
@@ -139,6 +150,7 @@ export class StatusState {
       const current = await commands.status();
       const lastSync = await commands.lastSync();
       const syncActivity = await commands.syncActivity();
+      const refreshSchedule = await commands.refreshSchedule();
       const hourPoints = await commands.hourPoints();
       const pointsBack = await commands.pointsBack();
       const inFlight = await commands.inFlight();
@@ -151,6 +163,7 @@ export class StatusState {
       this.status ??= current;
       this.lastSync ??= lastSync;
       if (!this.#heardActivity) this.syncActivity = syncActivity;
+      if (!this.#heardRefreshSchedule) this.refreshSchedule = refreshSchedule;
       if (!this.#heardPoints) this.hourPoints = hourPoints;
       if (!this.#heardBack) this.pointsBack = pointsBack;
       if (!this.#heardInFlight) this.inFlight = inFlight;

@@ -43,6 +43,7 @@ export const mockCore = (page: Page, answers: CoreAnswers, unanswered: (keyof Co
       about: { name: "Tsugiki", version: "1.2.3", build: "release", source_ref: "v1.2.3" },
       lastSync: null,
       syncActivity: null,
+      refreshSchedule: null,
       hourPoints: null,
       pointsBack: null,
       inFlight: null,

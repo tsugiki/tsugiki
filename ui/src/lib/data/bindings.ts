@@ -26,6 +26,8 @@ export const commands = {
 	lastSync: () => __TAURI_INVOKE<LastSync_Serialize | null>("last_sync"),
 	/**  What the queue of syncs is doing, for a window that has just loaded. */
 	syncActivity: () => __TAURI_INVOKE<SyncActivity_Serialize | null>("sync_activity"),
+	/**  The open Repository's automatic Workbench refresh schedule, for a window that has just loaded (#1214). */
+	refreshSchedule: () => __TAURI_INVOKE<RefreshSchedule_Serialize | null>("refresh_schedule"),
 	/**
 	 *  The hour's GitHub points, for a window that has just loaded. Nothing, until GitHub's first answer of the
 	 *  run says, and from the hour's reset until an answer of the next hour says.
@@ -443,6 +445,7 @@ export const events = {
 	newVersionFound: makeEvent<NewVersionFound, NewVersionFound>("new-version-found"),
 	pointsBackChanged: makeEvent<PointsBackChanged_Serialize, PointsBackChanged_Deserialize>("points-back-changed"),
 	readFailed: makeEvent<ReadFailed, ReadFailed>("read-failed"),
+	refreshScheduleChanged: makeEvent<RefreshScheduleChanged_Serialize, RefreshScheduleChanged_Deserialize>("refresh-schedule-changed"),
 	repositorySyncChanged: makeEvent<RepositorySyncChanged, RepositorySyncChanged>("repository-sync-changed"),
 	statusChanged: makeEvent<StatusChanged_Serialize, StatusChanged_Deserialize>("status-changed"),
 	syncActivityChanged: makeEvent<SyncActivityChanged_Serialize, SyncActivityChanged_Deserialize>("sync-activity-changed"),
@@ -3447,6 +3450,60 @@ export type Reference = {
 	/**  The address a click opens. */
 	url: string,
 };
+
+/**  The open Repository's scheduled automatic Workbench refresh, owned by the GitHub thread (#1214). */
+export type RefreshSchedule = RefreshSchedule_Serialize | RefreshSchedule_Deserialize;
+
+/**
+ *  Sent when the open Repository's automatic Workbench refresh schedule changes, so the status bar can draw
+ *  its countdown ring or status (#1214).
+ */
+export type RefreshScheduleChanged = RefreshScheduleChanged_Serialize | RefreshScheduleChanged_Deserialize;
+
+/**
+ *  Sent when the open Repository's automatic Workbench refresh schedule changes, so the status bar can draw
+ *  its countdown ring or status (#1214).
+ */
+export type RefreshScheduleChanged_Deserialize = RefreshSchedule_Deserialize | null;
+
+/**
+ *  Sent when the open Repository's automatic Workbench refresh schedule changes, so the status bar can draw
+ *  its countdown ring or status (#1214).
+ */
+export type RefreshScheduleChanged_Serialize = RefreshSchedule_Serialize | null;
+
+/**  The open Repository's scheduled automatic Workbench refresh, owned by the GitHub thread (#1214). */
+export type RefreshSchedule_Deserialize = {
+	repository: RepositoryName,
+	state: RefreshState_Deserialize,
+};
+
+/**  The open Repository's scheduled automatic Workbench refresh, owned by the GitHub thread (#1214). */
+export type RefreshSchedule_Serialize = {
+	repository: RepositoryName,
+	state: RefreshState_Serialize,
+};
+
+/**  State of the open Repository's automatic Workbench refresh. */
+export type RefreshState = RefreshState_Serialize | RefreshState_Deserialize;
+
+/**  State of the open Repository's automatic Workbench refresh. */
+export type RefreshState_Deserialize = 
+/**  Counting down from `started_at` until `due_at`, when the next automatic Workbench refresh runs. */
+{ kind: "scheduled"; started_at: string; due_at: string } | 
+/**  A Workbench refresh for the open Repository is queued and waiting to run. */
+{ kind: "queued" } | 
+/**  A Workbench refresh for the open Repository is running. */
+{ kind: "running" };
+
+/**  State of the open Repository's automatic Workbench refresh. */
+export type RefreshState_Serialize = 
+/**  Counting down from `started_at` until `due_at`, when the next automatic Workbench refresh runs. */
+{ kind: "scheduled"; started_at: string; due_at: string } | 
+/**  A Workbench refresh for the open Repository is queued and waiting to run. */
+{ kind: "queued" } | 
+/**  A Workbench refresh for the open Repository is running. */
+{ kind: "running" };
 
 /**  The background refreshes that ran while the window drew frames. */
 export type Refreshes = {

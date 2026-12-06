@@ -14,6 +14,7 @@ use crate::facts::issue_content::IssueContent;
 use crate::facts::issues::IssueFacts;
 use crate::facts::labels::Label;
 use crate::facts::pull_requests::PrState;
+use crate::facts::unsent::SavedUnsent;
 use crate::login::Login;
 use crate::repository_settings::RepositorySettings;
 use crate::store::{Snapshot, StoreReader};
@@ -42,6 +43,8 @@ pub struct IssueView {
     pub needs_attention: BTreeSet<u32>,
     /// Whether the Issue is Archived or Muted, so its buttons offer Unarchive (#490) or Unmute (#492).
     pub hidden: Option<Hidden>,
+    /// Persisted Unsent text or active uncertain check for this Issue's Conversation (#394).
+    pub unsent: Option<SavedUnsent>,
 }
 
 impl IssueView {
@@ -61,12 +64,13 @@ impl IssueView {
         let more = move |snapshot: &Snapshot<'_>| {
             Ok((snapshot.filter_results()?, snapshot.issue_content(number)?))
         };
-        let Some(read) = ItemRead::read(reader, repository, trees_of, more)? else {
+        let Some(read) = ItemRead::read(reader, (repository, number), trees_of, more)? else {
             return Ok(None);
         };
         let ItemRead {
             facts,
             links,
+            unsent,
             more: (filters, content),
         } = read;
         let held = facts.issues.iter().find(|issue| issue.number == number);
@@ -114,6 +118,7 @@ impl IssueView {
                 content,
                 needs_attention,
                 hidden,
+                unsent,
             }
         }))
     }

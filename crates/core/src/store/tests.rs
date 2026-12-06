@@ -390,6 +390,24 @@ fn view_statements(connection: &mut Connection) -> Vec<String> {
         tx.commit().unwrap();
         id
     };
+    unsent::save(
+        connection,
+        &UnsentKey::conversation(cpython.clone(), 1),
+        Some("Unsent draft"),
+        UnsentRevision::new(1),
+    )
+    .unwrap();
+    unsent::save_pending_check(
+        connection,
+        &PendingCommentCheck {
+            key: UnsentKey::conversation(cpython.clone(), 1),
+            revision: UnsentRevision::new(1),
+            subject: NodeId::new("I_1".to_owned()),
+            since: saved_at,
+            body: "Unsent draft".to_owned(),
+        },
+    )
+    .unwrap();
     let (seen, statements) = mpsc::channel();
     let trace = move |event: TraceEvent<'_>| {
         if let TraceEvent::Stmt(_, sql) = event {
@@ -428,6 +446,12 @@ fn view_statements(connection: &mut Connection) -> Vec<String> {
     let reviews = snapshot.reviews_of(&open).unwrap();
     assert_eq!(snapshot.issue_content(1).unwrap(), Some(content));
     assert_eq!(snapshot.pull_request_content(1).unwrap(), Some(reviewed));
+    assert!(
+        snapshot
+            .unsent_text(&UnsentPlace::Conversation { number: 1 })
+            .unwrap()
+            .is_some()
+    );
     assert_eq!(snapshot.filter_results().unwrap().len(), 1);
     assert_eq!(snapshot.work_facts().unwrap().pull_requests.len(), 1);
     drop(snapshot);

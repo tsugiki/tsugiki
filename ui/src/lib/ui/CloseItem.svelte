@@ -15,7 +15,7 @@
   import { pointsBackIn } from "$lib/state/answer";
   import { closeItem, type CloseAction } from "$lib/state/item-write";
   import type { RepositoryState } from "$lib/state/repository-state.svelte";
-  import { stampOf } from "./time";
+  import WriteRefusal from "./WriteRefusal.svelte";
 
   let {
     repository,
@@ -145,10 +145,7 @@
     {#if withComment}
       {status.kind === "refused" ? "Comment posted. Close failed." : "Comment posted. Close unconfirmed."}
     {/if}
-    <span>{status.message}</span>
-    {#if status.kind === "refused" && status.resetsAt}
-      Try again after <time datetime={status.resetsAt}>{stampOf(status.resetsAt)}</time>.
-    {/if}
+    <WriteRefusal message={status.message} resetsAt={status.kind === "refused" ? status.resetsAt : null} />
   </p>
 {:else if status.kind === "closed" && withComment}
   <p role="status">Comment posted. {kind === "issue" ? "Issue closed." : "Pull request closed."}</p>

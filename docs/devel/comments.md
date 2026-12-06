@@ -2,13 +2,19 @@
 
 Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.md](../../CONTEXT.md).
 
-- A Conversation on an Issue or PR has a box for a comment. Send keeps the text visible and locks the box
-  while the request runs. Once GitHub accepts it and the Store keeps it, the comment appears in the
-  Conversation. A refused write leaves its text with the reason, including the reset time if GitHub's
-  rate limit holds. If GitHub's answer was lost, the box keeps its text and prevents another Send while
-  Tsugiki checks for the comment. While the check has to wait, the box says “May have been sent · checking
-  when the connection is back”. If the check finds no matching comment, the box says “Not sent” and keeps
-  the text.
+- A Conversation on an Issue or PR has a box for a comment. Tsugiki saves **Unsent text** in the database per
+  Repository and place after 500 ms without typing and flushes pending edits on blur and window close, so
+  navigation, reload and restart restore what the user typed. Clearing the box clears the saved text for that
+  place; delayed saves and reads do not overwrite newer edits or restore cleared text.
+- Send and Comment and close flush and submit the exact text and its saved revision. Send keeps the text
+  visible and locks the box while the request runs. Once GitHub accepts it and the Store keeps it, the
+  comment appears in the Conversation and the matching revision clears in the same Store transaction, leaving
+  any newer edit intact. A refused write leaves its text with the reason, including the reset time if
+  GitHub's rate limit holds. If GitHub's answer was lost, Tsugiki saves the pending check, keeps the text
+  and prevents another Send while it checks for the comment, across restarts as well. While the check has to
+  wait, the box says “May have been sent · checking when the connection is back” and stays locked until reads
+  resume. If the check finds the comment, the matching revision clears without sending a second comment; if
+  it finds no matching comment, the box says “Not sent” and keeps the text.
 - On an open Issue or PR, Comment and close posts the comment and waits for GitHub to confirm it before
   sending the close. An Issue offers Completed, Not planned and Duplicate. If the close fails after the
   comment posts, the Conversation gives the reason and offers Retry close while the item is open and

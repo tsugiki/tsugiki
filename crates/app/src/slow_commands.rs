@@ -20,6 +20,7 @@ use tsugiki_core::definitions::{Answer, Index, ServerName, Waiting};
 use tsugiki_core::diff::{DiffRow, HeadLine};
 use tsugiki_core::error::{Error, ErrorKind};
 use tsugiki_core::facts::activity::{ActionHistory, ActionHistoryPage, ShowMuted};
+use tsugiki_core::facts::unsent::{UnsentKey, UnsentRevision};
 use tsugiki_core::filters::{FilterName, FilterQuery};
 use tsugiki_core::highlight::Span;
 use tsugiki_core::mirror::CloneRefusal;
@@ -79,6 +80,20 @@ pub(crate) struct CommentInput {
     repository: String,
     number: u32,
     body: String,
+    revision: UnsentRevision,
+}
+
+/// Saves or clears a composer's Unsent text straight on the Store thread, bypassing the session thread
+/// (#394).
+#[tauri::command(async)]
+#[specta::specta]
+pub(crate) fn save_unsent_text(
+    key: UnsentKey,
+    body: Option<String>,
+    revision: UnsentRevision,
+    calls: State<'_, Calls>,
+) -> Result<(), Error> {
+    calls.save_unsent_text(key, body, revision)
 }
 
 /// Posts a comment on an Issue or PR and waits for GitHub and the Store off the window's thread.
@@ -93,12 +108,13 @@ pub(crate) async fn post_comment(
         repository,
         number,
         body,
+        revision,
     } = input;
     let calls = calls.inner().clone();
     check_aside(move || {
         calls.post_comment(
             (RepositoryName::parse(&repository)?, number),
-            body,
+            (body, revision),
             Some(tell_checking(checking)),
         )
     })

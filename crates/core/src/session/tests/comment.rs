@@ -1,6 +1,7 @@
 //! Conversation writes and the read-back behavior they share with closes.
 
 use super::*;
+use crate::facts::unsent::{SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision, UnsentState};
 use crate::fetching::{CloseAction, WriteAction};
 use crate::github::{Selection, Write};
 use crate::read_only::WritableRepository;
@@ -250,7 +251,7 @@ fn waits_for_the_rate_floor_to_lift_before_reading_back() {
     let send = std::thread::spawn(move || {
         fetching.send_comment(
             (gcmon(), 7),
-            "Thanks".to_owned(),
+            ("Thanks".to_owned(), UnsentRevision::new(1)),
             Some(Box::new(move || checking.send(()).unwrap())),
         )
     });
@@ -365,7 +366,7 @@ fn waits_offline_and_resumes_the_check_on_refresh() {
     let send = std::thread::spawn(move || {
         fetching.send_comment(
             (gcmon(), 7),
-            "Thanks".to_owned(),
+            ("Thanks".to_owned(), UnsentRevision::new(1)),
             Some(Box::new(move || checking.send(()).unwrap())),
         )
     });
@@ -395,6 +396,7 @@ fn waits_offline_and_resumes_the_check_on_refresh() {
 fn a_read_back_error_blocks_a_second_write_of_the_same_kind() {
     let comment = || WriteAction::Comment {
         body: "Thanks".to_owned(),
+        revision: UnsentRevision::new(1),
         sent_at: OffsetDateTime::now_utc(),
     };
     for (first, second, operations) in [
@@ -482,4 +484,314 @@ fn replays_the_comment_selected_by_the_live_recording() {
             .starts_with("Lorem ipsum")
     );
     session.stop(PLENTY);
+}
+
+#[test]
+fn direct_accept_and_read_back_clear_matching_revision_and_keep_refused_and_newer_edits() {
+    let (folders, _folder) = seeded_for_writes("comment-unsent-revisions");
+    let now = OffsetDateTime::now_utc();
+    let after_send = now + time::Duration::seconds(5);
+    let (script, _) = Scripted::new(vec![
+        signed_in(),
+        replied(403, "Forbidden"),
+        accepted("31"),
+        Err(Unreachable::WriteOutcomeUnknown),
+        read_back(&[candidate("32", "Second", "viewer", after_send)]),
+        accepted("33"),
+    ]);
+    let session = Session::start(quiet_board(), Ok(folders), reaching(access(script)), HOURLY);
+    let key = UnsentKey::conversation(gcmon(), 7);
+    let read_unsent = || {
+        session
+            .reader()
+            .read_snapshot(&gcmon(), |snapshot| {
+                snapshot.unsent_text(&UnsentPlace::Conversation { number: 7 })
+            })
+            .unwrap()
+    };
+
+    // Known refusal keeps Unsent text intact.
+    session
+        .unsent_writer()
+        .save_unsent_text(
+            key.clone(),
+            Some("First".to_owned()),
+            UnsentRevision::new(1),
+        )
+        .unwrap();
+    let refused = session
+        .fetching()
+        .send_comment(
+            (gcmon(), 7),
+            ("First".to_owned(), UnsentRevision::new(1)),
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::WriteRefused);
+    assert_eq!(
+        read_unsent(),
+        Some(SavedUnsent {
+            revision: UnsentRevision::new(1),
+            state: UnsentState::Draft {
+                body: "First".to_owned(),
+                not_sent: false,
+            },
+        })
+    );
+
+    // Direct accept clears matching revision 1 in the comment's transaction.
+    session
+        .fetching()
+        .send_comment(
+            (gcmon(), 7),
+            ("First".to_owned(), UnsentRevision::new(1)),
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        read_unsent(),
+        Some(SavedUnsent {
+            revision: UnsentRevision::new(2),
+            state: UnsentState::Empty,
+        })
+    );
+
+    // #396 read-back match clears matching revision 3 in the same accepted-comment transaction.
+    session
+        .unsent_writer()
+        .save_unsent_text(
+            key.clone(),
+            Some("Second".to_owned()),
+            UnsentRevision::new(3),
+        )
+        .unwrap();
+    session
+        .fetching()
+        .send_comment(
+            (gcmon(), 7),
+            ("Second".to_owned(), UnsentRevision::new(3)),
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        read_unsent(),
+        Some(SavedUnsent {
+            revision: UnsentRevision::new(4),
+            state: UnsentState::Empty,
+        })
+    );
+
+    // An older confirmation for revision 5 leaves a newer revision 6 intact.
+    session
+        .unsent_writer()
+        .save_unsent_text(key, Some("Newer edit".to_owned()), UnsentRevision::new(6))
+        .unwrap();
+    session
+        .fetching()
+        .send_comment(
+            (gcmon(), 7),
+            ("Older".to_owned(), UnsentRevision::new(5)),
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        read_unsent(),
+        Some(SavedUnsent {
+            revision: UnsentRevision::new(6),
+            state: UnsentState::Draft {
+                body: "Newer edit".to_owned(),
+                not_sent: false,
+            },
+        })
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn restart_while_uncertain_comment_waits_offline_resumes_check_and_sends_no_second_mutation() {
+    let (folders, _folder) = seeded_for_writes("comment-restart-offline");
+    let now = OffsetDateTime::now_utc();
+    let after_send = now + time::Duration::seconds(5);
+    let key = UnsentKey::conversation(gcmon(), 7);
+
+    // First session: comment becomes uncertain and read-back is blocked by Offline.
+    let (script1, _) = Scripted::new(vec![
+        signed_in(),
+        Err(Unreachable::WriteOutcomeUnknown),
+        Err(Unreachable::Offline),
+    ]);
+    let session1 = Session::start(
+        quiet_board(),
+        Ok(folders.clone()),
+        reaching(access(script1)),
+        HOURLY,
+    );
+    session1
+        .unsent_writer()
+        .save_unsent_text(
+            key.clone(),
+            Some("Persisted uncertain".to_owned()),
+            UnsentRevision::new(2),
+        )
+        .unwrap();
+    let fetching1 = session1.fetching();
+    let (checking, waiting) = mpsc::channel();
+    let send = std::thread::spawn(move || {
+        fetching1.send_comment(
+            (gcmon(), 7),
+            ("Persisted uncertain".to_owned(), UnsentRevision::new(2)),
+            Some(Box::new(move || checking.send(()).unwrap())),
+        )
+    });
+    waiting.recv_timeout(WAIT).unwrap();
+    session1.stop(PLENTY);
+    assert_eq!(
+        send.join().unwrap().unwrap_err().kind,
+        ErrorKind::WriteOutcomeUnknown
+    );
+
+    // Second session (restart): starts Offline, restores locked state, then recovers match on Refresh.
+    let (script2, asked2) = Scripted::new(vec![
+        Err(Unreachable::Offline),
+        signed_in(),
+        read_back(&[candidate("41", "Persisted uncertain", "viewer", after_send)]),
+    ]);
+    let (board2, changed2) = changes_board();
+    let session2 = Session::start(board2, Ok(folders), reaching(access(script2)), HOURLY);
+    // Wait for initial offline viewer check so watch() has loaded persisted checks.
+    assert_eq!(asked2.recv_timeout(WAIT).unwrap().0, "Viewer");
+
+    // View model reports Checking so the composer restores locked.
+    let before = session2
+        .reader()
+        .read_snapshot(&gcmon(), |snapshot| {
+            snapshot.unsent_text(&UnsentPlace::Conversation { number: 7 })
+        })
+        .unwrap();
+    assert_eq!(
+        before,
+        Some(SavedUnsent {
+            revision: UnsentRevision::new(2),
+            state: UnsentState::Checking {
+                body: "Persisted uncertain".to_owned(),
+            },
+        })
+    );
+
+    // Duplicate send while recovered check is waiting sends no second mutation.
+    let duplicate = session2
+        .fetching()
+        .send_comment(
+            (gcmon(), 7),
+            ("Persisted uncertain".to_owned(), UnsentRevision::new(2)),
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(duplicate.kind, ErrorKind::WriteOutcomeUnknown);
+
+    // Coming back online resumes the check and clears Unsent text when found.
+    session2.fetching().refresh();
+    assert_eq!(changed2.recv_timeout(WAIT).unwrap().items, vec![7]);
+    let after = session2
+        .reader()
+        .read_snapshot(&gcmon(), |snapshot| {
+            snapshot.unsent_text(&UnsentPlace::Conversation { number: 7 })
+        })
+        .unwrap();
+    assert_eq!(
+        after,
+        Some(SavedUnsent {
+            revision: UnsentRevision::new(3),
+            state: UnsentState::Empty,
+        })
+    );
+    let content = session2
+        .reader()
+        .issue_content(&gcmon(), 7)
+        .unwrap()
+        .unwrap();
+    assert_eq!(content.comments.len(), 1);
+    assert_eq!(
+        content.comments[0].id,
+        Some(crate::facts::issue_content::CommentId::new(41))
+    );
+    let operations: Vec<_> = asked2.try_iter().map(|(op, _)| op).collect();
+    assert_eq!(operations, ["Viewer", "ReadBackComment"]);
+    session2.stop(PLENTY);
+}
+
+#[test]
+fn restart_while_uncertain_comment_waits_on_rate_limit_marks_not_sent_when_unmatched() {
+    let (folders, _folder) = seeded_for_writes("comment-restart-rate-limit");
+    let reset1 = OffsetDateTime::now_utc() + time::Duration::seconds(60);
+    let key = UnsentKey::conversation(gcmon(), 7);
+
+    // First session: comment gets 504 while rate limit gate holds read-back.
+    let (script1, _) = Scripted::new(vec![
+        rate_limit::signed_in_below_the_floor(reset1),
+        replied(504, "Gateway Timeout"),
+    ]);
+    let session1 = Session::start(
+        quiet_board(),
+        Ok(folders.clone()),
+        reaching(access(script1)),
+        HOURLY,
+    );
+    session1
+        .unsent_writer()
+        .save_unsent_text(key, Some("Lost post".to_owned()), UnsentRevision::new(3))
+        .unwrap();
+    let fetching1 = session1.fetching();
+    let (checking, waiting) = mpsc::channel();
+    let send = std::thread::spawn(move || {
+        fetching1.send_comment(
+            (gcmon(), 7),
+            ("Lost post".to_owned(), UnsentRevision::new(3)),
+            Some(Box::new(move || checking.send(()).unwrap())),
+        )
+    });
+    waiting.recv_timeout(WAIT).unwrap();
+    session1.stop(PLENTY);
+    assert_eq!(
+        send.join().unwrap().unwrap_err().kind,
+        ErrorKind::WriteOutcomeUnknown
+    );
+
+    // Second session (restart): rate-limited for under a second, then resumes check and finds nothing.
+    let reset2 = OffsetDateTime::now_utc() + time::Duration::milliseconds(800);
+    let (script2, asked2) = Scripted::new(vec![
+        rate_limit::signed_in_below_the_floor(reset2),
+        read_back(&[]),
+    ]);
+    let (board2, changed2) = changes_board();
+    let session2 = Session::start(board2, Ok(folders), reaching(access(script2)), HOURLY);
+    assert_eq!(asked2.recv_timeout(WAIT).unwrap().0, "Viewer");
+
+    // Once the rate-limit hold lifts, ReadBackComment runs and marks the kept draft as not_sent.
+    assert_eq!(changed2.recv_timeout(WAIT).unwrap().items, vec![7]);
+    let after = session2
+        .reader()
+        .read_snapshot(&gcmon(), |snapshot| {
+            snapshot.unsent_text(&UnsentPlace::Conversation { number: 7 })
+        })
+        .unwrap();
+    assert_eq!(
+        after,
+        Some(SavedUnsent {
+            revision: UnsentRevision::new(3),
+            state: UnsentState::Draft {
+                body: "Lost post".to_owned(),
+                not_sent: true,
+            },
+        })
+    );
+    let content = session2
+        .reader()
+        .issue_content(&gcmon(), 7)
+        .unwrap()
+        .unwrap();
+    assert!(content.comments.is_empty());
+    let operations: Vec<_> = asked2.try_iter().map(|(op, _)| op).collect();
+    assert_eq!(operations, ["ReadBackComment"]);
+    session2.stop(PLENTY);
 }

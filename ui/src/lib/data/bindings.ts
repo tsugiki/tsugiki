@@ -361,6 +361,11 @@ export const commands = {
 	 *  whether it was an Issue or a PR, which the database now holds, or why nothing came (#981).
 	 */
 	fetchItem: (repository: string, number: number) => typedError<ItemFetch, Error_Serialize>(__TAURI_INVOKE("fetch_item", { repository, number })),
+	/**
+	 *  Saves or clears a composer's Unsent text straight on the Store thread, bypassing the session thread
+	 *  (#394).
+	 */
+	saveUnsentText: (key: UnsentKey_Deserialize, body: string | null, revision: UnsentRevision) => typedError<null, Error_Serialize>(__TAURI_INVOKE("save_unsent_text", { key, body, revision })),
 	/**  Posts a comment on an Issue or PR and waits for GitHub and the Store off the window's thread. */
 	postComment: (input: CommentInput, checking: Channel<boolean>) => typedError<null, Error_Serialize>(__TAURI_INVOKE("post_comment", { input, checking })),
 	/**  Closes an Issue or PR and waits for GitHub and the Store off the window's thread. */
@@ -970,6 +975,7 @@ export type CommentInput = {
 	repository: string,
 	number: number,
 	body: string,
+	revision: UnsentRevision,
 };
 
 /**  What a comment says and who wrote it when, on an Issue, in a PR's Conversation or in a review thread. */
@@ -1248,6 +1254,9 @@ export type DiffThreads_Serialize =
  *  threads' lines count in `newer`, so the tab holds back all `count` of them until its diff comes.
  */
 { kind: "held_back"; newer: string; count: number };
+
+/**  GitHub's ID of a draft comment in the user's Pending review, which identifies an edit in progress. */
+export type DraftId = string;
 
 /**
  *  A Filter as a Repository's page leaves it. `was` is the search it had when the dialog read the files,
@@ -2187,6 +2196,8 @@ export type IssueView_Deserialize = {
 	needs_attention: number[],
 	/**  Whether the Issue is Archived or Muted, so its buttons offer Unarchive (#490) or Unmute (#492). */
 	hidden?: Hidden | null,
+	/**  Persisted Unsent text or active uncertain check for this Issue's Conversation (#394). */
+	unsent?: SavedUnsent | null,
 } & IssueItem_Deserialize;
 
 /**  An Issue as the Detail pane shows it. */
@@ -2210,6 +2221,8 @@ export type IssueView_Serialize = {
 	needs_attention: number[],
 	/**  Whether the Issue is Archived or Muted, so its buttons offer Unarchive (#490) or Unmute (#492). */
 	hidden: Hidden | null,
+	/**  Persisted Unsent text or active uncertain check for this Issue's Conversation (#394). */
+	unsent: SavedUnsent | null,
 } & IssueItem_Serialize;
 
 /**  A local triage action taken on an Issue or PR (#1172). */
@@ -3274,6 +3287,8 @@ export type PrView_Deserialize = {
 	 *  on it, whether or not the list on show holds it.
 	 */
 	holding: Hiding_Deserialize,
+	/**  Persisted Unsent text or active uncertain check for this PR's Conversation (#394). */
+	unsent?: SavedUnsent | null,
 } & WorkbenchRow_Deserialize;
 
 /**  A PR as the Detail pane shows it. */
@@ -3301,6 +3316,8 @@ export type PrView_Serialize = {
 	 *  on it, whether or not the list on show holds it.
 	 */
 	holding: Hiding_Serialize,
+	/**  Persisted Unsent text or active uncertain check for this PR's Conversation (#394). */
+	unsent: SavedUnsent | null,
 } & WorkbenchRow_Serialize;
 
 /**  A PR's description, its recent comments, and its Reviews. */
@@ -3746,6 +3763,17 @@ export type Review_Serialize = {
 
 /**  Whether a result GitHub found is an Issue or a PR. GitHub numbers both from one sequence. */
 export type RowKind = "issue" | "pull_request";
+
+/**  The persisted state of a composer's Unsent text, as a view model returns it (#394). */
+export type SavedUnsent = {
+	/**
+	 *  The latest revision stored for this place, even after the text was cleared, so the composer's
+	 *  next edit uses a higher revision and ignores delayed reads.
+	 */
+	revision: UnsentRevision,
+	/**  The current state of this place. */
+	state: UnsentState,
+};
 
 /**  A script that ran in a long frame, as the browser names it. */
 export type Script = Script_Serialize | Script_Deserialize;
@@ -4700,6 +4728,66 @@ export type Unseen_Serialize = {
 	number: number,
 	archived: ItemKey | null,
 };
+
+/**  Identifies one composer's Unsent text in a Repository (#394). */
+export type UnsentKey = UnsentKey_Serialize | UnsentKey_Deserialize;
+
+/**  Identifies one composer's Unsent text in a Repository (#394). */
+export type UnsentKey_Deserialize = {
+	repository: RepositoryName,
+} & UnsentPlace_Deserialize;
+
+/**  Identifies one composer's Unsent text in a Repository (#394). */
+export type UnsentKey_Serialize = {
+	repository: RepositoryName,
+} & UnsentPlace_Serialize;
+
+/**  The composer within a Repository that owns an Unsent text entry (#394). */
+export type UnsentPlace = UnsentPlace_Serialize | UnsentPlace_Deserialize;
+
+/**  The composer within a Repository that owns an Unsent text entry (#394). */
+export type UnsentPlace_Deserialize = 
+/**  An Issue's or PR's Conversation comment box. */
+{ kind: "conversation"; number: number } | 
+/**  A reply to an existing review thread. */
+{ kind: "reply"; thread: ThreadId } | 
+/**  A new review thread placed on a line or line range of a diff at `head`. */
+{ kind: "new_thread"; path: string; side: Side; line: number; start_line?: number | null; head: string } | 
+/**  An edit in progress on a draft comment in the user's Pending review. */
+{ kind: "draft_edit"; draft: DraftId } | 
+/**  The Pending review's Submit summary on a PR. */
+{ kind: "submit_summary"; number: number };
+
+/**  The composer within a Repository that owns an Unsent text entry (#394). */
+export type UnsentPlace_Serialize = 
+/**  An Issue's or PR's Conversation comment box. */
+{ kind: "conversation"; number: number } | 
+/**  A reply to an existing review thread. */
+{ kind: "reply"; thread: ThreadId } | 
+/**  A new review thread placed on a line or line range of a diff at `head`. */
+{ kind: "new_thread"; path: string; side: Side; line: number; start_line: number | null; head: string } | 
+/**  An edit in progress on a draft comment in the user's Pending review. */
+{ kind: "draft_edit"; draft: DraftId } | 
+/**  The Pending review's Submit summary on a PR. */
+{ kind: "submit_summary"; number: number };
+
+/**
+ *  Monotonic edit revision for one Unsent text place (#394). Higher revisions win over delayed saves,
+ *  and an accepted comment clears only the revision it sent. The window receives it as a JS number,
+ *  which represents integers up to 2^53.
+ */
+export type UnsentRevision = number;
+
+/**  The state of a saved Unsent text place. */
+export type UnsentState = 
+/**  The place was cleared or its submitted revision was accepted. */
+{ kind: "empty" } | 
+/**  Editable Unsent text saved in the Store. */
+{ kind: "draft"; body: string; 
+/**  True when a read-back for this revision finished and found no matching comment on GitHub. */
+not_sent: boolean } | 
+/**  A send for this revision had an uncertain outcome and waits for read-back to confirm or clear it. */
+{ kind: "checking"; body: string };
 
 /**  What a lookup waits for, which the Definition peek says while it waits. */
 export type Waiting = 

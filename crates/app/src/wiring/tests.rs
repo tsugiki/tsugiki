@@ -388,11 +388,31 @@ fn a_conversation_write_goes_to_the_session_and_back_with_its_error() {
 
     let answer = wired.ask(
         "post_comment",
-        json!({ "input": {"repository": CPYTHON, "number": 12, "body": "Thanks"}, "checking": "__CHANNEL__:7" }),
+        json!({ "input": {"repository": CPYTHON, "number": 12, "body": "Thanks", "revision": 1}, "checking": "__CHANNEL__:7" }),
     );
     let empty = wired.ask(
         "post_comment",
-        json!({ "input": {"repository": CPYTHON, "number": 12, "body": "  "}, "checking": "__CHANNEL__:8" }),
+        json!({ "input": {"repository": CPYTHON, "number": 12, "body": "  ", "revision": 1}, "checking": "__CHANNEL__:8" }),
+    );
+    let bad_comment_rev = wired.ask(
+        "post_comment",
+        json!({ "input": {"repository": CPYTHON, "number": 12, "body": "Thanks", "revision": 0}, "checking": "__CHANNEL__:10" }),
+    );
+    let saved = wired.ask(
+        "save_unsent_text",
+        json!({
+            "key": { "repository": CPYTHON, "kind": "conversation", "number": 12 },
+            "body": "Draft via command",
+            "revision": 1
+        }),
+    );
+    let bad_rev = wired.ask(
+        "save_unsent_text",
+        json!({
+            "key": { "repository": CPYTHON, "kind": "conversation", "number": 12 },
+            "body": "Draft",
+            "revision": 0
+        }),
     );
     let close = wired.ask(
         "close_on_github",
@@ -404,7 +424,90 @@ fn a_conversation_write_goes_to_the_session_and_back_with_its_error() {
 
     assert_eq!(answer.unwrap_err()["kind"], "conflict");
     assert_eq!(empty.unwrap_err()["kind"], "query_refused");
+    assert_eq!(bad_comment_rev.unwrap_err()["kind"], "query_refused");
+    assert!(saved.is_ok());
+    assert_eq!(bad_rev.unwrap_err()["kind"], "query_refused");
     assert_eq!(close.unwrap_err()["kind"], "conflict");
+}
+
+#[test]
+fn unsent_text_restores_per_conversation_and_repository_across_restart() {
+    let (folders, _root) = temp_folders("wired-unsent-restart");
+    let cpython = RepositoryName::parse(CPYTHON).unwrap();
+    let gcmon = RepositoryName::parse("some-maintainer/gcmon").unwrap();
+    let store = tsugiki_core::store::Store::open(&folders.database()).unwrap();
+    store.remember_login(&Login::new("octocat")).unwrap();
+    let issue_seven = tsugiki_core::testing::issue_facts(7);
+    store
+        .save_issues(&cpython, vec![issue_seven.clone()])
+        .unwrap();
+    store.save_issues(&gcmon, vec![issue_seven]).unwrap();
+    store
+        .save_pull_requests(&cpython, vec![pr_facts(8)])
+        .unwrap();
+    store.close();
+
+    let wired = Wired::start(Ok(folders.clone()), no_network());
+    let save = |wired: &Wired, repository: &str, number: u32, body: Option<&str>, revision: i64| {
+        drop(
+            wired
+                .ask(
+                    "save_unsent_text",
+                    json!({
+                        "key": { "repository": repository, "kind": "conversation", "number": number },
+                        "body": body,
+                        "revision": revision
+                    }),
+                )
+                .unwrap(),
+        );
+    };
+    save(&wired, CPYTHON, 7, Some("cpython issue 7"), 1);
+    save(&wired, CPYTHON, 8, Some("cpython pr 8"), 1);
+    save(&wired, "some-maintainer/gcmon", 7, Some("gcmon issue 7"), 1);
+    drop(wired.stop());
+
+    // Restart on the same database: each place restores its own text through the view model.
+    let restarted = Wired::start(Ok(folders), no_network());
+    let cpython_issue = restarted
+        .ask("issue", json!({ "repository": CPYTHON, "number": 7 }))
+        .unwrap();
+    let cpython_pr = restarted
+        .ask(
+            "pull_request",
+            json!({ "repository": CPYTHON, "number": 8 }),
+        )
+        .unwrap();
+    let gcmon_issue = restarted
+        .ask(
+            "issue",
+            json!({ "repository": "some-maintainer/gcmon", "number": 7 }),
+        )
+        .unwrap();
+    assert_eq!(
+        cpython_issue["unsent"],
+        json!({ "revision": 1, "state": { "kind": "draft", "body": "cpython issue 7", "not_sent": false } })
+    );
+    assert_eq!(
+        cpython_pr["unsent"],
+        json!({ "revision": 1, "state": { "kind": "draft", "body": "cpython pr 8", "not_sent": false } })
+    );
+    assert_eq!(
+        gcmon_issue["unsent"],
+        json!({ "revision": 1, "state": { "kind": "draft", "body": "gcmon issue 7", "not_sent": false } })
+    );
+
+    // Clearing the box and receiving a delayed older save leaves it empty.
+    save(&restarted, CPYTHON, 7, None, 2);
+    save(&restarted, CPYTHON, 7, Some("stale"), 1);
+    let cleared = restarted
+        .ask("issue", json!({ "repository": CPYTHON, "number": 7 }))
+        .unwrap();
+    drop(restarted.stop());
+    assert_eq!(
+        cleared["unsent"],
+        json!({ "revision": 2, "state": { "kind": "empty" } })
+    );
 }
 
 #[test]

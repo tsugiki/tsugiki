@@ -1,21 +1,32 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { tick, type ComponentProps } from "svelte";
-import { beforeEach, expect, it, vi } from "vitest";
-import { closeItem, postComment } from "$lib/state/item-write";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { closeItem, postComment, saveUnsentText, type SavedUnsent } from "$lib/state/item-write";
 import { done } from "$lib/testing/fixtures";
 import CloseItem from "./CloseItem.svelte";
 import ConversationComposer from "./ConversationComposer.svelte";
 
-vi.mock("$lib/state/item-write", () => ({ postComment: vi.fn(), closeItem: vi.fn() }));
+vi.mock("$lib/state/item-write", () => ({
+  saveUnsentText: vi.fn(),
+  postComment: vi.fn(),
+  closeItem: vi.fn(),
+}));
 
+const save = vi.mocked(saveUnsentText);
 const post = vi.mocked(postComment);
 const close = vi.mocked(closeItem);
 const issue = { repository: "owner/project", number: 42, kind: "issue", open: true } as const;
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
 
 beforeEach(() => {
+  save.mockReset();
+  save.mockResolvedValue(done);
   post.mockReset();
   close.mockReset();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 async function compose(props: ComponentProps<typeof ConversationComposer> = issue) {
@@ -29,23 +40,151 @@ async function compose(props: ComponentProps<typeof ConversationComposer> = issu
   return { ...view, box, send };
 }
 
-it("locks the text during Send and clears it after GitHub's comment is saved", async () => {
+it("locks the text during Send, flushes the edit before debounce, and clears after save", async () => {
   const { box, send } = await compose();
   const answer = Promise.withResolvers<Awaited<ReturnType<typeof post>>>();
   post.mockReturnValueOnce(answer.promise);
 
   await fireEvent.click(send);
-  expect(post).toHaveBeenCalledWith("owner/project", 42, "  Thanks\n", expect.any(Function));
+  await waitFor(() => expect(post).toHaveBeenCalled());
+  expect(save).toHaveBeenCalledExactlyOnceWith(
+    { repository: "owner/project", kind: "conversation", number: 42 },
+    "  Thanks\n",
+    1,
+  );
+  expect(post).toHaveBeenCalledWith("owner/project", 42, "  Thanks\n", 1, expect.any(Function));
   expect(send.disabled).toBe(true);
   expect(box.readOnly).toBe(true);
   expect(screen.getByRole("status").textContent).toBe("Sending…");
 
   answer.resolve({ status: "ok", data: null });
   await waitFor(() => expect(box.value).toBe(""));
-  const onChecking = post.mock.calls[0]![3];
+  const onChecking = post.mock.calls[0]![4];
   onChecking();
   await tick();
   expect(screen.queryByRole("status")).toBeNull();
+  expect(box.readOnly).toBe(false);
+});
+
+it("debounces saves at 500 ms and flushes pending edits on blur and window close", async () => {
+  vi.useFakeTimers();
+  const onunsent = vi.fn();
+  const { unmount } = render(ConversationComposer, { ...issue, number: 61, onunsent });
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
+
+  await fireEvent.input(box, { target: { value: "First" } });
+  await vi.advanceTimersByTimeAsync(499);
+  expect(save).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(save).toHaveBeenCalledExactlyOnceWith(
+    { repository: "owner/project", kind: "conversation", number: 61 },
+    "First",
+    1,
+  );
+
+  // Blur flushes before the debounce fires, and a second blur sends nothing extra.
+  await fireEvent.input(box, { target: { value: "On blur" } });
+  await fireEvent.blur(box);
+  expect(save).toHaveBeenLastCalledWith(
+    { repository: "owner/project", kind: "conversation", number: 61 },
+    "On blur",
+    2,
+  );
+  await fireEvent.blur(window);
+  expect(save).toHaveBeenCalledTimes(2);
+
+  // Window close flushes pending edits before the debounce fires.
+  await fireEvent.input(box, { target: { value: "Before close" } });
+  window.dispatchEvent(new Event("beforeunload"));
+  expect(save).toHaveBeenLastCalledWith(
+    { repository: "owner/project", kind: "conversation", number: 61 },
+    "Before close",
+    3,
+  );
+
+  // Clearing the box flushes null on pagehide.
+  await fireEvent.input(box, { target: { value: "" } });
+  window.dispatchEvent(new Event("pagehide"));
+  expect(save).toHaveBeenLastCalledWith(
+    { repository: "owner/project", kind: "conversation", number: 61 },
+    null,
+    4,
+  );
+  expect(onunsent).toHaveBeenLastCalledWith({ revision: 4, state: { kind: "empty" } });
+  unmount();
+});
+
+it("restores saved text from the view model and ignores delayed reads with older revisions", async () => {
+  const initial: SavedUnsent = {
+    revision: 3,
+    state: { kind: "draft", body: "Restored draft", not_sent: false },
+  };
+  const { rerender } = render(ConversationComposer, { ...issue, number: 62, unsent: initial });
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
+  expect(box.value).toBe("Restored draft");
+
+  // User edits the box to revision 4.
+  await fireEvent.input(box, { target: { value: "Newer local edit" } });
+  // A delayed read arrives with revision 3; it must not clobber revision 4.
+  await rerender({
+    unsent: { revision: 3, state: { kind: "draft", body: "Restored draft", not_sent: false } },
+  });
+  expect(box.value).toBe("Newer local edit");
+
+  // User clears the box to revision 5; a delayed read with revision 4 must not restore text.
+  await fireEvent.input(box, { target: { value: "" } });
+  await rerender({
+    unsent: { revision: 4, state: { kind: "draft", body: "Newer local edit", not_sent: false } },
+  });
+  expect(box.value).toBe("");
+
+  // A newer revision from the Store (e.g. revision 6) is applied.
+  await rerender({ unsent: { revision: 6, state: { kind: "draft", body: "From store", not_sent: false } } });
+  expect(box.value).toBe("From store");
+});
+
+it("restores a persisted uncertain check locked after restart and updates when recovery finishes", async () => {
+  const checking: SavedUnsent = {
+    revision: 5,
+    state: { kind: "checking", body: "Pending after restart" },
+  };
+  const { rerender } = render(ConversationComposer, { ...issue, number: 63, unsent: checking });
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
+  const send = button("Send");
+
+  expect(box.value).toBe("Pending after restart");
+  expect(box.readOnly).toBe(true);
+  expect(send.disabled).toBe(true);
+  expect(screen.getByRole("status").textContent).toBe(
+    "May have been sent · checking when the connection is back",
+  );
+  // Input while locked is ignored.
+  await fireEvent.input(box, { target: { value: "Ignored" } });
+  expect(save).not.toHaveBeenCalled();
+
+  // Recovery finds no match -> unlocks, keeps text, and shows "Not sent".
+  await rerender({
+    unsent: { revision: 5, state: { kind: "draft", body: "Pending after restart", not_sent: true } },
+  });
+  expect(box.readOnly).toBe(false);
+  expect(send.disabled).toBe(false);
+  expect(box.value).toBe("Pending after restart");
+  expect(screen.getByRole("alert").textContent?.trim()).toBe("Not sent");
+
+  // Editing clears the "Not sent" notice.
+  await fireEvent.input(box, { target: { value: "Edited after not sent" } });
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  // Persisted checking that resolves as matched clears the box via bumped revision.
+  await rerender({
+    unsent: { revision: 7, state: { kind: "checking", body: "Will match" } },
+  });
+  expect(box.value).toBe("Will match");
+  expect(box.readOnly).toBe(true);
+  await rerender({
+    unsent: { revision: 8, state: { kind: "empty" } },
+  });
+  expect(box.value).toBe("");
   expect(box.readOnly).toBe(false);
 });
 
@@ -58,7 +197,7 @@ it("keeps refused text with the reason and rate-limit reset time", async () => {
 
   await fireEvent.click(send);
 
-  expect(screen.getByRole("alert").textContent).toContain("GitHub is rate limiting.");
+  expect((await screen.findByRole("alert")).textContent).toContain("GitHub is rate limiting.");
   expect(screen.getByRole("alert").querySelector("time")?.dateTime).toBe(
     new Date(1795953600000).toISOString(),
   );
@@ -77,25 +216,28 @@ it("keeps an ordinary refusal with no reset time", async () => {
 
   await fireEvent.click(send);
 
-  expect(screen.getByRole("alert").textContent).toContain("The repository is Read-only.");
+  expect((await screen.findByRole("alert")).textContent).toContain("The repository is Read-only.");
   expect(send.disabled).toBe(false);
 });
 
 it("locks the composer while the check waits and keeps the draft when no comment is found", async () => {
   const { unmount, send } = await compose();
   const answer = Promise.withResolvers<Awaited<ReturnType<typeof post>>>();
-  post.mockImplementationOnce((_repository, _number, _body, checking) => {
+  post.mockImplementationOnce((_repository, _number, _body, _revision, checking) => {
     checking();
     return answer.promise;
   });
 
   await fireEvent.click(send);
-  expect(screen.getByRole("status").textContent).toBe(
+  expect((await screen.findByRole("status")).textContent).toBe(
     "May have been sent · checking when the connection is back",
   );
   expect(send.disabled).toBe(true);
   unmount();
-  render(ConversationComposer, issue);
+  render(ConversationComposer, {
+    ...issue,
+    unsent: { revision: 1, state: { kind: "checking", body: "  Thanks\n" } },
+  });
   const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
   const reopenedSend = screen.getByRole<HTMLButtonElement>("button", { name: "Send" });
   expect(reopenedSend.disabled).toBe(true);
@@ -118,7 +260,7 @@ it.each([
 
     await fireEvent.click(send);
 
-    expect(screen.getByRole("alert").textContent).toContain(error.message);
+    expect((await screen.findByRole("alert")).textContent).toContain(error.message);
     expect(box.value).toBe("  Thanks\n");
     expect(send.disabled).toBe(true);
   },
@@ -128,7 +270,7 @@ it("closes a duplicate only after GitHub confirms the comment, even after reopen
   const props = { ...issue, number: 51 };
   const comment = Promise.withResolvers<Awaited<ReturnType<typeof post>>>();
   const closed = Promise.withResolvers<Awaited<ReturnType<typeof close>>>();
-  post.mockImplementationOnce((_repository, _number, _body, checking) => {
+  post.mockImplementationOnce((_repository, _number, _body, _revision, checking) => {
     checking();
     return comment.promise;
   });
@@ -144,10 +286,12 @@ it("closes a duplicate only after GitHub confirms the comment, even after reopen
   });
   expect(screen.getByText("owner/other#52")).toBeTruthy();
   await fireEvent.click(button("Comment and close"));
+  await waitFor(() => expect(post).toHaveBeenCalled());
   expect(post).toHaveBeenCalledExactlyOnceWith(
     issue.repository,
     props.number,
     "  Thanks\n",
+    1,
     expect.any(Function),
   );
   expect(close).not.toHaveBeenCalled();
@@ -156,7 +300,10 @@ it("closes a duplicate only after GitHub confirms the comment, even after reopen
   expect(screen.queryByRole("button", { name: "Close issue" })).toBeNull();
 
   unmount();
-  const { rerender } = render(ConversationComposer, props);
+  const { rerender } = render(ConversationComposer, {
+    ...props,
+    unsent: { revision: 1, state: { kind: "checking", body: "  Thanks\n" } },
+  });
   expect(screen.queryByRole("button", { name: "Comment and close" })).toBeNull();
   comment.resolve(done);
   await waitFor(() => expect(screen.getByText("Comment posted. Closing…")).toBeTruthy());
@@ -181,18 +328,22 @@ it("closes a duplicate only after GitHub confirms the comment, even after reopen
 it("keeps the comment and skips closing when read-back reports the comment was refused", async () => {
   const props = { ...issue, number: 53 };
   const checked = Promise.withResolvers<Awaited<ReturnType<typeof post>>>();
-  post.mockImplementationOnce((_repository, _number, _body, checking) => {
+  post.mockImplementationOnce((_repository, _number, _body, _revision, checking) => {
     checking();
     return checked.promise;
   });
   const { unmount } = await compose(props);
   await fireEvent.click(button("Comment and close"));
   await fireEvent.click(button("Comment and close"));
+  await waitFor(() => expect(post).toHaveBeenCalled());
   unmount();
   checked.resolve({ status: "error", error: { kind: "write_refused", message: "Not sent" } });
   await checked.promise;
   await tick();
-  render(ConversationComposer, props);
+  render(ConversationComposer, {
+    ...props,
+    unsent: { revision: 1, state: { kind: "draft", body: "  Thanks\n", not_sent: true } },
+  });
   expect((await screen.findByRole("alert")).textContent?.trim()).toBe("Not sent");
   expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" }).value).toBe("  Thanks\n");
   expect(button("Comment and close").disabled).toBe(false);
@@ -210,7 +361,7 @@ it("offers only a close retry after read-back finds the PR still open", async ()
   const { box, unmount } = await compose(props);
   await fireEvent.click(button("Comment and close"));
   await fireEvent.click(button("Comment and close"));
-  expect(box.value).toBe("");
+  await waitFor(() => expect(box.value).toBe(""));
   expect(screen.getByRole("status").textContent).toContain("Checking its state");
   expect(screen.queryByRole("button", { name: "Retry close" })).toBeNull();
 
@@ -263,4 +414,44 @@ it("requires an open writable item and a comment for Comment and close", async (
   expect(screen.queryByRole("button", { name: "Comment and close" })).toBeNull();
   expect(post).not.toHaveBeenCalled();
   expect(close).not.toHaveBeenCalled();
+});
+
+it("clears the composer on remount when a send finished while away, and when the Store advances first", async () => {
+  const away = Promise.withResolvers<Awaited<ReturnType<typeof post>>>();
+  post.mockReturnValueOnce(away.promise);
+  const propsA = { ...issue, number: 64 };
+  const first = await compose(propsA);
+  await fireEvent.click(button("Send"));
+  await waitFor(() => expect(post).toHaveBeenCalledOnce());
+  first.unmount();
+  away.resolve(done);
+  await away.promise;
+  await tick();
+
+  // Remounting after acceptance clears even if the view still hands back the old revision.
+  render(ConversationComposer, {
+    ...propsA,
+    unsent: { revision: 1, state: { kind: "draft", body: "  Thanks\n", not_sent: false } },
+  });
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" }).value).toBe("");
+
+  // Store revision advancing before the IPC call settles clears the live send state and ignores the late ok.
+  const race = Promise.withResolvers<Awaited<ReturnType<typeof post>>>();
+  post.mockReturnValueOnce(race.promise);
+  const propsB = { ...issue, number: 65 };
+  const second = render(ConversationComposer, {
+    ...propsB,
+    unsent: { revision: 4, state: { kind: "draft", body: "Racing", not_sent: false } },
+  });
+  const boxes = screen.getAllByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
+  const boxB = boxes[1]!;
+  await fireEvent.click(screen.getAllByRole("button", { name: "Send" })[1]!);
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+  await second.rerender({ unsent: { revision: 5, state: { kind: "empty" } } });
+  expect(boxB.value).toBe("");
+  expect(boxB.readOnly).toBe(false);
+  race.resolve(done);
+  await race.promise;
+  await tick();
+  expect(boxB.value).toBe("");
 });

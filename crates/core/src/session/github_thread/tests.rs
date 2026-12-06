@@ -152,6 +152,7 @@ fn waiting_writes_go_ahead_of_refresh_and_conversation_reads_in_order() {
             item: item(number),
             action: WriteAction::Comment {
                 body: "Thanks".to_owned(),
+                revision: UnsentRevision::new(1),
                 sent_at: OffsetDateTime::now_utc(),
             },
             wait: WriteWait {
@@ -276,5 +277,135 @@ fn a_saved_filter_s_search_waits_with_the_syncs_for_a_token() {
     assert!(matches!(read, Some(TokenRead::Due)));
     let open = syncs.activity().unwrap().open.unwrap();
     assert_eq!(open.repository, cpython());
+    db.close();
+}
+
+#[test]
+fn pending_comment_checks_skip_other_places_and_report_store_errors() {
+    use serde_json::json;
+    use time::OffsetDateTime;
+
+    use crate::facts::issue_content::IssueContent;
+    use crate::facts::pull_requests::NodeId;
+    use crate::fetching::CheckingWrite;
+    use crate::github::Unreachable;
+    use crate::github::testing::reply_ok;
+
+    // Non-conversation places persisted in pending_comment_checks are skipped on load.
+    let db = OpenStore::new("github-thread-pending-other-place");
+    let now = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
+    db.store
+        .save_pending_comment_check(&PendingCommentCheck {
+            key: UnsentKey {
+                repository: cpython(),
+                place: UnsentPlace::SubmitSummary { number: 7 },
+            },
+            revision: UnsentRevision::new(1),
+            subject: NodeId::new("PR_7".to_owned()),
+            since: now,
+            body: "Summary".to_owned(),
+        })
+        .unwrap();
+    db.store
+        .save_issue_content(
+            &cpython(),
+            7,
+            IssueContent {
+                id: Some(NodeId::new("I_7".to_owned())),
+                body_html: String::new(),
+                comments: vec![],
+                earlier_comments: 0,
+                events: vec![],
+                earlier_events: 0,
+                opened_at: None,
+            },
+        )
+        .unwrap();
+
+    let mut board = quiet_board();
+    let loaded = ReadBackQueue::load_persisted(&db.store, &mut board);
+    assert!(loaded.writes.is_empty());
+
+    // A stopped Store reports its problem when loading, saving, or finishing pending checks.
+    let stopped = Store::stopped();
+    let from_stopped = ReadBackQueue::load_persisted(&stopped, &mut board);
+    assert!(from_stopped.writes.is_empty());
+
+    let fetching = Fetching::new(
+        mpsc::channel().0,
+        HeardRequests::new().0,
+        Headless::default(),
+    );
+    let (refreshes, _done) = Refreshes::new(
+        Intervals {
+            status: AN_HOUR,
+            repository: AN_HOUR,
+            on_screen: AN_HOUR,
+        },
+        mpsc::channel().1,
+        fetching,
+        listed(vec![cpython_settings()]),
+    );
+    let mut syncs = Syncs::default();
+    let empty_read_back = reply_ok(
+        &json!({
+            "data": {"node": {"comments": {
+                "nodes": [],
+                "pageInfo": {"hasPreviousPage": false, "startCursor": null}
+            }}}
+        })
+        .to_string(),
+    );
+    let (script, _asked) =
+        Scripted::new(vec![Err(Unreachable::WriteOutcomeUnknown), empty_read_back]);
+    let github = github(script);
+    let (reply, _answer) = mpsc::channel();
+    let pending = send_write(
+        ThreadParts {
+            board: &mut board,
+            store: &stopped,
+            github: &github,
+        },
+        WriteContext {
+            refreshes: &refreshes,
+            syncs: &mut syncs,
+            status_due: Instant::now(),
+        },
+        (
+            &db.reader,
+            WriteAsk {
+                item: Item {
+                    repository: cpython(),
+                    number: 7,
+                },
+                action: WriteAction::Comment {
+                    body: "Lost".to_owned(),
+                    revision: UnsentRevision::new(2),
+                    sent_at: now,
+                },
+                wait: WriteWait {
+                    reply,
+                    checking: CheckingWrite(None),
+                },
+            },
+        ),
+    )
+    .expect("uncertain write queues a read-back even when persisting the check fails");
+
+    let checked = pending
+        .check(
+            ThreadParts {
+                board: &mut board,
+                store: &stopped,
+                github: &github,
+            },
+            &WriteContext {
+                refreshes: &refreshes,
+                syncs: &mut syncs,
+                status_due: Instant::now(),
+            },
+        )
+        .unwrap();
+    assert_eq!(checked.unwrap_err().message, "Not sent");
     db.close();
 }

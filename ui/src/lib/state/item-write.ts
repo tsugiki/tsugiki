@@ -1,13 +1,32 @@
-import { commands, type CloseAction, type CloseInput } from "$lib/data/bindings";
+import {
+  commands,
+  type CloseAction,
+  type CloseInput,
+  type SavedUnsent,
+  type UnsentKey_Deserialize as UnsentKey,
+  type UnsentRevision,
+  type UnsentState,
+} from "$lib/data/bindings";
 import { Channel } from "$lib/data/channel";
 import { ask } from "./answer";
 
-export type { CloseAction };
+export type { CloseAction, SavedUnsent, UnsentKey, UnsentRevision, UnsentState };
+
+/** Saves or clears a composer's Unsent text straight on the Store thread (#394). */
+export function saveUnsentText(key: UnsentKey, body: string | null, revision: UnsentRevision) {
+  return ask(() => commands.saveUnsentText(key, body, revision));
+}
 
 /** Posts the draft to the selected Issue or PR, keeping an interrupted call's error for the composer. */
-export function postComment(repository: string, number: number, body: string, onChecking: () => void) {
+export function postComment(
+  repository: string,
+  number: number,
+  body: string,
+  revision: UnsentRevision,
+  onChecking: () => void,
+) {
   return withWriteCheck(
-    (checking) => commands.postComment({ repository, number, body }, checking),
+    (checking) => commands.postComment({ repository, number, body, revision }, checking),
     onChecking,
   );
 }

@@ -6,18 +6,25 @@
     | { kind: "refused"; message: string; resetsAt: string | null }
     | { kind: "uncertain"; message: string };
 
-  type Draft = { body: string; status: Status };
-  // Keep the draft if a send fails after the user leaves the Conversation.
-  const drafts = new SvelteMap<string, Draft>();
+  type SendState =
+    | { kind: "sending"; body: string; revision: number }
+    | { kind: "checking"; body: string; revision: number }
+    | { kind: "accepted"; revision: number }
+    | { kind: "refused"; message: string; resetsAt: string | null; revision: number }
+    | { kind: "uncertain"; message: string; body: string; revision: number };
+
+  const DEBOUNCE_MS = 500;
+  // Tracks live send requests in flight and session-only refusal messages; SQLite owns the Unsent text.
+  const activeSends = new SvelteMap<string, SendState>();
 </script>
 
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { pointsBackIn } from "$lib/state/answer";
-  import { postComment } from "$lib/state/item-write";
+  import { postComment, saveUnsentText, type SavedUnsent } from "$lib/state/item-write";
   import type { RepositoryState } from "$lib/state/repository-state.svelte";
   import CloseItem from "./CloseItem.svelte";
-  import { stampOf } from "./time";
+  import WriteRefusal from "./WriteRefusal.svelte";
 
   let {
     repository,
@@ -25,20 +32,136 @@
     kind,
     open,
     repositoryState,
+    unsent = null,
+    onunsent,
   }: {
     repository: string;
     number: number;
     kind: "issue" | "pull_request";
     open: boolean;
     repositoryState?: RepositoryState | undefined;
+    unsent?: SavedUnsent | null | undefined;
+    onunsent?: (saved: SavedUnsent) => void;
   } = $props();
+
   const item = untrack(() => `${repository.toLowerCase()}#${String(number)}`);
-  const empty = $state<Draft>({ body: "", status: { kind: "ready" } });
-  const draft = drafts.get(item) ?? empty;
-  const locked = $derived(
-    draft.status.kind === "sending" || draft.status.kind === "checking" || draft.status.kind === "uncertain",
+  const initialLive = activeSends.get(item);
+  const initialUnsent = untrack(() => unsent);
+  let revision = $state(Math.max(initialUnsent?.revision ?? 0, initialLive?.revision ?? 0));
+  let body = $state(
+    initialLive &&
+      (initialLive.kind === "sending" || initialLive.kind === "checking" || initialLive.kind === "uncertain")
+      ? initialLive.body
+      : initialLive?.kind === "accepted"
+        ? ""
+        : initialUnsent && initialUnsent.state.kind !== "empty"
+          ? initialUnsent.state.body
+          : "",
   );
-  const cannotSend = $derived(locked || draft.body.trim() === "");
+  let destroyed = false;
+  let dirty = false;
+  let pendingTimer: ReturnType<typeof setTimeout> | undefined;
+  let inFlightSave: Promise<void> = Promise.resolve();
+
+  const live = $derived.by(() => {
+    const entry = activeSends.get(item);
+    return entry !== undefined && entry.revision >= revision ? entry : undefined;
+  });
+
+  const status = $derived.by((): Status => {
+    const entry = live;
+    if (entry !== undefined && entry.kind !== "accepted") {
+      if (entry.kind === "sending" || entry.kind === "checking") return { kind: entry.kind };
+      if (entry.kind === "uncertain") return { kind: "uncertain", message: entry.message };
+      return { kind: "refused", message: entry.message, resetsAt: entry.resetsAt };
+    }
+    if (unsent != null && unsent.revision === revision) {
+      if (unsent.state.kind === "checking") return { kind: "checking" };
+      if (unsent.state.kind === "draft" && unsent.state.not_sent) {
+        return { kind: "refused", message: "Not sent", resetsAt: null };
+      }
+    }
+    return { kind: "ready" };
+  });
+
+  const locked = $derived(
+    status.kind === "sending" || status.kind === "checking" || status.kind === "uncertain",
+  );
+  const cannotSend = $derived(locked || body.trim() === "");
+
+  $effect(() => {
+    const entry = activeSends.get(item);
+    if (entry?.kind !== "accepted") return;
+    untrack(() => {
+      if (entry.revision > revision) {
+        clearTimer();
+        dirty = false;
+        body = "";
+        revision = entry.revision;
+        onunsent?.({ revision: entry.revision, state: { kind: "empty" } });
+      }
+      activeSends.delete(item);
+    });
+  });
+
+  $effect(() => {
+    const incoming = unsent;
+    if (incoming == null) return;
+    untrack(() => {
+      // Ignore delayed reads from older revisions so newer edits and clears stay intact.
+      if (incoming.revision <= revision) return;
+      clearTimer();
+      dirty = false;
+      revision = incoming.revision;
+      body = incoming.state.kind === "empty" ? "" : incoming.state.body;
+      const entry = activeSends.get(item);
+      if (entry !== undefined && entry.revision < incoming.revision) {
+        activeSends.delete(item);
+      }
+    });
+  });
+
+  function clearTimer() {
+    if (pendingTimer !== undefined) {
+      clearTimeout(pendingTimer);
+      pendingTimer = undefined;
+    }
+  }
+
+  function flushSave(): Promise<void> {
+    clearTimer();
+    if (!dirty) return inFlightSave;
+    dirty = false;
+    const saveRevision = revision;
+    const saveBody = body === "" ? null : body;
+    const run = saveUnsentText({ repository, kind: "conversation", number }, saveBody, saveRevision).then(
+      () => {},
+    );
+    inFlightSave = run;
+    return run;
+  }
+
+  function edited() {
+    revision += 1;
+    dirty = true;
+    if (activeSends.get(item)?.kind === "refused") {
+      activeSends.delete(item);
+    }
+    onunsent?.({
+      revision,
+      state: body === "" ? { kind: "empty" } : { kind: "draft", body, not_sent: false },
+    });
+    clearTimer();
+    pendingTimer = setTimeout(() => {
+      pendingTimer = undefined;
+      void flushSave();
+    }, DEBOUNCE_MS);
+  }
+
+  onDestroy(() => {
+    destroyed = true;
+    void flushSave();
+  });
 
   function send(event: SubmitEvent) {
     event.preventDefault();
@@ -47,52 +170,82 @@
 
   async function post(): Promise<boolean> {
     if (cannotSend) return false;
-    draft.status = { kind: "sending" };
-    const sent = draft.status;
-    drafts.set(item, draft);
-    const answer = await postComment(repository, number, draft.body, () => {
-      if (draft.status === sent) draft.status = { kind: "checking" };
+    const submittedBody = body;
+    const submittedRevision = revision;
+    const sent: SendState = { kind: "sending", body: submittedBody, revision: submittedRevision };
+    activeSends.set(item, sent);
+    await flushSave();
+    const answer = await postComment(repository, number, submittedBody, submittedRevision, () => {
+      if (activeSends.get(item) === sent) {
+        activeSends.set(item, { kind: "checking", body: submittedBody, revision: submittedRevision });
+      }
     });
     if (answer.status === "ok") {
-      draft.body = "";
-      draft.status = { kind: "ready" };
-      drafts.delete(item);
+      const clearedRevision = submittedRevision + 1;
+      if (activeSends.get(item)?.revision !== submittedRevision) return true;
+      if (destroyed) {
+        activeSends.set(item, { kind: "accepted", revision: clearedRevision });
+        return true;
+      }
+      activeSends.delete(item);
+      clearTimer();
+      dirty = false;
+      body = "";
+      revision = clearedRevision;
+      onunsent?.({ revision: clearedRevision, state: { kind: "empty" } });
       return true;
     }
     const { error } = answer;
-    draft.status =
+    const failed: SendState =
       !("kind" in error) || error.kind === "write_outcome_unknown"
-        ? { kind: "uncertain", message: error.message }
-        : { kind: "refused", message: error.message, resetsAt: pointsBackIn(error) };
+        ? { kind: "uncertain", message: error.message, body: submittedBody, revision: submittedRevision }
+        : {
+            kind: "refused",
+            message: error.message,
+            resetsAt: pointsBackIn(error),
+            revision: submittedRevision,
+          };
+    if (activeSends.get(item)?.revision === submittedRevision) {
+      activeSends.set(item, failed);
+    }
     return false;
   }
 </script>
+
+<svelte:window
+  onblur={() => void flushSave()}
+  onpagehide={() => void flushSave()}
+  onbeforeunload={() => void flushSave()}
+/>
 
 <form onsubmit={send}>
   <label>
     Comment
     <textarea
-      bind:value={draft.body}
+      value={body}
       rows="4"
       readonly={locked}
-      oninput={() => {
-        if (draft.status.kind === "refused") {
-          draft.status = { kind: "ready" };
-          drafts.delete(item);
+      oninput={(event) => {
+        if (locked) {
+          event.currentTarget.value = body;
+          return;
         }
-      }}></textarea>
+        body = event.currentTarget.value;
+        edited();
+      }}
+      onblur={() => void flushSave()}></textarea>
   </label>
   <div class="actions">
-    {#if draft.status.kind === "sending"}
+    {#if status.kind === "sending"}
       <span role="status">Sending…</span>
-    {:else if draft.status.kind === "checking"}
+    {:else if status.kind === "checking"}
       <span role="status">May have been sent · checking when the connection is back</span>
-    {:else if draft.status.kind === "refused" || draft.status.kind === "uncertain"}
+    {:else if status.kind === "refused" || status.kind === "uncertain"}
       <span role="alert">
-        <span>{draft.status.message}</span>
-        {#if draft.status.kind === "refused" && draft.status.resetsAt}
-          Try again after <time datetime={draft.status.resetsAt}>{stampOf(draft.status.resetsAt)}</time>.
-        {/if}
+        <WriteRefusal
+          message={status.message}
+          resetsAt={status.kind === "refused" ? status.resetsAt : null}
+        />
       </span>
     {/if}
     <button type="submit" disabled={cannotSend}>Send</button>

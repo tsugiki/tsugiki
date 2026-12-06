@@ -9,6 +9,7 @@ use super::trees::{ItemRead, Named, Trees};
 use super::{Hidden, WorkbenchItem, WorkbenchRow, candidates};
 use crate::error::Error;
 use crate::facts::pull_request_content::PullRequestContent;
+use crate::facts::unsent::SavedUnsent;
 use crate::repository_settings::RepositorySettings;
 use crate::store::{Snapshot, StoreReader};
 use crate::work::{Causes, Hiding, SharedReviews};
@@ -33,6 +34,8 @@ pub struct PrView {
     /// Standalone PR or Standalone Backport that is its own item (#1077). Archive, Mute and Mute author act
     /// on it, whether or not the list on show holds it.
     pub holding: Hiding,
+    /// Persisted Unsent text or active uncertain check for this PR's Conversation (#394).
+    pub unsent: Option<SavedUnsent>,
 }
 
 /// An Issue whose tree holds the PR on show, with whether the user pinned it (#488).
@@ -60,12 +63,13 @@ impl PrView {
             Ok(Named { issues, prs })
         };
         let more = move |snapshot: &Snapshot<'_>| snapshot.pull_request_content(number);
-        let Some(read) = ItemRead::read(reader, repository, trees_of, more)? else {
+        let Some(read) = ItemRead::read(reader, (repository, number), trees_of, more)? else {
             return Ok(None);
         };
         let ItemRead {
             facts,
             links,
+            unsent,
             more: content,
         } = read;
         let causes = Causes::of(&facts, conventions);
@@ -100,6 +104,7 @@ impl PrView {
             hidden,
             issues,
             holding,
+            unsent,
         }))
     }
 }

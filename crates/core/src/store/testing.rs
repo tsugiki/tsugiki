@@ -265,6 +265,7 @@ pub(super) fn database_before(name: &str, sql: &str, rows: &str) -> (PathBuf, Te
 pub(crate) struct OpenStore {
     pub(crate) store: Store,
     pub(crate) reader: StoreReader,
+    pub(crate) unsent_writer: UnsentWriter,
     pub(crate) path: PathBuf,
     pub(crate) open: OpenReader,
     /// Dropped last, once `close` has closed the database in it.
@@ -280,12 +281,14 @@ impl OpenStore {
 
     /// The database at `path` in the temp `folder`, which a test has written to before.
     pub(crate) fn of(path: PathBuf, folder: TempPath) -> Self {
-        let store = Store::open(&path).unwrap();
+        let (writer_to_open, unsent_writer) = writer();
+        let store = writer_to_open.open(&path).unwrap();
         let (to_open, reader) = reader();
         let open = to_open.open(&path).unwrap();
         Self {
             store,
             reader,
+            unsent_writer,
             path,
             open,
             _folder: folder,

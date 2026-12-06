@@ -126,7 +126,12 @@ fn a_repository_s_state_says_whether_the_token_can_write_there_and_whether_githu
         settings,
         definitions: no_servers(),
     };
-    let calls = Calls::launched(fetching, db.reader.clone(), copy, parts);
+    let calls = Calls::launched(
+        fetching,
+        (db.reader.clone(), db.unsent_writer.clone()),
+        copy,
+        parts,
+    );
     let token = TokenSeen {
         kind: TokenKind::Classic,
         expires: None,
@@ -170,7 +175,12 @@ fn a_repository_s_state_gives_the_users_choice_of_read_only_and_the_tokens_each_
         settings,
         definitions: no_servers(),
     };
-    let calls = Calls::launched(fetching, db.reader.clone(), copy, parts);
+    let calls = Calls::launched(
+        fetching,
+        (db.reader.clone(), db.unsent_writer.clone()),
+        copy,
+        parts,
+    );
     let token = TokenSeen {
         kind: TokenKind::Classic,
         expires: None,
@@ -250,7 +260,7 @@ fn the_handle_syncs_the_open_repository_and_clones_its_mirror_first_and_hands_th
 
     let calls = Calls::launched(
         fetching,
-        db.reader.clone(),
+        (db.reader.clone(), db.unsent_writer.clone()),
         shown(Account::Connecting).1,
         parts,
     );
@@ -297,7 +307,7 @@ fn the_window_tells_the_session_what_the_user_did_with_an_item_and_with_itself()
     };
     let calls = Calls::launched(
         fetching,
-        db.reader.clone(),
+        (db.reader.clone(), db.unsent_writer.clone()),
         shown(Account::Connecting).1,
         parts,
     );
@@ -345,7 +355,7 @@ fn saving_a_filter_appends_it_off_the_workbench_and_starts_its_search_ahead_of_t
     };
     let calls = Calls::launched(
         fetching,
-        db.reader.clone(),
+        (db.reader.clone(), db.unsent_writer.clone()),
         shown(Account::Connecting).1,
         parts,
     );
@@ -767,7 +777,12 @@ fn a_search_the_window_types_goes_to_the_session_with_its_text_and_a_blank_one_s
         settings,
         definitions: no_servers(),
     };
-    let calls = Calls::launched(fetching, db.reader.clone(), copy, parts);
+    let calls = Calls::launched(
+        fetching,
+        (db.reader.clone(), db.unsent_writer.clone()),
+        copy,
+        parts,
+    );
 
     calls.search_inbox(cpython(), "   ").unwrap();
     let searching =
@@ -801,7 +816,12 @@ fn action_history_reads_recorded_entries_from_the_store_reader() {
         settings,
         definitions: no_servers(),
     };
-    let calls = Calls::launched(fetching, db.reader.clone(), copy, parts);
+    let calls = Calls::launched(
+        fetching,
+        (db.reader.clone(), db.unsent_writer.clone()),
+        copy,
+        parts,
+    );
 
     let history = calls
         .action_history(&cpython(), ActionHistoryPage::Latest)
@@ -817,5 +837,78 @@ fn action_history_reads_recorded_entries_from_the_store_reader() {
             key: ItemKey::Issue { number: 42 },
             title: None,
         }
+    );
+}
+
+#[test]
+fn saving_unsent_text_goes_straight_to_the_store_without_using_the_session_thread() {
+    use crate::facts::unsent::{SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision, UnsentState};
+
+    let root = temp_path("calls-unsent-direct");
+    fs::create_dir_all(&root).unwrap();
+    let folders = one_folder(&root);
+    let settings = SettingsOwner::start(Ok(SettingsFiles::load(folders.clone())));
+    let (fetching, session, _heard, _headless) = handle_with_headless();
+    let db = OpenStore::new("calls-unsent-direct-store");
+    let (_status, copy) = shown(Account::Offline);
+    let parts = CallParts {
+        folders: Ok(folders),
+        settings,
+        definitions: no_servers(),
+    };
+    let calls = Calls::launched(
+        fetching,
+        (db.reader.clone(), db.unsent_writer.clone()),
+        copy,
+        parts,
+    );
+
+    let key = UnsentKey::conversation(cpython(), 42);
+    // Rejects non-positive revisions.
+    assert_eq!(
+        calls
+            .save_unsent_text(key.clone(), Some("bad".to_owned()), UnsentRevision::new(0))
+            .unwrap_err()
+            .kind,
+        ErrorKind::QueryRefused
+    );
+    assert_eq!(
+        calls
+            .post_comment(
+                (cpython(), 42),
+                ("hello".to_owned(), UnsentRevision::new(0)),
+                None
+            )
+            .unwrap_err()
+            .kind,
+        ErrorKind::QueryRefused
+    );
+
+    calls
+        .save_unsent_text(
+            key,
+            Some("Direct to Store".to_owned()),
+            UnsentRevision::new(1),
+        )
+        .unwrap();
+
+    // No session message was sent: the save went straight to the Store thread.
+    assert!(session.try_recv().is_err());
+    let saved = db
+        .reader
+        .read_snapshot(&cpython(), |snapshot| {
+            snapshot.unsent_text(&UnsentPlace::Conversation { number: 42 })
+        })
+        .unwrap();
+    db.close();
+    assert_eq!(
+        saved,
+        Some(SavedUnsent {
+            revision: UnsentRevision::new(1),
+            state: UnsentState::Draft {
+                body: "Direct to Store".to_owned(),
+                not_sent: false,
+            },
+        })
     );
 }

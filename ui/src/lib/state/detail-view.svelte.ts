@@ -2,7 +2,7 @@
 // Repository changed (ADR 0008). The core reads it from GitHub again about once a minute while the user can
 // see it (ADR 0015), so the view tells the core when it hides, shows again and closes.
 // An Issue view stays hidden while a PR from its tree is on show, and asks the core nothing until it shows.
-import { commands, events, type ReadFailure } from "$lib/data/bindings";
+import { commands, events, type ReadFailure, type SavedUnsent } from "$lib/data/bindings";
 import { ask, problemIn } from "./answer";
 import { hud } from "./hud.svelte";
 
@@ -20,7 +20,7 @@ export type DetailCommands<View> = {
   read: (repository: string, number: number) => Promise<Result<View | null, { message: string }>>;
 };
 
-export class DetailState<View extends { content: unknown }> {
+export class DetailState<View extends { content: unknown; unsent?: SavedUnsent | null }> {
   /** Undefined until the core answers, and null if Tsugiki doesn't hold this item. */
   view = $state<View | null>();
   error = $state<string>();
@@ -117,6 +117,13 @@ export class DetailState<View extends { content: unknown }> {
     this.#missedChange = false;
   }
 
+  /** Keeps the view's cached Unsent text at least as new as the composer's latest edit or clear (#394). */
+  noteUnsent(saved: SavedUnsent) {
+    if (this.view == null) return;
+    if (this.view.unsent != null && saved.revision < this.view.unsent.revision) return;
+    this.view = { ...this.view, unsent: saved };
+  }
+
   /** Stops listening, and tells the core the user left this item. */
   stop() {
     this.#tell(commands.closeItem);
@@ -149,8 +156,14 @@ export class DetailState<View extends { content: unknown }> {
     // A newer question reads newer facts, so this drops an older answer that arrives late.
     if (question !== this.#lastQuestion) return;
     if (answer.status === "ok") {
-      this.view = answer.data;
-      this.heard?.(answer.data);
+      const current = this.view?.unsent;
+      const incoming = answer.data?.unsent;
+      const merged =
+        answer.data !== null && current != null && (incoming == null || incoming.revision < current.revision)
+          ? { ...answer.data, unsent: current }
+          : answer.data;
+      this.view = merged;
+      this.heard?.(merged);
       this.error = undefined;
       // A view that has stopped or hidden is no longer on screen, though its last answer can still arrive.
       if (!this.#stopped && !this.#hidden)

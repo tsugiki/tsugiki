@@ -21,6 +21,7 @@ use crate::error::{Error, ErrorKind};
 use crate::facts::activity::{ItemKey, PutAway, ShowMuted, UndoAction};
 use crate::facts::patch_ids::PatchesOf;
 use crate::facts::pull_requests::{HeadInMirror, PrHead, ReviewedCommit};
+use crate::facts::unsent::UnsentRevision;
 use crate::filters::FilterQuery;
 use crate::login::Login;
 use crate::mirror::{CloneRefusal, LookupAt, MirrorRequests};
@@ -80,6 +81,7 @@ pub enum CloseAction {
 pub(crate) enum WriteAction {
     Comment {
         body: String,
+        revision: UnsentRevision,
         sent_at: OffsetDateTime,
     },
     Close(CloseAction),
@@ -744,19 +746,20 @@ impl Fetching {
         number: u32,
         body: String,
     ) -> Result<(), Error> {
-        self.send_comment((repository, number), body, None)
+        self.send_comment((repository, number), (body, UnsentRevision::new(1)), None)
     }
 
     pub(crate) fn send_comment(
         &self,
         item: (RepositoryName, u32),
-        body: String,
+        (body, revision): (String, UnsentRevision),
         checking: Option<Box<dyn FnOnce() + Send>>,
     ) -> Result<(), Error> {
         self.write_item(
             item,
             WriteAction::Comment {
                 body,
+                revision,
                 sent_at: OffsetDateTime::now_utc(),
             },
             checking,

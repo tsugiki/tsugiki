@@ -16,6 +16,7 @@ use crate::facts::pull_request_content::{
     Anchor, Resolution, ReviewId, Side, Submission, ThreadCommentId,
 };
 use crate::facts::pull_requests::{CiState, NodeId, PrState, ReviewState};
+use crate::facts::unsent::{UnsentPlace, UnsentRevision};
 use crate::filters::FilterQuery;
 use crate::github::refresh::Etag;
 use crate::login::Login;
@@ -96,6 +97,27 @@ impl ToSql for EventColumn {
 }
 
 impl FromSql for EventColumn {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        serde_json::from_str(value.as_str()?)
+            .map(Self)
+            .map_err(Cause::from)
+            .map_err(FromSqlError::Other)
+    }
+}
+
+/// A composer's place in a column, as canonical JSON (#394).
+pub(super) struct PlaceColumn(pub(super) UnsentPlace);
+
+impl ToSql for PlaceColumn {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        serde_json::to_string(&self.0)
+            .map(ToSqlOutput::from)
+            .map_err(Cause::from)
+            .map_err(rusqlite::Error::ToSqlConversionFailure)
+    }
+}
+
+impl FromSql for PlaceColumn {
     fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
         serde_json::from_str(value.as_str()?)
             .map(Self)
@@ -274,6 +296,18 @@ impl ToSql for ActionHistoryId {
 }
 
 impl FromSql for ActionHistoryId {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        value.as_i64().map(Self::new)
+    }
+}
+
+impl ToSql for UnsentRevision {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        Ok(ToSqlOutput::from(self.get()))
+    }
+}
+
+impl FromSql for UnsentRevision {
     fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
         value.as_i64().map(Self::new)
     }

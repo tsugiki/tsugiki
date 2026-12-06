@@ -215,6 +215,10 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         version: 47,
         sql: super::action_history::SCHEMA,
     },
+    Migration {
+        version: 48,
+        sql: super::unsent::SCHEMA,
+    },
 ];
 
 /// The version a file has after all of `migrations`.

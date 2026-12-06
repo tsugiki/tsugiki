@@ -541,7 +541,12 @@ fn a_job_failure_of_the_accounts_keeps_the_earlier_problem_and_any_other_replace
 /// The `Database` for `run`, with no reader waiting for it.
 fn database(folders: Result<Folders, Error>) -> Database {
     let (to_open, _reader) = store::reader();
-    Database { folders, to_open }
+    let (writer_to_open, _writer) = store::writer();
+    Database {
+        folders,
+        to_open,
+        writer_to_open,
+    }
 }
 
 /// A read-only connection no database answers, for a session part that never reads a list back (#1052).

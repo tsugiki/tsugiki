@@ -12,6 +12,7 @@ import PrDetail from "./PrDetail.svelte";
 
 const core = vi.hoisted(() => ({
   pullRequest: vi.fn(),
+  saveUnsentText: vi.fn(),
   postComment: vi.fn(),
   openPullRequest: vi.fn(),
   openOnGithub: vi.fn(),
@@ -31,6 +32,7 @@ vi.mock("$lib/data/bindings", async () => {
   return {
     commands: {
       pullRequest: core.pullRequest,
+      saveUnsentText: core.saveUnsentText,
       postComment: core.postComment,
       openPullRequest: core.openPullRequest,
       ...itemMoves(),
@@ -89,6 +91,7 @@ const view: PrView = {
     key: { kind: "pull_request", number: 11 },
     mark: { numbers: [11], up_to: "2026-11-04T10:00:00Z", findings: [] },
   },
+  unsent: null,
 };
 
 const NOW = new Date("2026-11-04T11:00:00Z");
@@ -107,13 +110,14 @@ vi.mock("$lib/data/channel", () => ({ Channel: class {} }));
 
 it("sends a comment to the PR in the pane", async () => {
   await shown(view, undefined);
+  core.saveUnsentText.mockResolvedValue(done);
   core.postComment.mockResolvedValueOnce(done);
   const draft = screen.getByRole("textbox", { name: "Comment" });
   await fireEvent.input(draft, { target: { value: "PR comment" } });
   await fireEvent.click(screen.getByRole("button", { name: "Send" }));
 
   expect(core.postComment).toHaveBeenCalledExactlyOnceWith(
-    { repository: "python/cpython", number: 11, body: "PR comment" },
+    { repository: "python/cpython", number: 11, body: "PR comment", revision: 1 },
     expect.anything(),
   );
 });

@@ -652,6 +652,7 @@ fn until_connected(
 
 struct PendingWrite {
     item: Item,
+    sent_at: OffsetDateTime,
     wait: WriteWait,
     read_back: ReadBack,
 }
@@ -688,7 +689,7 @@ impl PendingWrite {
             } => {
                 let found = github.find_posted_comment(subject, body, *since)?;
                 Ok(match found {
-                    Some(comment) => keep_comment(board, store, item, comment),
+                    Some(comment) => keep_comment(board, store, item, (comment, self.sent_at)),
                     None => Err(Error::new(ErrorKind::WriteRefused, "Not sent")),
                 })
             }
@@ -699,7 +700,8 @@ impl PendingWrite {
                 let observed = found?;
                 let confirmed = close.matches(&observed);
                 let open = observed.is_open();
-                let saved = keep_close(board, store, context, (item, observed));
+                let seen_at = confirmed.then_some(self.sent_at);
+                let saved = keep_close(board, store, context, (item, observed, seen_at));
                 Ok(saved.and_then(|()| {
                     if confirmed {
                         Ok(())
@@ -825,9 +827,9 @@ fn keep_comment(
     board: &mut StatusBoard,
     store: &Store,
     item: &Item,
-    comment: crate::facts::issue_content::IssueComment,
+    (comment, seen_at): (crate::facts::issue_content::IssueComment, OffsetDateTime),
 ) -> Result<(), Error> {
-    write::save_comment(store, item, comment)?;
+    write::save_comment(store, item, comment, seen_at)?;
     board.changed(&written_item(item));
     Ok(())
 }
@@ -843,9 +845,8 @@ fn keep_close(
     board: &mut StatusBoard,
     store: &Store,
     context: &WriteContext<'_>,
-    result: (&Item, CloseFacts),
+    (item, observed, seen_at): (&Item, CloseFacts, Option<OffsetDateTime>),
 ) -> Result<(), Error> {
-    let (item, observed) = result;
     let repository = &item.repository;
     if !observed.is(repository, item.number) {
         return Err(Error::new(
@@ -853,14 +854,15 @@ fn keep_close(
             "GitHub returned a different item.",
         ));
     }
-    let saved = match observed {
+    let closed = match observed {
         CloseFacts::Issue {
             facts, activity, ..
-        } => store.save_fetched_issues(repository, vec![facts], vec![activity]),
+        } => crate::store::ClosedItem::Issue(facts, activity),
         CloseFacts::PullRequest {
             facts, activity, ..
-        } => store.save_fetched_pull_requests(repository, vec![*facts], vec![activity]),
+        } => crate::store::ClosedItem::PullRequest(facts, activity),
     };
+    let saved = store.save_close_result(repository, closed, seen_at);
     if let Err(problem) = saved {
         return Err(Error::new(
             ErrorKind::WriteOutcomeUnknown,
@@ -899,16 +901,24 @@ fn send_write(
     context: WriteContext<'_>,
     request: (&StoreReader, WriteAsk),
 ) -> Option<PendingWrite> {
-    let (reader, WriteAsk { item, action, wait }) = request;
+    let (
+        reader,
+        WriteAsk {
+            item,
+            action,
+            sent_at,
+            wait,
+        },
+    ) = request;
     let settings = &context.refreshes.settings;
     let result = match action {
-        WriteAction::Comment { body, sent_at } => {
-            let sent_at = github.clock().at(sent_at);
+        WriteAction::Comment { body } => {
+            let github_sent_at = github.clock().at(sent_at);
             match write::post_comment(github, settings, reader, (&item, &body)) {
-                Ok(comment) => keep_comment(board, store, &item, comment).map(|()| None),
+                Ok(comment) => keep_comment(board, store, &item, (comment, sent_at)).map(|()| None),
                 Err(write::SendFailure::Unconfirmed { subject, began }) => {
                     // GitHub reports creation times at whole-second precision.
-                    let began = began.max(sent_at);
+                    let began = began.max(github_sent_at);
                     let since = began.replace_nanosecond(0).unwrap_or(began);
                     Ok(Some(ReadBack::Comment {
                         subject,
@@ -923,7 +933,8 @@ fn send_write(
             let close = write::resolve_close(github, settings, reader, (&item, action))?;
             match write::close_item(github, settings, reader, (&item, &close)) {
                 Ok(observed) => {
-                    keep_close(board, store, &context, (&item, observed)).map(|()| None)
+                    keep_close(board, store, &context, (&item, observed, Some(sent_at)))
+                        .map(|()| None)
                 }
                 Err(write::SendFailure::Unconfirmed { subject, .. }) => {
                     Ok(Some(ReadBack::Close { subject, close }))
@@ -936,6 +947,7 @@ fn send_write(
         Ok(Some(read_back)) => {
             return Some(PendingWrite {
                 item,
+                sent_at,
                 wait,
                 read_back,
             });

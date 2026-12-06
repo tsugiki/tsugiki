@@ -47,6 +47,12 @@ pub(crate) fn has_failed(ci: Option<CiState>) -> bool {
     matches!(ci, Some(CiState::Failure | CiState::Error))
 }
 
+/// Whether `event` is one of `viewer`'s own posts on the timeline, whose timestamp GitHub also stamps onto
+/// any self-mention inside it (#395).
+fn is_own_post(event: &Activity, viewer: &Login) -> bool {
+    event.who == *viewer && matches!(event.kind, ActivityKind::Comment | ActivityKind::Review)
+}
+
 /// The word for `event`, if it counts. A person other than the user has to have done it, apart from a
 /// backport failing, which has no other way to reach anyone, and a mention, which names the user.
 fn what_happened(
@@ -113,9 +119,21 @@ impl<'a> News<'a> {
 
     /// The news on item `number`'s timeline after `since`.
     fn on_the_timeline(&self, number: u32, since: OffsetDateTime) -> Vec<NewActivity> {
-        let events = self.facts.events.get(&number).into_iter().flatten();
-        let later = events.filter(|event| event.at > since).cloned();
-        later
+        let events = self
+            .facts
+            .events
+            .get(&number)
+            .map_or(&[][..], Vec::as_slice);
+        let own_post_at = |at| {
+            events
+                .iter()
+                .any(|event| event.at == at && is_own_post(event, self.viewer))
+        };
+        events
+            .iter()
+            .filter(|event| event.at > since)
+            .filter(|event| !(event.kind == ActivityKind::Mentioned && own_post_at(event.at)))
+            .cloned()
             .filter_map(|event| {
                 let at = event.at;
                 let what = what_happened(event, self.viewer, self.conventions)?;

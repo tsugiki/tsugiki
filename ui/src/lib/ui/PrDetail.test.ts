@@ -107,7 +107,7 @@ vi.mock("$lib/data/channel", () => ({ Channel: class {} }));
 
 it("sends a comment to the PR in the pane", async () => {
   await shown(view, undefined);
-  core.postComment.mockResolvedValueOnce(done);
+  core.postComment.mockResolvedValueOnce(ok("2026-11-04T10:00:00Z"));
   const draft = screen.getByRole("textbox", { name: "Comment" });
   await fireEvent.input(draft, { target: { value: "PR comment" } });
   await fireEvent.click(screen.getByRole("button", { name: "Send" }));

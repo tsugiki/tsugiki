@@ -274,11 +274,12 @@ _Avoid_: Outdated, dismissed
 The moment up to which the user has seen a PR or an **Issue**, tracked per PR and per Issue. Mark Seen moves
 it to the moment of the item's last sync that the window drew, so a comment that came in while the user read
 stays **New activity**. Mark Seen on an Issue moves the Last seen of the Issue and of every PR in its tree; on
-a PR, only that PR's. Archive, Mute, Unmute and a write to GitHub move it too. Opening an item, in Tsugiki or
-on GitHub, and handing a PR to a review tool leave it alone. It never moves back. Beside it Tsugiki keeps the
-moment the user acknowledged the item, which Mark Seen, Archive and Mute move and a write to GitHub and
-Unmute leave alone: a **Review request**, a **Stale review** or failed CI that started before it no longer
-**Needs attention**.
+a PR, only that PR's. Archive, Mute and Unmute move it too, and an accepted write to GitHub moves it on the
+written item alone to the original local submission time and clears **Marked unseen**. Opening an item, in
+Tsugiki or on GitHub, and handing a PR to a review tool leave it alone. It never moves back. Beside it,
+Tsugiki keeps the moment the user acknowledged the item, which Mark Seen, Archive and Mute move and a write to
+GitHub and Unmute leave alone: a **Review request**, a **Stale review** or failed CI that started before it no
+longer **Needs attention**.
 _Avoid_: Last visited, read
 
 **Marked unseen**:

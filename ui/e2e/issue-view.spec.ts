@@ -124,7 +124,7 @@ test("an Issue opens in the Detail pane and stops looking unread", async ({ page
 
 test("a posted comment appears in the Issue after the Store announces the change", async ({ page }) => {
   const description = "<p>It crashes</p>";
-  await mockCore(page, { ...answers(description), postComment: done });
+  await mockCore(page, { ...answers(description), postComment: ok("2026-11-04T10:00:00Z") });
   await page.goto("/");
   await page.getByRole("button", { name: "#7 Issue 7" }).click();
 

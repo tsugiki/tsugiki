@@ -64,7 +64,11 @@ fn saves_and_announces_an_issue_close_with_the_requested_reason() {
 
         session
             .fetching()
-            .write_item((gcmon(), 7), WriteAction::Close(action), None)
+            .write_item(
+                (gcmon(), 7),
+                (WriteAction::Close(action), OffsetDateTime::now_utc()),
+                None,
+            )
             .unwrap();
 
         assert_eq!(changed.recv_timeout(WAIT).unwrap().items, vec![7]);
@@ -123,7 +127,10 @@ fn closing_a_pr_saves_its_closed_state_and_applies_the_archive_rule() {
             .fetching()
             .write_item(
                 (gcmon(), 8),
-                WriteAction::Close(CloseAction::PullRequest),
+                (
+                    WriteAction::Close(CloseAction::PullRequest),
+                    OffsetDateTime::now_utc(),
+                ),
                 None,
             )
             .unwrap();
@@ -148,7 +155,10 @@ fn closing_a_pr_saves_its_closed_state_and_applies_the_archive_rule() {
         );
         let another = session.fetching().write_item(
             (gcmon(), 8),
-            WriteAction::Close(CloseAction::PullRequest),
+            (
+                WriteAction::Close(CloseAction::PullRequest),
+                OffsetDateTime::now_utc(),
+            ),
             None,
         );
         assert_eq!(another.unwrap_err().message, "This item is already closed.");
@@ -167,9 +177,11 @@ fn a_duplicate_close_refuses_the_source_as_target_and_requires_a_resolved_issue(
     ]);
     let session = Session::start(quiet_board(), Ok(folders), reaching(access(script)), HOURLY);
     let close = |action| {
-        session
-            .fetching()
-            .write_item((gcmon(), 7), WriteAction::Close(action), None)
+        session.fetching().write_item(
+            (gcmon(), 7),
+            (WriteAction::Close(action), OffsetDateTime::now_utc()),
+            None,
+        )
     };
 
     let same_number = CloseAction::Duplicate {
@@ -220,7 +232,10 @@ fn an_empty_close_payload_reads_back_before_offering_to_close_an_open_pr_again()
     let close = || {
         session.fetching().write_item(
             (gcmon(), 8),
-            WriteAction::Close(CloseAction::PullRequest),
+            (
+                WriteAction::Close(CloseAction::PullRequest),
+                OffsetDateTime::now_utc(),
+            ),
             None,
         )
     };
@@ -254,10 +269,11 @@ fn an_unconfirmed_duplicate_checks_the_canonical_id_before_acknowledging() {
         let (board, changed) = changes_board();
         let session = Session::start(board, Ok(folders), reaching(access(script)), HOURLY);
 
-        let result =
-            session
-                .fetching()
-                .write_item((gcmon(), 7), WriteAction::Close(duplicate()), None);
+        let result = session.fetching().write_item(
+            (gcmon(), 7),
+            (WriteAction::Close(duplicate()), OffsetDateTime::now_utc()),
+            None,
+        );
 
         assert_eq!(result.is_ok(), actual == "I_22");
         assert_eq!(changed.recv_timeout(WAIT).unwrap().items, vec![7]);
@@ -288,7 +304,10 @@ fn a_permission_refusal_does_not_change_the_issue_or_read_back() {
         .fetching()
         .write_item(
             (gcmon(), 7),
-            WriteAction::Close(CloseAction::Completed),
+            (
+                WriteAction::Close(CloseAction::Completed),
+                OffsetDateTime::now_utc(),
+            ),
             None,
         )
         .unwrap_err();
@@ -296,5 +315,186 @@ fn a_permission_refusal_does_not_change_the_issue_or_read_back() {
     assert!(changed.try_recv().is_err());
     let operations: Vec<_> = asked.try_iter().map(|(operation, _)| operation).collect();
     assert_eq!(&operations[1..], ["CloseIssue"]);
+    session.stop(PLENTY);
+}
+
+#[test]
+fn close_updates_last_seen_only_when_confirmed_and_comment_and_close_handles_retry() {
+    let (folders, _folder) = seeded_for_writes("close-last-seen-and-retry");
+    let (earlier, flagged, comment_at, retry_at) =
+        (hours_ago(6), hours_ago(5), hours_ago(2), hours_ago(1));
+    let store = Store::open(&folders.database()).unwrap();
+    store.save_issues(&gcmon(), vec![issue_facts(7)]).unwrap();
+    store.close();
+    seed_write_marks(&folders, Some((&[7, 8], earlier)), (&[7, 8], flagged));
+    let comment_reply = reply_ok(
+        &json!({
+            "data": {"addComment": {"commentEdge": {"node": {
+                "fullDatabaseId": "99",
+                "author": { "login": "viewer" },
+                "createdAt": "2026-11-01T09:00:00Z",
+                "bodyHTML": "<p>Closing</p>",
+                "isMinimized": false
+            }}}}
+        })
+        .to_string(),
+    );
+    let (script, _) = Scripted::new(vec![
+        signed_in(),
+        comment_reply,
+        Err(Unreachable::WriteOutcomeUnknown),
+        answer(json!({ "node": issue_item(7, &gcmon()) }), RATE_LIMIT),
+        Err(Unreachable::WriteOutcomeUnknown),
+        answer(
+            json!({ "node": closed_issue("COMPLETED", Value::Null) }),
+            RATE_LIMIT,
+        ),
+    ]);
+    let (board, changed) = changes_board();
+    let session = Session::start(board, Ok(folders), reaching(access(script)), HOURLY);
+    let fetching = session.fetching();
+
+    fetching
+        .send_comment((gcmon(), 7), ("Closing".to_owned(), comment_at), None)
+        .unwrap();
+    let close_err = fetching
+        .write_item(
+            (gcmon(), 7),
+            (WriteAction::Close(CloseAction::Completed), comment_at),
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(
+        close_err.message,
+        "GitHub reports that this item is still open."
+    );
+    assert_eq!(changed.recv_timeout(WAIT).unwrap().items, vec![7]);
+    assert_eq!(changed.recv_timeout(WAIT).unwrap().items, vec![7]);
+
+    let facts = session.reader().work_facts(&gcmon()).unwrap();
+    assert_eq!(facts.issues.first().unwrap().state, Some(IssueState::Open));
+    assert_eq!(
+        (
+            facts.activity.last_seen.get(&7),
+            facts.activity.acknowledged.get(&7),
+            facts.activity.marked_unseen.contains_key(&7),
+            facts.activity.last_seen.get(&8),
+            facts.activity.marked_unseen.get(&8),
+        ),
+        (
+            Some(&comment_at),
+            Some(&earlier),
+            false,
+            Some(&earlier),
+            Some(&flagged)
+        )
+    );
+
+    fetching
+        .write_item(
+            (gcmon(), 7),
+            (WriteAction::Close(CloseAction::Completed), retry_at),
+            None,
+        )
+        .unwrap();
+    assert_eq!(changed.recv_timeout(WAIT).unwrap().items, vec![7]);
+    let facts = session.reader().work_facts(&gcmon()).unwrap();
+    assert_eq!(
+        facts.issues.first().unwrap().state,
+        Some(IssueState::Closed)
+    );
+    assert_eq!(
+        (
+            facts.activity.last_seen.get(&7),
+            facts.activity.acknowledged.get(&7),
+            facts.activity.last_seen.get(&8),
+            facts.activity.marked_unseen.get(&8),
+        ),
+        (
+            Some(&retry_at),
+            Some(&earlier),
+            Some(&earlier),
+            Some(&flagged)
+        )
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn unconfirmed_duplicate_read_back_leaves_last_seen_and_marked_unseen_alone() {
+    let (folders, _folder) = seeded_for_writes("close-unconfirmed-duplicate-marks");
+    let (flagged, sent_at) = (hours_ago(4), hours_ago(1));
+    seed_write_marks(&folders, None, (&[7], flagged));
+    let (script, _) = Scripted::new(vec![
+        signed_in(),
+        canonical_issue("I_22"),
+        Err(Unreachable::WriteOutcomeUnknown),
+        answer(
+            json!({ "node": closed_issue("DUPLICATE", json!({ "id": "I_23" })) }),
+            RATE_LIMIT,
+        ),
+    ]);
+    let session = Session::start(quiet_board(), Ok(folders), reaching(access(script)), HOURLY);
+
+    let result = session.fetching().write_item(
+        (gcmon(), 7),
+        (WriteAction::Close(duplicate()), sent_at),
+        None,
+    );
+    assert!(result.is_err());
+    let activity = gcmon_activity(&session);
+    assert_eq!(
+        (activity.last_seen.get(&7), activity.marked_unseen.get(&7)),
+        (None, Some(&flagged))
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn closing_a_pr_moves_last_seen_on_that_pr_alone_and_keeps_a_later_last_seen() {
+    let (folders, _folder) = seeded_for_writes("close-pr-last-seen");
+    let (flagged, sent_at, later) = (hours_ago(5), hours_ago(2), hours_ago(1));
+    let store = Store::open(&folders.database()).unwrap();
+    store.save_issues(&gcmon(), vec![issue_facts(7)]).unwrap();
+    store
+        .save_pull_requests(&gcmon(), vec![pr_facts(8)])
+        .unwrap();
+    store.close();
+    seed_write_marks(&folders, Some((&[8], later)), (&[7, 8], flagged));
+    let closed = pr_node(
+        8,
+        &json!({
+            "__typename": "PullRequest", "state": "CLOSED", "author": { "login": me() },
+            "repository": { "nameWithOwner": gcmon(), "defaultBranchRef": { "name": "main" } },
+        }),
+    );
+    let (script, _) = Scripted::new(vec![
+        signed_in_as(me().as_str()),
+        answer(
+            json!({ "closePullRequest": { "pullRequest": closed } }),
+            RATE_LIMIT,
+        ),
+    ]);
+    let session = Session::start(quiet_board(), Ok(folders), reaching(access(script)), HOURLY);
+
+    session
+        .fetching()
+        .write_item(
+            (gcmon(), 8),
+            (WriteAction::Close(CloseAction::PullRequest), sent_at),
+            None,
+        )
+        .unwrap();
+
+    let activity = gcmon_activity(&session);
+    assert_eq!(
+        (
+            activity.last_seen.get(&8),
+            activity.marked_unseen.contains_key(&8),
+            activity.last_seen.get(&7),
+            activity.marked_unseen.get(&7),
+        ),
+        (Some(&later), false, None, Some(&flagged))
+    );
     session.stop(PLENTY);
 }

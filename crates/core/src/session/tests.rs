@@ -101,6 +101,37 @@ fn seeded_for_writes(name: &str) -> (Folders, TempPath) {
     (folders, folder)
 }
 
+fn seed_write_marks(
+    folders: &Folders,
+    seen: Option<(&[u32], OffsetDateTime)>,
+    unseen: (&[u32], OffsetDateTime),
+) {
+    let store = Store::open(&folders.database()).unwrap();
+    if let Some((numbers, up_to)) = seen {
+        store
+            .mark_seen(
+                &gcmon(),
+                crate::store::Seeing {
+                    numbers: numbers.to_vec(),
+                    up_to: Some(up_to),
+                    findings: vec![],
+                },
+            )
+            .unwrap();
+    }
+    let (flagged, at) = unseen;
+    for &number in flagged {
+        store
+            .mark_unseen(&gcmon(), crate::store::Flagging::on(number), at)
+            .unwrap();
+    }
+    store.close();
+}
+
+fn gcmon_activity(session: &Session) -> crate::facts::activity::ActivityFacts {
+    session.reader().work_facts(&gcmon()).unwrap().activity
+}
+
 fn access(transport: impl Transport + 'static) -> GitHubAccess {
     GitHubAccess {
         transport: Box::new(transport),

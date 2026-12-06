@@ -3,7 +3,12 @@
 Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.md](../../CONTEXT.md).
 
 - Polling is tiered and every interval is configurable:
-  - The Workbench is refreshed every few minutes, fetching only what has changed since the last poll.
+  - The Workbench is refreshed every few minutes, fetching only what has changed since the last poll. The
+    GitHub thread owns the open Repository's refresh window and publishes its start, deadline, queued, and
+    running states for the status bar ([status-bar.md](status-bar.md)). Opening or switching Repositories,
+    clicking Refresh, and finishing the open Repository's sync start a fresh window; account checks and
+    on-screen Issue or PR rereads leave it alone. No window is published before the open Repository finishes
+    its first sync, or while Offline, rate-limited, or waiting for a token.
   - An open Issue or PR is refreshed when it is opened, and about once a minute while it stays on screen.
     It waits while a PR from its tree or a hidden window hides it, and one whose minute came round
     meanwhile is refreshed as it shows again.

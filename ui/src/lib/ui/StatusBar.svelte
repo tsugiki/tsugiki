@@ -9,12 +9,20 @@
     MirrorProblem,
     NewVersion,
     PointsBack,
+    RefreshSchedule,
     RepositoryMirror,
     Status,
     SyncActivity,
   } from "$lib/state/status.svelte";
   import { currentOs, keyLabel } from "./keys";
   import { pointsTip, pointsWords } from "./points";
+  import {
+    RING_CIRCUMFERENCE,
+    RING_RADIUS,
+    refreshDisplay,
+    ringOffset,
+    syncStatusTip,
+  } from "./refresh-countdown";
   import {
     cloningWords,
     elsewhereWords,
@@ -23,7 +31,6 @@
     pausedWords,
     pointsBackWords,
     questionWords,
-    syncedTip,
     syncedWords,
     syncingWords,
   } from "./synced";
@@ -68,6 +75,7 @@
     problems = [],
     lastSync = null,
     syncActivity = null,
+    refreshSchedule = null,
     hourPoints = null,
     pointsBack = null,
     inFlight = null,
@@ -89,6 +97,8 @@
     problems?: string[];
     lastSync?: LastSync | null;
     syncActivity?: SyncActivity | null;
+    /** The open Repository's scheduled automatic Workbench refresh, hidden on Home (#1214). */
+    refreshSchedule?: RefreshSchedule | null;
     /** The hour's GitHub points, which the bar shows once GitHub's first answer has said. */
     hourPoints?: HourPoints | null;
     /** The time GitHub's points come back, while the rate limit holds every request to GitHub. */
@@ -202,14 +212,41 @@
   const syncing = $derived(
     syncActivity?.open?.repository === lastSync?.repository ? syncingWords(syncActivity) : null,
   );
+  // Automatic Workbench refresh countdowns apply only while the bar is visible, the open Repository has
+  // synced once, no first sync or Issue tree is in place of it, and GitHub can be asked (#1214).
+  const accountCanRefresh = $derived(
+    account?.state === "online" || account?.state === "unconfirmed" || account?.state === "unconfirmed_as",
+  );
+  const activeSchedule = $derived(
+    visible &&
+      !error &&
+      lastSync !== null &&
+      lastSync.at !== null &&
+      syncing === null &&
+      paused === null &&
+      accountCanRefresh &&
+      refreshSchedule !== null &&
+      refreshSchedule.repository === lastSync.repository
+      ? refreshSchedule
+      : null,
+  );
+  const scheduledWindow = $derived(activeSchedule?.state.kind === "scheduled" ? activeSchedule.state : null);
+  const countdown = secondClock(() => scheduledWindow, 0);
+  const refresh = $derived(refreshDisplay(activeSchedule, countdown.now));
   const elsewhere = $derived(elsewhereWords(syncActivity));
   // The core says a clone waits for the network only while none is under way.
   const clone = $derived(cloningWords(cloning) ?? offlineCloneWords(mirrorStates));
   const syncWords = $derived(
-    [syncing ?? syncedWords(lastSync?.at ?? null, clock.now), clone, elsewhere]
+    [
+      syncing ?? syncedWords(lastSync?.at ?? null, clock.now),
+      refresh === null || refresh.kind === "counting" ? null : refresh.text,
+      clone,
+      elsewhere,
+    ]
       .filter((words) => words !== null)
       .join(" · "),
   );
+  const syncTip = $derived(syncing === null ? syncStatusTip(lastSync?.at ?? null, refresh) : undefined);
 </script>
 
 <!-- One row, so the sync words take the room they need and the status gets the rest. -->
@@ -263,12 +300,26 @@
     >
   {/if}
   <!-- Outside the live region, or a screen reader would read this out each minute, and each page of a
-       sync. -->
+       sync. The ring is decorative; its next-refresh text stays in the button's accessible name. -->
   {#if lastSync !== null && showStatus}
-    <button
-      class:offline
-      title={syncing === null ? syncedTip(lastSync?.at ?? null) : undefined}
-      onclick={onrefresh}>{syncWords}</button
+    <button class="sync-status" class:offline title={syncTip} onclick={onrefresh}
+      ><span aria-hidden={refresh?.kind === "counting" ? "true" : undefined}>{syncWords}</span
+      >{#if refresh?.kind === "counting"}<svg
+          class="refresh-ring"
+          width="12"
+          height="12"
+          viewBox="0 0 12 12"
+          aria-hidden="true"
+          ><circle class="ring-track" cx="6" cy="6" r={RING_RADIUS} /><circle
+            class="ring-fill"
+            cx="6"
+            cy="6"
+            r={RING_RADIUS}
+            stroke-dasharray={RING_CIRCUMFERENCE}
+            stroke-dashoffset={ringOffset(refresh.progress)}
+            transform="rotate(-90 6 6)"
+          /></svg
+        ><span class="for-screen-readers">{`${syncWords} · ${refresh.tip}`}</span>{/if}</button
     >
   {/if}
   <!-- Outside the live region too, as it changes with each answer from GitHub. A screen reader can't reach a
@@ -341,6 +392,29 @@
   /* A part of the bar, so square, unlike the window's other buttons. */
   button {
     border-radius: 0;
+  }
+
+  .sync-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .refresh-ring {
+    flex: none;
+    display: block;
+  }
+
+  .ring-track {
+    fill: none;
+    stroke: color-mix(in srgb, currentColor 25%, transparent);
+    stroke-width: 1.5;
+  }
+
+  .ring-fill {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
   }
 
   /* A line of the status, which reads as a link to the question. */

@@ -1,6 +1,6 @@
 import { flushSync } from "svelte";
 import { afterEach, expect, it, vi } from "vitest";
-import { minuteClock } from "./clock.svelte";
+import { minuteClock, secondClock } from "./clock.svelte";
 import { agoWords, MINUTE_MS } from "./time";
 
 /** The moment the window opened, and the moment of the comment it words. */
@@ -92,4 +92,35 @@ it("stops hearing the window when the component goes", () => {
   flushSync();
 
   expect(clock.now()).toBe("2026-11-22T07:05:00.000Z");
+});
+
+it("ticks a bounded secondClock across its window, stops at due_at, and catches up on focus", async () => {
+  vi.useFakeTimers({ now: new Date("2026-11-22T07:05:00.000Z") });
+  let clock!: { readonly now: number };
+  const stop = $effect.root(() => {
+    clock = secondClock(
+      () => ({ started_at: "2026-11-22T07:05:00.000Z", due_at: "2026-11-22T07:05:02.500Z" }),
+      0,
+    );
+  });
+  flushSync();
+  expect(clock.now).toBe(Date.parse("2026-11-22T07:05:00.000Z"));
+
+  await vi.advanceTimersByTimeAsync(1000);
+  flushSync();
+  expect(clock.now).toBe(Date.parse("2026-11-22T07:05:01.000Z"));
+
+  // Wakes on the exact sub-second deadline and stops scheduling further timers.
+  await vi.advanceTimersByTimeAsync(1500);
+  flushSync();
+  expect(clock.now).toBe(Date.parse("2026-11-22T07:05:02.500Z"));
+  expect(vi.getTimerCount()).toBe(0);
+
+  // Focusing after a jump still refreshes the reading without looping.
+  vi.setSystemTime(new Date("2026-11-22T07:05:10.000Z"));
+  window.dispatchEvent(new Event("focus"));
+  flushSync();
+  expect(clock.now).toBe(Date.parse("2026-11-22T07:05:10.000Z"));
+  expect(vi.getTimerCount()).toBe(0);
+  stop();
 });

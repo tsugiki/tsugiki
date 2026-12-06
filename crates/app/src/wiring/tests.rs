@@ -77,6 +77,7 @@ struct Wired {
     last_syncs: Receiver<Value>,
     repository_syncs: Receiver<Value>,
     activities: Receiver<Value>,
+    refresh_schedules: Receiver<Value>,
     points: Receiver<Value>,
     points_back: Receiver<Value>,
     in_flight: Receiver<Value>,
@@ -136,6 +137,7 @@ impl Wired {
         let last_syncs = hear(&app, "last-sync-changed");
         let repository_syncs = hear(&app, "repository-sync-changed");
         let activities = hear(&app, "sync-activity-changed");
+        let refresh_schedules = hear(&app, "refresh-schedule-changed");
         let points = hear(&app, "hour-points-changed");
         let points_back = hear(&app, "points-back-changed");
         let in_flight = hear(&app, "in-flight-changed");
@@ -163,6 +165,7 @@ impl Wired {
             last_syncs,
             repository_syncs,
             activities,
+            refresh_schedules,
             points,
             points_back,
             in_flight,
@@ -3113,4 +3116,21 @@ fn action_history_lists_local_triage_actions_and_marks_undone_entries() {
     );
     drop(wired.stop());
     assert!(invalid.is_err(), "{invalid:?}");
+}
+
+#[test]
+fn refresh_schedule_command_and_event_follow_the_open_repository() {
+    let (folders, _root) = temp_folders("wired-refresh-schedule");
+    let wired = Wired::start(Ok(folders), recordings());
+    // Before opening a Repository, no automatic refresh is scheduled.
+    assert_eq!(wired.ask("refresh_schedule", json!({})), Ok(Value::Null));
+
+    // Adding and finishing a first sync publishes the next scheduled refresh window.
+    wired.call("add_repository", add_cpython());
+    let scheduled = heard_until(&wired.refresh_schedules, |value| {
+        (value["repository"] == CPYTHON && value["state"]["kind"] == "scheduled")
+            .then(|| value.clone())
+    });
+    assert_eq!(wired.ask("refresh_schedule", json!({})), Ok(scheduled));
+    drop(wired.stop());
 }

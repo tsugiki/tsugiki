@@ -100,6 +100,9 @@ const statuses = vi.hoisted(() => {
 });
 /** The listener for the time GitHub's points come back, so a test can say the rate limit's gate holds. */
 const pointsBack = vi.hoisted(() => ({ changed: vi.fn<(payload: unknown) => void>() }));
+/** The listeners for the open Repository's last sync and refresh schedule (#1214). */
+const lastSyncEvents = vi.hoisted(() => ({ changed: vi.fn<(payload: unknown) => void>() }));
+const refreshSchedules = vi.hoisted(() => ({ changed: vi.fn<(payload: unknown) => void>() }));
 
 vi.mock("$lib/data/bindings", async () => {
   const { itemMoves, prFilesEvents } = await import("$lib/testing/fixtures");
@@ -112,6 +115,7 @@ vi.mock("$lib/data/bindings", async () => {
       status: async () => OCTOCAT_ONLINE,
       lastSync: async () => ({ repository: "some-maintainer/gcmon", at: null }),
       syncActivity: async () => null,
+      refreshSchedule: async () => null,
       hourPoints: async () => null,
       undoAvailable: async () => null,
       actionHistory: async () => ({ status: "ok", data: { entries: [], older: null } }),
@@ -145,8 +149,23 @@ vi.mock("$lib/data/bindings", async () => {
           };
         },
       },
-      lastSyncChanged: { listen: async () => () => {} },
+      lastSyncChanged: {
+        listen: async (callback: (event: { payload: unknown }) => void) => {
+          lastSyncEvents.changed.mockImplementation((payload) => {
+            callback({ payload });
+          });
+          return () => {};
+        },
+      },
       syncActivityChanged: { listen: async () => () => {} },
+      refreshScheduleChanged: {
+        listen: async (callback: (event: { payload: unknown }) => void) => {
+          refreshSchedules.changed.mockImplementation((payload) => {
+            callback({ payload });
+          });
+          return () => {};
+        },
+      },
       hourPointsChanged: { listen: async () => () => {} },
       pointsBackChanged: {
         listen: async (callback: (event: { payload: unknown }) => void) => {
@@ -2991,5 +3010,33 @@ describe("keys remapped in [keys]", () => {
     box.remove();
 
     expect(screen.queryByRole("dialog", { name: "Settings" })).toBeTruthy();
+  });
+});
+
+describe("automatic refresh ring on Home and Repository screens", () => {
+  it("shows the ring on a Repository screen and hides it on Home", async () => {
+    core.home.mockResolvedValue(gcmonHome);
+    render(Page);
+    await screen.findByRole("button", { name: gcmon.name });
+    await screen.findByText("octocat");
+
+    const now = Date.now();
+    const startedAt = new Date(now).toISOString();
+    const dueAt = new Date(now + 180_000).toISOString();
+    lastSyncEvents.changed({ repository: gcmon.name, at: startedAt });
+    refreshSchedules.changed({
+      repository: gcmon.name,
+      state: { kind: "scheduled", started_at: startedAt, due_at: dueAt },
+    });
+    await tick();
+    expect(document.querySelector(".refresh-ring")).not.toBeNull();
+
+    // Opening Home hides the ring; leaving Home brings it back.
+    await fireEvent.click(screen.getByRole("button", { name: gcmon.name }));
+    await fireEvent.click(screen.getByRole("option", { name: "Home" }));
+    expect(document.querySelector(".refresh-ring")).toBeNull();
+
+    await fireEvent.keyDown(window, { key: "Escape" });
+    expect(document.querySelector(".refresh-ring")).not.toBeNull();
   });
 });

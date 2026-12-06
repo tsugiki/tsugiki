@@ -7,6 +7,43 @@ release's body, and fails without it
 
 ## WIP
 
+## Version 0.3.8 (2026-12-06)
+
+Post Conversation comments and close Issues and PRs from the Detail pane, including Comment and close. Issue
+list rows gain an action menu, Archive and Mute can be undone, and a new Action history view records local
+triage actions. Quick open starts with recent items, and Detail history restores Issue scroll positions.
+
+### Added
+
+- Post Conversation comments on Issues and PRs from the Detail pane. Drafts stay put across refreshes and on a
+  refused write, with GitHub's reason and any rate-limit reset time. If GitHub's answer is lost, the box locks
+  against duplicate sends while Tsugiki checks whether the comment landed.
+- Close open Issues as Completed, Not planned or Duplicate (naming the canonical Issue as `owner/repo#N` or
+  `#N`), and close open PRs from the Detail pane. Comment and close posts the comment first, waits for GitHub
+  to confirm it before closing, and offers Retry close if the close fails. Both follow Read-only and Offline.
+- Right-click an Issue list row, or press `Shift+F10` or the menu key on the row under the cursor, to open its
+  action menu with Archive, Mute, Mute author and, on Issue rows, Pin (or their opposites when set).
+- Undo the last Archive or Mute from the floating action panel's Undo button or with `Ctrl+Z` outside text
+  boxes. Undo restores what Archive or Mute changed while keeping newer activity, and refuses with a reason if
+  a conflicting local change happened since.
+- Action history in the Sidebar, and "View: Action History" in the command palette, lists the current
+  Repository's local triage actions newest first across restarts. Undone actions show an Undone mark, and
+  clicking an Issue or PR entry opens it in the Detail pane even after Archive or Mute removes it from the
+  list.
+
+### Changed
+
+- With nothing typed, quick open lists the current Repository's recent Issues and PRs from Detail history,
+  newest first, leaving out the item on show. Clearing a typed search returns to that list.
+- Going back or forward in Detail history restores an Issue's last scroll position. Opening an Issue from the
+  list starts at the top.
+
+### Database
+
+0.3.8 upgrades the database and keeps a backup as `tsugiki.db.v46.bak`. Older versions can't open the
+upgraded file. To go back, close Tsugiki and put the backup in place of `tsugiki.db`. The existing cache stays
+in place and needs no full resync.
+
 ## Version 0.3.7 (2026-11-29)
 
 The Inbox searches the local cache as the query changes, then shows GitHub's results. Click an author's

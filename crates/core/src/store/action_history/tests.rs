@@ -458,7 +458,8 @@ fn reads_bounded_updates_for_newer_and_affected_entries() {
     )
     .unwrap();
     activity::pin(&mut connection, &repo, 2, at_second(2)).unwrap();
-    activity::pin(&mut connection, &other, 99, at_second(3)).unwrap();
+    activity::pin(&mut connection, &repo, 3, at_second(3)).unwrap();
+    activity::pin(&mut connection, &other, 99, at_second(4)).unwrap();
     let other_id = read(&connection, &other, ActionHistoryPage::Latest)
         .unwrap()
         .entries[0]
@@ -466,7 +467,8 @@ fn reads_bounded_updates_for_newer_and_affected_entries() {
 
     let initial = read(&connection, &repo, ActionHistoryPage::Latest).unwrap();
     let newest = initial.entries[0].id;
-    let oldest = initial.entries[1].id;
+    let middle = initial.entries[1].id;
+    let oldest = initial.entries[2].id;
 
     // Unrelated updates return no rows when nothing newer exists and no loaded IDs were affected.
     let quiet = read(
@@ -481,10 +483,11 @@ fn reads_bounded_updates_for_newer_and_affected_entries() {
     assert!(quiet.entries.is_empty());
     assert_eq!(quiet.older, None);
 
-    // A new action, an Undo on an older row, and a title update return only the delta rows.
-    activity::pin(&mut connection, &repo, 6, at_second(4)).unwrap();
+    // A new action, an Undo on an older row, and a title update return only the delta rows, deduplicated
+    // and ordered newest first even when requested IDs are unsorted or repeated.
+    activity::pin(&mut connection, &repo, 6, at_second(5)).unwrap();
     assert_eq!(
-        activity::undo_hide(&mut connection, &archived, at_second(5)).unwrap(),
+        activity::undo_hide(&mut connection, &archived, at_second(6)).unwrap(),
         Ok(())
     );
     let mut renamed = issue_facts(1);
@@ -500,7 +503,14 @@ fn reads_bounded_updates_for_newer_and_affected_entries() {
         &repo,
         ActionHistoryPage::Updates {
             after: newest,
-            ids: vec![oldest, new_pin_id, other_id, ActionHistoryId::new(999_999)],
+            ids: vec![
+                oldest,
+                middle,
+                oldest,
+                new_pin_id,
+                other_id,
+                ActionHistoryId::new(999_999),
+            ],
         },
     )
     .unwrap();
@@ -518,6 +528,14 @@ fn reads_bounded_updates_for_newer_and_affected_entries() {
             ),
             (
                 RecordedAction::Item {
+                    action: ItemAction::Pin,
+                    key: ItemKey::Issue { number: 2 },
+                    title: None,
+                },
+                false,
+            ),
+            (
+                RecordedAction::Item {
                     action: ItemAction::Archive,
                     key: ItemKey::Issue { number: 1 },
                     title: Some("New title".to_owned()),
@@ -526,6 +544,15 @@ fn reads_bounded_updates_for_newer_and_affected_entries() {
             ),
         ]
     );
+
+    // Multi-batch ID lookups preserve descending order across batch boundaries.
+    let all_ids: Vec<i64> = [new_pin_id, newest, middle, oldest]
+        .into_iter()
+        .map(ActionHistoryId::get)
+        .collect();
+    let batched = read_ids_in_batches(&connection, &repo, &all_ids, 2).unwrap();
+    let batched_ids: Vec<i64> = batched.into_iter().map(|entry| entry.id.get()).collect();
+    assert_eq!(batched_ids, all_ids);
 }
 
 #[test]

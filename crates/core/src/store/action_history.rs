@@ -2,7 +2,9 @@
 //! recorded inside the same Store transaction that saves the action, and Undo (#1071) marks the original
 //! entry Undone inside the transaction that restores its state.
 
-use rusqlite::{OptionalExtension, Row, Transaction, named_params};
+use std::collections::BTreeSet;
+
+use rusqlite::{Row, Transaction, named_params};
 use time::OffsetDateTime;
 
 use super::Connection;
@@ -31,6 +33,9 @@ pub(super) const SCHEMA: &str = "
 
 /// Entries read per Action history page.
 pub(super) const PAGE_SIZE: usize = 50;
+
+/// Maximum row IDs sent in one `json_each` batch when refreshing affected Action history rows (#1172).
+const UPDATE_BATCH_SIZE: usize = 200;
 
 const TARGET_ISSUE: &str = "issue";
 const TARGET_PULL_REQUEST: &str = "pull_request";
@@ -263,29 +268,58 @@ fn read_updates(
     let mut statement = connection.prepare(&newer_sql)?;
     let params = named_params! { ":repository": repository, ":after": after };
     let rows = statement.query_map(params, entry_in)?;
-    let parsed: Vec<(ActionHistoryId, Option<ActionHistoryEntry>)> =
-        rows.collect::<rusqlite::Result<_>>()?;
-    let mut entries: Vec<ActionHistoryEntry> =
-        parsed.into_iter().filter_map(|(_, entry)| entry).collect();
-    if !ids.is_empty() {
-        let by_id_sql = format!(
-            "{SELECT_HISTORY}
-             WHERE action_history.id = :id AND action_history.repository = :repository"
-        );
-        let mut by_id = connection.prepare(&by_id_sql)?;
-        for &id in ids {
-            if id <= after {
-                let params = named_params! { ":id": id, ":repository": repository };
-                if let Some((_, Some(entry))) = by_id.query_row(params, entry_in).optional()? {
-                    entries.push(entry);
-                }
-            }
-        }
+    let mut entries = collect_entries(rows)?;
+    let requested: Vec<i64> = ids
+        .iter()
+        .copied()
+        .filter(|&id| id <= after)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .rev()
+        .map(ActionHistoryId::get)
+        .collect();
+    if !requested.is_empty() {
+        let updated = read_ids_in_batches(connection, repository, &requested, UPDATE_BATCH_SIZE)?;
+        entries.extend(updated);
     }
     Ok(ActionHistory {
         entries,
         older: None,
     })
+}
+
+/// Reads the requested `ids` (already unique and descending) in bounded `json_each` batches (#1172).
+fn read_ids_in_batches(
+    connection: &Connection,
+    repository: &RepositoryName,
+    ids: &[i64],
+    batch_size: usize,
+) -> rusqlite::Result<Vec<ActionHistoryEntry>> {
+    let by_ids_sql = format!(
+        "{SELECT_HISTORY}
+         WHERE action_history.repository = :repository
+           AND action_history.id IN (SELECT value FROM json_each(:ids))
+         ORDER BY action_history.id DESC"
+    );
+    let mut statement = connection.prepare(&by_ids_sql)?;
+    let mut entries = Vec::with_capacity(ids.len());
+    for chunk in ids.chunks(batch_size) {
+        let joined: Vec<String> = chunk.iter().map(i64::to_string).collect();
+        let json = format!("[{}]", joined.join(","));
+        let params = named_params! { ":repository": repository, ":ids": json };
+        let rows = statement.query_map(params, entry_in)?;
+        entries.extend(collect_entries(rows)?);
+    }
+    Ok(entries)
+}
+
+fn collect_entries<I>(rows: I) -> rusqlite::Result<Vec<ActionHistoryEntry>>
+where
+    I: Iterator<Item = rusqlite::Result<(ActionHistoryId, Option<ActionHistoryEntry>)>>,
+{
+    let parsed: Vec<(ActionHistoryId, Option<ActionHistoryEntry>)> =
+        rows.collect::<rusqlite::Result<_>>()?;
+    Ok(parsed.into_iter().filter_map(|(_, entry)| entry).collect())
 }
 
 fn finish_paged<I>(rows: I, page_size: usize) -> rusqlite::Result<ActionHistory>

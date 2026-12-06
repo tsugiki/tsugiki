@@ -556,6 +556,7 @@ table! {
     Archive: "Archive", (Plain 'e'), Anywhere;
     Mute: "Mute", (Plain 'm'), Anywhere;
     MuteAuthor: "Mute Author", (), Anywhere;
+    Undo: "Undo", (Ctrl 'z'), Anywhere;
     MarkSeen: "Mark Seen", (Plain 'q'), Anywhere;
     MarkUnseen: "Mark Unseen", (Shift 'q'), Anywhere;
     OpenSettings: "Open Settings", (Ctrl ','), Anywhere;

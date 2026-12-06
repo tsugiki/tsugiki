@@ -8,9 +8,10 @@ import { ask } from "./answer";
  * bindings (`ui/eslint/layers.ts`). */
 export type QuickOpenItem = TitledItem_Serialize;
 
-/** The core's answer to one text typed: what it found, with the item the text names by its number apart,
- * or why it couldn't search. */
-export type QuickOpenAnswer = { typed: string } & ({ found: QuickOpenFound_Serialize } | { problem: string });
+/** What quick open shows for a text: recent items, a search answer, or its error. */
+export type QuickOpenAnswer = { typed: string } & (
+  { recent: true } | { found: QuickOpenFound_Serialize } | { problem: string }
+);
 
 /** The files the PR on show as quick open opened changes, which quick open finds (#558). */
 export interface ChangedFiles {
@@ -67,8 +68,9 @@ export class QuickOpenState {
   }
 
   /**
-   * Asks the core what `typed` finds, one search at a time. Each search reads every Issue and PR on the
-   * window's one connection to the database, so a fast typist's keys don't queue a search each ahead of
+   * Shows recent visits for blank text. Otherwise asks the core what `typed` finds, one search at a time.
+   * Each search reads every Issue and PR on the window's one connection to the database, so a fast
+   * typist's keys don't queue a search each ahead of
    * the Issue list's and the Detail pane's reads. A text typed while a search runs waits for it, and only
    * the latest of those goes next, unless it is the text under way. Each answer shows as it comes. An
    * arrow, so the palette can call it on its own; it settles once the searches it started have answered.
@@ -77,6 +79,12 @@ export class QuickOpenState {
    * so a Ctrl+P for an Issue or a PR, or the command palette, reads none.
    */
   readonly find = async (typed: string): Promise<void> => {
+    if (typed.trim() === "") {
+      this.answer = { typed, recent: true };
+      this.#next = undefined;
+      return;
+    }
+    if (this.answer && "recent" in this.answer) this.answer = undefined;
     if (looksForFiles(typed)) this.files?.load();
     if (this.#searching !== undefined) {
       this.#next = typed === this.#searching ? undefined : typed;
@@ -86,10 +94,12 @@ export class QuickOpenState {
     while (text !== undefined) {
       this.#searching = text;
       const answer = await ask(commands.quickOpen(this.#repository, text));
-      this.answer =
-        answer.status === "ok"
-          ? { typed: text, found: answer.data }
-          : { typed: text, problem: `Tsugiki can't search the Issues and PRs: ${answer.error.message}` };
+      if (this.answer === undefined || !("recent" in this.answer)) {
+        this.answer =
+          answer.status === "ok"
+            ? { typed: text, found: answer.data }
+            : { typed: text, problem: `Tsugiki can't search the Issues and PRs: ${answer.error.message}` };
+      }
       text = this.#next;
       this.#next = undefined;
     }

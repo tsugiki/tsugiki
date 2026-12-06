@@ -53,9 +53,9 @@ flowchart LR
     github -->|facts saved, a Conversation's head| fetching
     fetching[fetching<br>a handle, no thread] -->|the session's queue| session
     fetching -->|git's queue| mirrors
-    session[Session thread<br>marks, patch-ids, settings changes] -->|demands on GitHub, the user's first| github
+    session[Session thread<br>marks, patch-ids, settings changes] -->|writes and demands on GitHub| github
     session -->|writes| store[Store thread<br>the only writer]
-    github[GitHub thread<br>token, client, gate, sync queue] -->|writes| store
+    github[GitHub thread<br>token, client, gate, sync queue] -->|reads and confirmed writes to keep| store
     store --> db[(tsugiki.db)]
     db --> reader[StoreReader thread<br>read-only]
     mirrors[Mirror worker] -->|patch-ids read, commits it can't read, to keep| session
@@ -172,6 +172,18 @@ user can bind, with its default key and where it works, and `npm run bindings` w
 remaps come with the settings: `core/src/keys.rs` reads each line of `[keys]` into a typed key, and the
 window's settings hand them to `ui/src/lib/state/keymap.svelte.ts`, which lays them over the defaults.
 Screens bind actions, and that module finds the action on a key.
+
+To post a Conversation comment, the window sends a command through the session to the GitHub thread.
+That thread takes writes before other queued requests and spaces them one second apart. It checks the
+Repository's current Read-only reasons and resolves the item's node ID before sending. The Store commits
+the comment GitHub returned. The GitHub thread then announces a change and replies to the command, so the
+Conversation rereads the Store even if a sync is paused. See
+[ADR 0026](adr/0026-github-writes-go-first-and-are-acknowledged-after-the-store-commit.md).
+
+Closing an Issue or PR uses the same write queue. The GitHub thread resolves a duplicate's canonical Issue,
+then asks the Store to save the closed item and applies the sync's archive rules before announcing the
+change. The read-back queue checks an unconfirmed close against the item's state and, for duplicates, the
+canonical Issue's ID.
 
 ## Where the data lives
 

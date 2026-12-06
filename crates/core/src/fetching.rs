@@ -13,12 +13,12 @@ use std::path::Path;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use specta::Type;
 use time::OffsetDateTime;
 
 use crate::error::{Error, ErrorKind};
-use crate::facts::activity::{ItemKey, PutAway, ShowMuted};
+use crate::facts::activity::{ItemKey, PutAway, ShowMuted, UndoAction};
 use crate::facts::patch_ids::PatchesOf;
 use crate::facts::pull_requests::{HeadInMirror, PrHead, ReviewedCommit};
 use crate::filters::FilterQuery;
@@ -34,6 +34,9 @@ use crate::workbench::Asked;
 
 pub(crate) const NOT_CONNECTED: &str =
     "Tsugiki isn't connected to GitHub. The status bar says why.";
+
+/// The most placeholders one fetch of the Inbox fills (#466).
+pub(crate) const PLACEHOLDER_BATCH: usize = 50;
 
 /// Sends `to` the message `asking` makes around a reply channel, and waits for its answer. A thread that has
 /// stopped, or drops the message with its reply, answers that Tsugiki isn't connected.
@@ -58,6 +61,52 @@ pub struct MirrorWant {
     pub reviewed: Option<Vec<ReviewedCommit>>,
     /// The commits whose patch-ids the Stale review check needs and the store lacks, to read.
     pub patches: Vec<PatchesOf>,
+}
+
+/// The close actions the Detail pane can send to GitHub.
+#[derive(Debug, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CloseAction {
+    Completed,
+    NotPlanned,
+    Duplicate {
+        repository: RepositoryName,
+        number: u32,
+    },
+    PullRequest,
+}
+
+#[derive(Debug)]
+pub(crate) enum WriteAction {
+    Comment {
+        body: String,
+        sent_at: OffsetDateTime,
+    },
+    Close(CloseAction),
+}
+
+/// Sends a write to an Issue or PR and replies after the Store commits it.
+#[derive(Debug)]
+pub(crate) struct WriteAsk {
+    pub(crate) item: Item,
+    pub(crate) action: WriteAction,
+    pub(crate) wait: WriteWait,
+}
+
+#[derive(Debug)]
+pub(crate) struct WriteWait {
+    pub(crate) reply: Sender<Result<(), Error>>,
+    pub(crate) checking: CheckingWrite,
+}
+
+/// Tells the caller an unresolved send is waiting for a read-back.
+#[derive(Default)]
+pub(crate) struct CheckingWrite(pub(crate) Option<Box<dyn FnOnce() + Send>>);
+
+impl std::fmt::Debug for CheckingWrite {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CheckingWrite").finish_non_exhaustive()
+    }
 }
 
 /// An Issue or a PR of a Repository, in a message to the session's thread.
@@ -231,6 +280,14 @@ pub(crate) enum ScreenMove {
     WindowLoaded,
 }
 
+/// A request to run the Inbox's search on GitHub and reply to the caller.
+#[derive(Debug)]
+pub(crate) struct InboxSearchAsk {
+    pub(crate) repository: RepositoryName,
+    pub(crate) text: String,
+    pub(crate) reply: Sender<Result<(), Error>>,
+}
+
 /// What the session's thread is asked. It takes each at once: it saves a mark or the Mirror's patch-ids
 /// itself, and passes a demand on GitHub to the GitHub thread, which alone holds the token and the client,
 /// and takes it between two sync steps, so the user's demands go ahead of the sync's tiers.
@@ -246,6 +303,7 @@ pub(crate) enum SessionMessage {
     },
     /// The user asked to refresh the open Repository now.
     Refresh,
+    Write(WriteAsk),
     /// The user saved the Filter that searches `query` in `repository`, whose first whole search runs ahead
     /// of the sync's next step (#471).
     FilterSearch {
@@ -277,9 +335,14 @@ pub(crate) enum SessionMessage {
         reply: Sender<ItemFetch>,
     },
     /// The user typed `text` in the Inbox's search box, which GitHub answers (#465).
-    Search {
+    Search(InboxSearchAsk),
+    /// The Inbox shows placeholders `numbers`, which the user scrolled to, so the session fetches their
+    /// facts in batches of `PLACEHOLDER_BATCH` (#466). The answer names the numbers the core handled, so the
+    /// window can ask again for the rest.
+    FillPlaceholders {
         repository: RepositoryName,
-        text: String,
+        numbers: Vec<u32>,
+        reply: Sender<Result<Vec<u32>, Error>>,
     },
     /// "Show muted" on the Inbox of `repository` turned to `show` (#825), which answers once the store has
     /// kept it, or why it couldn't. The window then asks for the Inbox again.
@@ -288,6 +351,27 @@ pub(crate) enum SessionMessage {
         show: ShowMuted,
         reply: Sender<Result<(), Error>>,
     },
+    /// Undoes the last successful Archive or Mute in `repository`, if one is held (#1071). When
+    /// `expected_id` is given, only that specific entry may be undone.
+    Undo {
+        repository: RepositoryName,
+        expected_id: Option<u32>,
+        reply: Sender<Result<UndoOutcome, Error>>,
+    },
+    /// Clears any held undo entry, as when switching Repositories (#1071).
+    ClearUndo,
+}
+
+/// What Undo did for the current Repository (#1071).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum UndoOutcome {
+    /// Restored the item's local state from before `action`.
+    Undone { action: UndoAction, key: ItemKey },
+    /// Refused because a newer local change conflicted with what Undo would restore.
+    Refused { reason: String },
+    /// No undo entry was held for this Repository.
+    Nothing,
 }
 
 /// What a fetch of an Issue or a PR the database lacks found (#981). GitHub shares one number space between
@@ -605,10 +689,101 @@ impl Fetching {
         })
     }
 
+    /// Undoes the last successful Archive or Mute in `repository`, waiting for the session (#1071).
+    pub fn undo(
+        &self,
+        repository: RepositoryName,
+        expected_id: Option<u32>,
+    ) -> Result<UndoOutcome, Error> {
+        answered(&self.session, |reply| SessionMessage::Undo {
+            repository,
+            expected_id,
+            reply,
+        })
+    }
+
+    /// Clears any held undo entry (#1071).
+    pub fn clear_undo(&self) {
+        self.to_session(SessionMessage::ClearUndo);
+    }
+
     /// The user typed the Inbox search `text` in `repository`: the session asks GitHub for its results ahead
-    /// of the sync's next step, and the `changed` event follows their answer (#465).
-    pub fn search(&self, repository: RepositoryName, text: String) {
-        self.to_session(SessionMessage::Search { repository, text });
+    /// of the sync's next step. The `changed` event follows a saved answer (#465), and the reply tells
+    /// the caller of a failure (#1109).
+    pub fn search(&self, repository: RepositoryName, text: String) -> Result<(), Error> {
+        answered(&self.session, |reply| {
+            SessionMessage::Search(InboxSearchAsk {
+                repository,
+                text,
+                reply,
+            })
+        })
+    }
+
+    /// The Inbox shows placeholders `numbers` of `repository`, which the user scrolled to: the session
+    /// fetches what they say from GitHub, a batch of `PLACEHOLDER_BATCH` at a time, saves them in the cache,
+    /// and the `changed` event follows (#466). A number it handles is asked for once, and one it couldn't
+    /// handle comes back for the window to ask again. Placeholders the user never scrolled to cost no
+    /// request. A session that has stopped answers that it isn't connected; one with no token answers none.
+    pub fn fill_placeholders(
+        &self,
+        repository: RepositoryName,
+        numbers: Vec<u32>,
+    ) -> Result<Vec<u32>, Error> {
+        answered(&self.session, |reply| SessionMessage::FillPlaceholders {
+            repository,
+            numbers,
+            reply,
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn post_comment(
+        &self,
+        repository: RepositoryName,
+        number: u32,
+        body: String,
+    ) -> Result<(), Error> {
+        self.send_comment((repository, number), body, None)
+    }
+
+    pub(crate) fn send_comment(
+        &self,
+        item: (RepositoryName, u32),
+        body: String,
+        checking: Option<Box<dyn FnOnce() + Send>>,
+    ) -> Result<(), Error> {
+        self.write_item(
+            item,
+            WriteAction::Comment {
+                body,
+                sent_at: OffsetDateTime::now_utc(),
+            },
+            checking,
+        )
+    }
+
+    pub(crate) fn write_item(
+        &self,
+        (repository, number): (RepositoryName, u32),
+        action: WriteAction,
+        checking: Option<Box<dyn FnOnce() + Send>>,
+    ) -> Result<(), Error> {
+        let (reply, answer) = mpsc::channel();
+        self.session
+            .send(SessionMessage::Write(WriteAsk {
+                item: Item { repository, number },
+                action,
+                wait: WriteWait {
+                    reply,
+                    checking: CheckingWrite(checking),
+                },
+            }))
+            .map_err(|_closed| Error::new(ErrorKind::Offline, NOT_CONNECTED))?;
+        // Once the session took the request, a lost reply cannot prove GitHub did not accept the write.
+        answer
+            .recv()
+            .unwrap_or_else(|_| Err(Error::write_outcome_unknown()))
     }
 
     /// Fetches Issue or PR `number` of `repository`, which the database lacks, and waits for the answer.

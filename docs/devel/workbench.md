@@ -35,8 +35,11 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   switched on, and "Involved" (`is:open involves:@me -author:@me`), switched off. Repositories added before
   the switch keep their Filters, switched off, and so does a Repository whose settings leave its Filters
   out: it reads as having both starters, switched off.
-- Clicking a person's name opens a temporary `author:<login>` Filter. It lists their Issues and the Issues
-  their PRs fix. It stays in the Sidebar, marked unsaved, until the user saves it as a Filter or closes it.
+- Clicking a person's name (in a list row, an Issue's or PR's header, a comment or a Review) puts
+  `is:open author:<login>` in the Inbox's search box, in a Filter's shape: the typed search lists that
+  person's Issues and the Issues their PRs fix, with the PRs as Matched PRs and Standalone PRs as rows,
+  the cache's matches at once then GitHub's answer, in GitHub's order, a placeholder where the cache
+  lacks a result. Its Save offers that text as a Filter's name.
 - The **Inbox** lists every open item of the Repository the user hasn't triaged: each open Issue with its PRs
   under it, grouped as on the Workbench, and each Standalone PR on its own, the latest update first. It has
   no Issues or PRs switch, and no switch of order. Pin, Archive and Mute each take an item out, and so does
@@ -55,20 +58,29 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   adds `is:open` unless the query names a state and `sort:updated-desc` unless it sorts itself, and reads at
   most ten pages of a hundred, GitHub's 1,000 results. Leaving the Inbox before the pause sends nothing, and
   entering it again sends the query the box still holds. Cached rows GitHub returns show at once in its
-  order, cached rows it leaves out drop, and a result the cache lacks shows as a placeholder until a later
-  ticket fills it ([#466](https://github.com/tsugiki/tsugiki/issues/466)). Past 1,000 results, the list ends
+  order, cached rows it leaves out drop, and a result the cache lacks shows as a placeholder until the user
+  scrolls to it, when Tsugiki fetches it in a batch of up to 50 with the item facts the sync reads, keeps it
+  in the cache, and draws its row in its place ([#466](https://github.com/tsugiki/tsugiki/issues/466)).
+  Placeholders the user never scrolls to cost no request, and a placeholder the core handled is fetched once;
+  one it couldn't handle comes back for a later ask. Past 1,000 results, the list ends
   with "1,000 of 1,712 shown. Narrow the search, or save it as a Filter." Until GitHub answers, a query the
-  cache can't read lists nothing and says it needs GitHub. A matching PR stays in its Issue's fold, whose
-  header stays even when the Issue doesn't match, and a matching Issue with no matching PR shows alone.
+  cache can't read lists nothing and says it needs GitHub. If the search fails or there is no token, the
+  Inbox says why. Enter or a pause after editing the query tries again. A matching PR stays in its Issue's
+  fold, whose header stays even when the Issue doesn't match, and a matching Issue with no matching PR
+  shows alone.
   Pinned, Archived and Muted items never appear in its results. Save turns a search into a Filter: it opens a
   dialog with a Name, the query by default, and a Query, editable, with Tsugiki's additions spelled out, such
   as `is:open` ([#471](https://github.com/tsugiki/tsugiki/issues/471)). Save is off while either field is
-  empty, and a name the Repository's Filters already use is refused. Confirming writes the Filter at the end
-  of the Repository's Filters in `settings.toml`, opens it in place of the Inbox, clears the box, and starts
-  its first whole search at once, ahead of the sync's next step, with `created:` splitting past 1,000. The
-  new Filter starts with "On the Workbench" off, so its view lists its items as they land and the Workbench
-  doesn't change. From the Inbox the user reads, comments on and pins Issues and opens PRs. "View: Inbox" in
-  the command palette opens it.
+  empty. While the save runs, Cancel, Escape and a press outside leave the dialog open. A refusal, such as
+  a name the Repository's Filters already use, shows its reason in the dialog. A successful save closes
+  the dialog, adds the Filter at the end of the Repository's Filters in `settings.toml`, opens it in place
+  of the Inbox, clears the box, and starts its first whole search at once, ahead of the sync's next step,
+  with `created:` splitting past 1,000.
+  A failure of this search alone shows in the status bar. The search retries the step once on the next
+  sync turn. If the retry fails, a later Repository sync can search the Filter again.
+  The new Filter starts with "On the Workbench" off, so its view lists its items as they land and the
+  Workbench doesn't change. From the Inbox the user reads, comments on and pins Issues and opens PRs.
+  "View: Inbox" in the command palette opens it.
   - **Show muted** ([#825](https://github.com/tsugiki/tsugiki/issues/825)), a switch atop the list, starts
     off and leaves out each row a **Muted author** wrote. It hides rows, not groups: a row stays while a
     row under it does, so a Muted author's Issue stays as the header of a PR someone else wrote and goes
@@ -91,12 +103,21 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   it is how many PRs the view holds, and for Review requests, how many items. The Muted view, once built
   ([#493](https://github.com/tsugiki/tsugiki/issues/493) and
   [#495](https://github.com/tsugiki/tsugiki/issues/495)), counts its items that Need attention: those
-  with a Review request or an assignment to the user that started after the mute. The Inbox and Archived
-  have no count: an Archived item that comes to Need attention leaves Archived, so nothing there waits on
-  the user.
+  with a Review request or an assignment to the user that started after the mute. The Inbox, Archived and
+  Action history have no count: an Archived item that comes to Need attention leaves Archived, so nothing
+  there waits on the user, and Action history is an inspection log.
 - **Built-in views**: Stale reviews, New activity, Review requests, Archived (the Archived items, the last
-  archived first, each with Unarchive) and Muted (the Muted items with Unmute, then the Muted authors in this
-  Repository and the items they hide, with Unmute author).
+  archived first, each with Unarchive), Action history (the current Repository's successful local triage
+  actions, newest first) and Muted (the Muted items with Unmute, then the Muted authors in this Repository
+  and the items they hide, with Unmute author).
+- **Action history** ([#1172](https://github.com/tsugiki/tsugiki/issues/1172)) lists the current Repository's
+  successful local triage actions newest first, kept in the database across restarts and paged as the user
+  scrolls. Each entry names the action, its time and the Issue or PR number and title where available, or
+  the author for an author-level action. Failed actions leave no entry. Clicking an Issue or PR entry opens
+  it in the Detail pane even after Archive or Mute removes it from the current list. A successful Undo
+  ([#1071](https://github.com/tsugiki/tsugiki/issues/1071)) marks the original entry Undone in the same
+  transaction and keeps its original position; a refused Undo leaves the entry as it was. The view is for
+  inspection, and "View: Action History" in the command palette opens it.
 - The Sidebar's **Pinned issues**, below the Filters, opens a view of the Pinned issues
   ([#489](https://github.com/tsugiki/tsugiki/issues/489)): each one the Workbench shows, in the Workbench's
   order, and the Archived ones too, each in its place, marked Archived as a Filter's view marks it. A Muted
@@ -135,13 +156,15 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
 - Each action on an item says what it did in a small panel in the window's bottom-right corner
   ([#1072](https://github.com/tsugiki/tsugiki/issues/1072)), once the core has kept it: "Issue #141148
   archived", "PR #162138 muted", "Muted some-author". Archive, Unarchive, Mute, Unmute, Mute author, Unmute
-  author, Mark Seen, Mark Unseen, Pin and Unpin say so, by key, button, the command palette or, once the
-  right-click menu lands ([#927](https://github.com/tsugiki/tsugiki/issues/927)), a right-click. A second
-  action replaces the words and starts the five seconds again; the panel goes after five, and the pointer
+  author, Mark Seen, Mark Unseen, Pin and Unpin say so when run. A second action replaces the words and
+  starts the five seconds again; the panel goes after five, and the pointer
   on it holds the countdown. A failed action shows the window's alert and no panel. The panel takes no
   focus, no click and no wheel, and holds no focusable element, so keys, clicks and the wheel still reach
-  what it floats over. It offers no Undo, which
-  [#1071](https://github.com/tsugiki/tsugiki/issues/1071) adds to it.
+  what it floats over, except for the Undo button it offers after Archive or Mute
+  ([#1071](https://github.com/tsugiki/tsugiki/issues/1071)). `Ctrl+Z` outside text inputs uses the same
+  in-memory undo entry, which has no timer or redo, restores the local state Archive or Mute changed in one
+  Store transaction while preserving newer activity, refuses conflicting local changes with a reason, and
+  clears on another successful local triage action, a Repository switch or closing the window.
 - A PR that fixes no Issue is a **Standalone PR**: its own item in the Issue list.
 - A row's age, as "3h ago", measures GitHub's `updatedAt`: a PR's own update on a PR's row, and on an
   Issue's row the latest of the Issue's own update and each PR's in its tree, Backports included, which is
@@ -264,7 +287,7 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   sync leaves this to the first refresh after it. A PR's number, or a transferred Issue's, isn't asked for
   again. A number GitHub doesn't find is asked at each refresh, since its Issue may be opened or restored
   later.
-- **Draft PRs** get a badge.
+- **Draft PRs** get a badge while they are open; a merged or closed PR shows how it ended.
 - A PR that fixes several Issues shows under each of them, with "also fixes #N" on its row.
 - **Stacked PRs**: a PR that targets another PR's branch is stacked on it. Its row and PR view say "stacked on
   #N", and the PR view lists the whole stack in order. Tsugiki reads "Closes #N" from a Stacked PR's

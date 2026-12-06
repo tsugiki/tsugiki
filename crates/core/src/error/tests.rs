@@ -18,6 +18,7 @@ fn the_kinds_are_the_ones_adr_0008_names() {
         (ErrorKind::NoToken, "no_token"),
         (ErrorKind::Unauthorized, "unauthorized"),
         (ErrorKind::WriteRefused, "write_refused"),
+        (ErrorKind::WriteOutcomeUnknown, "write_outcome_unknown"),
         (ErrorKind::RateLimited { resets_at: None }, "rate_limited"),
         (ErrorKind::NotFound, "not_found"),
         (ErrorKind::Conflict, "conflict"),

@@ -3,6 +3,7 @@ import type { ListedItem_Serialize as ListedItem } from "../src/lib/data/binding
 import {
   done,
   HOUR_POINTS,
+  inboxPage,
   listedIssue,
   OCTOCAT_ONLINE,
   ok,
@@ -11,7 +12,7 @@ import {
   workbenchRow,
 } from "../src/lib/testing/fixtures.ts";
 import { grabEdge, home, own, repository } from "./fixtures.ts";
-import { changeAnswer, emitFromCore, mockCore } from "./mock-core.ts";
+import { changeAnswer, callsOf, emitFromCore, mockCore } from "./mock-core.ts";
 import { themes } from "./themes.ts";
 
 const mine = { name: "Mine", query: "is:open author:@me", on_workbench: true, count: 1, problem: null };
@@ -67,6 +68,42 @@ test("the Workbench lists what waits on the user", async ({ page }) => {
   await expect(rows.nth(3)).toContainText("Own PR · octocat · into 3.14 · Open · Draft · CI failed");
 });
 
+for (const view of ["Workbench", "Inbox", "Mine"] as const) {
+  test(`clicking a state icon opens its Issue in ${view}`, async ({ page }) => {
+    await mockCore(page, {
+      home,
+      workbench: workbenchPage([review], { count: 1, filters: [mine] }),
+      inbox: inboxPage([review]),
+      openIssue: done,
+    });
+    await page.goto("/");
+
+    if (view !== "Workbench") {
+      const sidebar = page.getByRole("navigation", { name: "Sidebar" });
+      const entry = sidebar.getByRole("button", { name: view === "Mine" ? "Mine 1" : "Inbox" });
+      await entry.click();
+      await expect(entry).toHaveAttribute("aria-current", "true");
+    }
+
+    const row = page.getByRole("listitem").first();
+    const icon = row.getByTitle("Open issue", { exact: true });
+    const fold = row.getByRole("button", { name: "PRs of #112564" });
+    await fold.click();
+    await expect(fold).toHaveAttribute("aria-expanded", "true");
+    await fold.click();
+    await expect(fold).toHaveAttribute("aria-expanded", "false");
+    expect(await callsOf(page, "openIssue")).toBe(0);
+
+    await icon.hover();
+    await icon.click();
+    await expect.poll(() => callsOf(page, "openIssue")).toBe(1);
+    await expect(row.getByRole("button", { name: "#112564 GIL drop during collection" })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+  });
+}
+
 test("a row's state icon and fold chevron centre on its title's line, in either theme", async ({ page }) => {
   await mockCore(page, {
     themes: ok(themes),
@@ -115,8 +152,9 @@ test("an item that Needs attention shows an accent bar and title, and a long tit
   await expect(unread.locator(".people")).toHaveCSS("font-weight", "600");
   await expect(title(read)).not.toHaveCSS("color", accent);
   await expect(read).toHaveCSS("border-left-color", "rgba(0, 0, 0, 0)");
-  expect(await title(read).evaluate((button) => button.scrollWidth > button.clientWidth)).toBe(true);
-  await expect(title(read)).toHaveCSS("text-overflow", "ellipsis");
+  const text = title(read).getByText(long.title.trim(), { exact: false });
+  expect(await text.evaluate((span) => span.scrollWidth > span.clientWidth)).toBe(true);
+  await expect(text).toHaveCSS("text-overflow", "ellipsis");
 });
 
 test("an item with nothing waiting sits in the one list below what does, and Alt+← goes back to it", async ({
@@ -194,6 +232,36 @@ test("the Sidebar lists the Filters, and selecting one shows its Issues", async 
   await expect(page.getByRole("listitem")).toHaveCount(1);
   await expect(page.getByRole("listitem")).toContainText("#157178 GH-156425: Clear GC frame on early return");
   await expect(sidebar.getByRole("button", { name: "Mine 1" })).toHaveAttribute("aria-current", "true");
+});
+
+test("a clicked name fills the Inbox's search box, and its Save saves that search", async ({ page }) => {
+  const query = "is:open author:issue-author";
+  await mockCore(page, {
+    home,
+    personQuery: ok(query),
+    workbench: workbenchPage([review], { count: 1 }),
+    inbox: inboxPage([review], null, "off", false, null, query),
+  });
+  await page.goto("/");
+
+  await page.getByRole("button", { name: "issue-author", exact: true }).click();
+
+  const box = page.getByRole("searchbox", { name: "Search the Inbox" });
+  await expect(box).toHaveValue(query);
+  await expect(page.getByRole("listitem")).toHaveCount(1);
+  await expect(page.getByRole("listitem")).toContainText("#112564 GIL drop during collection");
+  await expect.poll(() => callsOf(page, "searchInbox")).toBe(1);
+
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Save as Filter" });
+  await expect(dialog.getByRole("textbox", { name: "Name" })).toHaveValue(query);
+  await expect(dialog.getByRole("textbox", { name: "Query" })).toHaveValue(query);
+  await dialog.getByRole("button", { name: "Save" }).click();
+
+  // The new Filter opens in place of the Inbox, under the name the box had.
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: query })).toBeVisible();
+  await expect.poll(() => callsOf(page, "saveFilter")).toBe(1);
 });
 
 test("the Sidebar's Pinned issues lists the pins, and an unpin takes the row away and lowers the count", async ({

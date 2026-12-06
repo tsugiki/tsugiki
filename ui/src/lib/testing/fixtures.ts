@@ -3,6 +3,8 @@
 // They build the `_Serialize` shapes, which fill every field and so fit the `_Deserialize` ones too.
 import type {
   Account,
+  ActionHistoryEntry_Serialize as ActionHistoryEntry,
+  ActionHistoryId,
   DiffFile_Serialize as DiffFile,
   Error_Serialize as CoreError,
   DiffThread_Serialize as DiffThread,
@@ -60,6 +62,10 @@ export const inboxPage = <Item>(
   truncated: Truncated | null = null,
   filter_query: string | null = null,
 ) => ok({ items, older, show_muted, needs_github, truncated, filter_query });
+
+/** A page of Action history holding `entries`, whose next older page starts at `older` (#1172). */
+export const actionHistoryPage = (entries: ActionHistoryEntry[], older: ActionHistoryId | null = null) =>
+  ok({ entries, older });
 
 /** A result a search found that the cache lacks, as the Inbox draws it in GitHub's order (#465). */
 export const placeholderItem = (
@@ -286,8 +292,8 @@ export const treedFiles = (folded = false): ReadyFiles =>
     },
   });
 
-/** Review thread `id` under row `at` of the diff, or at `at` when it isn't a number, with `comments` comments
- * by some-reviewer. */
+/** Review thread `id` under row `at` of the diff, on the head's side, or at `at` when it isn't a number, with
+ * `comments` comments by some-reviewer. */
 export const diffThread = (
   id: string,
   at: number | DiffThread["at"],
@@ -295,7 +301,7 @@ export const diffThread = (
   comments = 1,
 ): DiffThread => ({
   id,
-  at: typeof at === "number" ? { kind: "row", row: at } : at,
+  at: typeof at === "number" ? { kind: "row", row: at, side: "RIGHT" } : at,
   resolution,
   comments: Array.from({ length: comments }, () => reviewComment()),
   later_comments: 0,

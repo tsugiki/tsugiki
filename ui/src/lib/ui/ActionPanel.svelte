@@ -3,7 +3,8 @@
   // last action on an item did. It never takes the focus, and it is a polite live region that stays in the
   // page empty, so a screen reader announces each change as the status bar's status does.
   import { type ActionNotice, PANEL_EDGE, PANEL_GAP, overBox } from "$lib/state/action-notice.svelte";
-  import { HUD_BOTTOM, type HudState } from "$lib/state/hud.svelte";
+  import { hudBottom, type HudState } from "$lib/state/hud.svelte";
+  import { currentOs, withKey } from "$lib/ui/keys";
 
   let {
     notice,
@@ -11,17 +12,30 @@
     statusBarHeight = 0,
     /** Says how much room a list that fills the window leaves at its end for the panel (#1072). */
     onclearance = () => {},
+    /** Undoes the last Archive or Mute when the user clicks Undo (#1071). */
+    onundo,
+    /** Whether the core currently holds the Undo entry matching this notice (#1071). */
+    canUndo = true,
   }: {
     notice: ActionNotice;
     hud: HudState;
     statusBarHeight?: number;
     onclearance?: (clearance: number) => void;
+    onundo?: () => void;
+    canUndo?: boolean;
   } = $props();
+
+  const os = currentOs();
+  const undoTitle = $derived(withKey("Undo", "undo", os));
 
   /** How far the panel sits above the window's bottom edge: above the HUD while it shows, and otherwise above
    * the status bar at the height it draws, or at the edge itself while it draws nothing. */
   const bottom = $derived(
-    hud.visible ? HUD_BOTTOM + hud.height + PANEL_GAP : statusBarHeight > 0 ? statusBarHeight + PANEL_GAP : 0,
+    hud.visible
+      ? hudBottom(statusBarHeight) + hud.height + PANEL_GAP
+      : statusBarHeight > 0
+        ? statusBarHeight + PANEL_GAP
+        : 0,
   );
 
   /** The panel's painted size, which the browser reports as its text wraps and the window changes. It is the
@@ -108,12 +122,23 @@
   bind:offsetWidth={drawnWidth}
   bind:offsetHeight={drawnHeight}
 >
-  {notice.text ?? ""}
+  <span>{notice.text ?? ""}</span>{#if notice.undo && canUndo && onundo}<button
+      type="button"
+      class="undo"
+      title={undoTitle}
+      onmousedown={(e) => {
+        e.preventDefault();
+      }}
+      onclick={onundo}>Undo</button
+    >{/if}
 </aside>
 
 <style>
   .panel {
     position: fixed;
+    display: flex;
+    align-items: center;
+    gap: 8px;
     /* Over the panes and the rail's foot, which take at most 2, and under the palette, the dialogs and the
        HUD. */
     z-index: 3;
@@ -133,5 +158,20 @@
 
   .shown {
     opacity: 1;
+  }
+
+  .undo {
+    pointer-events: auto;
+    padding: 1px 6px;
+    font-size: 12px;
+    color: var(--accent);
+    background: transparent;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    cursor: pointer;
+  }
+
+  .undo:hover {
+    background: var(--bg-hover);
   }
 </style>

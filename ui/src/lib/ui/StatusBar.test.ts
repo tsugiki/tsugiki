@@ -748,6 +748,8 @@ describe("StatusBar's request in flight", () => {
       [{ kind: "refresh", repository }, "refresh of python/cpython"],
       [{ kind: "sync", repository }, "sync of python/cpython"],
       [{ kind: "read", repository, number: 7 }, "read of python/cpython#7"],
+      [{ kind: "comment", repository, number: 7 }, "comment on python/cpython#7"],
+      [{ kind: "close", repository, number: 7 }, "close of python/cpython#7"],
       [{ kind: "fetch", repository, number: 8 }, "fetch of python/cpython#8"],
       [{ kind: "search", repository }, "search of python/cpython"],
       [{ kind: "check", repository }, "check of python/cpython"],

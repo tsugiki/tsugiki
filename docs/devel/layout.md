@@ -36,8 +36,8 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
       then the rest by last update.
     - **By last update**: each item newest first by its last update.
 
-    The Inbox, Archived and Muted keep their own order and show no switch. The items with nothing waiting
-    on the user stay in the one list, with no heading or fold of their own.
+    The Inbox, Archived, Action history and Muted keep their own order and show no switch. The items with
+    nothing waiting on the user stay in the one list, with no heading or fold of their own.
 
     One rule moves the cursor and the Detail pane when the selected item leaves its place, in every list
     ([#1052](https://github.com/tsugiki/tsugiki/issues/1052)). Its terms:
@@ -105,8 +105,13 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
     the focus in the Detail pane still archives. "View: Archived" in the command palette opens the view. `M`
     mutes the item `E` would archive, and the cursor moves on as for `E`; on a Muted item it unmutes it, and
     `Q`, `Shift+Q` and `E` do nothing. A row the list keeps while Muted says "Muted" beside its age. An item's
-    author can be **Muted** too. A footer under the list gives the legend and the list's keys (↑
-    ↓, ← →, E, M, `Alt+←`, `?` for all); it can be switched off.
+    author can be **Muted** too. A right-click moves the cursor to the row and opens its menu.
+    `Shift+F10` or the menu key opens it on the row under the cursor. Archive and Mute act on the
+    item that holds the row, and Mute author acts on the row's author. An Issue row also offers Pin.
+    Each entry shows its undo when available. ↑ and ↓ move between entries, `Enter` picks one, and
+    `Esc` or a click elsewhere closes the menu and returns focus to the row.
+    A footer under the list gives the legend and the list's keys (↑ ↓, ← →, E, M, `Alt+←`, `?` for all).
+    It can be switched off.
 
     `Ctrl+Alt+B`, or "Hide Issue List" in the command palette, hides the list with its footer and its edge,
     so the Detail pane gets its room. The same key, or "Show Issue List", brings it back at its width. In a
@@ -124,6 +129,11 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
     is open.
 
   - **Detail pane** (right): the selected item. That is either an **Issue view** or a **PR view**.
+    - An open Issue offers Completed, Not planned and Duplicate. For Duplicate, enter the canonical Issue
+      as `owner/repo#123` or `#123` in the same Repository. The confirmation shows its Repository and
+      number before sending. An open PR offers Close pull request.
+    - The close action follows Read-only and Offline. The pane shows GitHub's refusal. If the answer is
+      lost, the action waits for Tsugiki to check the item's state before offering another close.
     - Under the title, a button reads "Mark Seen" while the item has New activity or is Marked unseen, and
       "Mark Unseen" otherwise. The command palette's "Mark Seen" and "Mark Unseen" act on what `Q` and
       `Shift+Q` would where the focus was as it opened: the item on show from the Detail pane or with the
@@ -131,8 +141,13 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
     - Atop the Issue and PR views of a **Read-only** Repository, a line says why, for each reason it holds
       ([token.md](token.md)). "you chose it in this Repository's settings" links to the Repository's page in
       Settings, which switches the choice ([settings.md](settings.md)).
-    - The Issue view shows the title, an author line, the Origin PRs, the description, and recent comments,
-      with a box to comment. The author line says who opened the Issue and how long ago, with the date and
+    - The Issue view shows the title, an author line, the Origin PRs, the description, and recent comments
+      and events, with a box to comment. Between the comments it shows the recent events, one line each, in
+      time order: who did what, and how long ago, with the date and time in the tooltip. A cross-reference
+      and a hand link name the PR or Issue they point at, a referenced commit its short SHA and first line,
+      a close whether it was completed or not planned, a rename the title it had, a label event the label,
+      and an assignment the assignee. Each list says how many earlier comments or events only GitHub holds.
+      The author line says who opened the Issue and how long ago, with the date and
       time in its tooltip, how many comments it has, and whom it is assigned to, if anyone. Each PR's line
       in the Origin PRs gives its last update in its tooltip, as does each Backport's, and the line that
       folds the merged PRs gives the latest of theirs, so no PR's time takes room on a line
@@ -282,8 +297,8 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
 - A small floating panel sits in the window's bottom-right corner and says what the last action on an item
   did ([#1072](https://github.com/tsugiki/tsugiki/issues/1072)). It sits above the status bar at the height
   the bar draws, or at the window's bottom edge while the bar draws nothing, over the rail's foot while the
-  rail is open. While the performance HUD shows, the HUD keeps the bottom of the corner and the panel sits
-  above it. The panel takes no click, wheel or focus, so what it floats over still takes them, and the
-  pointer on it only holds its countdown. With no Detail pane open, the Issue list ends above the panel
-  wherever it sits, above the bar, the window's edge or the HUD, so the panel stays clear of its rows, the
-  cursor's included. [workbench.md](workbench.md) says which actions show it and how it behaves.
+  rail is open. While the performance HUD shows, it sits 8 px above the status bar at the height it draws
+  and the panel sits above the HUD. The panel takes no click, wheel or focus, so what it floats over still
+  takes them, and the pointer on it only holds its countdown. With no Detail pane open, the Issue list ends
+  above the panel wherever it sits, above the bar, the window's edge or the HUD, so the panel stays clear of
+  its rows, the cursor's included. [workbench.md](workbench.md) says which actions show it and how it behaves.

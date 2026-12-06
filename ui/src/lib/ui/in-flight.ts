@@ -21,6 +21,10 @@ function askingWords(asked: AskingGitHub): string {
       return `sync of ${asked.repository}`;
     case "read":
       return `read of ${asked.repository}#${String(asked.number)}`;
+    case "comment":
+      return `comment on ${asked.repository}#${String(asked.number)}`;
+    case "close":
+      return `close of ${asked.repository}#${String(asked.number)}`;
     case "fetch":
       return `fetch of ${asked.repository}#${String(asked.number)}`;
     case "search":

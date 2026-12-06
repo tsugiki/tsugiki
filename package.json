@@ -18,6 +18,7 @@
     "fmt": "npm run fmt -w ui && prettier --write scripts .github eslint.config.ts codecov.yml && cargo fmt --all",
     "test": "npm run vitest && npm run cargo-test && npm run stale-bindings",
     "e2e": "npm run e2e -w ui --",
+    "e2e:local": "node scripts/e2e.ts",
     "bench": "cargo bench -p tsugiki-core --features testing && npm run bench -w ui",
     "record": "cargo run -p tsugiki-core --features testing --example record",
     "tauri": "tauri",
@@ -41,7 +42,7 @@
     "machete": "cargo machete"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "2.12.4",
+    "@tauri-apps/cli": "2.12.6",
     "@types/node": "26.6.6",
     "jscpd": "5.4.3"
   }

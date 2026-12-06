@@ -35,8 +35,9 @@ export default defineConfig({
         "../scripts/doc-width.ts",
         "../scripts/prose-check.ts",
         "../scripts/changes.ts",
-        // coverage: runs the real gates or skips them, with its logic in scope.ts.
+        // coverage: runs the real gates or skips them, with its logic in gate-summary.ts and scope.ts.
         "../scripts/gates.ts",
+        "../scripts/gate-run.ts",
         // coverage: asks GitHub about a real PR and deletes a real branch, which no unit test can do.
         "../scripts/merged.ts",
         // coverage: makes and deletes a real worktree and runs npm ci, with its logic in worktrees.ts.
@@ -49,10 +50,24 @@ export default defineConfig({
         // coverage: downloads a real ty from GitHub and unpacks it, and asks rustup for rust-analyzer, which
         // no unit test can do; the Rust tests that start them run it.
         "../scripts/test-servers.ts",
+        // coverage: runs the real crate tests, with its reporting logic in crate-test-summary.ts.
+        "../scripts/test-crate.ts",
+        // coverage: runs the real release build and packaging, with reporting in artifact-summary.ts.
+        "../scripts/build.ts",
+        // coverage: launches the real coverage gates.
+        "../scripts/coverage-run.ts",
+        // coverage: captures the real commands' output on disk.
+        "../scripts/logged-command.ts",
+        // coverage: runs the real browser tests, with parsing in playwright-summary.ts.
+        "../scripts/e2e.ts",
+        // coverage: launches the real type checks.
+        "../scripts/typecheck.ts",
         // coverage: lists a real milestone's tickets on GitHub, with its logic in pr.ts and tickets.ts.
         "../scripts/next.ts",
         // coverage: reads the real open issues on GitHub, with its logic in tree.ts.
         "../scripts/print-tree.ts",
+        // coverage: reads a real milestone description on GitHub, with its logic in waves.ts.
+        "../scripts/print-waves.ts",
         // coverage: reads Claude Code's call from stdin, with its logic in shell-edits.ts.
         "../scripts/shell-edits-hook.ts",
         // coverage: checks the real window with real keys, which no unit test can do.

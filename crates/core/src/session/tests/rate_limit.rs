@@ -11,7 +11,7 @@ fn github_time(at: OffsetDateTime) -> String {
 }
 
 /// GitHub's answer that octocat is signed in, with 10 points left of an hour that resets at `reset`.
-fn signed_in_below_the_floor(reset: OffsetDateTime) -> Result<Reply, Unreachable> {
+pub(super) fn signed_in_below_the_floor(reset: OffsetDateTime) -> Result<Reply, Unreachable> {
     let reset = github_time(reset);
     reply_ok(&format!(
         r#"{{"data":{{"viewer":{{"login":"octocat"}},"rateLimit":{{"cost":1,"limit":5000,

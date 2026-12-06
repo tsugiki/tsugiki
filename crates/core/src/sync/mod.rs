@@ -15,7 +15,7 @@ mod refresh;
 mod searches;
 mod trees;
 
-pub use queue::{Progress, Syncs};
+pub use queue::{InboxDisplay, Progress, Syncs, WorkbenchDisplay};
 pub use searches::WORK_SEARCHES;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -42,7 +42,7 @@ use filters::{FilterWalk, walk_filters};
 use issues::{fetch_issues, fetch_named_issues};
 use loading::{Loading, load};
 use origins::fetch_origin;
-use refresh::{Changed, Poll, Probing};
+use refresh::{Changed, DISPLAYED_PROBE_LIMIT, Poll, Probing};
 use searches::search;
 use trees::read_cross_references;
 
@@ -400,15 +400,16 @@ impl UserWorkSync {
     /// Runs one step, then saves a first sync's place, so quitting, a crash or going offline comes back to
     /// the next page. A save that fails keeps the step, whose news still counts, for the next try to report.
     /// `settings` are the Repository's as they are now, which say which PRs a refresh reads ahead.
+    /// `displayed` names the bounded set of open PRs shown on screen for this Repository.
     fn step(
         &mut self,
         github: &GitHub,
         store: &Store,
-        settings: &RepositorySettings,
+        (settings, displayed): (&RepositorySettings, &[u32]),
     ) -> Result<Step, Error> {
         let step = match self.unsaved.take() {
             Some(step) => step,
-            None => self.advance(github, store, settings)?,
+            None => self.advance(github, store, (settings, displayed))?,
         };
         // The window must hear of what the step saved, and the closings wait for the next step that saves.
         if matches!(step, Step::Saved { .. })
@@ -535,9 +536,9 @@ impl UserWorkSync {
         &mut self,
         github: &GitHub,
         store: &Store,
-        settings: &RepositorySettings,
+        context: (&RepositorySettings, &[u32]),
     ) -> Result<Step, Error> {
-        github.asking(self.asked(), || self.advance_phase(github, store, settings))
+        github.asking(self.asked(), || self.advance_phase(github, store, context))
     }
 
     /// Makes one request, or moves on to the next phase. A failure leaves the place it had, so the same step
@@ -546,7 +547,7 @@ impl UserWorkSync {
         &mut self,
         github: &GitHub,
         store: &Store,
-        settings: &RepositorySettings,
+        (settings, displayed): (&RepositorySettings, &[u32]),
     ) -> Result<Step, Error> {
         let link = Link {
             github,
@@ -567,11 +568,13 @@ impl UserWorkSync {
                     Some(phase) => self.phase = phase,
                     None => self.start_first_sync(store)?,
                 }
-                return self.advance(github, store, settings);
+                return self.advance(github, store, (settings, displayed));
             }
             Phase::CheckingList(poll) => refresh::check_list(&link, poll, &self.check)?,
             Phase::Polling(poll) => refresh::poll(&link, poll, &mut self.check)?,
-            Phase::FetchingChanged(changed) => refresh::fetch_changed(&link, changed, fetched)?,
+            Phase::FetchingChanged(changed) => {
+                refresh::fetch_changed(&link, changed, fetched, displayed)?
+            }
             Phase::Probing(probing) => refresh::probe(&link, probing)?,
             Phase::FetchingLackingIssues(asked) => {
                 refresh::fetch_lacking_issues(&link, asked, settings.conventions)?
@@ -618,7 +621,7 @@ impl UserWorkSync {
             };
             if let Some(next) = next {
                 self.phase = next;
-                return self.advance(github, store, settings);
+                return self.advance(github, store, (settings, displayed));
             }
         }
         if let (Kind::First(first_sync), Step::Searched | Step::Saved { .. } | Step::Recounted) =

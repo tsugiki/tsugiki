@@ -10,6 +10,14 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   - A merged or closed PR is fetched once, and then only when a refresh's poll sees its `updatedAt` move,
     so a comment on it, such as a Bot's that a backport failed, still arrives. The poll saves each changed
     Issue the database holds, whatever its state.
+  - Open PR mergeability (`CONFLICTING` or `MERGEABLE`) is cached in the database against the PR's head and
+    Target commits (`headRefOid` and `baseRefOid`), so Offline shows the last confirmed warning for the last
+    known commit pair (#1213). A PR on screen reads mergeability through its normal PR content read. On a
+    refresh, Tsugiki reads mergeability on fetched PRs and probes tracked open PRs and up to 50 displayed
+    open PR rows (from the open Issue view and active list) whose `updatedAt` did not move, so a Target
+    branch move still reaches the screen. `UNKNOWN` keeps a confirmed warning for the same commit pair and
+    retries on the next scheduled refresh; once head or Target moves, Tsugiki waits for a confirmed result
+    for the new pair and ignores late answers for older pairs.
   - Before it finishes, a refresh fetches each Issue that a PR the database holds links to and the
     database lacks, and saves it as any other Issue ([workbench.md](workbench.md), #980). A number
     GitHub refuses alone waits for the next refresh while the rest of its batch is saved, and a batch

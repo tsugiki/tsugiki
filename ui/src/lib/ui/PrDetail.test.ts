@@ -967,3 +967,20 @@ it("hands the focus the pane takes on to the Conversation beside the rail, which
 
   expect([alone, opened, button, document.activeElement]).toEqual([section, panel, railButton(), panel]);
 });
+
+it("shows an accessible merge-conflicts warning in the PR header for open and draft PRs only", async () => {
+  await shown({ ...view, merge_conflicts: true }, undefined);
+  expect(screen.getByRole("note", { name: "Merge conflicts" }).textContent).toBe("Merge conflicts");
+
+  cleanup();
+  await shown({ ...view, is_draft: true, merge_conflicts: true }, undefined);
+  expect(screen.getByRole("note", { name: "Merge conflicts" }).textContent).toBe("Merge conflicts");
+
+  cleanup();
+  await shown({ ...view, state: "CLOSED", merge_conflicts: true }, undefined);
+  expect(screen.queryByRole("note", { name: "Merge conflicts" })).toBeNull();
+
+  cleanup();
+  await shown({ ...view, state: "MERGED", merge_conflicts: true }, undefined);
+  expect(screen.queryByRole("note", { name: "Merge conflicts" })).toBeNull();
+});

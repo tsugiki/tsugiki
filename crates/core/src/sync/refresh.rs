@@ -26,6 +26,10 @@ use crate::repository_settings::RepositorySettings;
 use crate::store::{ChangeCheck, NarrowedResults, OVERLAP, SyncState};
 use crate::work::{conversations_to_read, reasons};
 
+/// The most displayed open PRs outside the user's tracked set that one refresh probes (#1213). Two probe
+/// batches keep request cost bounded even on a large Inbox or Filter.
+pub(super) const DISPLAYED_PROBE_LIMIT: usize = 2 * FETCH_BATCH;
+
 /// A refresh's poll: one request, and more only while a list has more that changed.
 pub(super) struct Poll {
     since: OffsetDateTime,
@@ -355,10 +359,11 @@ pub(super) fn fetch_changed(
     link: &Link<'_>,
     changed: &mut Changed,
     fetched: &mut BTreeSet<u32>,
+    displayed: &[u32],
 ) -> Result<Moved, Error> {
     if changed.ids.is_empty() {
         let next = Probing {
-            numbers: tracked_pull_requests(link, fetched)?,
+            numbers: probe_targets(link, fetched, displayed)?,
             walk: std::mem::take(&mut changed.walk),
         };
         return Ok((Step::Moved, Some(Phase::Probing(next))));
@@ -373,7 +378,7 @@ pub(super) fn fetch_changed(
         .filter(|pr| {
             stored
                 .get(&pr.number)
-                .is_none_or(|kept| kept != *pr && kept.updated_at <= pr.updated_at)
+                .is_none_or(|kept| pr_facts_moved(kept, pr))
         })
         .collect();
     let touched: Vec<u32> = moved.iter().map(|pr| pr.number).collect();
@@ -390,28 +395,73 @@ pub(super) fn fetch_changed(
     Ok((Step::saved_if_any(touched), None))
 }
 
-/// The open PRs on the user's own lists, and the open Bot backports of what the user wrote or reviewed, that
-/// this refresh hasn't just fetched. A Bot backport's failed CI is New activity on its Origin PR, and CI
-/// doesn't move `updatedAt`.
-fn tracked_pull_requests(link: &Link<'_>, fetched: &BTreeSet<u32>) -> Result<Vec<u32>, Error> {
-    let Some(viewer) = link.store.last_login()? else {
-        return Ok(Vec::new());
-    };
+/// True when `incoming` changes `kept` once `UNKNOWN` / missing mergeability for the same commit pair is
+/// treated as keeping `kept`'s confirmed result (#1213).
+fn pr_facts_moved(kept: &PullRequestFacts, incoming: &PullRequestFacts) -> bool {
+    if kept.updated_at > incoming.updated_at {
+        return false;
+    }
+    if kept.head == incoming.head
+        && kept.base == incoming.base
+        && incoming.mergeability.is_none()
+        && kept.mergeability.is_some()
+    {
+        let effective = PullRequestFacts {
+            mergeability: kept.mergeability.clone(),
+            ..incoming.clone()
+        };
+        return *kept != effective;
+    }
+    kept != incoming
+}
+
+/// The open PRs to probe in this refresh: the user's tracked open PRs (and open Bot backports of what the
+/// user wrote or reviewed), plus up to [`DISPLAYED_PROBE_LIMIT`] open PRs displayed on screen outside the
+/// tracked set (#1213), excluding PRs this refresh fetched.
+fn probe_targets(
+    link: &Link<'_>,
+    fetched: &BTreeSet<u32>,
+    displayed: &[u32],
+) -> Result<Vec<u32>, Error> {
+    let viewer = link.store.last_login()?;
     let stored = link.store.pull_requests(link.repository)?;
-    let conventions = Conventions::for_repository(link.repository);
-    let merges = MergeCommits::of(&stored);
-    let is_the_users_backport = |pr: &PullRequestFacts| {
-        let link = backport_of(pr, conventions, &merges);
-        let origin = link.filter(|link| link.kind == BackportKind::Bot);
-        let origin = origin.and_then(|link| stored.iter().find(|held| held.number == link.origin));
-        pr.state == PrState::Open
-            && origin.is_some_and(|origin| origin.is_written_or_reviewed_by(&viewer))
-    };
-    let tracked = stored.iter().filter(|pr| {
-        !fetched.contains(&pr.number)
-            && (!reasons(pr, &viewer).is_empty() || is_the_users_backport(pr))
-    });
-    Ok(tracked.map(|pr| pr.number).collect())
+    let mut targets = Vec::new();
+    let mut seen = BTreeSet::new();
+    if let Some(viewer) = viewer {
+        let conventions = Conventions::for_repository(link.repository);
+        let merges = MergeCommits::of(&stored);
+        let is_the_users_backport = |pr: &PullRequestFacts| {
+            let link = backport_of(pr, conventions, &merges);
+            let origin = link.filter(|link| link.kind == BackportKind::Bot);
+            let origin =
+                origin.and_then(|link| stored.iter().find(|held| held.number == link.origin));
+            pr.state == PrState::Open
+                && origin.is_some_and(|origin| origin.is_written_or_reviewed_by(&viewer))
+        };
+        for pr in stored.iter().filter(|pr| {
+            !fetched.contains(&pr.number)
+                && (!reasons(pr, &viewer).is_empty() || is_the_users_backport(pr))
+        }) {
+            if seen.insert(pr.number) {
+                targets.push(pr.number);
+            }
+        }
+    }
+    let open_numbers: BTreeSet<u32> = stored
+        .iter()
+        .filter(|pr| pr.state == PrState::Open)
+        .map(|pr| pr.number)
+        .collect();
+    targets.extend(
+        displayed
+            .iter()
+            .copied()
+            .filter(|number| {
+                !fetched.contains(number) && open_numbers.contains(number) && seen.insert(*number)
+            })
+            .take(DISPLAYED_PROBE_LIMIT),
+    );
+    Ok(targets)
 }
 
 /// Asks which checks failed on a batch of the user's open PRs whose CI failed since Tsugiki last asked. A
@@ -447,7 +497,8 @@ fn read_failed_checks(link: &Link<'_>) -> Result<Step, Error> {
     Ok(Step::saved_if_any(touched))
 }
 
-/// Probes the next batch of the user's open PRs, for the CI and Reviews that don't move `updatedAt`.
+/// Probes the next batch of tracked and displayed open PRs for CI, Reviews, and mergeability that can
+/// change while `updatedAt` stays the same.
 pub(super) fn probe(link: &Link<'_>, probing: &mut Probing) -> Result<Moved, Error> {
     if probing.numbers.is_empty() {
         let read = read_failed_checks(link)?;
@@ -457,22 +508,9 @@ pub(super) fn probe(link: &Link<'_>, probing: &mut Probing) -> Result<Moved, Err
     let batch = link
         .github
         .probe_pull_requests(link.repository, &probing.numbers, FETCH_BATCH)?;
-    let stored = stored_pull_requests(link)?;
-    let updated: Vec<PullRequestFacts> = batch
-        .probes
-        .into_iter()
-        .filter_map(|probe| {
-            let held = stored.get(&probe.number)?;
-            let after = probe.applied_to(held);
-            (after != *held).then_some(after)
-        })
-        .collect();
-    let touched: Vec<u32> = updated.iter().map(|pr| pr.number).collect();
-    link.store.save_changed_pull_requests(
-        link.repository,
-        (updated, batch.activity),
-        touched.clone(),
-    )?;
+    let touched =
+        link.store
+            .save_probed_pull_requests(link.repository, batch.probes, batch.activity)?;
     drop(probing.numbers.drain(..batch.asked_for));
     Ok((Step::saved_if_any(touched), None))
 }
@@ -561,11 +599,11 @@ pub(super) fn read_ahead(
     };
     let step = match link.github.pull_request_content(link.repository, number) {
         Ok(read) => {
-            link.store.save_pull_request_content(
+            drop(link.store.save_pull_request_read(
                 link.repository,
                 number,
-                (read.content, read.updated_at),
-            )?;
+                (read.content, read.updated_at, read.merge),
+            )?);
             Step::Saved {
                 touched: vec![number],
             }

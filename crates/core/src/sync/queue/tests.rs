@@ -1568,3 +1568,43 @@ fn an_opened_trees_requests_are_in_flight_as_its_repositorys_sync() {
     assert_eq!(heard.try_iter().collect::<Vec<_>>(), [Some(sync), None]);
     harness.finish();
 }
+
+#[test]
+fn displayed_prs_prioritizes_open_issues_and_active_list_within_probe_limit() {
+    use crate::testing::gcmon;
+
+    let mut syncs = Syncs::default();
+    syncs.add_listed(plain(cpython()));
+    // Another Repository's displayed PRs are ignored while cpython is open.
+    syncs.set_displayed_workbench(&gcmon(), WorkbenchDisplay::View, vec![999]);
+    syncs.set_displayed_inbox(&gcmon(), InboxDisplay::Replace, vec![998]);
+    syncs.set_displayed_issue(&gcmon(), 7, vec![997]);
+    assert!(syncs.displayed.numbers().is_empty());
+
+    // Whole workbench read sets workbench without dropping inbox once inbox is active.
+    syncs.set_displayed_workbench(&cpython(), WorkbenchDisplay::Whole, vec![1, 2, 2]);
+    assert_eq!(syncs.displayed.numbers(), vec![1, 2]);
+
+    syncs.set_displayed_inbox(&cpython(), InboxDisplay::Replace, vec![10, 11]);
+    syncs.set_displayed_inbox(&cpython(), InboxDisplay::Append, vec![11, 12]);
+    // Sidebar refresh (whole: true) keeps Inbox ahead of Workbench.
+    syncs.set_displayed_workbench(&cpython(), WorkbenchDisplay::Whole, vec![1, 2]);
+    assert_eq!(syncs.displayed.numbers(), vec![10, 11, 12, 1, 2]);
+
+    // Open Issue rows take priority over the list, and closing the Issue removes them.
+    syncs.set_displayed_issue(&cpython(), 7, vec![30, 31]);
+    assert_eq!(syncs.displayed.numbers(), vec![30, 31, 10, 11, 12, 1, 2]);
+    syncs.closed_issue(&gcmon(), 7);
+    assert_eq!(syncs.displayed.numbers()[0], 30);
+    syncs.closed_issue(&cpython(), 7);
+    assert_eq!(syncs.displayed.numbers(), vec![10, 11, 12, 1, 2]);
+
+    // Switching back to a non-whole Workbench view clears Inbox and enforces DISPLAYED_PROBE_LIMIT.
+    let many: Vec<u32> = (100..200).collect();
+    syncs.set_displayed_workbench(&cpython(), WorkbenchDisplay::View, many);
+    assert_eq!(syncs.displayed.numbers().len(), DISPLAYED_PROBE_LIMIT);
+
+    // Clearing displayed PRs drops all surfaces.
+    syncs.clear_displayed();
+    assert!(syncs.displayed.numbers().is_empty());
+}

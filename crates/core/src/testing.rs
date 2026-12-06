@@ -129,6 +129,7 @@ pub fn pr_facts(number: u32) -> PullRequestFacts {
         merge_commit: None,
         base: None,
         head: None,
+        mergeability: None,
         off_default: None,
     }
 }

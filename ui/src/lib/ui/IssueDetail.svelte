@@ -17,7 +17,16 @@
   import StateIcon from "./StateIcon.svelte";
   import StateWords from "./StateWords.svelte";
   import { stampOf } from "./time";
-  import { ago, backportWords, commentCount, foldedTip, headline, updatedTip } from "./workbench-row";
+  import {
+    MERGE_CONFLICTS,
+    ago,
+    backportWords,
+    commentCount,
+    foldedTip,
+    hasMergeConflicts,
+    headline,
+    updatedTip,
+  } from "./workbench-row";
 
   let {
     repository,
@@ -243,7 +252,11 @@
                       <button
                         class={["link", { attention: view.needs_attention.includes(backport.number) }]}
                         onclick={openPr(backport.number)}>{backportWords(backport)}</button
-                      >
+                      >{#if hasMergeConflicts(backport)}<span
+                          class="conflicts"
+                          role="note"
+                          aria-label={MERGE_CONFLICTS}>{MERGE_CONFLICTS}</span
+                        >{/if}
                     </span>
                   {/each}
                 </small>
@@ -510,6 +523,10 @@
     display: inline-flex;
     gap: 4px;
     align-items: center;
+  }
+
+  .backports .conflicts {
+    color: var(--danger);
   }
 
   .fold {

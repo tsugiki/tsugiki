@@ -75,6 +75,7 @@ const TABLES: &[(&str, Diagram)] = &[
     ("unchecked_commits", Diagram::PullRequests),
     ("last_checks", Diagram::PullRequests),
     ("stale_reviews", Diagram::PullRequests),
+    ("pr_superseded_pairs", Diagram::PullRequests),
     ("viewer", Diagram::Issues),
     ("open_items", Diagram::Issues),
     ("issues", Diagram::Issues),

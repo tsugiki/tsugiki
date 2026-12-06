@@ -19,9 +19,12 @@ use super::pull_requests::{
 use super::{ConditionalGet, GitHub, RATE_LIMIT_FIELDS, Request, RestPath, Unreachable};
 use crate::conventions::Conventions;
 use crate::error::Error;
+use crate::facts::CommitSha;
 use crate::facts::activity::ItemActivity;
 use crate::facts::issues::IssueFacts;
-use crate::facts::pull_requests::{CiState, LatestReview, NodeId, PullRequestFacts};
+use crate::facts::pull_requests::{
+    CiState, LatestReview, MergeObservation, MergeableState, NodeId, PullRequestFacts,
+};
 use crate::filters::FilterQuery;
 use crate::login::Login;
 use crate::repository::{OpenItems, RepositoryName};
@@ -133,18 +136,22 @@ pub struct PollAnswer {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrProbe {
     pub number: u32,
+    /// GitHub's `updatedAt` at this probe, when the answer carried one.
+    pub updated_at: Option<OffsetDateTime>,
     pub ci: Option<CiState>,
     pub review_requests: Vec<Login>,
     pub latest_reviews: Vec<LatestReview>,
+    /// The `(head, base)` commit pair and `mergeable` state this probe observed.
+    pub merge: MergeObservation,
 }
 
 impl PrProbe {
-    /// `stored`, with what this probe read.
-    pub fn applied_to(self, stored: &PullRequestFacts) -> PullRequestFacts {
+    /// `stored`, with the CI and review facts this probe read.
+    pub fn applied_to(&self, stored: &PullRequestFacts) -> PullRequestFacts {
         PullRequestFacts {
             ci: self.ci,
-            review_requests: self.review_requests,
-            latest_reviews: self.latest_reviews,
+            review_requests: self.review_requests.clone(),
+            latest_reviews: self.latest_reviews.clone(),
             ..stored.clone()
         }
     }
@@ -187,6 +194,14 @@ pub(super) struct Listed<T> {
 #[serde(rename_all = "camelCase")]
 struct ProbeWire {
     number: u32,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    updated_at: Option<OffsetDateTime>,
+    #[serde(default)]
+    base_ref_oid: Option<String>,
+    #[serde(default)]
+    head_ref_oid: Option<String>,
+    #[serde(default)]
+    mergeable: Option<MergeableState>,
     review_requests: Nodes<ReviewRequestWire>,
     latest_reviews: Nodes<LatestReviewWire>,
     last_commit: Nodes<LastCommitNode>,
@@ -197,11 +212,18 @@ impl ProbeWire {
     /// The probe, and the Reviews its timeline lists. These Reviews have no comments for Conventions to read.
     fn into_parts(self) -> (PrProbe, ItemActivity) {
         let activity = pull_request_activity(self.number, self.timeline_items, Conventions::Github);
+        let merge = MergeObservation {
+            head: self.head_ref_oid.as_deref().and_then(CommitSha::parse),
+            base: self.base_ref_oid.as_deref().and_then(CommitSha::parse),
+            mergeable: self.mergeable,
+        };
         let probe = PrProbe {
             number: self.number,
+            updated_at: self.updated_at,
             ci: ci_of(self.last_commit),
             review_requests: requested_logins(self.review_requests),
             latest_reviews: reviews_of(self.latest_reviews),
+            merge,
         };
         (probe, activity)
     }
@@ -245,7 +267,7 @@ fn probe_query(numbers: &[u32]) -> String {
         .iter()
         .map(|number| {
             format!(
-                "p{number}: pullRequest(number: {number}) {{ number \
+                "p{number}: pullRequest(number: {number}) {{ number updatedAt baseRefOid headRefOid mergeable \
                  reviewRequests(first: 100) {{ nodes {{ requestedReviewer {{ \
                  ... on User {{ login }} ... on Bot {{ login }} }} }} }} \
                  latestReviews(first: 100) {{ nodes {{ author {{ login }} state }} }} \

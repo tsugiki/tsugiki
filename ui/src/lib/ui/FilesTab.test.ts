@@ -860,7 +860,10 @@ it("draws a change's removed rows beside its added ones side by side, and contex
   expect(spacer.style.height).toBe(`${String(10 * 20)}px`);
   // As wide as the tab, which jsdom makes 0 wide, and as far again as a side's longest line runs past
   // its half.
-  expect(spacer.style.minWidth).toBe("calc(0px + max(0px, 9ch - 0px + 56px))");
+  const expectedStyle = document.createElement("div").style;
+  expectedStyle.minWidth = "calc(0px + max(0px, 9ch - 0px + 56px))";
+  expect(expectedStyle.minWidth).not.toBe("");
+  expect(spacer.style.minWidth).toBe(expectedStyle.minWidth);
 });
 
 it("keeps a thread on a line in its side's column side by side, and the whole width otherwise", async () => {

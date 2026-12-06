@@ -6,8 +6,9 @@ use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSqlOutput, ValueRe
 use time::OffsetDateTime;
 
 use crate::facts::CommitSha;
+use crate::facts::activity::ActionHistoryId;
 use crate::facts::inbox_search::RowKind;
-use crate::facts::issue_content::{CommentId, HiddenReason};
+use crate::facts::issue_content::{CommentId, HiddenReason, IssueEvent};
 use crate::facts::issues::IssueState;
 use crate::facts::labels::Label;
 use crate::facts::patch_ids::PatchId;
@@ -81,17 +82,41 @@ impl FromSql for NodeColumn {
     }
 }
 
+/// An Issue event in a column, as JSON: its kind carries what the event names, and only the Issue view reads
+/// it (#1067).
+pub(super) struct EventColumn(pub(super) IssueEvent);
+
+impl ToSql for EventColumn {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        serde_json::to_string(&self.0)
+            .map(ToSqlOutput::from)
+            .map_err(Cause::from)
+            .map_err(rusqlite::Error::ToSqlConversionFailure)
+    }
+}
+
+impl FromSql for EventColumn {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        serde_json::from_str(value.as_str()?)
+            .map(Self)
+            .map_err(Cause::from)
+            .map_err(FromSqlError::Other)
+    }
+}
+
+/// Encodes integers as a JSON array string for SQLite's `json_each`.
+pub(super) fn json_integers(values: impl IntoIterator<Item = i64>) -> String {
+    let listed: Vec<String> = values.into_iter().map(|value| value.to_string()).collect();
+    format!("[{}]", listed.join(","))
+}
+
 /// Some Issue and PR numbers as one parameter: a JSON array, which a query reads with `json_each`, so one
 /// statement asks for all of them. A caller that asks with the same numbers more than once builds it once.
 pub struct Numbers(String);
 
 impl Numbers {
     pub fn of(numbers: impl IntoIterator<Item = u32>) -> Self {
-        let listed: Vec<String> = numbers
-            .into_iter()
-            .map(|number| number.to_string())
-            .collect();
-        Self(format!("[{}]", listed.join(",")))
+        Self(json_integers(numbers.into_iter().map(i64::from)))
     }
 }
 
@@ -241,6 +266,18 @@ macro_rules! number_column {
 }
 
 number_column!(CommentId, ReviewId, ThreadCommentId);
+
+impl ToSql for ActionHistoryId {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        Ok(ToSqlOutput::from(self.get()))
+    }
+}
+
+impl FromSql for ActionHistoryId {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        value.as_i64().map(Self::new)
+    }
+}
 
 /// A fieldless enum of GitHub's as text, spelled as GitHub spells it. The `match` makes a new variant name
 /// its text, and a test pins each text, because existing databases hold them.

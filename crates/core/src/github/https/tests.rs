@@ -6,6 +6,8 @@ use tsugiki_token::testing::refusal;
 
 use super::*;
 use crate::error::{Error, ErrorKind};
+use crate::github::issue_content::ADDED_COMMENT;
+use crate::github::testing::a_comment;
 use crate::token::WriteScope;
 
 const DATE: &str = "Tue, 10 Nov 2026 12:00:00 GMT";
@@ -41,18 +43,28 @@ fn a_graphql_body_holds_the_query_and_its_variables() {
 }
 
 #[test]
-fn each_recorded_query_passes_the_token_crates_check_for_a_read() {
+fn each_recorded_request_passes_the_token_crates_check_for_its_operation() {
     let mut checked = 0;
+    let write = a_comment();
+    let write_file = format!("{}.json", write.operation());
     for entry in std::fs::read_dir(crate::testing::recordings()).unwrap() {
         let path = entry.unwrap().path();
         let recording: Value =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        let request = Request {
-            operation: "Recorded",
-            query: Cow::Owned(recording["query"].as_str().unwrap().to_owned()),
-            variables: json!({}),
-        };
-        assert_eq!(refusal(&graphql_body(&request)), None, "{path:?}");
+        let query = recording["query"].as_str().unwrap();
+        if path
+            .file_name()
+            .is_some_and(|name| name == write_file.as_str())
+        {
+            assert_eq!(query, write.query(ADDED_COMMENT).unwrap());
+        } else {
+            let request = Request {
+                operation: "Recorded",
+                query: Cow::Borrowed(query),
+                variables: json!({}),
+            };
+            assert_eq!(refusal(&graphql_body(&request)), None, "{path:?}");
+        }
         checked += 1;
     }
     assert!(checked > 0);
@@ -98,6 +110,11 @@ fn a_request_that_got_no_answer_says_what_the_user_can_do() {
     let offline = NotSent::Offline("dns failed".to_owned());
     let dates = NotSent::CertificateDates("expired".to_owned());
     assert_eq!(reply("Op", Err(offline)).unwrap_err(), Unreachable::Offline);
+    let unconfirmed = NotSent::WriteOutcomeUnknown("connection closed".to_owned());
+    assert_eq!(
+        reply("Op", Err(unconfirmed)).unwrap_err(),
+        Unreachable::WriteOutcomeUnknown
+    );
     assert_eq!(
         conditional_reply(&issues(), Err(dates)).unwrap_err(),
         Unreachable::CertificateDates

@@ -20,8 +20,9 @@ use crate::github::points::HourPoints;
 use crate::github::replay::Replayer;
 use crate::github::testing::{
     Canned, RATE_LIMIT, SIGNED_IN, Scripted, answer, answered, dated, fetched_nodes, filter_page,
-    github, issue_item, item_answer, item_missing, page_info, pr_content, pr_item, pr_node,
-    pull_request_answer, reply_ok, search_page, signed_in_as,
+    github, issue_item, item_answer, item_missing, items_answer, items_refused, page_info,
+    pr_content, pr_item, pr_node, pull_request_answer, replied, reply_ok, search_page,
+    signed_in_as,
 };
 use crate::github::{Reply, Request, Transport, Unreachable};
 use crate::login::Login;
@@ -59,10 +60,53 @@ use time::OffsetDateTime;
 use tsugiki_test_git::{pass_on, wait_for_message};
 use tsugiki_token::testing::NO_GH;
 
+mod close;
+mod comment;
 mod held;
 mod in_flight;
 mod no_token;
 mod rate_limit;
+
+fn seeded_for_writes(name: &str) -> (Folders, TempPath) {
+    let (folders, folder) = temp_folders(name);
+    let db = Store::open(&folders.database()).unwrap();
+    db.save_issue_content(
+        &gcmon(),
+        7,
+        IssueContent {
+            id: Some(crate::facts::pull_requests::NodeId::new("I_7".to_owned())),
+            ..empty_conversation()
+        },
+    )
+    .unwrap();
+    db.save_pull_request_content(
+        &gcmon(),
+        8,
+        (
+            PullRequestContent {
+                conversation: IssueContent {
+                    id: Some(crate::facts::pull_requests::NodeId::new("PR_8".to_owned())),
+                    ..empty_conversation()
+                },
+                reviews: Vec::new(),
+                earlier_reviews: 0,
+                head: None,
+                pending: Vec::new(),
+            },
+            hours_ago(2),
+        ),
+    )
+    .unwrap();
+    db.close();
+    (folders, folder)
+}
+
+fn access(transport: impl Transport + 'static) -> GitHubAccess {
+    GitHubAccess {
+        transport: Box::new(transport),
+        token_from: SIGNED_IN,
+    }
+}
 
 /// A real store that keeps nothing once it closes.
 fn empty_store() -> Store {
@@ -573,10 +617,11 @@ fn a_query_typed_after_a_search_makes_the_older_answers_out_of_date() {
     let (refreshes, _done) =
         Refreshes::new(HOURLY, incoming, unheard(), listed(vec![plain_gcmon()]));
     to_github
-        .send(GitHubMessage::Search {
+        .send(GitHubMessage::Search(crate::fetching::InboxSearchAsk {
             repository: cpython(),
             text: "newer".to_owned(),
-        })
+            reply: mpsc::channel().0,
+        }))
         .unwrap();
 
     assert!(
@@ -628,16 +673,16 @@ fn wait_for_search(asked: &Receiver<(String, Value)>) {
     }
 }
 
-/// A session that searches gcmon for `text`, and what the database then holds as its answer.
+/// The reply to a search of gcmon for `text` and what the database then holds as its answer.
 fn after_searching(
     name: &str,
     (access, asked): (GitHubAccess, Receiver<(String, Value)>),
     text: &str,
-) -> Option<InboxSearch> {
+) -> (Result<(), Error>, Option<InboxSearch>) {
     let (folders, folder) = temp_folders(name);
     let (board, _seen) = watched_board();
     let session = Session::start(board, Ok(folders.clone()), reaching(access), HOURLY);
-    session.fetching().search(gcmon(), text.to_owned());
+    let result = session.fetching().search(gcmon(), text.to_owned());
     wait_for_search(&asked);
     session.stop(PLENTY);
 
@@ -648,14 +693,16 @@ fn after_searching(
         .read_snapshot(&gcmon(), move |snapshot| snapshot.inbox_search(&query))
         .unwrap();
     db.close();
-    answer
+    (result, answer)
 }
 
 #[test]
 fn a_search_the_window_types_is_asked_of_github_and_kept_for_the_inbox() {
     let access = scripted(vec![signed_in(), gcmon_issue_page()]);
 
-    let answer = after_searching("session-search-saved", access, "review:approved").unwrap();
+    let (result, answer) = after_searching("session-search-saved", access, "review:approved");
+    result.unwrap();
+    let answer = answer.unwrap();
 
     assert_eq!(answer.hits.len(), 1);
     assert_eq!(answer.hits[0].number, 7);
@@ -666,17 +713,269 @@ fn a_search_the_window_types_is_asked_of_github_and_kept_for_the_inbox() {
 fn a_search_github_cant_answer_says_the_problem_and_keeps_no_answer() {
     let access = scripted(vec![signed_in(), Err(Unreachable::Offline)]);
 
-    assert!(after_searching("session-search-offline", access, "fix").is_none());
+    let (result, cached) = after_searching("session-search-offline", access, "fix");
+    assert_eq!(result.unwrap_err().kind, ErrorKind::Offline);
+    assert!(cached.is_none());
 }
 
 #[test]
-fn a_search_github_refuses_is_logged_and_keeps_no_answer() {
+fn a_search_github_refuses_answers_why_and_keeps_no_answer() {
     let access = scripted(vec![
         signed_in(),
         reply_ok(r#"{"errors":[{"message":"Something broke"}]}"#),
     ]);
 
-    assert!(after_searching("session-search-refused", access, "fix").is_none());
+    let (result, cached) = after_searching("session-search-refused", access, "fix");
+    assert_eq!(
+        result.unwrap_err(),
+        Error::new(ErrorKind::QueryRefused, "GitHub said: Something broke")
+    );
+    assert!(cached.is_none());
+}
+
+#[test]
+fn an_inbox_search_with_no_token_answers_why() {
+    let access = GitHubAccess {
+        transport: Box::new(Canned(Err(Unreachable::Offline))),
+        token_from: NO_GH,
+    };
+    let (folders, _folder) = temp_folders("session-search-no-token");
+    let (board, _seen) = watched_board();
+    let session = Session::start(board, Ok(folders), reaching(access), HOURLY);
+    let result = session.fetching().search(gcmon(), "fix".to_owned());
+    session.stop(PLENTY);
+
+    assert_eq!(result.unwrap_err().kind, ErrorKind::NoToken);
+}
+
+/// Waits until GitHub is asked for the placeholders' facts, so the thread has answered before the session
+/// stops.
+fn wait_for_placeholders(asked: &Receiver<(String, Value)>) {
+    loop {
+        let (operation, _) = asked.recv_timeout(PLENTY).expect("the fill reaches GitHub");
+        if operation == "FetchItems" {
+            return;
+        }
+    }
+}
+
+#[test]
+fn placeholders_the_user_scrolls_to_are_fetched_once_and_kept() {
+    let answer = items_answer(&gcmon(), &[(7, issue_item(7, &gcmon())), (8, pr_item(8))]);
+    let (access, asked) = scripted(vec![signed_in(), answer]);
+    let (folders, folder) = temp_folders("session-fill-placeholders");
+    let (board, changes) = changes_board();
+    let session = Session::start(board, Ok(folders.clone()), reaching(access), HOURLY);
+
+    let handled = session
+        .fetching()
+        .fill_placeholders(gcmon(), vec![7, 8])
+        .unwrap();
+    assert_eq!(handled, [7, 8], "both placeholders were handled");
+    wait_for_placeholders(&asked);
+    let change = changes
+        .recv_timeout(PLENTY)
+        .expect("the fill tells the window");
+    assert_eq!(change.items, [7, 8]);
+
+    // The same placeholders again, and one the store now holds, ask GitHub nothing.
+    let again = session
+        .fetching()
+        .fill_placeholders(gcmon(), vec![7, 8])
+        .unwrap();
+    assert_eq!(again, [7, 8], "the core still says it handled both");
+    session.stop(PLENTY);
+
+    assert_eq!(
+        asked.try_iter().count(),
+        0,
+        "the fill's numbers are asked of GitHub once"
+    );
+    let db = OpenStore::of(folders.database(), folder);
+    let facts = db.reader.work_facts(&gcmon()).unwrap();
+    assert!(facts.issues.iter().any(|issue| issue.number == 7));
+    assert!(facts.pull_requests.iter().any(|pr| pr.number == 8));
+    db.close();
+}
+
+#[test]
+fn a_fill_whose_first_batch_github_shrank_asks_for_the_rest() {
+    // A 502 makes the client ask again for half the batch, and the fill then takes the numbers the answer
+    // didn't cover (#466).
+    let (access, asked) = scripted(vec![
+        signed_in(),
+        replied(502, "bad gateway"),
+        items_answer(&gcmon(), &[(7, issue_item(7, &gcmon()))]),
+        items_answer(&gcmon(), &[(8, pr_item(8))]),
+    ]);
+    let (folders, folder) = temp_folders("session-fill-shrunk");
+    let (board, _seen) = watched_board();
+    let session = Session::start(board, Ok(folders.clone()), reaching(access), HOURLY);
+
+    let handled = session
+        .fetching()
+        .fill_placeholders(gcmon(), vec![7, 8])
+        .unwrap();
+    assert_eq!(
+        handled,
+        [7, 8],
+        "the tail is asked for once the first batch shrinks"
+    );
+    let asked_again = (asked.try_iter())
+        .filter(|(operation, _)| operation == "FetchItems")
+        .count();
+    assert_eq!(
+        asked_again, 3,
+        "the 502 asks for the batch again, then the tail on its own"
+    );
+    session.stop(PLENTY);
+
+    let db = OpenStore::of(folders.database(), folder);
+    let facts = db.reader.work_facts(&gcmon()).unwrap();
+    assert!(facts.issues.iter().any(|issue| issue.number == 7));
+    assert!(facts.pull_requests.iter().any(|pr| pr.number == 8));
+    db.close();
+}
+
+#[test]
+fn a_fill_github_refuses_one_number_for_handles_it_and_asks_nothing_more_for_it() {
+    let (access, asked) = scripted(vec![signed_in(), items_refused(&gcmon(), 7)]);
+    let (folders, folder) = temp_folders("session-fill-refused");
+    let (board, _seen) = watched_board();
+    let session = Session::start(board, Ok(folders.clone()), reaching(access), HOURLY);
+
+    let handled = session
+        .fetching()
+        .fill_placeholders(gcmon(), vec![7, 8])
+        .unwrap();
+    wait_for_placeholders(&asked);
+    session.stop(PLENTY);
+
+    assert_eq!(
+        handled,
+        [7, 8],
+        "a refused number is handled, as a missing one is"
+    );
+    let db = OpenStore::of(folders.database(), folder);
+    assert!(db.reader.work_facts(&gcmon()).unwrap().issues.is_empty());
+    db.close();
+}
+
+#[test]
+fn a_fill_github_cant_answer_keeps_the_placeholders() {
+    let (access, asked) = scripted(vec![signed_in(), Err(Unreachable::Offline)]);
+    let (folders, folder) = temp_folders("session-fill-offline");
+    let (board, _seen) = watched_board();
+    let session = Session::start(board, Ok(folders.clone()), reaching(access), HOURLY);
+
+    let handled = session
+        .fetching()
+        .fill_placeholders(gcmon(), vec![7])
+        .unwrap();
+    assert!(
+        handled.is_empty(),
+        "GitHub answered nothing, so nothing was handled"
+    );
+    wait_for_placeholders(&asked);
+    session.stop(PLENTY);
+
+    let db = OpenStore::of(folders.database(), folder);
+    assert!(db.reader.work_facts(&gcmon()).unwrap().issues.is_empty());
+    db.close();
+}
+
+#[test]
+fn a_placeholder_github_has_nothing_under_isnt_fetched_again() {
+    // GitHub has nothing under 7, so the store keeps no item and a second scroll would ask again without the
+    // thread's own record of what it answered (#466).
+    let (access, asked) = scripted(vec![
+        signed_in(),
+        items_answer(&gcmon(), &[(7, Value::Null)]),
+        gcmon_issue_page(),
+    ]);
+    let (folders, _folder) = temp_folders("session-fill-missing");
+    let (board, _seen) = watched_board();
+    let session = Session::start(board, Ok(folders.clone()), reaching(access), HOURLY);
+
+    let handled = session
+        .fetching()
+        .fill_placeholders(gcmon(), vec![7])
+        .unwrap();
+    assert_eq!(
+        handled,
+        [7],
+        "an answer with no item still handled the number"
+    );
+    wait_for_placeholders(&asked);
+    // The search's answer proves the fill's turn is over, so the next call is not racing it.
+    session
+        .fetching()
+        .search(gcmon(), "fix".to_owned())
+        .unwrap();
+    wait_for_search(&asked);
+    let again = session
+        .fetching()
+        .fill_placeholders(gcmon(), vec![7])
+        .unwrap();
+    assert_eq!(again, [7]);
+    session.stop(PLENTY);
+
+    assert_eq!(
+        asked.try_iter().count(),
+        0,
+        "the batch is not fetched twice, though the store holds nothing of it"
+    );
+}
+
+#[test]
+fn a_fill_with_no_token_asks_nothing_and_the_window_asks_again_later() {
+    let access = GitHubAccess {
+        transport: Box::new(Canned(Err(Unreachable::Offline))),
+        token_from: NO_GH,
+    };
+    let (folders, _folder) = temp_folders("session-fill-no-token");
+    let (board, _seen) = watched_board();
+    let session = Session::start(board, Ok(folders), reaching(access), HOURLY);
+
+    let handled = session
+        .fetching()
+        .fill_placeholders(gcmon(), vec![7])
+        .unwrap();
+    session.stop(PLENTY);
+
+    assert!(
+        handled.is_empty(),
+        "no token asks nothing, so the window asks again once there is one"
+    );
+}
+
+#[test]
+fn a_fill_the_store_cant_keep_is_a_problem_and_leaves_the_numbers_to_ask_again() {
+    let (mut board, _seen) = watched_board();
+    let answer = items_answer(&gcmon(), &[(7, issue_item(7, &gcmon()))]);
+    let access = replying(vec![signed_in(), answer]);
+    let github = connect_alone(&mut quiet_board(), &empty_store(), access).unwrap();
+    let read = Reading {
+        github: &github,
+        queue: &unheard_refreshes(),
+        syncs: &Syncs::default(),
+    };
+
+    let filled = fill_placeholders(
+        &mut board,
+        &Store::stopped(),
+        &read,
+        Placeholders {
+            repository: &gcmon(),
+            numbers: &[7],
+        },
+    );
+
+    assert!(
+        filled.handled.is_empty(),
+        "the store kept nothing, so the window asks again"
+    );
+    assert!(filled.problem.is_some(), "the status bar says why");
 }
 
 #[test]
@@ -1234,6 +1533,7 @@ fn telling_through(
     Telling {
         changes: board.changes(),
         acted: Box::new(|_| {}),
+        undo: RefCell::new(Box::new(|_| {})),
         github,
         shown: board.shown(),
         refreshes_done,
@@ -1805,12 +2105,22 @@ fn named_for_github(message: GitHubMessage) -> String {
         GitHubMessage::Check { name, reply } => SessionMessage::Check { name, reply },
         GitHubMessage::Sync { repository } => SessionMessage::Sync { repository },
         GitHubMessage::Refresh => SessionMessage::Refresh,
+        GitHubMessage::Write(ask, _) => SessionMessage::Write(ask),
         GitHubMessage::Fetch(fetched) => SessionMessage::Fetch(fetched),
         GitHubMessage::Screen(moved) => SessionMessage::Screen(moved),
         GitHubMessage::FetchUnstored { item, reply } => {
             SessionMessage::FetchUnstored { item, reply }
         }
-        GitHubMessage::Search { repository, text } => SessionMessage::Search { repository, text },
+        GitHubMessage::Search(ask) => SessionMessage::Search(ask),
+        GitHubMessage::FillPlaceholders {
+            repository,
+            numbers,
+            reply,
+        } => SessionMessage::FillPlaceholders {
+            repository,
+            numbers,
+            reply,
+        },
         GitHubMessage::FilterSearch { repository, query } => {
             SessionMessage::FilterSearch { repository, query }
         }
@@ -4980,4 +5290,315 @@ fn a_session_refills_stale_links_the_open_repository_first_and_tells_the_window(
         assert_eq!(store.stale_links().unwrap(), None);
         assert_eq!(kept_fixes(&store), refilled_fixes());
     }
+}
+
+#[test]
+fn session_undo_reverts_archive_and_mute_and_invalidates_on_other_actions_or_clear() {
+    use crate::facts::activity::UndoAction;
+
+    let store = empty_store();
+    stores_issue_5_with_its_prs(&store);
+    let now = OffsetDateTime::now_utc();
+    let archive_5 = Marked::Archived {
+        repository: gcmon(),
+        key: ItemKey::Issue { number: 5 },
+        mark: SeenMark {
+            numbers: vec![5, 8],
+            up_to: Some(now),
+            findings: vec![],
+        },
+        put_away: PutAway::Now,
+        at: now,
+    };
+    let (tx1, rx1) = mpsc::channel();
+    let (tx2, rx2) = mpsc::channel();
+    let (tx3, rx3) = mpsc::channel();
+    let (tx4, rx4) = mpsc::channel();
+    let (tx5, rx5) = mpsc::channel();
+    let (tx6, rx6) = mpsc::channel();
+    let (tx7, rx7) = mpsc::channel();
+    let messages = vec![
+        // 1. Archive #5 -> Undo succeeds -> second Undo returns Nothing.
+        SessionMessage::Mark {
+            marked: archive_5,
+            asked: None,
+        },
+        SessionMessage::Undo {
+            repository: gcmon(),
+            expected_id: Some(1),
+            reply: tx1,
+        },
+        SessionMessage::Undo {
+            repository: gcmon(),
+            expected_id: None,
+            reply: tx2,
+        },
+        // 2. Mute #5 -> ClearUndo -> Undo returns Nothing.
+        SessionMessage::Mark {
+            marked: mute_5(),
+            asked: None,
+        },
+        SessionMessage::ClearUndo,
+        SessionMessage::Undo {
+            repository: gcmon(),
+            expected_id: None,
+            reply: tx3,
+        },
+        // 3. Mute #5 -> WindowLoaded clears undo -> Undo returns Nothing.
+        SessionMessage::Mark {
+            marked: mute_5(),
+            asked: None,
+        },
+        SessionMessage::Screen(ScreenMove::WindowLoaded),
+        SessionMessage::Undo {
+            repository: gcmon(),
+            expected_id: None,
+            reply: tx4,
+        },
+        // 4. Mute #5 -> Mark Seen clears undo -> Undo returns Nothing.
+        SessionMessage::Mark {
+            marked: mute_5(),
+            asked: None,
+        },
+        SessionMessage::Mark {
+            marked: Marked::Seen {
+                repository: gcmon(),
+                mark: SeenMark {
+                    numbers: vec![5],
+                    up_to: Some(now),
+                    findings: vec![],
+                },
+            },
+            asked: None,
+        },
+        SessionMessage::Undo {
+            repository: gcmon(),
+            expected_id: None,
+            reply: tx5,
+        },
+        // 5. Mute #5 -> Undo in different repo or with a mismatched entry ID returns Nothing.
+        SessionMessage::Mark {
+            marked: mute_5(),
+            asked: None,
+        },
+        SessionMessage::Undo {
+            repository: cpython(),
+            expected_id: None,
+            reply: tx6,
+        },
+        SessionMessage::Undo {
+            repository: gcmon(),
+            expected_id: Some(1),
+            reply: tx7,
+        },
+    ];
+    let keeper = quiet_keeper(0, cpython_gcmon(), messages);
+    keeper.run(&store);
+
+    assert_eq!(
+        rx1.recv().unwrap().unwrap(),
+        UndoOutcome::Undone {
+            action: UndoAction::Archive,
+            key: ItemKey::Issue { number: 5 },
+        }
+    );
+    assert_eq!(rx2.recv().unwrap().unwrap(), UndoOutcome::Nothing);
+    assert_eq!(rx3.recv().unwrap().unwrap(), UndoOutcome::Nothing);
+    assert_eq!(rx4.recv().unwrap().unwrap(), UndoOutcome::Nothing);
+    assert_eq!(rx5.recv().unwrap().unwrap(), UndoOutcome::Nothing);
+    assert_eq!(rx6.recv().unwrap().unwrap(), UndoOutcome::Nothing);
+    assert_eq!(rx7.recv().unwrap().unwrap(), UndoOutcome::Nothing);
+    assert!(issue_5_muted(&store));
+}
+
+#[test]
+fn session_undo_reverts_mute_with_reach_move_and_reports_conflict_or_store_error() {
+    use crate::facts::activity::UndoAction;
+
+    // 1. Mute #5 -> Undo reverts Mute and moves Reach back.
+    let store = empty_store();
+    stores_issue_5_with_its_prs(&store);
+    let (tx_mute, rx_mute) = mpsc::channel();
+    let messages = vec![
+        SessionMessage::Mark {
+            marked: mute_5(),
+            asked: None,
+        },
+        SessionMessage::Undo {
+            repository: gcmon(),
+            expected_id: None,
+            reply: tx_mute,
+        },
+    ];
+    quiet_keeper(0, cpython_gcmon(), messages).run(&store);
+    assert_eq!(
+        rx_mute.recv().unwrap().unwrap(),
+        UndoOutcome::Undone {
+            action: UndoAction::Mute,
+            key: ItemKey::Issue { number: 5 },
+        }
+    );
+    assert!(!issue_5_muted(&store));
+
+    // 2. Mute #5 -> external unmute -> Undo returns Refused with a reason.
+    // 3. Mute #5 -> closed store -> Undo returns Err(problem).
+    let store = empty_store();
+    stores_issue_5_with_its_prs(&store);
+    let (_sender, incoming) = mpsc::channel();
+    let mut board = quiet_board();
+    let (told, _github) = telling(&mut board);
+    let keeper = Keeper::new(
+        incoming,
+        unheard(),
+        Reads {
+            settings: listed(vec![cpython_gcmon()]),
+            reader: unopened_reader(),
+        },
+        told,
+    );
+    let (tx_conflict, rx_conflict) = mpsc::channel();
+    let (tx_err, rx_err) = mpsc::channel();
+    assert!(
+        keeper
+            .take(
+                &store,
+                SessionMessage::Mark {
+                    marked: mute_5(),
+                    asked: None,
+                },
+            )
+            .is_continue()
+    );
+    store
+        .unmute(&gcmon(), ItemKey::Issue { number: 5 })
+        .unwrap();
+    assert!(
+        keeper
+            .take(
+                &store,
+                SessionMessage::Undo {
+                    repository: gcmon(),
+                    expected_id: None,
+                    reply: tx_conflict,
+                },
+            )
+            .is_continue()
+    );
+    assert!(
+        keeper
+            .take(
+                &store,
+                SessionMessage::Mark {
+                    marked: mute_5(),
+                    asked: None,
+                },
+            )
+            .is_continue()
+    );
+    assert!(
+        keeper
+            .take(
+                &Store::stopped(),
+                SessionMessage::Undo {
+                    repository: gcmon(),
+                    expected_id: None,
+                    reply: tx_err,
+                },
+            )
+            .is_continue()
+    );
+
+    let refused = rx_conflict.recv().unwrap().unwrap();
+    assert!(matches!(refused, UndoOutcome::Refused { .. }));
+    assert!(rx_err.recv().unwrap().is_err());
+}
+
+#[test]
+fn session_records_successful_triage_actions_marks_undo_and_skips_failed_actions() {
+    use crate::facts::activity::{ActionHistoryPage, ItemAction, RecordedAction, UndoAction};
+
+    let store = empty_store();
+    stores_issue_5_with_its_prs(&store);
+    let (tx_undo, rx_undo) = mpsc::channel();
+    let (tx_refused, rx_refused) = mpsc::channel();
+    let messages = vec![
+        SessionMessage::Mark {
+            marked: mute_5(),
+            asked: None,
+        },
+        SessionMessage::Undo {
+            repository: gcmon(),
+            expected_id: None,
+            reply: tx_undo,
+        },
+        SessionMessage::Mark {
+            marked: mute_5(),
+            asked: None,
+        },
+        SessionMessage::Mark {
+            marked: Marked::Unmuted {
+                repository: gcmon(),
+                key: ItemKey::Issue { number: 5 },
+            },
+            asked: None,
+        },
+        SessionMessage::Undo {
+            repository: gcmon(),
+            expected_id: None,
+            reply: tx_refused,
+        },
+    ];
+    quiet_keeper(0, cpython_gcmon(), messages).run(&store);
+
+    assert_eq!(
+        rx_undo.recv().unwrap().unwrap(),
+        UndoOutcome::Undone {
+            action: UndoAction::Mute,
+            key: ItemKey::Issue { number: 5 },
+        }
+    );
+    // Unmute cleared the held Undo entry, so Undo returns Nothing and leaves history untouched.
+    assert_eq!(rx_refused.recv().unwrap().unwrap(), UndoOutcome::Nothing);
+
+    // A failed triage action against a stopped store leaves no entry.
+    let (_sender, incoming) = mpsc::channel();
+    let mut board = quiet_board();
+    let (told, _github) = telling(&mut board);
+    let keeper = Keeper::new(
+        incoming,
+        unheard(),
+        Reads {
+            settings: listed(vec![cpython_gcmon()]),
+            reader: unopened_reader(),
+        },
+        told,
+    );
+    assert!(
+        keeper
+            .take(
+                &Store::stopped(),
+                SessionMessage::Mark {
+                    marked: mute_5(),
+                    asked: None,
+                },
+            )
+            .is_continue()
+    );
+
+    let history = store
+        .action_history(&gcmon(), ActionHistoryPage::Latest)
+        .unwrap();
+    let item = |action| RecordedAction::Item {
+        action,
+        key: ItemKey::Issue { number: 5 },
+        title: Some(issue_facts(5).title),
+    };
+    assert_eq!(
+        crate::testing::history_actions(history),
+        vec![
+            (item(ItemAction::Unmute), false),
+            (item(ItemAction::Mute), false),
+            (item(ItemAction::Mute), true),
+        ]
+    );
 }

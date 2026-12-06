@@ -308,6 +308,12 @@ pub(super) struct PullRequestWire {
     timeline_items: Nodes<TimelineWire>,
 }
 
+impl PullRequestWire {
+    pub(super) fn repository(&self) -> &RepositoryName {
+        &self.repository.name_with_owner
+    }
+}
+
 impl CommitsWire {
     /// The facts of a PR off the default branch with this `description` and these commits.
     fn off_default(self, description: String) -> OffDefault {

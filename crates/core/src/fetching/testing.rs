@@ -12,9 +12,13 @@ pub(crate) fn named(message: SessionMessage) -> String {
     match message {
         SessionMessage::Fetch(Fetched::Issue(item)) => format!("Issue #{}", item.number),
         SessionMessage::Fetch(Fetched::PullRequest(item)) => format!("PR #{}", item.number),
+        SessionMessage::Write(_) => "comment".to_owned(),
         SessionMessage::Refresh => "refresh".to_owned(),
         SessionMessage::FetchUnstored { item, .. } => format!("fetch #{}", item.number),
-        SessionMessage::Search { text, .. } => format!("search {text}"),
+        SessionMessage::Search(ask) => format!("search {}", ask.text),
+        SessionMessage::FillPlaceholders { numbers, .. } => {
+            format!("fill placeholders {numbers:?}")
+        }
         SessionMessage::FilterSearch { query, .. } => format!("filter search {}", query.as_str()),
         SessionMessage::SettingsChanged(save) => match save.by() {
             SavedBy::HandEdit => format!("settings of {}", save.saved().name),
@@ -39,6 +43,8 @@ pub(crate) fn named(message: SessionMessage) -> String {
         },
         SessionMessage::Check { .. }
         | SessionMessage::Sync { .. }
+        | SessionMessage::Undo { .. }
+        | SessionMessage::ClearUndo
         | SessionMessage::Mark { .. }
         | SessionMessage::ShowMuted { .. }
         | SessionMessage::Patched(..)

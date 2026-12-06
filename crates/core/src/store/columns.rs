@@ -6,6 +6,7 @@ use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSqlOutput, ValueRe
 use time::OffsetDateTime;
 
 use crate::facts::CommitSha;
+use crate::facts::activity::ActionHistoryId;
 use crate::facts::inbox_search::RowKind;
 use crate::facts::issue_content::{CommentId, HiddenReason, IssueEvent};
 use crate::facts::issues::IssueState;
@@ -103,17 +104,19 @@ impl FromSql for EventColumn {
     }
 }
 
+/// Encodes integers as a JSON array string for SQLite's `json_each`.
+pub(super) fn json_integers(values: impl IntoIterator<Item = i64>) -> String {
+    let listed: Vec<String> = values.into_iter().map(|value| value.to_string()).collect();
+    format!("[{}]", listed.join(","))
+}
+
 /// Some Issue and PR numbers as one parameter: a JSON array, which a query reads with `json_each`, so one
 /// statement asks for all of them. A caller that asks with the same numbers more than once builds it once.
 pub struct Numbers(String);
 
 impl Numbers {
     pub fn of(numbers: impl IntoIterator<Item = u32>) -> Self {
-        let listed: Vec<String> = numbers
-            .into_iter()
-            .map(|number| number.to_string())
-            .collect();
-        Self(format!("[{}]", listed.join(",")))
+        Self(json_integers(numbers.into_iter().map(i64::from)))
     }
 }
 
@@ -263,6 +266,18 @@ macro_rules! number_column {
 }
 
 number_column!(CommentId, ReviewId, ThreadCommentId);
+
+impl ToSql for ActionHistoryId {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        Ok(ToSqlOutput::from(self.get()))
+    }
+}
+
+impl FromSql for ActionHistoryId {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        value.as_i64().map(Self::new)
+    }
+}
 
 /// A fieldless enum of GitHub's as text, spelled as GitHub spells it. The `match` makes a new variant name
 /// its text, and a test pins each text, because existing databases hold them.

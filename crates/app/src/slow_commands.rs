@@ -19,7 +19,7 @@ use tsugiki_core::calls::{Calls, CloseAction, ItemFetch, OnThisMachine, PrFiles,
 use tsugiki_core::definitions::{Answer, Index, ServerName, Waiting};
 use tsugiki_core::diff::{DiffRow, HeadLine};
 use tsugiki_core::error::{Error, ErrorKind};
-use tsugiki_core::facts::activity::ShowMuted;
+use tsugiki_core::facts::activity::{ActionHistory, ActionHistoryPage, ShowMuted};
 use tsugiki_core::filters::{FilterName, FilterQuery};
 use tsugiki_core::highlight::Span;
 use tsugiki_core::mirror::CloneRefusal;
@@ -419,6 +419,18 @@ pub(crate) fn inbox(
     calls: State<'_, Calls>,
 ) -> Result<Inbox, Error> {
     crate::read_inbox(repository, page, search, &calls)
+}
+
+/// Page `page` of a Repository's Action history, newest first (#1172). This waits on the database and
+/// never on GitHub (ADR 0018).
+#[tauri::command(async)]
+#[specta::specta]
+pub(crate) fn action_history(
+    repository: &str,
+    page: ActionHistoryPage,
+    calls: State<'_, Calls>,
+) -> Result<ActionHistory, Error> {
+    crate::read_action_history(repository, page, &calls)
 }
 
 /// The Issue view of Issue `number`, or nothing if Tsugiki doesn't hold it. This waits on the database and

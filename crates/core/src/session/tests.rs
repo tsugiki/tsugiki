@@ -5512,3 +5512,93 @@ fn session_undo_reverts_mute_with_reach_move_and_reports_conflict_or_store_error
     assert!(matches!(refused, UndoOutcome::Refused { .. }));
     assert!(rx_err.recv().unwrap().is_err());
 }
+
+#[test]
+fn session_records_successful_triage_actions_marks_undo_and_skips_failed_actions() {
+    use crate::facts::activity::{ActionHistoryPage, ItemAction, RecordedAction, UndoAction};
+
+    let store = empty_store();
+    stores_issue_5_with_its_prs(&store);
+    let (tx_undo, rx_undo) = mpsc::channel();
+    let (tx_refused, rx_refused) = mpsc::channel();
+    let messages = vec![
+        SessionMessage::Mark {
+            marked: mute_5(),
+            asked: None,
+        },
+        SessionMessage::Undo {
+            repository: gcmon(),
+            expected_id: None,
+            reply: tx_undo,
+        },
+        SessionMessage::Mark {
+            marked: mute_5(),
+            asked: None,
+        },
+        SessionMessage::Mark {
+            marked: Marked::Unmuted {
+                repository: gcmon(),
+                key: ItemKey::Issue { number: 5 },
+            },
+            asked: None,
+        },
+        SessionMessage::Undo {
+            repository: gcmon(),
+            expected_id: None,
+            reply: tx_refused,
+        },
+    ];
+    quiet_keeper(0, cpython_gcmon(), messages).run(&store);
+
+    assert_eq!(
+        rx_undo.recv().unwrap().unwrap(),
+        UndoOutcome::Undone {
+            action: UndoAction::Mute,
+            key: ItemKey::Issue { number: 5 },
+        }
+    );
+    // Unmute cleared the held Undo entry, so Undo returns Nothing and leaves history untouched.
+    assert_eq!(rx_refused.recv().unwrap().unwrap(), UndoOutcome::Nothing);
+
+    // A failed triage action against a stopped store leaves no entry.
+    let (_sender, incoming) = mpsc::channel();
+    let mut board = quiet_board();
+    let (told, _github) = telling(&mut board);
+    let keeper = Keeper::new(
+        incoming,
+        unheard(),
+        Reads {
+            settings: listed(vec![cpython_gcmon()]),
+            reader: unopened_reader(),
+        },
+        told,
+    );
+    assert!(
+        keeper
+            .take(
+                &Store::stopped(),
+                SessionMessage::Mark {
+                    marked: mute_5(),
+                    asked: None,
+                },
+            )
+            .is_continue()
+    );
+
+    let history = store
+        .action_history(&gcmon(), ActionHistoryPage::Latest)
+        .unwrap();
+    let item = |action| RecordedAction::Item {
+        action,
+        key: ItemKey::Issue { number: 5 },
+        title: Some(issue_facts(5).title),
+    };
+    assert_eq!(
+        crate::testing::history_actions(history),
+        vec![
+            (item(ItemAction::Unmute), false),
+            (item(ItemAction::Mute), false),
+            (item(ItemAction::Mute), true),
+        ]
+    );
+}

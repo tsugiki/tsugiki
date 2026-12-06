@@ -3059,3 +3059,58 @@ fn a_placeholder_the_window_scrolled_to_is_filled_and_an_empty_batch_asks_nothin
     assert_eq!(empty, Ok(json!([])));
     assert!(unknown.is_err(), "{unknown:?}");
 }
+
+#[test]
+fn action_history_lists_local_triage_actions_and_marks_undone_entries() {
+    let (folders, _root) = temp_folders("wired-action-history");
+    let wired = Wired::start(Ok(folders), no_network());
+
+    let asked = json!({ "id": 1, "listing": { "kind": "workbench", "view": { "kind": "whole" } } });
+    let hiding = json!({
+        "key": { "kind": "issue", "number": 7 },
+        "mark": { "numbers": [7], "up_to": null, "findings": [] }
+    });
+    assert_eq!(
+        wired.ask(
+            "archive",
+            json!({ "repository": CPYTHON, "hiding": hiding, "asked": asked }),
+        ),
+        Ok(Value::Null)
+    );
+    heard_until(&wired.acted, |answered| (answered["id"] == 1).then_some(()));
+
+    let before_undo = wired
+        .ask(
+            "action_history",
+            json!({ "repository": CPYTHON, "page": { "kind": "latest" } }),
+        )
+        .unwrap();
+    assert_eq!(before_undo["entries"].as_array().map(Vec::len), Some(1));
+    assert_eq!(before_undo["entries"][0]["action"], "archive");
+    assert_eq!(before_undo["entries"][0]["undone"], false);
+
+    let undone = wired
+        .ask("undo", json!({ "repository": CPYTHON, "expectedId": null }))
+        .unwrap();
+    assert_eq!(undone["kind"], "undone");
+
+    let after_undo = wired
+        .ask(
+            "action_history",
+            json!({ "repository": CPYTHON, "page": { "kind": "latest" } }),
+        )
+        .unwrap();
+    assert_eq!(after_undo["entries"].as_array().map(Vec::len), Some(1));
+    assert_eq!(
+        after_undo["entries"][0]["id"],
+        before_undo["entries"][0]["id"]
+    );
+    assert_eq!(after_undo["entries"][0]["undone"], true);
+
+    let invalid = wired.ask(
+        "action_history",
+        json!({ "repository": "not-a-repo", "page": { "kind": "latest" } }),
+    );
+    drop(wired.stop());
+    assert!(invalid.is_err(), "{invalid:?}");
+}

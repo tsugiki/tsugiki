@@ -114,6 +114,7 @@ vi.mock("$lib/data/bindings", async () => {
       syncActivity: async () => null,
       hourPoints: async () => null,
       undoAvailable: async () => null,
+      actionHistory: async () => ({ status: "ok", data: { entries: [], older: null } }),
       pointsBack: async () => null,
       inFlight: async () => null,
       cloning: async () => null,
@@ -1620,6 +1621,7 @@ describe("every action in the palette", () => {
       ["View: Inbox", null],
       ["View: Stale Reviews", null],
       ["View: Archived", null],
+      ["View: Action History", null],
       ["View: Pinned Issues", null],
       ["View: Sidebar as Icons", null],
     ]);
@@ -1676,6 +1678,7 @@ describe("every action in the palette", () => {
       ["View: Inbox", null],
       ["View: Stale Reviews", null],
       ["View: Archived", null],
+      ["View: Action History", null],
       ["View: Pinned Issues", null],
       ["View: Sidebar as Icons", null],
     ]);

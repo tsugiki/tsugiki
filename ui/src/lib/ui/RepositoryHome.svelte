@@ -1,6 +1,12 @@
 <script lang="ts">
   import { onDestroy, tick } from "svelte";
-  import { ActionNotice, authorWords, didWords, undoneWords } from "$lib/state/action-notice.svelte";
+  import {
+    ActionNotice,
+    authorWords,
+    didWords,
+    itemName,
+    undoneWords,
+  } from "$lib/state/action-notice.svelte";
   import type { GitHubItem } from "$lib/state/browser";
   import { lineOf, samePlace, type FileView, type HistoryPlace } from "$lib/state/file-view.svelte";
   import { hud } from "$lib/state/hud.svelte";
@@ -32,6 +38,7 @@
     isMuted,
     sameStop,
     WorkbenchState,
+    type ActionHistoryEntry,
     type Hiding,
     type ItemKey,
     type Landing,
@@ -71,6 +78,8 @@
   import StateIcon from "./StateIcon.svelte";
   import UnstoredDetail from "./UnstoredDetail.svelte";
   import {
+    actionTimeTip,
+    actionWords,
     ago,
     ageTip,
     detailWords,
@@ -99,6 +108,7 @@
     review_requests: "Nobody has asked you for a review.",
     stale_reviews: "No Review of yours is stale.",
     archived: "Nothing archived. E archives the item under the cursor.",
+    action_history: "No triage actions recorded for this Repository yet.",
     inbox: "Nothing open here yet. The first sync lists the open Issues and PRs as it finds them.",
     /** Names the key that pins as the user bound it, or none while it has none (#489). The words hold too
      * when each pin is Muted, which the view leaves out. */
@@ -268,6 +278,7 @@
   // again.
   $effect(() => {
     void workbench.items;
+    void workbench.actionHistory;
     readOlderNearEnd();
     fillPlaceholdersNearScreen();
   });
@@ -418,6 +429,12 @@
     swap(next);
     void next.load();
     if (next instanceof PrViewState) showFileView(next, fileView);
+  }
+
+  /** Opens the Issue or PR targeted by an Action history entry in the Detail pane (#1172). */
+  function openHistoryItem(entry: Extract<ActionHistoryEntry, { target: "item" }>) {
+    if (entry.title !== null) titles.set(entry.key.number, entry.title);
+    open({ number: entry.key.number, kind: entry.key.kind, issue: undefined });
   }
 
   /** Saves the Inbox's search as a Filter named `name` that searches `query`, and answers the core's reason
@@ -1204,8 +1221,11 @@
   }
 
   /** Whether the view selected keeps its own order, and so has no switch of order: the Inbox, the latest
-   * update first, and Archived, the last archived first. */
-  const ownOrder = () => workbench.selected.kind === "inbox" || workbench.selected.kind === "archived";
+   * update first, Archived, the last archived first, and Action history, newest first. */
+  const ownOrder = () =>
+    workbench.selected.kind === "inbox" ||
+    workbench.selected.kind === "archived" ||
+    workbench.selected.kind === "action_history";
 
   /** Whether the list greys the row of `row`: in the Inbox, each row a Muted author wrote that it shows
    * (#825). */
@@ -1225,6 +1245,7 @@
       { title: "View: Inbox", run: () => showView({ kind: "inbox" }) },
       { title: "View: Stale Reviews", run: () => showView({ kind: "stale_reviews" }) },
       { title: "View: Archived", run: () => showView({ kind: "archived" }) },
+      { title: "View: Action History", run: () => showView({ kind: "action_history" }) },
       { title: "View: Pinned Issues", run: () => showView({ kind: "pinned" }) },
       // Each shape but the one on show, so a hidden Sidebar offers both.
       ...(panes.hidden("sidebar") || !panes.sidebarIcons
@@ -1682,7 +1703,7 @@
     } else if ((key === "home" || key === "end") && forDetail(at)) {
       e.preventDefault();
       scrollDetailTo(key === "home" ? "start" : "end");
-    } else if (key === "arrowdown" || key === "arrowup") {
+    } else if ((key === "arrowdown" || key === "arrowup") && workbench.shown.kind !== "action_history") {
       e.preventDefault();
       moveCursor(key === "arrowdown" ? 1 : -1);
     } else if (
@@ -1941,7 +1962,11 @@
     <p role="alert">{`Tsugiki couldn't switch Show muted: ${workbench.showMutedProblem}`}</p>
   {/if}
   {#if workbench.olderError}
-    <p role="alert">{`Tsugiki can't read the Inbox's older items: ${workbench.olderError}`}</p>
+    <p role="alert">
+      {workbench.shown.kind === "action_history"
+        ? `Tsugiki can't read older Action history: ${workbench.olderError}`
+        : `Tsugiki can't read the Inbox's older items: ${workbench.olderError}`}
+    </p>
   {/if}
   {#if panes.problem}
     <p role="alert">{panes.problem}</p>
@@ -2038,9 +2063,13 @@
     />
   {/if}
   {#if !panes.hidden("list")}
+    {@const isActionHistory = workbench.shown.kind === "action_history"}
     {@const searchProgress = workbench.selected.kind === "inbox" ? workbench.searchProgress : undefined}
-    {@const noRows = workbench.items?.length === 0 && workbench.muted.length === 0}
-    {@const emptySearch = noRows && workbench.selected.kind === "inbox" && workbench.search.trim() !== ""}
+    {@const noRows = isActionHistory
+      ? workbench.actionHistory?.length === 0
+      : workbench.items?.length === 0 && workbench.muted.length === 0}
+    {@const emptySearch =
+      !isActionHistory && noRows && workbench.selected.kind === "inbox" && workbench.search.trim() !== ""}
     <!-- The list keeps the width the user gave it beside the Detail pane, and fills the window without
          one. -->
     <section
@@ -2124,6 +2153,42 @@
         {#if !emptySearch}
           <p>{EMPTY[workbench.selected.kind]}</p>
         {/if}
+      {:else if isActionHistory && workbench.actionHistory}
+        <ul class="lazy action-history" aria-label="Action history">
+          {#each workbench.actionHistory as entry (entry.id)}
+            <li class={["item", "history-item", { undone: entry.undone }]}>
+              <div class="row">
+                <span class="history-meta">
+                  <span class="history-action">
+                    <span>{actionWords(entry)}</span>
+                    {#if entry.undone}
+                      <small class="undone-badge">Undone</small>
+                    {/if}
+                  </span>
+                  <small class="age" title={actionTimeTip(entry)}>{ago(entry.at, clock.now)}</small>
+                </span>
+                <span class="headline">
+                  {#if entry.target === "item"}
+                    <button
+                      class="link title"
+                      onclick={() => {
+                        openHistoryItem(entry);
+                      }}
+                    >
+                      <span class="title-text">
+                        <code>{itemName(entry.key)}</code>{#if entry.title !== null}{` ${entry.title}`}{/if}
+                      </span>
+                    </button>
+                  {:else}
+                    <span class="history-author">
+                      <PersonLink login={entry.author} onopen={openPerson} />
+                    </span>
+                  {/if}
+                </span>
+              </div>
+            </li>
+          {/each}
+        </ul>
       {:else if workbench.items}
         <!-- The Inbox can hold every open item the cache does, so the browser draws only its rows on
              screen. -->
@@ -2566,6 +2631,38 @@
     padding: 7px 10px 7px 15px;
     font-size: 12px;
     color: var(--fg-muted);
+  }
+
+  /* Action history entries: action and timestamp above the target Item or author (#1172). */
+  .history-meta {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--fg-muted);
+  }
+
+  .history-action {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  .history-item.undone .history-action {
+    color: var(--fg-muted);
+  }
+
+  .undone-badge {
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--fg-muted);
+  }
+
+  .history-author {
+    font-size: 13px;
   }
 
   /* Windows' contrast themes draw every border in their own colour, the clear ones too, and drop the

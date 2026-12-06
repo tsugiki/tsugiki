@@ -67,6 +67,7 @@
     review_requests: "M1 8s2.5-5 7-5 7 5 7 5-2.5 5-7 5-7-5-7-5zM6 8a2 2 0 1 0 4 0 2 2 0 1 0-4 0",
     stale_reviews: "M2 8a6 6 0 1 0 12 0 6 6 0 1 0-12 0M8 4.5V8l2.5 1.5",
     archived: "M2 3h12v3H2zM3 6v7h10V6M6.5 9h3",
+    action_history: "M3 8a5 5 0 1 0 1.5-3.5L3 6M3 2.5V6h3.5M8 5.5V8l2 1.2",
     filter: "M2 3h12L9.5 8.5V13l-3 1.5V8.5z",
     pinned: "M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z",
   };
@@ -108,6 +109,7 @@
   {@render entry(ICONS.review_requests, "Review requests", { kind: "review_requests" }, reviewRequests)}
   {@render entry(ICONS.stale_reviews, "Stale reviews", { kind: "stale_reviews" }, staleReviews)}
   {@render entry(ICONS.archived, "Archived", { kind: "archived" })}
+  {@render entry(ICONS.action_history, "Action history", { kind: "action_history" })}
   {#if filters.length > 0}
     <span class="rule"></span>
   {/if}

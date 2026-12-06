@@ -27,7 +27,9 @@ use tsugiki_core::definitions::{
 use tsugiki_core::diff::{DiffOf, DiffRow, Found, HeadLine, PrAt};
 use tsugiki_core::error::{Error, ErrorKind};
 use tsugiki_core::facts::CommitSha;
-use tsugiki_core::facts::activity::{ItemKey, ShowMuted, UndoAvailable};
+use tsugiki_core::facts::activity::{
+    ActionHistory, ActionHistoryPage, ItemKey, ShowMuted, UndoAvailable,
+};
 use tsugiki_core::filters::{FilterQuery, OnWorkbench};
 use tsugiki_core::github::in_flight::InFlight;
 use tsugiki_core::github::points::HourPoints;
@@ -674,6 +676,15 @@ fn read_inbox(
     calls.inbox(RepositoryName::parse(repository)?, page, search)
 }
 
+/// Page `page` of a Repository's Action history, newest first (#1172).
+fn read_action_history(
+    repository: &str,
+    page: ActionHistoryPage,
+    calls: &Calls,
+) -> Result<ActionHistory, Error> {
+    calls.action_history(&RepositoryName::parse(repository)?, page)
+}
+
 fn read_issue(repository: &str, number: u32, calls: &Calls) -> Result<Option<IssueView>, Error> {
     calls.issue(RepositoryName::parse(repository)?, number)
 }
@@ -1215,6 +1226,7 @@ pub fn specta_builder<R: tauri::Runtime>() -> Builder<R> {
             slow_commands::on_this_machine,
             slow_commands::workbench,
             slow_commands::inbox,
+            slow_commands::action_history,
             slow_commands::search_inbox,
             slow_commands::fill_inbox_placeholders,
             slow_commands::issue,

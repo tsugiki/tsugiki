@@ -1,11 +1,14 @@
 // The Workbench's words for what the core says about an Issue or a PR.
 import {
   treeRows,
+  type ActionHistoryEntry,
   type Attention,
+  type AuthorAction,
   type BackportKind,
   type CantCheck,
   type CiState,
   type IssueItem,
+  type ItemAction,
   type ListedItem,
   type MuteAuthor,
   type PrState,
@@ -98,6 +101,30 @@ export function ago(updatedAt: string, now: Date): string {
   const time = elapsed(updatedAt, now);
   return time.unit === "now" ? "just now" : `${String(time.count)}${AGO_UNITS[time.unit]} ago`;
 }
+
+const ITEM_ACTION_WORDS: Record<ItemAction, string> = {
+  archive: "Archived",
+  unarchive: "Unarchived",
+  mute: "Muted",
+  unmute: "Unmuted",
+  mark_seen: "Marked seen",
+  mark_unseen: "Marked unseen",
+  pin: "Pinned",
+  unpin: "Unpinned",
+};
+
+const AUTHOR_ACTION_WORDS: Record<AuthorAction, string> = {
+  mute_author: "Muted author",
+  unmute_author: "Unmuted author",
+};
+
+/** The words for a recorded local triage action in Action history (#1172). */
+export function actionWords(entry: ActionHistoryEntry): string {
+  return entry.target === "item" ? ITEM_ACTION_WORDS[entry.action] : AUTHOR_ACTION_WORDS[entry.action];
+}
+
+/** A recorded triage action's date and time, for its tooltip beside its "… ago" (#1172). */
+export const actionTimeTip = (entry: { at: string }) => stampOf(entry.at);
 
 /** A PR's or a Backport's update, for the tooltip beside its "… ago". */
 export const updatedTip = (row: { updated_at: string }) => `Updated ${stampOf(row.updated_at)}`;

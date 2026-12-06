@@ -286,6 +286,11 @@ export const commands = {
 	 */
 	inbox: (repository: string, page: InboxPage_Deserialize, search: string) => typedError<Inbox_Serialize, Error_Serialize>(__TAURI_INVOKE("inbox", { repository, page, search })),
 	/**
+	 *  Page `page` of a Repository's Action history, newest first (#1172). This waits on the database and
+	 *  never on GitHub (ADR 0018).
+	 */
+	actionHistory: (repository: string, page: ActionHistoryPage) => typedError<ActionHistory_Serialize, Error_Serialize>(__TAURI_INVOKE("action_history", { repository, page })),
+	/**
 	 *  Sends the Inbox search to GitHub ahead of the sync's next step (#465). Returns why it failed (#1109).
 	 *  A blank text sends nothing.
 	 */
@@ -525,6 +530,57 @@ export type Acted_Serialize = Answered_Serialize;
  */
 export type Action = "command_palette" | "quick_open" | "go_to_definition" | "peek_definition" | "next_change" | "previous_change" | "next_thread" | "previous_thread" | "find_in_diff" | "toggle_sidebar" | "toggle_issue_list" | "next_pane" | "previous_pane" | "unfold" | "fold" | "toggle_detail_only" | "toggle_diff_view" | "toggle_files_mode" | "unfold_unchanged" | "toggle_rail_files" | "search_in_rail" | "next_tab" | "previous_tab" | "next_file" | "previous_file" | "send_comment" | "open_in_editor" | "local_mark" | "pin" | "pick_theme" | "reload_themes" | "go_back" | "go_forward" | "open_on_github" | "switch_repository" | "go_home" | "reset_layout" | "archive" | "mute" | "mute_author" | "undo" | "mark_seen" | "mark_unseen" | "open_settings" | "zoom_in" | "zoom_out" | "zoom_reset" | "toggle_hud" | "open_devtools" | "show_keys";
 
+/**  A page of a Repository's Action history (#1172). */
+export type ActionHistory = ActionHistory_Serialize | ActionHistory_Deserialize;
+
+/**  One recorded local triage action in a Repository's Action history (#1172). */
+export type ActionHistoryEntry = ActionHistoryEntry_Serialize | ActionHistoryEntry_Deserialize;
+
+/**  One recorded local triage action in a Repository's Action history (#1172). */
+export type ActionHistoryEntry_Deserialize = {
+	id: ActionHistoryId,
+	at: string,
+	undone: boolean,
+} & RecordedAction_Deserialize;
+
+/**  One recorded local triage action in a Repository's Action history (#1172). */
+export type ActionHistoryEntry_Serialize = {
+	id: ActionHistoryId,
+	at: string,
+	undone: boolean,
+} & RecordedAction_Serialize;
+
+/**
+ *  Monotonic Store row ID for a recorded local triage action, used as the paging cursor (#1172).
+ *  The window receives it as a JS number, which represents integers up to 2^53.
+ */
+export type ActionHistoryId = number;
+
+/**  The page of Action history the window asks for (#1172). */
+export type ActionHistoryPage = 
+/**  The newest batch of entries. */
+{ kind: "latest" } | 
+/**  The next older batch: entries older than `after`. */
+{ kind: "older"; after: ActionHistoryId } | 
+/**  Bounded refresh: entries newer than `after` plus updates to specific loaded `ids`. */
+{ kind: "updates"; after: ActionHistoryId; ids: ActionHistoryId[] };
+
+/**  A page of a Repository's Action history (#1172). */
+export type ActionHistory_Deserialize = {
+	/**  Recorded local triage actions, newest first. */
+	entries: ActionHistoryEntry_Deserialize[],
+	/**  Cursor for the next older page, or nothing once no older entry exists in the store. */
+	older?: ActionHistoryId | null,
+};
+
+/**  A page of a Repository's Action history (#1172). */
+export type ActionHistory_Serialize = {
+	/**  Recorded local triage actions, newest first. */
+	entries: ActionHistoryEntry_Serialize[],
+	/**  Cursor for the next older page, or nothing once no older entry exists in the store. */
+	older: ActionHistoryId | null,
+};
+
 /**  Whether the code under a thread has changed since it began. */
 export type Anchor = "current" | "outdated";
 
@@ -745,6 +801,9 @@ export type Attention_Serialize = {
 	/**  The newest first, each once. */
 	why: Why[],
 };
+
+/**  A local triage action taken on an author (#1172). */
+export type AuthorAction = "mute_author" | "unmute_author";
 
 /**  A Backport's kind: it shares its Origin PR's review state, or it gets a review of its own. */
 export type BackportKind = 
@@ -2153,6 +2212,9 @@ export type IssueView_Serialize = {
 	hidden: Hidden | null,
 } & IssueItem_Serialize;
 
+/**  A local triage action taken on an Issue or PR (#1172). */
+export type ItemAction = "archive" | "unarchive" | "mute" | "unmute" | "mark_seen" | "mark_unseen" | "pin" | "unpin";
+
 /**
  *  What a fetch of an Issue or a PR the database lacks found (#981). GitHub shares one number space between
  *  Issues and PRs, so the number turns out to be either.
@@ -3365,6 +3427,15 @@ export type ReadOnlyChoice = {
 	repository: RepositoryName,
 	read_only: boolean,
 };
+
+/**  Recorded local triage action and its target (#1172). */
+export type RecordedAction = RecordedAction_Serialize | RecordedAction_Deserialize;
+
+/**  Recorded local triage action and its target (#1172). */
+export type RecordedAction_Deserialize = { target: "item"; action: ItemAction; key: ItemKey; title?: string | null } | { target: "author"; action: AuthorAction; author: Login };
+
+/**  Recorded local triage action and its target (#1172). */
+export type RecordedAction_Serialize = { target: "item"; action: ItemAction; key: ItemKey; title: string | null } | { target: "author"; action: AuthorAction; author: Login };
 
 /**  A PR or an Issue that an event names: a cross-reference, or the PR a hand link connected. */
 export type Reference = {

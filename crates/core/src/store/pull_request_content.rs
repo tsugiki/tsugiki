@@ -156,6 +156,7 @@ pub(super) fn save(
     };
     let update = pull_requests::MergeUpdate {
         observed_at: Some(updated_at),
+        read_at: OffsetDateTime::now_utc(),
         merge,
         previous_updated_at: None,
     };

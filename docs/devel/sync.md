@@ -14,11 +14,12 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
     Target commits (`headRefOid` and `baseRefOid`), so Offline shows the last confirmed warning for the last
     known commit pair (#1213). A PR on screen reads mergeability through its normal PR content read. On a
     refresh, Tsugiki reads mergeability on fetched PRs and probes tracked open PRs and up to 50 additional
-    displayed open PR rows (from the open Issue view and active list) whose `updatedAt` did not move, so a
-    Target branch move still reaches the screen. `UNKNOWN` keeps a confirmed warning for the same commit pair
-    and retries on the next scheduled refresh; once head or Target moves, Tsugiki waits for a confirmed result
-    for the new pair, ignores a late answer for an older pair, and accepts a reset back to an older pair once
-    consecutive reads confirm it.
+    displayed open PR rows (from the open Issue view and active list, rotating across refreshes when more
+    than 50 untracked rows are shown) whose `updatedAt` did not move, so a Target branch move still reaches
+    the screen. `UNKNOWN` keeps a confirmed warning for the same commit pair and retries on the next
+    scheduled refresh; once head or Target moves, Tsugiki clears the old warning until a confirmed result for
+    the new pair arrives, rejects lagging answers for a superseded pair during a hold window, and accepts a
+    reset back to that pair once the hold elapses or `updatedAt` advances.
   - Before it finishes, a refresh fetches each Issue that a PR the database holds links to and the
     database lacks, and saves it as any other Issue ([workbench.md](workbench.md), #980). A number
     GitHub refuses alone waits for the next refresh while the rest of its batch is saved, and a batch

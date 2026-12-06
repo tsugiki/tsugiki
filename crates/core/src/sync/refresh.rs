@@ -9,7 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use time::OffsetDateTime;
 
 use super::filters::{FilterWalk, RefreshWalk, blames_the_search, can_narrow};
-use super::{Ahead, Asked, FETCH_BATCH, Link, Moved, Phase, Resumable, SEARCH_PAGE, Step};
+use super::{
+    Ahead, Asked, DisplayedProbe, FETCH_BATCH, Link, Moved, Phase, Resumable, SEARCH_PAGE, Step,
+};
 use crate::conventions::Conventions;
 use crate::error::Error;
 use crate::facts::activity::ItemActivity;
@@ -359,7 +361,7 @@ pub(super) fn fetch_changed(
     link: &Link<'_>,
     changed: &mut Changed,
     fetched: &mut BTreeSet<u32>,
-    displayed: &[u32],
+    displayed: &mut DisplayedProbe<'_>,
 ) -> Result<Moved, Error> {
     if changed.ids.is_empty() {
         let next = Probing {
@@ -417,11 +419,12 @@ fn pr_facts_moved(kept: &PullRequestFacts, incoming: &PullRequestFacts) -> bool 
 
 /// The open PRs to probe in this refresh: the user's tracked open PRs (and open Bot backports of what the
 /// user wrote or reviewed), plus up to [`DISPLAYED_PROBE_LIMIT`] open PRs displayed on screen outside the
-/// tracked set (#1213), excluding PRs this refresh fetched.
+/// tracked set (#1213), excluding PRs this refresh fetched. Excess untracked displayed PRs rotate across
+/// refreshes via `displayed.cursor`.
 fn probe_targets(
     link: &Link<'_>,
     fetched: &BTreeSet<u32>,
-    displayed: &[u32],
+    displayed: &mut DisplayedProbe<'_>,
 ) -> Result<Vec<u32>, Error> {
     let viewer = link.store.last_login()?;
     let stored = link.store.pull_requests(link.repository)?;
@@ -452,15 +455,29 @@ fn probe_targets(
         .filter(|pr| pr.state == PrState::Open)
         .map(|pr| pr.number)
         .collect();
-    targets.extend(
-        displayed
-            .iter()
-            .copied()
-            .filter(|number| {
-                !fetched.contains(number) && open_numbers.contains(number) && seen.insert(*number)
-            })
-            .take(DISPLAYED_PROBE_LIMIT),
-    );
+    let eligible: Vec<u32> = displayed
+        .numbers
+        .iter()
+        .copied()
+        .filter(|number| {
+            !fetched.contains(number) && open_numbers.contains(number) && seen.insert(*number)
+        })
+        .collect();
+    if eligible.len() <= DISPLAYED_PROBE_LIMIT {
+        *displayed.cursor = 0;
+        targets.extend(eligible);
+    } else {
+        let start = *displayed.cursor % eligible.len();
+        targets.extend(
+            eligible
+                .iter()
+                .cycle()
+                .skip(start)
+                .take(DISPLAYED_PROBE_LIMIT)
+                .copied(),
+        );
+        *displayed.cursor = (start + DISPLAYED_PROBE_LIMIT) % eligible.len();
+    }
     Ok(targets)
 }
 

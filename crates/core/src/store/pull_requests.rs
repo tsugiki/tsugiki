@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use rusqlite::types::FromSql;
 use rusqlite::{OptionalExtension, Statement, ToSql, named_params};
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 
 use super::activity::StateMove;
 use super::{Connection, TitledItem, TitledKind};
@@ -125,20 +125,26 @@ pub(super) const BACKPORT_FACTS: &str = "
     ) WITHOUT ROWID;
 ";
 
+/// Hold window during which a superseded `(head, base)` pair stays blocked at the same `updatedAt`, so
+/// lagging GitHub replicas can't restore an old warning while a real target or head reset recovers afterward
+/// (#1213).
+pub(super) const SUPERSEDED_HOLD: Duration = Duration::minutes(5);
+
 /// The last confirmed `PullRequest.mergeable` result for a `(head, base)` commit pair, and the commit pairs
-/// already superseded on a PR so a late response for an older pair can't restore an old warning when
+/// already superseded on a PR so lagging responses for an older pair can't restore an old warning when
 /// `updatedAt` stays the same (#1213). A PR stored before this starts unknown.
 pub(super) const MERGEABILITY: &str = "
     ALTER TABLE pull_requests ADD COLUMN mergeable TEXT;
     ALTER TABLE pull_requests ADD COLUMN mergeable_head TEXT;
     ALTER TABLE pull_requests ADD COLUMN mergeable_base TEXT;
     ALTER TABLE pull_requests ADD COLUMN mergeable_at INTEGER;
+    ALTER TABLE pull_requests ADD COLUMN mergeable_read_at INTEGER;
     CREATE TABLE pr_superseded_pairs (
         repository TEXT NOT NULL COLLATE NOCASE,
         number INTEGER NOT NULL,
         head TEXT NOT NULL,
         base TEXT NOT NULL,
-        seen_again INTEGER NOT NULL DEFAULT 0,
+        superseded_at INTEGER NOT NULL,
         PRIMARY KEY (repository, number, head, base),
         FOREIGN KEY (repository, number) REFERENCES pull_requests (repository, number)
     ) WITHOUT ROWID;
@@ -234,6 +240,7 @@ fn replace(
     let merge = observation_of(facts);
     let update = MergeUpdate {
         observed_at: Some(facts.updated_at),
+        read_at: OffsetDateTime::now_utc(),
         merge: &merge,
         previous_updated_at: held.map(|(_, at)| at),
     };
@@ -388,6 +395,7 @@ struct StoredMerge {
     tracked_head: Option<CommitSha>,
     tracked_base: Option<CommitSha>,
     tracked_at: Option<OffsetDateTime>,
+    tracked_read_at: Option<OffsetDateTime>,
 }
 
 fn read_stored_merge(
@@ -397,12 +405,14 @@ fn read_stored_merge(
 ) -> rusqlite::Result<Option<StoredMerge>> {
     connection
         .query_row(
-            "SELECT updated_at, head, base, mergeable, mergeable_head, mergeable_base, mergeable_at
+            "SELECT updated_at, head, base, mergeable, mergeable_head, mergeable_base, mergeable_at,
+                    mergeable_read_at
              FROM pull_requests WHERE repository = :repository AND number = :number",
             named_params! { ":repository": repository, ":number": number },
             |row| {
                 let UnixTime(updated_at) = row.get("updated_at")?;
                 let tracked_at: Option<UnixTime> = row.get("mergeable_at")?;
+                let tracked_read_at: Option<UnixTime> = row.get("mergeable_read_at")?;
                 Ok(StoredMerge {
                     updated_at,
                     head: row.get("head")?,
@@ -411,87 +421,48 @@ fn read_stored_merge(
                     tracked_head: row.get("mergeable_head")?,
                     tracked_base: row.get("mergeable_base")?,
                     tracked_at: tracked_at.map(|UnixTime(at)| at),
+                    tracked_read_at: tracked_read_at.map(|UnixTime(at)| at),
                 })
             },
         )
         .optional()
 }
 
-fn superseded_seen_again(
+fn superseded_at(
     connection: &Connection,
     repository: &RepositoryName,
     number: u32,
     (head, base): (&CommitSha, &CommitSha),
-) -> rusqlite::Result<Option<bool>> {
-    connection
-        .query_row(
-            "SELECT seen_again FROM pr_superseded_pairs
-             WHERE repository = :repository AND number = :number AND head = :head AND base = :base",
-            named_params! {
-                ":repository": repository,
-                ":number": number,
-                ":head": head,
-                ":base": base,
-            },
-            |row| row.get::<_, i64>(0).map(|flag| flag != 0),
-        )
-        .optional()
-}
-
-fn clear_revert_candidates(
-    connection: &Connection,
-    repository: &RepositoryName,
-    number: u32,
-) -> rusqlite::Result<()> {
-    connection
-        .execute(
-            "UPDATE pr_superseded_pairs SET seen_again = 0
-             WHERE repository = :repository AND number = :number AND seen_again != 0",
-            named_params! { ":repository": repository, ":number": number },
-        )
-        .map(drop)
-}
-
-fn mark_revert_candidate(
-    connection: &Connection,
-    repository: &RepositoryName,
-    number: u32,
-    (head, base): (&CommitSha, &CommitSha),
-) -> rusqlite::Result<()> {
-    connection
-        .execute(
-            "UPDATE pr_superseded_pairs
-             SET seen_again = CASE WHEN head = :head AND base = :base THEN 1 ELSE 0 END
-             WHERE repository = :repository AND number = :number",
-            named_params! {
-                ":repository": repository,
-                ":number": number,
-                ":head": head,
-                ":base": base,
-            },
-        )
-        .map(drop)
+) -> rusqlite::Result<Option<OffsetDateTime>> {
+    let sql = "SELECT superseded_at FROM pr_superseded_pairs
+               WHERE repository = :repository AND number = :number AND head = :head AND base = :base";
+    let asked = named_params! {
+        ":repository": repository,
+        ":number": number,
+        ":head": head,
+        ":base": base,
+    };
+    let row = connection.query_row(sql, asked, |row| row.get::<_, UnixTime>(0));
+    Ok(row.optional()?.map(|UnixTime(at)| at))
 }
 
 fn mark_superseded_pair(
     connection: &Connection,
-    repository: &RepositoryName,
-    number: u32,
+    (repository, number): (&RepositoryName, u32),
     (head, base): (&CommitSha, &CommitSha),
+    at: OffsetDateTime,
 ) -> rusqlite::Result<()> {
-    connection
-        .execute(
-            "INSERT INTO pr_superseded_pairs (repository, number, head, base, seen_again)
-             VALUES (:repository, :number, :head, :base, 0)
-             ON CONFLICT (repository, number, head, base) DO UPDATE SET seen_again = 0",
-            named_params! {
-                ":repository": repository,
-                ":number": number,
-                ":head": head,
-                ":base": base,
-            },
-        )
-        .map(drop)
+    let sql = "INSERT INTO pr_superseded_pairs (repository, number, head, base, superseded_at)
+               VALUES (:repository, :number, :head, :base, :at)
+               ON CONFLICT (repository, number, head, base) DO UPDATE SET superseded_at = :at";
+    let asked = named_params! {
+        ":repository": repository,
+        ":number": number,
+        ":head": head,
+        ":base": base,
+        ":at": at.unix_timestamp(),
+    };
+    connection.execute(sql, asked).map(drop)
 }
 
 fn forget_superseded_pair(
@@ -500,55 +471,128 @@ fn forget_superseded_pair(
     number: u32,
     (head, base): (&CommitSha, &CommitSha),
 ) -> rusqlite::Result<()> {
-    connection
-        .execute(
-            "DELETE FROM pr_superseded_pairs
-             WHERE repository = :repository AND number = :number AND head = :head AND base = :base",
-            named_params! {
-                ":repository": repository,
-                ":number": number,
-                ":head": head,
-                ":base": base,
-            },
-        )
-        .map(drop)
+    let sql = "DELETE FROM pr_superseded_pairs
+               WHERE repository = :repository AND number = :number AND head = :head AND base = :base";
+    let asked = named_params! {
+        ":repository": repository,
+        ":number": number,
+        ":head": head,
+        ":base": base,
+    };
+    connection.execute(sql, asked).map(drop)
 }
 
-/// Checks whether a commit pair is allowed to supersede the stored pair at the same `updatedAt`.
-/// A single late response for a superseded pair is rejected and marked as a revert candidate; a
-/// second consecutive observation of that same pair confirms a target or head reset.
-fn confirm_superseded_pair(
+/// Allows a superseded commit pair to replace the stored pair at the same `updatedAt` only once
+/// [`SUPERSEDED_HOLD`] has elapsed since it was superseded, so lagging replicas can't restore an old warning.
+fn allow_superseded_reset(
     connection: &Connection,
-    repository: &RepositoryName,
-    number: u32,
+    (repository, number): (&RepositoryName, u32),
     pair: (&CommitSha, &CommitSha),
+    read_at: OffsetDateTime,
 ) -> rusqlite::Result<bool> {
-    let Some(seen_again) = superseded_seen_again(connection, repository, number, pair)? else {
+    let Some(marked_at) = superseded_at(connection, repository, number, pair)? else {
         return Ok(true);
     };
-    if !seen_again {
-        mark_revert_candidate(connection, repository, number, pair)?;
+    if read_at < marked_at + SUPERSEDED_HOLD {
         return Ok(false);
     }
     forget_superseded_pair(connection, repository, number, pair)?;
     Ok(true)
 }
 
+fn keep_same_pair(
+    connection: &Connection,
+    (repository, number): (&RepositoryName, u32),
+    (stored, (obs_head, obs_base)): (&StoredMerge, (&CommitSha, &CommitSha)),
+    (confirmed, next_at, read_at): (Option<Mergeable>, OffsetDateTime, OffsetDateTime),
+) -> rusqlite::Result<bool> {
+    let next_state = confirmed.or(stored.state);
+    let next_read_at = stored.tracked_read_at.map_or(read_at, |at| at.max(read_at));
+    let pair_untracked = stored.tracked_head.as_ref() != Some(obs_head)
+        || stored.tracked_base.as_ref() != Some(obs_base);
+    let facts_changed = next_state != stored.state || (next_state.is_some() && pair_untracked);
+    let needs_write = facts_changed
+        || pair_untracked
+        || stored.tracked_at != Some(next_at)
+        || stored.tracked_read_at != Some(next_read_at);
+    if needs_write {
+        let sql = "UPDATE pull_requests
+                   SET mergeable = :state, mergeable_head = :head, mergeable_base = :base,
+                       mergeable_at = :at, mergeable_read_at = :read_at
+                   WHERE repository = :repository AND number = :number";
+        let asked = named_params! {
+            ":repository": repository,
+            ":number": number,
+            ":state": next_state,
+            ":head": obs_head,
+            ":base": obs_base,
+            ":at": next_at.unix_timestamp(),
+            ":read_at": next_read_at.unix_timestamp(),
+        };
+        let _ = connection.execute(sql, asked)?;
+    }
+    Ok(facts_changed)
+}
+
+/// Clears a cached mergeability result when a newer read reports a different `head` or `base` without the
+/// other commit, without caching a new result until a complete `(head, base)` pair arrives.
+fn invalidate_on_partial_move(
+    connection: &Connection,
+    (repository, number): (&RepositoryName, u32),
+    (stored, merge): (&StoredMerge, &MergeObservation),
+    (next_at, read_at): (OffsetDateTime, OffsetDateTime),
+) -> rusqlite::Result<bool> {
+    let current_head = stored.tracked_head.as_ref().or(stored.head.as_ref());
+    let current_base = stored.tracked_base.as_ref().or(stored.base.as_ref());
+    let head_moved = merge
+        .head
+        .as_ref()
+        .is_some_and(|head| current_head != Some(head));
+    let base_moved = merge
+        .base
+        .as_ref()
+        .is_some_and(|base| current_base != Some(base));
+    if !head_moved && !base_moved {
+        return Ok(false);
+    }
+    if let (Some(ch), Some(cb)) = (current_head, current_base) {
+        mark_superseded_pair(connection, (repository, number), (ch, cb), read_at)?;
+    }
+    let sql = "UPDATE pull_requests
+               SET mergeable = NULL, mergeable_head = :head, mergeable_base = :base,
+                   mergeable_at = :at, mergeable_read_at = :read_at,
+                   base = COALESCE(:base, base)
+               WHERE repository = :repository AND number = :number";
+    let asked = named_params! {
+        ":repository": repository,
+        ":number": number,
+        ":head": merge.head,
+        ":base": merge.base,
+        ":at": next_at.unix_timestamp(),
+        ":read_at": read_at.unix_timestamp(),
+    };
+    let _ = connection.execute(sql, asked)?;
+    let base_changed = merge.base.is_some() && stored.base != merge.base;
+    Ok(stored.state.is_some() || base_changed)
+}
+
 /// Inputs to [`keep_mergeability`] for one PR read.
 pub(super) struct MergeUpdate<'a> {
     pub(super) observed_at: Option<OffsetDateTime>,
+    pub(super) read_at: OffsetDateTime,
     pub(super) merge: &'a MergeObservation,
     pub(super) previous_updated_at: Option<OffsetDateTime>,
 }
 
 /// Keeps a `(head, base)` commit pair and confirmed `mergeable` observation for PR `number` (#1213).
 ///
-/// - Missing `head` or `base` leaves the stored pair and confirmed result alone.
+/// - Missing `head` or `base` caches no new result; if a newer `updatedAt` moves the known commit, any
+///   previous cached warning is cleared.
 /// - `UNKNOWN` for the same pair keeps a confirmed result.
 /// - A new head or Target commit supersedes the old pair and clears any confirmed result until a result for
 ///   the new pair arrives, even when `updatedAt` stays fixed.
-/// - A single late response for a superseded pair at the same `updatedAt` cannot restore an old pair or
-///   warning; a consecutive observation confirms a real target or head reset.
+/// - Lagging responses for a superseded pair at the same `updatedAt` can't restore an old pair or warning
+///   during [`SUPERSEDED_HOLD`]; a real target or head reset recovers once the hold elapses.
 ///
 /// Returns whether the stored `PullRequestFacts` changed (its `base` or confirmed `mergeability`).
 pub(super) fn keep_mergeability(
@@ -557,6 +601,7 @@ pub(super) fn keep_mergeability(
     number: u32,
     MergeUpdate {
         observed_at,
+        read_at,
         merge,
         previous_updated_at,
     }: MergeUpdate<'_>,
@@ -564,11 +609,6 @@ pub(super) fn keep_mergeability(
     let Some(stored) = read_stored_merge(connection, repository, number)? else {
         return Ok(false);
     };
-    let (Some(obs_head), Some(obs_base)) = (&merge.head, &merge.base) else {
-        return Ok(false);
-    };
-    let current_head = stored.tracked_head.as_ref().or(stored.head.as_ref());
-    let current_base = stored.tracked_base.as_ref().or(stored.base.as_ref());
     let current_at = stored
         .tracked_at
         .or(previous_updated_at)
@@ -577,50 +617,45 @@ pub(super) fn keep_mergeability(
         return Ok(false);
     }
     let strictly_newer = observed_at.is_some_and(|at| at > current_at);
+    if !strictly_newer && stored.tracked_read_at.is_some_and(|at| read_at < at) {
+        return Ok(false);
+    }
+    let next_at = observed_at.map_or(current_at, |at| at.max(current_at));
+    let (Some(obs_head), Some(obs_base)) = (&merge.head, &merge.base) else {
+        if strictly_newer {
+            return invalidate_on_partial_move(
+                connection,
+                (repository, number),
+                (&stored, merge),
+                (next_at, read_at),
+            );
+        }
+        return Ok(false);
+    };
+    let current_head = stored.tracked_head.as_ref().or(stored.head.as_ref());
+    let current_base = stored.tracked_base.as_ref().or(stored.base.as_ref());
     let pair = (obs_head, obs_base);
     let pair_moved = current_head != Some(obs_head) || current_base != Some(obs_base);
     let confirmed = merge.mergeable.and_then(MergeableState::confirmed);
-    let next_at = observed_at.map_or(current_at, |at| at.max(current_at));
     if !pair_moved {
-        clear_revert_candidates(connection, repository, number)?;
-        let next_state = confirmed.or(stored.state);
-        let facts_changed = next_state != stored.state
-            || (next_state.is_some()
-                && (stored.tracked_head.as_ref() != Some(obs_head)
-                    || stored.tracked_base.as_ref() != Some(obs_base)));
-        let needs_write = facts_changed
-            || stored.tracked_head.as_ref() != Some(obs_head)
-            || stored.tracked_base.as_ref() != Some(obs_base)
-            || stored.tracked_at != Some(next_at);
-        if needs_write {
-            let sql = "UPDATE pull_requests
-                       SET mergeable = :state, mergeable_head = :head, mergeable_base = :base,
-                           mergeable_at = :at
-                       WHERE repository = :repository AND number = :number";
-            let asked = named_params! {
-                ":repository": repository,
-                ":number": number,
-                ":state": next_state,
-                ":head": obs_head,
-                ":base": obs_base,
-                ":at": next_at.unix_timestamp(),
-            };
-            let _ = connection.execute(sql, asked)?;
-        }
-        return Ok(facts_changed);
+        return keep_same_pair(
+            connection,
+            (repository, number),
+            (&stored, pair),
+            (confirmed, next_at, read_at),
+        );
     }
     if strictly_newer {
         forget_superseded_pair(connection, repository, number, pair)?;
-    } else if !confirm_superseded_pair(connection, repository, number, pair)? {
+    } else if !allow_superseded_reset(connection, (repository, number), pair, read_at)? {
         return Ok(false);
     }
-    clear_revert_candidates(connection, repository, number)?;
     if let (Some(ch), Some(cb)) = (current_head, current_base) {
-        mark_superseded_pair(connection, repository, number, (ch, cb))?;
+        mark_superseded_pair(connection, (repository, number), (ch, cb), read_at)?;
     }
     let sql = "UPDATE pull_requests
                SET mergeable = :state, mergeable_head = :head, mergeable_base = :base,
-                   mergeable_at = :at, base = :obs_base
+                   mergeable_at = :at, mergeable_read_at = :read_at, base = :obs_base
                WHERE repository = :repository AND number = :number";
     let asked = named_params! {
         ":repository": repository,
@@ -629,6 +664,7 @@ pub(super) fn keep_mergeability(
         ":head": obs_head,
         ":base": obs_base,
         ":at": next_at.unix_timestamp(),
+        ":read_at": read_at.unix_timestamp(),
         ":obs_base": obs_base,
     };
     let _ = connection.execute(sql, asked)?;
@@ -658,7 +694,8 @@ pub(super) fn save_probed_in(
             .into_iter()
             .map(|pr| (pr.number, pr))
             .collect();
-    let now = OffsetDateTime::now_utc().unix_timestamp();
+    let read_at = OffsetDateTime::now_utc();
+    let now = read_at.unix_timestamp();
     let mut touched = Vec::new();
     let mut read_ahead = Vec::new();
     for probe in probes {
@@ -696,6 +733,7 @@ pub(super) fn save_probed_in(
         }
         let update = MergeUpdate {
             observed_at: probe.updated_at,
+            read_at,
             merge: &probe.merge,
             previous_updated_at: Some(stored.updated_at),
         };

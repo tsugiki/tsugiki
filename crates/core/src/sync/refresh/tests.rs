@@ -3366,20 +3366,21 @@ fn fetched_unknown_mergeability_on_same_commit_pair_keeps_confirmed_without_mark
 }
 
 #[test]
-fn tracked_displayed_prs_do_not_consume_untracked_displayed_probe_budget() {
+fn tracked_displayed_prs_do_not_consume_untracked_budget_and_overflow_rotates_across_refreshes() {
     use crate::testing::pr_facts;
 
     let harness = after_a_sync("displayed-probe-budget", vec![]);
     let mut prs = Vec::new();
     // 55 tracked open PRs (authored by viewer), followed by 55 untracked colleague open PRs.
-    let tracked_count = u32::try_from(DISPLAYED_PROBE_LIMIT).unwrap() + 5;
+    let limit = u32::try_from(DISPLAYED_PROBE_LIMIT).unwrap();
+    let tracked_count = limit + 5;
     for number in 1..=tracked_count {
         let mut pr = pr_facts(number);
         pr.author = Some(me());
         prs.push(pr);
     }
     let first_untracked = tracked_count + 1;
-    let last_untracked = tracked_count + u32::try_from(DISPLAYED_PROBE_LIMIT).unwrap() + 5;
+    let last_untracked = tracked_count + limit + 5;
     for number in first_untracked..=last_untracked {
         let mut pr = pr_facts(number);
         pr.author = Some(Login::new("colleague"));
@@ -3401,15 +3402,58 @@ fn tracked_displayed_prs_do_not_consume_untracked_displayed_probe_budget() {
         window_since: None,
     };
     let displayed: Vec<u32> = (1..=last_untracked).collect();
-    let targets = probe_targets(&link, &BTreeSet::new(), &displayed).unwrap();
+    let mut cursor = 0;
 
-    // All tracked PRs are included (newest/highest first from the store), plus DISPLAYED_PROBE_LIMIT
-    // untracked displayed PRs in display order.
-    let expected_untracked_end = first_untracked + u32::try_from(DISPLAYED_PROBE_LIMIT).unwrap();
-    let expected: Vec<u32> = (1..=tracked_count)
+    // Refresh 1: all tracked PRs plus the first DISPLAYED_PROBE_LIMIT untracked PRs.
+    let first = probe_targets(
+        &link,
+        &BTreeSet::new(),
+        &mut DisplayedProbe {
+            numbers: &displayed,
+            cursor: &mut cursor,
+        },
+    )
+    .unwrap();
+    let first_end = first_untracked + limit;
+    let expected_first: Vec<u32> = (1..=tracked_count)
         .rev()
-        .chain(first_untracked..expected_untracked_end)
+        .chain(first_untracked..first_end)
         .collect();
-    assert_eq!(targets, expected);
+    assert_eq!(first, expected_first);
+    assert_eq!(cursor, DISPLAYED_PROBE_LIMIT);
+
+    // Refresh 2: rotates to cover the 5 remaining untracked PRs beyond the cap, then wraps around.
+    let second = probe_targets(
+        &link,
+        &BTreeSet::new(),
+        &mut DisplayedProbe {
+            numbers: &displayed,
+            cursor: &mut cursor,
+        },
+    )
+    .unwrap();
+    let wrapped_end = first_untracked + limit - 5;
+    let expected_second: Vec<u32> = (1..=tracked_count)
+        .rev()
+        .chain(first_end..=last_untracked)
+        .chain(first_untracked..wrapped_end)
+        .collect();
+    assert_eq!(second, expected_second);
+    assert_eq!(cursor, DISPLAYED_PROBE_LIMIT - 5);
+
+    // Shrinking the displayed list within the cap resets the rotation cursor to 0.
+    let small: Vec<u32> = (first_untracked..first_untracked + 3).collect();
+    let third = probe_targets(
+        &link,
+        &BTreeSet::new(),
+        &mut DisplayedProbe {
+            numbers: &small,
+            cursor: &mut cursor,
+        },
+    )
+    .unwrap();
+    let expected_third: Vec<u32> = (1..=tracked_count).rev().chain(small).collect();
+    assert_eq!(third, expected_third);
+    assert_eq!(cursor, 0);
     harness.finish();
 }

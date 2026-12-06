@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use time::OffsetDateTime;
 
 use super::issues::fetch_issue_batch;
-use super::{Link, Step, UserWorkSync};
+use super::{DisplayedProbe, Link, Step, UserWorkSync};
 use crate::error::{Error, ErrorKind};
 use crate::filters::FilterQuery;
 use crate::github::GitHub;
@@ -153,12 +153,14 @@ pub enum InboxDisplay {
 struct DisplayedPrs {
     list: Vec<u32>,
     issues: BTreeMap<u32, Vec<u32>>,
+    probe_cursor: usize,
 }
 
 impl DisplayedPrs {
     fn clear(&mut self) {
         self.list.clear();
         self.issues.clear();
+        self.probe_cursor = 0;
     }
 
     fn set_list(&mut self, numbers: Vec<u32>) {
@@ -658,7 +660,18 @@ impl Syncs {
     ) -> Result<Option<Progress>, StepFailure> {
         self.not_before = None;
         let settings = self.settings_of(&tree.sync.repository);
-        let step = match tree.sync.step(github, store, (&settings, &[])) {
+        let mut unused_cursor = 0;
+        let step = match tree.sync.step(
+            github,
+            store,
+            (
+                &settings,
+                DisplayedProbe {
+                    numbers: &[],
+                    cursor: &mut unused_cursor,
+                },
+            ),
+        ) {
             Ok(step) => step,
             // One Issue's trouble mustn't stand in the way of the syncs behind it.
             Err(problem) if !problem.kind.speaks_for_all_of_github() => {
@@ -695,7 +708,18 @@ impl Syncs {
     ) -> Result<Option<Progress>, StepFailure> {
         self.not_before = None;
         let settings = self.settings_of(&search.sync.repository);
-        let step = match search.sync.step(github, store, (&settings, &[])) {
+        let mut unused_cursor = 0;
+        let step = match search.sync.step(
+            github,
+            store,
+            (
+                &settings,
+                DisplayedProbe {
+                    numbers: &[],
+                    cursor: &mut unused_cursor,
+                },
+            ),
+        ) {
             Ok(step) => step,
             Err(problem) => {
                 if problem.kind.speaks_for_all_of_github() {
@@ -739,12 +763,27 @@ impl Syncs {
         let is_open = self.is_open(&queued.sync.repository);
         queued.held_until = None;
         let settings = self.settings_of(&queued.sync.repository);
-        let displayed = if is_open {
-            self.displayed.numbers()
+        let (displayed, mut unused_cursor) = if is_open {
+            (self.displayed.numbers(), 0)
         } else {
-            Vec::new()
+            (Vec::new(), 0)
         };
-        let stepped = queued.sync.step(github, store, (&settings, &displayed));
+        let cursor = if is_open {
+            &mut self.displayed.probe_cursor
+        } else {
+            &mut unused_cursor
+        };
+        let stepped = queued.sync.step(
+            github,
+            store,
+            (
+                &settings,
+                DisplayedProbe {
+                    numbers: &displayed,
+                    cursor,
+                },
+            ),
+        );
         let stepped = match stepped.map(unfinished) {
             Ok(Some(stepped)) => stepped,
             Ok(None) => match queued.sync.finish(store) {

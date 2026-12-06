@@ -422,6 +422,10 @@ const DOCUMENTED: &[(&str, &[Action])] = &[
         &[Action::MuteAuthor],
     ),
     (
+        "Undo the last Archive or Mute, outside a text box",
+        &[Action::Undo],
+    ),
+    (
         "Mark seen / unseen, the row under the cursor or the Detail pane's item, by focus",
         &[Action::MarkSeen, Action::MarkUnseen],
     ),

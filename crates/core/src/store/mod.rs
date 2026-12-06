@@ -3,6 +3,7 @@
 //! a thread that runs its jobs in turn, so a caller waits only for the jobs ahead of its own on that
 //! connection.
 
+mod action_history;
 mod activity;
 mod columns;
 mod failed_checks;
@@ -24,7 +25,8 @@ mod schema;
 mod sync_state;
 
 pub use activity::{
-    Archiving, AuthorMuting, Flagging, Judged, Muting, Opened, PinId, PinTree, Seeing,
+    Archiving, AuthorMuting, Flagging, HideUndo, Judged, Muting, Opened, PinId, PinTree, Seeing,
+    UndoConflict,
 };
 
 use pull_requests::FirstSave;
@@ -45,10 +47,12 @@ use time::OffsetDateTime;
 
 use crate::conventions::Conventions;
 use crate::error::{Error, ErrorKind};
-use crate::facts::activity::{ActivityFacts, ItemActivity, ItemKey, ShowMuted};
+use crate::facts::activity::{
+    ActionHistory, ActionHistoryPage, ActivityFacts, ItemActivity, ItemKey, ShowMuted,
+};
 use crate::facts::filters::FilterResults;
 use crate::facts::inbox_search::InboxSearch;
-use crate::facts::issue_content::IssueContent;
+use crate::facts::issue_content::{IssueComment, IssueContent};
 use crate::facts::issues::{IssueFacts, IssuePlace, IssueState};
 use crate::facts::patch_ids::{CommitPatches, Findings, LastCheck, ReviewFacts, UncheckedCommit};
 use crate::facts::pull_request_content::PullRequestContent;
@@ -437,6 +441,55 @@ impl Store {
         saved.map_err(saying(CANT_WRITE))
     }
 
+    /// Stores the Issues and PRs a fill of the Inbox's placeholders fetched, in one transaction, as
+    /// `save_fetched_issues` and `save_unstored_pull_request` do each alone (#466). A PR updated since the
+    /// next refresh's poll starts may have opened since, as `save_unstored_pull_request` says.
+    pub fn save_fetched_items(
+        &self,
+        repository: &RepositoryName,
+        (issues, issue_events): (Vec<IssueFacts>, Vec<ItemActivity>),
+        pull_requests: Vec<(PullRequestFacts, ItemActivity)>,
+    ) -> Result<(), Error> {
+        let repository = repository.clone();
+        let saved = self.call(move |connection| {
+            let transaction = connection.transaction()?;
+            issues::save_in(&transaction, &repository, &issues, &issue_events)?;
+            let synced = sync_state::read(&transaction, &repository)?;
+            for (facts, activity) in pull_requests {
+                let first = if synced
+                    .as_ref()
+                    .is_some_and(|state| facts.updated_at >= state.changes_since())
+                {
+                    FirstSave::MayHaveOpened
+                } else {
+                    FirstSave::Loaded
+                };
+                let saving = (std::slice::from_ref(&facts), first);
+                pull_requests::save_in(&transaction, &repository, saving, &[activity])?;
+            }
+            transaction.commit()
+        })?;
+        saved.map_err(saying(CANT_WRITE))
+    }
+
+    /// Which of `numbers` the store doesn't hold as an Issue or a PR of `repository`, so a fill of the
+    /// Inbox's placeholders asks GitHub only for those (#466).
+    pub fn numbers_lacking(
+        &self,
+        repository: &RepositoryName,
+        numbers: &[u32],
+    ) -> Result<Vec<u32>, Error> {
+        let repository = repository.clone();
+        let asked = Numbers::of(numbers.iter().copied());
+        let held =
+            self.call(move |connection| read_held_numbers(connection, &repository, &asked))?;
+        let held = held.map_err(saying(CANT_READ))?;
+        Ok((numbers.iter())
+            .copied()
+            .filter(|number| !held.contains(number))
+            .collect())
+    }
+
     /// Stores `issues` of `repository` and what GitHub says happened on them, and keeps each of `issueless`
     /// as a number that will never name an Issue, which `named_issues_lacking` leaves out from then on
     /// (#980). One transaction holds it all.
@@ -492,6 +545,20 @@ impl Store {
         let saved =
             self.call(move |connection| failed_checks::save(connection, &repository, &read))?;
         saved.map_err(saying(CANT_WRITE))
+    }
+
+    /// Keeps a comment GitHub accepted on an Issue or PR, in one transaction.
+    pub(crate) fn save_accepted_comment(
+        &self,
+        repository: &RepositoryName,
+        number: u32,
+        comment: IssueComment,
+    ) -> Result<(), Error> {
+        let repository = repository.clone();
+        let save = move |connection: &mut Connection| {
+            issue_content::save_accepted_comment(connection, &repository, number, &comment)
+        };
+        self.call(save)?.map_err(saying(CANT_WRITE))
     }
 
     /// Replaces what's kept of what Issue `number` says.
@@ -644,8 +711,9 @@ impl Store {
     /// it's given, and acknowledges its findings, the Stale reviews the window drew on them (#908).
     pub fn mark_seen(&self, repository: &RepositoryName, seeing: Seeing) -> Result<(), Error> {
         let repository = repository.clone();
-        let saved =
-            self.call(move |connection| activity::mark_seen(connection, &repository, &seeing))?;
+        let now = OffsetDateTime::now_utc();
+        let saved = self
+            .call(move |connection| activity::mark_seen(connection, &repository, &seeing, now))?;
         saved.map_err(saying(CANT_WRITE))
     }
 
@@ -670,6 +738,17 @@ impl Store {
         archiving: Archiving,
         now: OffsetDateTime,
     ) -> Result<(), Error> {
+        self.archive_with_undo(repository, archiving, now).map(drop)
+    }
+
+    /// Archive on `archiving`'s item, returning the local state captured in the same transaction for Undo
+    /// (#1071).
+    pub fn archive_with_undo(
+        &self,
+        repository: &RepositoryName,
+        archiving: Archiving,
+        now: OffsetDateTime,
+    ) -> Result<HideUndo, Error> {
         let repository = repository.clone();
         let saved = self
             .call(move |connection| activity::archive(connection, &repository, &archiving, now))?;
@@ -722,8 +801,9 @@ impl Store {
     /// Unarchives the item `key` names.
     pub fn unarchive(&self, repository: &RepositoryName, key: ItemKey) -> Result<(), Error> {
         let repository = repository.clone();
+        let now = OffsetDateTime::now_utc();
         let saved =
-            self.call(move |connection| activity::unarchive(connection, &repository, key))?;
+            self.call(move |connection| activity::unarchive(connection, &repository, key, now))?;
         saved.map_err(saying(CANT_WRITE))
     }
 
@@ -735,16 +815,35 @@ impl Store {
         muting: Muting,
         now: OffsetDateTime,
     ) -> Result<(), Error> {
+        self.mute_with_undo(repository, muting, now).map(drop)
+    }
+
+    /// Mute on `muting`'s item, returning the local state captured in the same transaction for Undo (#1071).
+    pub fn mute_with_undo(
+        &self,
+        repository: &RepositoryName,
+        muting: Muting,
+        now: OffsetDateTime,
+    ) -> Result<HideUndo, Error> {
         let repository = repository.clone();
         let saved =
             self.call(move |connection| activity::mute(connection, &repository, &muting, now))?;
         saved.map_err(saying(CANT_WRITE))
     }
 
+    /// Verifies and restores a captured Archive or Mute in one transaction (#1071).
+    pub fn undo_hide(&self, undo: HideUndo) -> Result<Result<(), UndoConflict>, Error> {
+        let now = OffsetDateTime::now_utc();
+        let restored = self.call(move |connection| activity::undo_hide(connection, &undo, now))?;
+        restored.map_err(saying(CANT_WRITE))
+    }
+
     /// Unmutes the item `key` names.
     pub fn unmute(&self, repository: &RepositoryName, key: ItemKey) -> Result<(), Error> {
         let repository = repository.clone();
-        let saved = self.call(move |connection| activity::unmute(connection, &repository, key))?;
+        let now = OffsetDateTime::now_utc();
+        let saved =
+            self.call(move |connection| activity::unmute(connection, &repository, key, now))?;
         saved.map_err(saying(CANT_WRITE))
     }
 
@@ -765,15 +864,20 @@ impl Store {
     /// Unmutes `author`.
     pub fn unmute_author(&self, repository: &RepositoryName, author: &Login) -> Result<(), Error> {
         let (repository, author) = (repository.clone(), author.clone());
-        let saved =
-            self.call(move |connection| activity::unmute_author(connection, &repository, &author))?;
+        let now = OffsetDateTime::now_utc();
+        let job = move |connection: &mut Connection| {
+            activity::unmute_author(connection, &repository, &author, now)
+        };
+        let saved = self.call(job)?;
         saved.map_err(saying(CANT_WRITE))
     }
 
     /// Pins Issue `number` (#488), as `activity::pin` says.
     pub fn pin(&self, repository: &RepositoryName, number: u32) -> Result<(), Error> {
         let repository = repository.clone();
-        let saved = self.call(move |connection| activity::pin(connection, &repository, number))?;
+        let now = OffsetDateTime::now_utc();
+        let saved =
+            self.call(move |connection| activity::pin(connection, &repository, number, now))?;
         saved.map_err(saying(CANT_WRITE))
     }
 
@@ -892,6 +996,19 @@ impl Store {
     ) -> Result<Vec<crate::facts::activity::Activity>, Error> {
         let repository = repository.clone();
         let read = self.call(move |connection| activity::read(connection, &repository, number))?;
+        read.map_err(saying(CANT_READ))
+    }
+
+    /// A page of `repository`'s Action history, newest first (#1172).
+    #[cfg(test)]
+    pub fn action_history(
+        &self,
+        repository: &RepositoryName,
+        page: ActionHistoryPage,
+    ) -> Result<ActionHistory, Error> {
+        let repository = repository.clone();
+        let read =
+            self.call(move |connection| action_history::read(connection, &repository, page))?;
         read.map_err(saying(CANT_READ))
     }
 
@@ -1014,6 +1131,26 @@ fn write_last_login(connection: &Connection, login: &Login) -> rusqlite::Result<
             named_params! { ":login": login },
         )
         .map(drop)
+}
+
+/// Which of `numbers` `repository` holds as an Issue or a PR, for `Store::numbers_lacking` (#466).
+fn read_held_numbers(
+    connection: &mut Connection,
+    repository: &RepositoryName,
+    numbers: &Numbers,
+) -> rusqlite::Result<BTreeSet<u32>> {
+    let sql = "SELECT number FROM issues
+               WHERE repository = :repository
+                 AND number IN (SELECT value FROM json_each(:numbers))
+               UNION
+               SELECT number FROM pull_requests
+               WHERE repository = :repository
+                 AND number IN (SELECT value FROM json_each(:numbers))";
+    let mut statement = connection.prepare(sql)?;
+    let asked = named_params! { ":repository": repository, ":numbers": numbers };
+    statement
+        .query_map(asked, |row| row.get("number"))?
+        .collect::<rusqlite::Result<_>>()
 }
 
 // Add each read a screen waits on to `view_statements` in the tests, which check its plans (ADR 0017).
@@ -1218,7 +1355,7 @@ impl Snapshot<'_> {
 }
 
 /// Asks the read-only connection, from any thread. A question asked before the database opens waits for it.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) struct StoreReader {
     jobs: Weak<Sender<Job>>,
 }
@@ -1279,6 +1416,18 @@ impl StoreReader {
     pub fn titled_items(&self, repository: &RepositoryName) -> Result<Vec<TitledItem>, Error> {
         let repository = repository.clone();
         let read = self.call(move |connection| read_titled(connection, &repository))?;
+        read.map_err(saying(CANT_READ))
+    }
+
+    /// A page of `repository`'s Action history, newest first (#1172).
+    pub fn action_history(
+        &self,
+        repository: &RepositoryName,
+        page: ActionHistoryPage,
+    ) -> Result<ActionHistory, Error> {
+        let repository = repository.clone();
+        let read =
+            self.call(move |connection| action_history::read(connection, &repository, page))?;
         read.map_err(saying(CANT_READ))
     }
 

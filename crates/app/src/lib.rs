@@ -19,7 +19,7 @@ pub use startup::run;
 use tauri::State;
 use tauri_specta::{Builder, Event, collect_commands, collect_events};
 use tsugiki_core::build::Build;
-use tsugiki_core::calls::{Calls, ItemFetch, PrFiles};
+use tsugiki_core::calls::{Calls, ItemFetch, PrFiles, UndoOutcome};
 use tsugiki_core::definitions::{
     Answer, Code, DiffEnd, HitFile, HitLines, Lookup, OnIndex, OnWaiting, ServerName, ServerRow,
     Ticket,
@@ -27,7 +27,9 @@ use tsugiki_core::definitions::{
 use tsugiki_core::diff::{DiffOf, DiffRow, Found, HeadLine, PrAt};
 use tsugiki_core::error::{Error, ErrorKind};
 use tsugiki_core::facts::CommitSha;
-use tsugiki_core::facts::activity::{ItemKey, ShowMuted};
+use tsugiki_core::facts::activity::{
+    ActionHistory, ActionHistoryPage, ItemKey, ShowMuted, UndoAvailable,
+};
 use tsugiki_core::filters::{FilterQuery, OnWorkbench};
 use tsugiki_core::github::in_flight::InFlight;
 use tsugiki_core::github::points::HourPoints;
@@ -64,6 +66,16 @@ use tsugiki_core::workbench::{Answered, Asked, Workbench, WorkbenchView};
 #[specta::specta]
 fn about() -> tsugiki_core::About {
     tsugiki_core::about(&version(), Build::CURRENT)
+}
+
+/// The typed search clicking the person `login` runs (#472), as the core spells it, for the window to put in
+/// the Inbox's search box. This waits on nothing.
+#[tauri::command]
+#[specta::specta]
+fn person_query(login: &str) -> Result<String, Error> {
+    let login = Login::parse(login)
+        .ok_or_else(|| Error::new(ErrorKind::Internal, "The name doesn't name one person."))?;
+    Ok(FilterQuery::person(&login).as_str().to_owned())
 }
 
 /// Opens WebView2's DevTools for the window that asks, from the palette (#460). Only a development build
@@ -158,6 +170,15 @@ type LatestInFlight = LatestReader<Option<InFlight>>;
 #[tauri::command]
 #[specta::specta]
 fn in_flight(latest: State<'_, LatestInFlight>) -> Option<InFlight> {
+    latest.get()
+}
+
+type LatestUndo = LatestReader<Option<UndoAvailable>>;
+
+/// Which Archive or Mute entry Undo currently holds in memory, if any (#1071).
+#[tauri::command]
+#[specta::specta]
+fn undo_available(latest: State<'_, LatestUndo>) -> Option<UndoAvailable> {
     latest.get()
 }
 
@@ -269,15 +290,6 @@ fn check_mirrors_again(calls: State<'_, Calls>) {
 #[specta::specta]
 fn refresh(calls: State<'_, Calls>) {
     calls.refresh();
-}
-
-/// Sends the Inbox's search box text `search` to GitHub, which answers which rows it finds and how many,
-/// ahead of the sync's next step (#465), and returns at once. A blank text sends nothing.
-#[tauri::command]
-#[specta::specta]
-fn search_inbox(repository: &str, search: &str, calls: State<'_, Calls>) -> Result<(), Error> {
-    calls.search_inbox(RepositoryName::parse(repository)?, search);
-    Ok(())
 }
 
 /// Tells the core the user opened an Issue, which reads what it says from GitHub, and returns at once. Its
@@ -436,6 +448,15 @@ fn unpin(
 /// Turns "Show muted" on the Inbox of `repository` to `show` (#825), once the store has kept it.
 fn switch_show_muted_of(repository: &str, show: ShowMuted, calls: &Calls) -> Result<(), Error> {
     calls.switch_show_muted(RepositoryName::parse(repository)?, show)
+}
+
+/// Undoes the last successful Archive or Mute in `repository`, if one is held (#1071).
+fn undo_of(
+    repository: &str,
+    expected_id: Option<u32>,
+    calls: &Calls,
+) -> Result<UndoOutcome, Error> {
+    calls.undo(RepositoryName::parse(repository)?, expected_id)
 }
 
 /// Tells the core another view hides the Issue or PR the user opened, and returns at once.
@@ -653,6 +674,15 @@ fn read_inbox(
     calls: &Calls,
 ) -> Result<Inbox, Error> {
     calls.inbox(RepositoryName::parse(repository)?, page, search)
+}
+
+/// Page `page` of a Repository's Action history, newest first (#1172).
+fn read_action_history(
+    repository: &str,
+    page: ActionHistoryPage,
+    calls: &Calls,
+) -> Result<ActionHistory, Error> {
+    calls.action_history(&RepositoryName::parse(repository)?, page)
 }
 
 fn read_issue(repository: &str, number: u32, calls: &Calls) -> Result<Option<IssueView>, Error> {
@@ -1065,6 +1095,11 @@ struct PointsBackChanged(Option<PointsBack>);
 #[derive(Clone, Serialize, Type, Event)]
 struct InFlightChanged(Option<InFlight>);
 
+/// Sent when the in-memory Undo entry changes after a store commit, Undo, Repository switch or reload
+/// (#1071).
+#[derive(Clone, Serialize, Type, Event)]
+struct UndoChanged(Option<UndoAvailable>);
+
 /// Sent when a mirror's clone moves on, and when it ends, so the status bar can say.
 #[derive(Clone, Serialize, Type, Event)]
 struct CloningChanged(Option<Cloning>);
@@ -1123,6 +1158,7 @@ pub fn specta_builder<R: tauri::Runtime>() -> Builder<R> {
     Builder::<R>::new()
         .commands(collect_commands![
             about,
+            person_query,
             // Specta reads the types through `Wry`, and Tauri's handler takes the builder's runtime.
             open_devtools::<tauri::Wry>,
             status,
@@ -1162,6 +1198,8 @@ pub fn specta_builder<R: tauri::Runtime>() -> Builder<R> {
             unmute_author,
             pin,
             unpin,
+            undo_available,
+            slow_commands::undo,
             slow_commands::switch_show_muted,
             slow_commands::save_filter,
             settings,
@@ -1188,7 +1226,9 @@ pub fn specta_builder<R: tauri::Runtime>() -> Builder<R> {
             slow_commands::on_this_machine,
             slow_commands::workbench,
             slow_commands::inbox,
-            search_inbox,
+            slow_commands::action_history,
+            slow_commands::search_inbox,
+            slow_commands::fill_inbox_placeholders,
             slow_commands::issue,
             slow_commands::repository_state,
             slow_commands::repository_sync,
@@ -1201,6 +1241,8 @@ pub fn specta_builder<R: tauri::Runtime>() -> Builder<R> {
             slow_commands::pull_request_row,
             slow_commands::quick_open,
             slow_commands::fetch_item,
+            slow_commands::post_comment,
+            slow_commands::close_on_github,
             slow_commands::definitions,
             cancel_definitions,
             language_servers,
@@ -1233,7 +1275,8 @@ pub fn specta_builder<R: tauri::Runtime>() -> Builder<R> {
             HeadsFetched,
             HeadsFetchFailed,
             LanguageServersChanged,
-            TextSearchChanged
+            TextSearchChanged,
+            UndoChanged
         ])
 }
 

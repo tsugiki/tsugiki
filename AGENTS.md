@@ -19,6 +19,9 @@ read it before you search the code.
 
 ## Commands
 
+Pass `gh`, `git`, and `just` commands directly to the configured shell so their approval prefixes match.
+Use an explicit `pwsh -Command` wrapper only when the task needs a separate PowerShell process.
+
 Use [`just`](https://github.com/casey/just), and the `justfile` says how to install it. `just check` runs
 every test CI runs, once each, one at a time on a few cores, because someone is working on this computer while
 it runs. The Rust tests and the bindings check run inside `just coverage`, and `just cargo-test` and

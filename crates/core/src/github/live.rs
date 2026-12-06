@@ -59,6 +59,15 @@ impl Transport for Https {
 /// A Repository git can't read fails rather than asking for a password nobody sees: no terminal prompt, and
 /// no credential helper, since Git Credential Manager on Windows would open a sign-in window.
 pub(crate) fn start_git(args: &[&OsStr], input: &[u8]) -> io::Result<(StartedGit, ChildStderr)> {
+    start_git_with_env(args, input, &[])
+}
+
+/// The same, with the environment variables `envs` set for git.
+pub(crate) fn start_git_with_env(
+    args: &[&OsStr],
+    input: &[u8],
+    envs: &[(&str, &OsStr)],
+) -> io::Result<(StartedGit, ChildStderr)> {
     let mut command = tsugiki_lsp::set_up("git", |command| {
         command
             .args(["-c", "credential.helper="])
@@ -67,6 +76,7 @@ pub(crate) fn start_git(args: &[&OsStr], input: &[u8]) -> io::Result<(StartedGit
             .env("GCM_INTERACTIVE", "never")
             .env("LC_ALL", "C")
             .env("LANGUAGE", "C")
+            .envs(envs.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())

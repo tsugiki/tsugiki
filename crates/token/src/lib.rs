@@ -376,6 +376,20 @@ impl NodeId {
 pub enum Write {
     /// `addComment`: a comment on an Issue, or on a PR's Conversation, which `subject` names.
     AddComment { subject: NodeId, body: String },
+    /// Closes an Issue with its reason and, for a duplicate, the canonical Issue.
+    CloseIssue {
+        subject: NodeId,
+        reason: IssueCloseReason,
+    },
+    /// Closes a PR without merging it.
+    ClosePullRequest { subject: NodeId },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IssueCloseReason {
+    Completed,
+    NotPlanned,
+    Duplicate { canonical: NodeId },
 }
 
 /// The fixed text of a mutation, from which [`mutation_query`] writes its operation.
@@ -393,6 +407,16 @@ const ADD_COMMENT: Mutation = Mutation {
     input: "AddCommentInput",
     field: "addComment",
 };
+const CLOSE_ISSUE: Mutation = Mutation {
+    operation: "CloseIssue",
+    input: "CloseIssueInput",
+    field: "closeIssue",
+};
+const CLOSE_PULL_REQUEST: Mutation = Mutation {
+    operation: "ClosePullRequest",
+    input: "ClosePullRequestInput",
+    field: "closePullRequest",
+};
 
 impl Write {
     /// The name of the write's operation, by which the core logs the write and finds its recording.
@@ -405,6 +429,30 @@ impl Write {
         match self {
             Self::AddComment { subject, body } => {
                 serde_json::json!({ "input": { "subjectId": subject, "body": body } })
+            }
+            Self::CloseIssue { subject, reason } => {
+                #[derive(Serialize)]
+                #[serde(rename_all = "camelCase")]
+                struct Input<'a> {
+                    issue_id: &'a NodeId,
+                    state_reason: &'static str,
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    duplicate_issue_id: Option<&'a NodeId>,
+                }
+                let (state_reason, duplicate_issue_id) = match reason {
+                    IssueCloseReason::Completed => ("COMPLETED", None),
+                    IssueCloseReason::NotPlanned => ("NOT_PLANNED", None),
+                    IssueCloseReason::Duplicate { canonical } => ("DUPLICATE", Some(canonical)),
+                };
+                let input = Input {
+                    issue_id: subject,
+                    state_reason,
+                    duplicate_issue_id,
+                };
+                serde_json::json!({ "input": input })
+            }
+            Self::ClosePullRequest { subject } => {
+                serde_json::json!({ "input": { "pullRequestId": subject } })
             }
         }
     }
@@ -420,6 +468,8 @@ impl Write {
     fn mutation(&self) -> &'static Mutation {
         match self {
             Self::AddComment { .. } => &ADD_COMMENT,
+            Self::CloseIssue { .. } => &CLOSE_ISSUE,
+            Self::ClosePullRequest { .. } => &CLOSE_PULL_REQUEST,
         }
     }
 }
@@ -552,13 +602,14 @@ pub struct Reply {
     pub token_expiration: Option<String>,
 }
 
-/// The request didn't reach GitHub. Each kind carries the whole cause, for the log: a proxy that inspects
-/// TLS, for example.
+/// A request failed before GitHub answered. Each kind carries the cause for the log.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unreachable {
     /// No network, no answer in time, an address that isn't GitHub's, or a connection that failed some other
     /// way, a certificate that failed for a reason other than its dates among them.
     Offline(String),
+    /// A write may have reached GitHub before its answer was lost.
+    WriteOutcomeUnknown(String),
     /// The crate refused to send the request, which would fail the same way each time it was asked: a
     /// GraphQL body that isn't a read, or a write's selection that could add to the write.
     Refused(String),

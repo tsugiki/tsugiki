@@ -2861,9 +2861,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.17"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "piper"
@@ -4792,7 +4792,7 @@ checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
 name = "tsugiki-app"
-version = "0.3.6"
+version = "0.3.8"
 dependencies = [
  "log",
  "open",
@@ -4815,7 +4815,7 @@ dependencies = [
 
 [[package]]
 name = "tsugiki-core"
-version = "0.3.6"
+version = "0.3.8"
 dependencies = [
  "codspeed-divan-compat",
  "fs4",
@@ -4859,7 +4859,7 @@ dependencies = [
 
 [[package]]
 name = "tsugiki-lsp"
-version = "0.3.6"
+version = "0.3.8"
 dependencies = [
  "log",
  "process-wrap",
@@ -4873,11 +4873,11 @@ dependencies = [
 
 [[package]]
 name = "tsugiki-test-git"
-version = "0.3.6"
+version = "0.3.8"
 
 [[package]]
 name = "tsugiki-token"
-version = "0.3.6"
+version = "0.3.8"
 dependencies = [
  "rustls",
  "serde",
@@ -4888,7 +4888,7 @@ dependencies = [
 
 [[package]]
 name = "tsugiki-webview-keys"
-version = "0.3.6"
+version = "0.3.8"
 dependencies = [
  "webview2-com",
  "windows-core",

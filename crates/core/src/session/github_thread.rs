@@ -6,7 +6,7 @@
 //! request is out.
 
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
@@ -17,10 +17,13 @@ use crate::error::{Error, ErrorKind};
 use crate::facts::issue_content::IssueContent;
 use crate::facts::pull_request_content::PullRequestContent;
 use crate::fetching::{
-    Fetched, Fetching, Headless, Item, ItemFetch, ItemUnfetched, NoHead, ScreenMove,
+    Fetched, Fetching, Headless, InboxSearchAsk, Item, ItemFetch, ItemUnfetched, NoHead,
+    PLACEHOLDER_BATCH, ScreenMove, WriteAction, WriteAsk, WriteWait,
 };
 use crate::filters::FilterQuery;
+use crate::github::close::{Close, CloseFacts};
 use crate::github::in_flight::{self, AnnounceInFlight, Asking};
+use crate::github::item::Numbered;
 use crate::github::{GitHub, GitHubAccess};
 use crate::latest::{self, LatestReader, LatestWriter};
 use crate::repository::RepositoryName;
@@ -29,13 +32,13 @@ use crate::settings::SettingsView;
 use crate::status::{
     Account, Change, FailedRead, ItemUnread, LastSync, ReadFailure, Status, StatusBoard,
 };
-use crate::store::{ConversationSaved, HeadKept, Store};
+use crate::store::{ConversationSaved, HeadKept, Store, StoreReader};
 use crate::sync::{Progress, Syncs};
 use crate::token::TokenReads;
 
 use super::on_screen::OnScreen;
 use super::read_only::{ThreadParts, WriteJudge};
-use super::{Intervals, stopped_checking, unstored};
+use super::{Intervals, stopped_checking, unstored, write};
 
 /// What the GitHub thread is asked. The session passes it each demand on GitHub, and the Mirror worker asks
 /// it a Repository's size. It takes each between two sync steps, so the user's demands go ahead of the sync's
@@ -56,6 +59,7 @@ pub(super) enum GitHubMessage {
     },
     /// The user asked to refresh the open Repository now.
     Refresh,
+    Write(WriteAsk, StoreReader),
     /// The user saved the Filter that searches `query` in `repository`, whose first whole search runs ahead
     /// of the sync's next step (#471).
     FilterSearch {
@@ -72,9 +76,13 @@ pub(super) enum GitHubMessage {
         reply: Sender<ItemFetch>,
     },
     /// The user typed `text` in the Inbox's search box, which GitHub answers (#465).
-    Search {
+    Search(InboxSearchAsk),
+    /// The Inbox shows placeholders `numbers`, which the user scrolled to, so GitHub answers what they say
+    /// (#466). The reply names the numbers the thread handled, so the window can ask for the rest.
+    FillPlaceholders {
         repository: RepositoryName,
-        text: String,
+        numbers: Vec<u32>,
+        reply: Sender<Result<Vec<u32>, Error>>,
     },
     /// The size of a Repository on GitHub, which the Mirror worker asks before a clone.
     Size {
@@ -205,6 +213,9 @@ pub(super) struct Refreshes {
     pub(super) on_screen: RefCell<OnScreen>,
     /// The settings owner's view, which the syncs read each Repository's settings from.
     pub(super) settings: LatestReader<SettingsView>,
+    /// The Inbox placeholders the thread has answered since launch, by Repository: each waits for no request
+    /// again, whether GitHub had an item for it or not (#466).
+    pub(super) filled: RefCell<HashSet<(RepositoryName, u32)>>,
     /// How many of the user's refreshes it has done, and the copy the session counts those it passed on
     /// against.
     pub(super) refreshes_done: Cell<u64>,
@@ -236,6 +247,7 @@ pub(super) enum Turn {
     RefreshRepository,
     /// The user asked to refresh the open Repository.
     RefreshNow,
+    Write(WriteAsk, StoreReader),
     /// The window opened this Repository, so it needs to know when its last sync was.
     Opened(RepositoryName),
     /// An Issue or a PR on screen needs its conversation read from GitHub.
@@ -243,9 +255,13 @@ pub(super) enum Turn {
     /// The user asked for an Issue or a PR the database lacks, and waits for what the fetch found.
     FetchUnstored(Item, Sender<ItemFetch>),
     /// The user typed a search in the Inbox's box, which GitHub answers (#465).
-    Search {
+    Search(InboxSearchAsk),
+    /// The Inbox shows placeholders `numbers`, which the user scrolled to, so GitHub answers what they say
+    /// (#466). The reply names the numbers the thread handled, so the window can ask for the rest.
+    FillPlaceholders {
         repository: RepositoryName,
-        text: String,
+        numbers: Vec<u32>,
+        reply: Sender<Result<Vec<u32>, Error>>,
     },
     /// The session couldn't keep what it saved.
     Problem(Error),
@@ -279,10 +295,26 @@ impl Refreshes {
             fetching,
             on_screen: RefCell::new(OnScreen::new(intervals.on_screen)),
             settings,
+            filled: RefCell::new(HashSet::new()),
             refreshes_done: Cell::new(0),
             done_copy: RefCell::new(done_copy),
         };
         (refreshes, copy)
+    }
+
+    /// Whether the Inbox's placeholder `number` of `repository` has already been answered, so no request is
+    /// needed for it again (#466).
+    fn was_filled(&self, repository: &RepositoryName, number: u32) -> bool {
+        (self.filled.borrow()).contains(&(repository.clone(), number))
+    }
+
+    /// Keeps that the Inbox's placeholders `numbers` of `repository` have been answered (#466), so scrolling
+    /// back over them asks GitHub nothing.
+    fn mark_filled(&self, repository: &RepositoryName, numbers: &[u32]) {
+        let mut filled = self.filled.borrow_mut();
+        for number in numbers {
+            let _ = filled.insert((repository.clone(), *number));
+        }
     }
 
     /// The Repositories the settings list, in their order.
@@ -309,6 +341,26 @@ impl Refreshes {
         first.map_or_else(|| self.incoming.recv_timeout(wait), Ok)
     }
 
+    /// Pulls the oldest waiting write ahead of reads and sync work. At a wake, include the message
+    /// that woke the thread and any others already waiting, while keeping their order within each class.
+    fn next_turn_message(&self, wait: Duration) -> Result<GitHubMessage, RecvTimeoutError> {
+        let mut backlog = self.backlog.borrow_mut();
+        if backlog.is_empty() {
+            backlog.push_back(self.incoming.recv_timeout(wait)?);
+        }
+        backlog.extend(self.incoming.try_iter());
+        let first = backlog
+            .iter()
+            .take_while(|message| {
+                !matches!(message, GitHubMessage::Stop | GitHubMessage::Stopped(_))
+            })
+            .position(|message| matches!(message, GitHubMessage::Write(..)));
+        first
+            .and_then(|index| backlog.remove(index))
+            .or_else(|| backlog.pop_front())
+            .ok_or(RecvTimeoutError::Disconnected)
+    }
+
     /// The read `fetched` ended, so each demand for the same read that came while it waited or ran shares
     /// its outcome and leaves the queue. A demand that comes after this starts a read of its own.
     pub(super) fn merge(&self, fetched: &Fetched) {
@@ -324,14 +376,10 @@ impl Refreshes {
         let mut backlog = self.backlog.borrow_mut();
         backlog.extend(self.incoming.try_iter());
         backlog.iter().any(|message| {
-            let GitHubMessage::Search {
-                repository: waiting,
-                text: asked,
-            } = message
-            else {
+            let GitHubMessage::Search(asked) = message else {
                 return false;
             };
-            waiting.is_same(repository) && asked != text
+            asked.repository.is_same(repository) && asked.text != text
         })
     }
 
@@ -399,14 +447,41 @@ impl Refreshes {
                 Ok(GitHubMessage::Screen(moved)) => {
                     self.on_screen.borrow_mut().moved(moved, Instant::now());
                 }
-                // Each dropped reply answers its caller that GitHub can't be asked. A search while there is
-                // no token waits for the next one the user types: the list keeps the rows it showed (#465).
+                // Each dropped reply answers its caller that GitHub can't be asked.
                 Ok(
                     GitHubMessage::Check { .. }
                     | GitHubMessage::FetchUnstored { .. }
-                    | GitHubMessage::Size { .. }
-                    | GitHubMessage::Search { .. },
+                    | GitHubMessage::Size { .. },
                 ) => {}
+                Ok(GitHubMessage::Write(ask, _)) => answer(
+                    &ask.wait.reply,
+                    Err(Error::new(
+                        ErrorKind::NoToken,
+                        match ask.action {
+                            WriteAction::Comment { .. } => {
+                                "Tsugiki needs a GitHub token to send a comment."
+                            }
+                            WriteAction::Close(_) => {
+                                "Tsugiki needs a GitHub token to close an item."
+                            }
+                        },
+                    )),
+                ),
+                Ok(GitHubMessage::Search(ask)) => answer(
+                    &ask.reply,
+                    Err(Error::new(
+                        ErrorKind::NoToken,
+                        "Tsugiki needs a GitHub token to search the Inbox.",
+                    )),
+                ),
+                // A fill while there is no token asks nothing, and the window may ask again once there is.
+                Ok(GitHubMessage::FillPlaceholders { reply, .. }) => {
+                    #[expect(
+                        clippy::let_underscore_must_use,
+                        reason = "this fails only if the caller has gone, and nobody then asks for the rest"
+                    )]
+                    let _ = reply.send(Ok(Vec::new()));
+                }
             }
         }
     }
@@ -422,18 +497,28 @@ impl Refreshes {
                 .into_iter()
                 .flatten()
                 .fold(next_refresh, Ord::min);
-            match self.next_message(wake.saturating_duration_since(Instant::now())) {
+            match self.next_turn_message(wake.saturating_duration_since(Instant::now())) {
                 Ok(GitHubMessage::Sync { repository }) => {
                     syncs.add(repository.clone());
                     return Turn::Opened(repository);
                 }
                 Ok(GitHubMessage::Refresh) => return Turn::RefreshNow,
+                Ok(GitHubMessage::Write(ask, reader)) => return Turn::Write(ask, reader),
                 Ok(GitHubMessage::Fetch(fetched)) => return Turn::Fetch(fetched),
                 Ok(GitHubMessage::FetchUnstored { item, reply }) => {
                     return Turn::FetchUnstored(item, reply);
                 }
-                Ok(GitHubMessage::Search { repository, text }) => {
-                    return Turn::Search { repository, text };
+                Ok(GitHubMessage::Search(ask)) => return Turn::Search(ask),
+                Ok(GitHubMessage::FillPlaceholders {
+                    repository,
+                    numbers,
+                    reply,
+                }) => {
+                    return Turn::FillPlaceholders {
+                        repository,
+                        numbers,
+                        reply,
+                    };
                 }
                 Ok(GitHubMessage::FilterSearch { repository, query }) => {
                     syncs.search_filter(&repository, query);
@@ -556,14 +641,317 @@ fn until_connected(
             Ok(github) => return Some((github, syncs)),
             Err(unconnected) => {
                 let read = refreshes.wait_for_token(board, store, &mut syncs)?;
-                connected = unconnected.connect(board, store, read);
                 // The window still says each item on screen needs a token, so it reads them now.
-                if connected.is_ok() {
+                connected = unconnected.connect(board, store, read).inspect(|_| {
                     refreshes.on_screen.borrow_mut().all_due(Instant::now());
-                }
+                });
             }
         }
     }
+}
+
+struct PendingWrite {
+    item: Item,
+    wait: WriteWait,
+    read_back: ReadBack,
+}
+
+enum ReadBack {
+    Comment {
+        subject: crate::facts::pull_requests::NodeId,
+        since: OffsetDateTime,
+        body: String,
+    },
+    Close {
+        subject: crate::facts::pull_requests::NodeId,
+        close: Close,
+    },
+}
+
+impl PendingWrite {
+    fn check(
+        &self,
+        parts: ThreadParts<'_>,
+        context: &WriteContext<'_>,
+    ) -> Result<Result<(), Error>, Error> {
+        let ThreadParts {
+            board,
+            store,
+            github,
+        } = parts;
+        let item = &self.item;
+        match &self.read_back {
+            ReadBack::Comment {
+                subject,
+                since,
+                body,
+            } => {
+                let found = github.find_posted_comment(subject, body, *since)?;
+                Ok(match found {
+                    Some(comment) => keep_comment(board, store, item, comment),
+                    None => Err(Error::new(ErrorKind::WriteRefused, "Not sent")),
+                })
+            }
+            ReadBack::Close { subject, close } => {
+                let found = github.asking(close_request(item), || {
+                    github.read_back_close(subject, close)
+                });
+                let observed = found?;
+                let confirmed = close.matches(&observed);
+                let open = observed.is_open();
+                let saved = keep_close(board, store, context, (item, observed));
+                Ok(saved.and_then(|()| {
+                    if confirmed {
+                        Ok(())
+                    } else {
+                        Err(Error::new(
+                            ErrorKind::WriteRefused,
+                            if open {
+                                "GitHub reports that this item is still open."
+                            } else {
+                                "GitHub reports that this item closed with a different outcome."
+                            },
+                        ))
+                    }
+                }))
+            }
+        }
+    }
+
+    fn checking(&mut self) {
+        if let Some(tell) = self.wait.checking.0.take() {
+            tell();
+        }
+    }
+}
+
+#[derive(Default)]
+struct ReadBackQueue {
+    writes: VecDeque<PendingWrite>,
+    retry_at: Option<Instant>,
+}
+
+impl ReadBackQueue {
+    fn write(
+        &mut self,
+        parts: ThreadParts<'_>,
+        context: WriteContext<'_>,
+        (reader, ask): (&StoreReader, WriteAsk),
+    ) {
+        if self.writes.iter().any(|check| {
+            let same_kind = matches!(
+                (&check.read_back, &ask.action),
+                (ReadBack::Comment { .. }, WriteAction::Comment { .. })
+                    | (ReadBack::Close { .. }, WriteAction::Close(_))
+            );
+            same_kind && check.item.is(&ask.item)
+        }) {
+            answer(&ask.wait.reply, Err(Error::write_outcome_unknown()));
+        } else if let Some(check) = send_write(parts, context, (reader, ask)) {
+            self.writes.push_back(check);
+        }
+    }
+
+    /// Checks the oldest write before taking the next turn. A finished check makes the next one eligible.
+    fn check_next(
+        &mut self,
+        ThreadParts {
+            board,
+            store,
+            github,
+        }: ThreadParts<'_>,
+        context: WriteContext<'_>,
+    ) -> bool {
+        let Some(mut check) = self.writes.pop_front() else {
+            return false;
+        };
+        let waiting = board.is_offline()
+            || github.points_back().is_some()
+            || self.retry_at.is_some_and(|at| Instant::now() < at);
+        if waiting {
+            self.writes.push_front(check);
+            for check in &mut self.writes {
+                check.checking();
+            }
+            return false;
+        }
+        match check.check(
+            ThreadParts {
+                board,
+                store,
+                github,
+            },
+            &context,
+        ) {
+            Ok(result) => {
+                answer(&check.wait.reply, result);
+                board.hour_points(github.hour_points());
+                board.points_back(github.points_back());
+                self.retry_at = None;
+                true
+            }
+            Err(problem) => {
+                check.checking();
+                self.writes.push_front(check);
+                board.hour_points(github.hour_points());
+                board.points_back(github.points_back());
+                context
+                    .syncs
+                    .after_fetch_failure(&problem, context.status_due);
+                self.retry_at = if matches!(
+                    problem.kind,
+                    ErrorKind::Offline | ErrorKind::RateLimited { .. }
+                ) {
+                    None
+                } else {
+                    Some(Instant::now() + context.refreshes.intervals.status)
+                };
+                if problem.kind.speaks_for_all_of_github() {
+                    tell_problem(board, problem, store);
+                }
+                false
+            }
+        }
+    }
+}
+
+struct WriteContext<'a> {
+    refreshes: &'a Refreshes,
+    syncs: &'a mut Syncs,
+    status_due: Instant,
+}
+
+fn keep_comment(
+    board: &mut StatusBoard,
+    store: &Store,
+    item: &Item,
+    comment: crate::facts::issue_content::IssueComment,
+) -> Result<(), Error> {
+    write::save_comment(store, item, comment)?;
+    board.changed(&written_item(item));
+    Ok(())
+}
+
+fn written_item(item: &Item) -> Change {
+    Change {
+        repository: item.repository.clone(),
+        items: vec![item.number],
+    }
+}
+
+fn keep_close(
+    board: &mut StatusBoard,
+    store: &Store,
+    context: &WriteContext<'_>,
+    result: (&Item, CloseFacts),
+) -> Result<(), Error> {
+    let (item, observed) = result;
+    let repository = &item.repository;
+    if !observed.is(repository, item.number) {
+        return Err(Error::new(
+            ErrorKind::WriteOutcomeUnknown,
+            "GitHub returned a different item.",
+        ));
+    }
+    let saved = match observed {
+        CloseFacts::Issue {
+            facts, activity, ..
+        } => store.save_fetched_issues(repository, vec![facts], vec![activity]),
+        CloseFacts::PullRequest {
+            facts, activity, ..
+        } => store.save_fetched_pull_requests(repository, vec![*facts], vec![activity]),
+    };
+    if let Err(problem) = saved {
+        return Err(Error::new(
+            ErrorKind::WriteOutcomeUnknown,
+            &format!(
+                "GitHub answered the close check, but Tsugiki couldn't save the result. {}",
+                problem.message
+            ),
+        ));
+    }
+    let settings = context
+        .refreshes
+        .settings
+        .read(|view| view.repository(repository.clone()));
+    if let Err(problem) = crate::sync::archive_closings(store, (repository, &settings)) {
+        board.problem(problem);
+    }
+    let change = written_item(item);
+    hand_over_heads(&context.refreshes.fetching, context.syncs, &change);
+    board.changed(&change);
+    Ok(())
+}
+
+fn close_request(item: &Item) -> Asking {
+    Asking::Close {
+        repository: item.repository.clone(),
+        number: item.number,
+    }
+}
+
+fn send_write(
+    ThreadParts {
+        board,
+        store,
+        github,
+    }: ThreadParts<'_>,
+    context: WriteContext<'_>,
+    request: (&StoreReader, WriteAsk),
+) -> Option<PendingWrite> {
+    let (reader, WriteAsk { item, action, wait }) = request;
+    let settings = &context.refreshes.settings;
+    let result = match action {
+        WriteAction::Comment { body, sent_at } => {
+            let sent_at = github.clock().at(sent_at);
+            match write::post_comment(github, settings, reader, (&item, &body)) {
+                Ok(comment) => keep_comment(board, store, &item, comment).map(|()| None),
+                Err(write::SendFailure::Unconfirmed { subject, began }) => {
+                    // GitHub reports creation times at whole-second precision.
+                    let began = began.max(sent_at);
+                    let since = began.replace_nanosecond(0).unwrap_or(began);
+                    Ok(Some(ReadBack::Comment {
+                        subject,
+                        since,
+                        body,
+                    }))
+                }
+                Err(write::SendFailure::Failed(problem)) => Err(problem),
+            }
+        }
+        WriteAction::Close(action) => github.asking(close_request(&item), || {
+            let close = write::resolve_close(github, settings, reader, (&item, action))?;
+            match write::close_item(github, settings, reader, (&item, &close)) {
+                Ok(observed) => {
+                    keep_close(board, store, &context, (&item, observed)).map(|()| None)
+                }
+                Err(write::SendFailure::Unconfirmed { subject, .. }) => {
+                    Ok(Some(ReadBack::Close { subject, close }))
+                }
+                Err(write::SendFailure::Failed(problem)) => Err(problem),
+            }
+        }),
+    };
+    match result {
+        Ok(Some(read_back)) => {
+            return Some(PendingWrite {
+                item,
+                wait,
+                read_back,
+            });
+        }
+        Ok(None) => answer(&wait.reply, Ok(())),
+        Err(problem) => {
+            if problem.kind.speaks_for_all_of_github() {
+                context
+                    .syncs
+                    .after_fetch_failure(&problem, context.status_due);
+                tell_problem(board, problem.clone(), store);
+            }
+            answer(&wait.reply, Err(problem));
+        }
+    }
+    None
 }
 
 /// Connects, then refreshes and runs the syncs the app asks for, until the session stops it. With no token
@@ -582,16 +970,31 @@ pub(super) fn watch(
     let intervals = refreshes.intervals;
     // A visibility GitHub couldn't answer waits as long as the next status check, which shows it back.
     let mut writes = WriteJudge::new(intervals.status);
-    writes.follow(
-        ThreadParts {
-            board,
-            store,
-            github: &github,
-        },
-        &refreshes.listed(),
-    );
     let mut due = Due::starting_at(Instant::now(), intervals);
+    let mut pending = ReadBackQueue::default();
     loop {
+        if pending.check_next(
+            ThreadParts {
+                board,
+                store,
+                github: &github,
+            },
+            WriteContext {
+                refreshes,
+                syncs: &mut syncs,
+                status_due: due.status,
+            },
+        ) {
+            continue;
+        }
+        writes.follow(
+            ThreadParts {
+                board,
+                store,
+                github: &github,
+            },
+            &refreshes.listed(),
+        );
         match refreshes.next_turn(&github, &mut syncs, due) {
             Turn::Stop => return,
             Turn::Stopped(problem) => {
@@ -631,6 +1034,19 @@ pub(super) fn watch(
                     board.set(answer);
                 }
             }
+            Turn::Write(ask, reader) => pending.write(
+                ThreadParts {
+                    board,
+                    store,
+                    github: &github,
+                },
+                WriteContext {
+                    refreshes,
+                    syncs: &mut syncs,
+                    status_due: due.status,
+                },
+                (&reader, ask),
+            ),
             Turn::Opened(repository) => show_last_sync(board, store, repository),
             Turn::Problem(problem) => board.problem(problem),
             // The board hears of it below, as after each turn.
@@ -674,15 +1090,50 @@ pub(super) fn watch(
                 let _ = reply.send(answer);
             }
             // GitHub's answer to a search typed in the Inbox (#465).
-            Turn::Search { repository, text } => searched(Searching {
-                board: &mut *board,
-                store,
-                github: &github,
-                queue: refreshes,
-                syncs: &mut syncs,
-                due: &due,
-                request: SearchRequest { repository, text },
-            }),
+            Turn::Search(request) => answer(
+                &request.reply,
+                searched(Searching {
+                    board: &mut *board,
+                    store,
+                    github: &github,
+                    queue: refreshes,
+                    syncs: &mut syncs,
+                    due: &due,
+                    request: &request,
+                }),
+            ),
+            // What the placeholders an Inbox search left say (#466).
+            Turn::FillPlaceholders {
+                repository,
+                numbers,
+                reply,
+            } => {
+                let Filled { handled, problem } = {
+                    let read = Reading {
+                        github: &github,
+                        queue: refreshes,
+                        syncs: &syncs,
+                    };
+                    fill_placeholders(
+                        board,
+                        store,
+                        &read,
+                        Placeholders {
+                            repository: &repository,
+                            numbers: &numbers,
+                        },
+                    )
+                };
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "this fails only if the caller has gone, and nobody then asks for the rest"
+                )]
+                let _ = reply.send(Ok(handled));
+                if let Some(problem) = problem {
+                    syncs.after_fetch_failure(&problem, due.status);
+                    tell_problem(board, problem, store);
+                }
+            }
             // A Workbench lists nothing until Tsugiki knows who the user is, and no event tells the window
             // when it learns that. So a sync waits for it, and its first save then shows the rows.
             Turn::SyncStep if !matches!(store.last_login(), Ok(Some(_))) => {
@@ -702,21 +1153,7 @@ pub(super) fn watch(
         // Whichever turn asked GitHub, a sync, a read of what's on screen or the status, counts.
         board.hour_points(github.hour_points());
         board.points_back(github.points_back());
-        writes.follow(
-            ThreadParts {
-                board,
-                store,
-                github: &github,
-            },
-            &refreshes.listed(),
-        );
     }
-}
-
-/// A search typed in the Inbox's box, and the Repository it runs in (#465).
-struct SearchRequest {
-    repository: RepositoryName,
-    text: String,
 }
 
 /// What an answer to a typed Inbox search needs (#465).
@@ -727,12 +1164,11 @@ struct Searching<'a> {
     queue: &'a Refreshes,
     syncs: &'a mut Syncs,
     due: &'a Due,
-    request: SearchRequest,
+    request: &'a InboxSearchAsk,
 }
 
-/// Runs the typed Inbox search `text` in `repository`, and tells the window of its answer or its problem. An
-/// answer to a query the user has typed past changes nothing, and the newer query ran before it is saved.
-fn searched(parts: Searching<'_>) {
+/// Runs the typed Inbox search and lets the window know when its rows change or the search fails.
+fn searched(parts: Searching<'_>) -> Result<(), Error> {
     let Searching {
         board,
         store,
@@ -742,18 +1178,26 @@ fn searched(parts: Searching<'_>) {
         due,
         request,
     } = parts;
-    match keep_search(github, store, queue, &request) {
-        Ok(Some(change)) => board.changed(&change),
-        Ok(None) => {}
-        Err(problem) if problem.kind.speaks_for_all_of_github() => {
-            syncs.after_fetch_failure(&problem, due.status);
-            tell_problem(board, problem, store);
+    match keep_search(github, store, queue, request) {
+        Ok(change) => {
+            if let Some(change) = change {
+                board.changed(&change);
+            }
+            Ok(())
         }
-        Err(problem) => log::warn!(
-            "GitHub wouldn't answer the Inbox search in {}: {}",
-            request.repository,
-            problem.message
-        ),
+        Err(problem) => {
+            if problem.kind.speaks_for_all_of_github() {
+                syncs.after_fetch_failure(&problem, due.status);
+                tell_problem(board, problem.clone(), store);
+            } else {
+                log::warn!(
+                    "GitHub wouldn't answer the Inbox search in {}: {}",
+                    request.repository,
+                    problem.message
+                );
+            }
+            Err(problem)
+        }
     }
 }
 
@@ -763,7 +1207,7 @@ fn keep_search(
     github: &GitHub,
     store: &Store,
     queue: &Refreshes,
-    search: &SearchRequest,
+    search: &InboxSearchAsk,
 ) -> Result<Option<Change>, Error> {
     let asked = Asking::Search {
         repository: search.repository.clone(),
@@ -779,6 +1223,115 @@ fn keep_search(
         repository: search.repository.clone(),
         items: Vec::new(),
     }))
+}
+
+/// The placeholders an Inbox shows, which the user scrolled to, and the Repository they are in (#466).
+pub(super) struct Placeholders<'a> {
+    pub(super) repository: &'a RepositoryName,
+    pub(super) numbers: &'a [u32],
+}
+
+/// What a fill did: the numbers it handled, which the window then keeps quiet, and the problem that stopped
+/// it, if one did (#466).
+pub(super) struct Filled {
+    pub(super) handled: Vec<u32>,
+    pub(super) problem: Option<Error>,
+}
+
+/// Fetches what the placeholders `numbers` of `repository` say, a batch of `PLACEHOLDER_BATCH` at a time,
+/// and saves them in the cache (#466). The Inbox reads them on the next `changed`, and they stay after the
+/// search is cleared. A batch GitHub shrank after a 502 leaves the rest to the next batch here, so a fill
+/// covers every number it was given. A number GitHub has nothing under, or refuses alone, counts as handled
+/// and keeps its placeholder until a later search, and says so in the log alone. A number the store already
+/// holds, or this thread answered before, costs no request.
+pub(super) fn fill_placeholders(
+    board: &mut StatusBoard,
+    store: &Store,
+    read: &Reading<'_>,
+    placeholders: Placeholders<'_>,
+) -> Filled {
+    let Placeholders {
+        repository,
+        numbers,
+    } = placeholders;
+    let (mut handled, mut remaining): (Vec<u32>, Vec<u32>) =
+        (numbers.iter().copied()).partition(|number| read.queue.was_filled(repository, *number));
+    match store.numbers_lacking(repository, &remaining) {
+        Ok(lacking) => {
+            let lacking: HashSet<u32> = lacking.into_iter().collect();
+            handled.extend(
+                (remaining.iter())
+                    .copied()
+                    .filter(|number| !lacking.contains(number)),
+            );
+            read.queue.mark_filled(repository, &handled);
+            remaining.retain(|number| lacking.contains(number));
+        }
+        Err(problem) => log::warn!(
+            "Tsugiki couldn't check whether {} holds the Inbox's placeholders: {}",
+            repository,
+            problem.message
+        ),
+    }
+    while !remaining.is_empty() {
+        let batch = match read
+            .github
+            .fetch_items(repository, &remaining, PLACEHOLDER_BATCH)
+        {
+            Ok(batch) => batch,
+            Err(problem) => {
+                return Filled {
+                    handled,
+                    problem: Some(problem),
+                };
+            }
+        };
+        let asked = batch.asked_for.min(remaining.len());
+        let asked_numbers: Vec<u32> = remaining.drain(..asked).collect();
+        let mut issues = Vec::new();
+        let mut issue_activity = Vec::new();
+        let mut pull_requests = Vec::new();
+        for (number, numbered) in asked_numbers.iter().zip(batch.items) {
+            match numbered {
+                Numbered::Issue(facts, activity) => {
+                    issues.push(facts);
+                    issue_activity.push(activity);
+                }
+                Numbered::PullRequest(facts, activity) => pull_requests.push((*facts, activity)),
+                Numbered::Missing => {
+                    log::warn!("GitHub has no #{number} of {repository}, which a search found");
+                }
+                // `fetch_items` logged what GitHub refused.
+                Numbered::Hidden => {}
+            }
+        }
+        let mut touched: Vec<u32> = issues.iter().map(|issue| issue.number).collect();
+        touched.extend(pull_requests.iter().map(|(facts, _)| facts.number));
+        if !touched.is_empty() {
+            if let Err(problem) =
+                store.save_fetched_items(repository, (issues, issue_activity), pull_requests)
+            {
+                return Filled {
+                    handled,
+                    problem: Some(problem),
+                };
+            }
+            let change = Change {
+                repository: repository.clone(),
+                items: touched,
+            };
+            hand_over_heads(&(read.queue.fetching), read.syncs, &change);
+            board.changed(&change);
+        }
+        // Each number the batch asked for is answered, with an item or with nothing, so it asks nothing
+        // again this session.
+        read.queue.mark_filled(repository, &asked_numbers);
+        handled.extend(asked_numbers);
+    }
+    Filled {
+        handled,
+        problem: None,
+    }
 }
 
 /// Tells the window and the Mirror worker what the sync queue's `progress` says, if anything. A step's news
@@ -1093,6 +1646,7 @@ fn status_after(problem: Error, store: &Store, account: &Account) -> Status {
         },
         ErrorKind::QueryRefused
         | ErrorKind::WriteRefused
+        | ErrorKind::WriteOutcomeUnknown
         | ErrorKind::RateLimited { .. }
         | ErrorKind::NotFound
         | ErrorKind::Conflict

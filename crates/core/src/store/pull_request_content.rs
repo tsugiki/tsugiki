@@ -154,16 +154,12 @@ pub(super) fn save(
         Some(commit) => head_kept(&transaction, repository, number, (commit, updated_at))?,
         None => HeadKept::Unnamed,
     };
-    let _ = pull_requests::keep_mergeability(
-        &transaction,
-        repository,
-        number,
-        pull_requests::MergeUpdate {
-            observed_at: Some(updated_at),
-            merge,
-            previous_updated_at: None,
-        },
-    )?;
+    let update = pull_requests::MergeUpdate {
+        observed_at: Some(updated_at),
+        merge,
+        previous_updated_at: None,
+    };
+    let _ = pull_requests::keep_mergeability(&transaction, repository, number, update)?;
     let mut position = 0_u32;
     for review in &content.reviews {
         save_review(&transaction, repository, (number, position), review)?;

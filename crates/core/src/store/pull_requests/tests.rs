@@ -801,6 +801,39 @@ fn mergeability_caches_confirmed_results_across_offline_reopen_and_ignores_missi
         .pull_requests
         .remove(0);
     assert!(!read_closed.has_merge_conflicts());
+
+    // Saving a confirmed MERGEABLE PR persists its clean state as well.
+    let mergeable_pr = PullRequestFacts {
+        head: Some(h1.clone()),
+        base: Some(b1.clone()),
+        mergeability: Some(Mergeability {
+            state: Mergeable::Mergeable,
+            head: h1.clone(),
+            base: b1.clone(),
+        }),
+        ..at(12, facts(2))
+    };
+    reopened
+        .store
+        .save_pull_requests(&cpython(), vec![mergeable_pr])
+        .unwrap();
+    let kept_two = reopened
+        .reader
+        .work_facts(&cpython())
+        .unwrap()
+        .pull_requests
+        .into_iter()
+        .find(|pr| pr.number == 2)
+        .unwrap();
+    assert_eq!(
+        kept_two.mergeability,
+        Some(Mergeability {
+            state: Mergeable::Mergeable,
+            head: h1,
+            base: b1,
+        })
+    );
+    assert!(!kept_two.has_merge_conflicts());
     reopened.close();
 }
 

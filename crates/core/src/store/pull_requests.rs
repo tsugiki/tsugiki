@@ -231,16 +231,12 @@ fn replace(
         keep_head(connection, repository, number, (head, facts.updated_at))?;
     }
     let merge = observation_of(facts);
-    let _ = keep_mergeability(
-        connection,
-        repository,
-        number,
-        MergeUpdate {
-            observed_at: Some(facts.updated_at),
-            merge: &merge,
-            previous_updated_at: held.map(|(_, at)| at),
-        },
-    )?;
+    let update = MergeUpdate {
+        observed_at: Some(facts.updated_at),
+        merge: &merge,
+        previous_updated_at: held.map(|(_, at)| at),
+    };
+    let _ = keep_mergeability(connection, repository, number, update)?;
     forget_review_requests(connection, repository, number)?;
     forget_latest_reviews(connection, repository, number)?;
     forget_assignees(connection, repository, number)?;
@@ -544,20 +540,19 @@ pub(super) fn keep_mergeability(
             || stored.tracked_base.as_ref() != next_base
             || stored.tracked_at != Some(next_at);
         if needs_write {
-            let _ = connection.execute(
-                "UPDATE pull_requests
-                 SET mergeable = :state, mergeable_head = :head, mergeable_base = :base,
-                     mergeable_at = :at
-                 WHERE repository = :repository AND number = :number",
-                named_params! {
-                    ":repository": repository,
-                    ":number": number,
-                    ":state": next_state,
-                    ":head": next_head,
-                    ":base": next_base,
-                    ":at": next_at.unix_timestamp(),
-                },
-            )?;
+            let sql = "UPDATE pull_requests
+                       SET mergeable = :state, mergeable_head = :head, mergeable_base = :base,
+                           mergeable_at = :at
+                       WHERE repository = :repository AND number = :number";
+            let asked = named_params! {
+                ":repository": repository,
+                ":number": number,
+                ":state": next_state,
+                ":head": next_head,
+                ":base": next_base,
+                ":at": next_at.unix_timestamp(),
+            };
+            let _ = connection.execute(sql, asked)?;
         }
         return Ok(facts_changed);
     }
@@ -575,26 +570,22 @@ pub(super) fn keep_mergeability(
         forget_superseded_pair(connection, repository, number, (nh, nb))?;
     }
     let next_state = confirmed;
-    let _ = connection.execute(
-        "UPDATE pull_requests
-         SET mergeable = :state, mergeable_head = :head, mergeable_base = :base, mergeable_at = :at,
-             base = COALESCE(:obs_base, base)
-         WHERE repository = :repository AND number = :number",
-        named_params! {
-            ":repository": repository,
-            ":number": number,
-            ":state": next_state,
-            ":head": next_head,
-            ":base": next_base,
-            ":at": next_at.unix_timestamp(),
-            ":obs_base": merge.base,
-        },
-    )?;
+    let sql = "UPDATE pull_requests
+               SET mergeable = :state, mergeable_head = :head, mergeable_base = :base,
+                   mergeable_at = :at, base = COALESCE(:obs_base, base)
+               WHERE repository = :repository AND number = :number";
+    let asked = named_params! {
+        ":repository": repository,
+        ":number": number,
+        ":state": next_state,
+        ":head": next_head,
+        ":base": next_base,
+        ":at": next_at.unix_timestamp(),
+        ":obs_base": merge.base,
+    };
+    let _ = connection.execute(sql, asked)?;
     let base_changed = merge.base.is_some() && merge.base.as_ref() != stored.base.as_ref();
-    let merge_changed = next_state != stored.state
-        || (next_state.is_some()
-            && (stored.tracked_head.as_ref() != next_head
-                || stored.tracked_base.as_ref() != next_base));
+    let merge_changed = stored.state.is_some() || next_state.is_some();
     Ok(base_changed || merge_changed)
 }
 
@@ -632,20 +623,19 @@ pub(super) fn save_probed_in(
         let after_core = probe.applied_to(stored);
         let core_changed = after_core != *stored;
         if core_changed {
-            let _ = transaction.execute(
-                "UPDATE pull_requests
-                 SET ci = :ci,
-                     ci_finished_at = CASE
-                         WHEN :ci IS NOT ci AND :ci IN ('SUCCESS', 'FAILURE', 'ERROR')
-                         THEN :now ELSE ci_finished_at END
-                 WHERE repository = :repository AND number = :number",
-                named_params! {
-                    ":repository": repository,
-                    ":number": probe.number,
-                    ":ci": probe.ci,
-                    ":now": now,
-                },
-            )?;
+            let sql = "UPDATE pull_requests
+                       SET ci = :ci,
+                           ci_finished_at = CASE
+                               WHEN :ci IS NOT ci AND :ci IN ('SUCCESS', 'FAILURE', 'ERROR')
+                               THEN :now ELSE ci_finished_at END
+                       WHERE repository = :repository AND number = :number";
+            let asked = named_params! {
+                ":repository": repository,
+                ":number": probe.number,
+                ":ci": probe.ci,
+                ":now": now,
+            };
+            let _ = transaction.execute(sql, asked)?;
             forget_review_requests(transaction, repository, probe.number)?;
             forget_latest_reviews(transaction, repository, probe.number)?;
             for login in &probe.review_requests {
@@ -656,16 +646,12 @@ pub(super) fn save_probed_in(
             }
             read_ahead.push(probe.number);
         }
-        let merge_changed = keep_mergeability(
-            transaction,
-            repository,
-            probe.number,
-            MergeUpdate {
-                observed_at: probe.updated_at,
-                merge: &probe.merge,
-                previous_updated_at: Some(stored.updated_at),
-            },
-        )?;
+        let update = MergeUpdate {
+            observed_at: probe.updated_at,
+            merge: &probe.merge,
+            previous_updated_at: Some(stored.updated_at),
+        };
+        let merge_changed = keep_mergeability(transaction, repository, probe.number, update)?;
         if core_changed || merge_changed {
             touched.push(probe.number);
         }

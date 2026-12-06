@@ -15,7 +15,9 @@ use std::sync::Arc;
 use tauri::State;
 use tauri::async_runtime::spawn_blocking;
 use tauri::ipc::Channel;
-use tsugiki_core::calls::{Calls, CloseAction, ItemFetch, OnThisMachine, PrFiles, UndoOutcome};
+use tsugiki_core::calls::{
+    Calls, CloseAction, ItemFetch, OnThisMachine, PrFiles, SubmittedAt, UndoOutcome,
+};
 use tsugiki_core::definitions::{Answer, Index, ServerName, Waiting};
 use tsugiki_core::diff::{DiffRow, HeadLine};
 use tsugiki_core::error::{Error, ErrorKind};
@@ -82,13 +84,15 @@ pub(crate) struct CommentInput {
 }
 
 /// Posts a comment on an Issue or PR and waits for GitHub and the Store off the window's thread.
+/// Returns the local submission timestamp captured when the app accepted the action (#395).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn post_comment(
     input: CommentInput,
     checking: Channel<bool>,
     calls: State<'_, Calls>,
-) -> Result<(), Error> {
+) -> Result<SubmittedAt, Error> {
+    let submitted_at = SubmittedAt::now();
     let CommentInput {
         repository,
         number,
@@ -98,11 +102,12 @@ pub(crate) async fn post_comment(
     check_aside(move || {
         calls.post_comment(
             (RepositoryName::parse(&repository)?, number),
-            body,
+            (body, submitted_at),
             Some(tell_checking(checking)),
         )
     })
-    .await
+    .await?;
+    Ok(submitted_at)
 }
 
 fn tell_checking(checking: Channel<bool>) -> Box<dyn FnOnce() + Send> {
@@ -120,6 +125,8 @@ pub(crate) struct CloseInput {
     repository: RepositoryName,
     number: u32,
     action: CloseAction,
+    #[serde(default)]
+    submitted_at: Option<SubmittedAt>,
 }
 
 /// Closes an Issue or PR and waits for GitHub and the Store off the window's thread.
@@ -130,11 +137,12 @@ pub(crate) async fn close_on_github(
     checking: Channel<bool>,
     calls: State<'_, Calls>,
 ) -> Result<(), Error> {
+    let submitted_at = input.submitted_at.unwrap_or_else(SubmittedAt::now);
     let calls = calls.inner().clone();
     check_aside(move || {
         calls.close_on_github(
             (input.repository, input.number),
-            input.action,
+            (input.action, submitted_at),
             Some(tell_checking(checking)),
         )
     })

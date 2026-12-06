@@ -27,8 +27,18 @@ it("passes on the close and the wait for read-back", async () => {
     repository: "owner/project",
     number: 42,
     action: { kind: "not_planned" },
+    submitted_at: "2026-11-04T10:00:00Z",
   } as const;
   expect(await closeItem(input, onChecking)).toEqual({ status: "ok", data: null });
   expect(commands.closeOnGithub).toHaveBeenCalledExactlyOnceWith(input, expect.anything());
   expect(onChecking).toHaveBeenCalledOnce();
+});
+
+it("returns the submission timestamp for an accepted comment", async () => {
+  vi.mocked(commands.postComment).mockResolvedValueOnce({ status: "ok", data: "2026-11-04T10:00:00Z" });
+
+  expect(await postComment("owner/project", 42, "Thanks", vi.fn())).toEqual({
+    status: "ok",
+    data: "2026-11-04T10:00:00Z",
+  });
 });

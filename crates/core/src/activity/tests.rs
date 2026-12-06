@@ -660,3 +660,41 @@ fn a_failed_bot_backport_nobody_can_act_on_any_more_is_no_news() {
     assert_eq!(world.new_on_pull_request(OWN_PR), []);
     world.finish();
 }
+
+#[test]
+fn a_same_time_self_mention_on_the_users_post_isnt_new_activity() {
+    let world = World::new("activity-self-mention");
+    world.has(vec![pull_request(COLLEAGUES_PR, &colleague())]);
+    world.marked_seen(ISSUE, hours_ago(5));
+    world.marked_seen(COLLEAGUES_PR, hours_ago(5));
+    let comment_at = hours_ago(3);
+    let review_at = hours_ago(2);
+    let colleague_at = hours_ago(1);
+    world.happened(
+        ISSUE,
+        vec![
+            event(ActivityKind::Comment, &me(), comment_at),
+            event(ActivityKind::Mentioned, &me(), comment_at),
+            event(ActivityKind::Mentioned, &me(), colleague_at),
+        ],
+    );
+    world.happened(
+        COLLEAGUES_PR,
+        vec![
+            event(ActivityKind::Review, &me(), review_at),
+            event(ActivityKind::Mentioned, &me(), review_at),
+            // A self-mention on Issue ISSUE at `comment_at` doesn't hide a mention on this PR.
+            event(ActivityKind::Mentioned, &me(), comment_at),
+            // A commit isn't a post, so a mention at the same moment still counts.
+            event(ActivityKind::Commit, &me(), colleague_at),
+            event(ActivityKind::Mentioned, &me(), colleague_at),
+        ],
+    );
+
+    assert_eq!(world.new_on_issue(ISSUE), [WhatHappened::Mentioned]);
+    assert_eq!(
+        world.new_on_pull_request(COLLEAGUES_PR),
+        [WhatHappened::Mentioned, WhatHappened::Mentioned]
+    );
+    world.finish();
+}

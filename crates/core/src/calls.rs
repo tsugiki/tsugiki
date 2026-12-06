@@ -21,7 +21,9 @@ use crate::error::{Error, ErrorKind};
 use crate::facts::CommitSha;
 use crate::facts::activity::{ActionHistory, ActionHistoryPage, ItemKey, ShowMuted};
 use crate::facts::pull_requests::HeadInMirror;
-pub use crate::fetching::{CloseAction, ItemFetch, ItemUnfetched, Queued, UndoOutcome};
+pub use crate::fetching::{
+    CloseAction, ItemFetch, ItemUnfetched, Queued, SubmittedAt, UndoOutcome,
+};
 use crate::fetching::{Fetched, Fetching, Item, NoHead, ScreenMove};
 use crate::filters::{Filter, FilterName, FilterQuery, OnWorkbench};
 use crate::folders::Folders;
@@ -441,7 +443,7 @@ impl Calls {
     pub fn post_comment(
         &self,
         item: (RepositoryName, u32),
-        body: String,
+        (body, submitted_at): (String, SubmittedAt),
         checking: Option<Box<dyn FnOnce() + Send>>,
     ) -> Result<(), Error> {
         if body.trim().is_empty() {
@@ -450,18 +452,25 @@ impl Calls {
                 "Write a comment before sending.",
             ));
         }
-        self.fetching.send_comment(item, body, checking)
+        self.fetching
+            .send_comment(item, (body, submitted_at.at()), checking)
     }
 
     /// Closes an Issue or PR and waits until the Store has kept GitHub's answer.
     pub fn close_on_github(
         &self,
         item: (RepositoryName, u32),
-        close: CloseAction,
+        (close, submitted_at): (CloseAction, SubmittedAt),
         checking: Option<Box<dyn FnOnce() + Send>>,
     ) -> Result<(), Error> {
-        self.fetching
-            .write_item(item, crate::fetching::WriteAction::Close(close), checking)
+        self.fetching.write_item(
+            item,
+            (
+                crate::fetching::WriteAction::Close(close),
+                submitted_at.at(),
+            ),
+            checking,
+        )
     }
 
     /// Refreshes the open Repository now.

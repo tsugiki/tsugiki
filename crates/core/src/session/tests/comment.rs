@@ -108,7 +108,7 @@ fn a_comment_without_a_token_reports_why_nothing_was_sent() {
     let close = crate::fetching::WriteAction::Close(crate::fetching::CloseAction::Completed);
     let problem = session
         .fetching()
-        .write_item((gcmon(), 7), close, None)
+        .write_item((gcmon(), 7), (close, OffsetDateTime::now_utc()), None)
         .unwrap_err();
     assert_eq!(
         problem.message,
@@ -250,7 +250,7 @@ fn waits_for_the_rate_floor_to_lift_before_reading_back() {
     let send = std::thread::spawn(move || {
         fetching.send_comment(
             (gcmon(), 7),
-            "Thanks".to_owned(),
+            ("Thanks".to_owned(), OffsetDateTime::now_utc()),
             Some(Box::new(move || checking.send(()).unwrap())),
         )
     });
@@ -365,7 +365,7 @@ fn waits_offline_and_resumes_the_check_on_refresh() {
     let send = std::thread::spawn(move || {
         fetching.send_comment(
             (gcmon(), 7),
-            "Thanks".to_owned(),
+            ("Thanks".to_owned(), OffsetDateTime::now_utc()),
             Some(Box::new(move || checking.send(()).unwrap())),
         )
     });
@@ -395,7 +395,6 @@ fn waits_offline_and_resumes_the_check_on_refresh() {
 fn a_read_back_error_blocks_a_second_write_of_the_same_kind() {
     let comment = || WriteAction::Comment {
         body: "Thanks".to_owned(),
-        sent_at: OffsetDateTime::now_utc(),
     };
     for (first, second, operations) in [
         (comment(), comment(), ["AddComment", "ReadBackComment"]),
@@ -417,14 +416,17 @@ fn a_read_back_error_blocks_a_second_write_of_the_same_kind() {
         let send = std::thread::spawn(move || {
             fetching.write_item(
                 (gcmon(), 7),
-                first,
+                (first, OffsetDateTime::now_utc()),
                 Some(Box::new(move || checking.send(()).unwrap())),
             )
         });
 
         waiting.recv_timeout(WAIT).unwrap();
         assert!(!send.is_finished());
-        let duplicate = session.fetching().write_item((gcmon(), 7), second, None);
+        let duplicate =
+            session
+                .fetching()
+                .write_item((gcmon(), 7), (second, OffsetDateTime::now_utc()), None);
         assert_eq!(duplicate.unwrap_err().kind, ErrorKind::WriteOutcomeUnknown);
         session.stop(PLENTY);
         assert_eq!(
@@ -481,5 +483,86 @@ fn replays_the_comment_selected_by_the_live_recording() {
             .body_html
             .starts_with("Lorem ipsum")
     );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn accepted_comment_moves_last_seen_to_submission_time_only_on_the_written_item() {
+    let (folders, _folder) = seeded_for_writes("comment-last-seen");
+    let (earlier, flagged, sent_at) = (hours_ago(4), hours_ago(3), hours_ago(1));
+    seed_write_marks(&folders, Some((&[7, 8], earlier)), (&[7, 8], flagged));
+    let (script, _) = Scripted::new(vec![signed_in(), accepted("21")]);
+    let (board, changed) = changes_board();
+    let session = Session::start(board, Ok(folders), reaching(access(script)), HOURLY);
+
+    session
+        .fetching()
+        .send_comment((gcmon(), 8), ("Thanks".to_owned(), sent_at), None)
+        .unwrap();
+
+    assert_eq!(changed.recv_timeout(WAIT).unwrap().items, vec![8]);
+    assert!(changed.try_recv().is_err());
+    let activity = gcmon_activity(&session);
+    assert_eq!(activity.last_seen.get(&8), Some(&sent_at));
+    assert_eq!(activity.acknowledged.get(&8), Some(&earlier));
+    assert!(!activity.marked_unseen.contains_key(&8));
+    // Writing on PR #8 leaves Issue #7 untouched.
+    assert_eq!(activity.last_seen.get(&7), Some(&earlier));
+    assert_eq!(activity.marked_unseen.get(&7), Some(&flagged));
+    session.stop(PLENTY);
+}
+
+#[test]
+fn comment_read_back_uses_original_submission_time_and_refusal_keeps_marks() {
+    let (folders, _folder) = seeded_for_writes("comment-read-back-last-seen");
+    let (flagged, sent_at, later) = (hours_ago(4), hours_ago(2), hours_ago(1));
+    let after_send = OffsetDateTime::now_utc() + time::Duration::seconds(5);
+    seed_write_marks(&folders, None, (&[7], flagged));
+    let (script, _) = Scripted::new(vec![
+        signed_in(),
+        replied(403, "Forbidden"),
+        Err(Unreachable::WriteOutcomeUnknown),
+        read_back(&[]),
+        Err(Unreachable::WriteOutcomeUnknown),
+        read_back(&[candidate("21", "Thanks", "viewer", after_send)]),
+        accepted("22"),
+    ]);
+    let session = Session::start(quiet_board(), Ok(folders), reaching(access(script)), HOURLY);
+
+    // Refused write and unmatched read-back ("Not sent") both leave marks untouched.
+    for _ in 0..2 {
+        let _ = session
+            .fetching()
+            .send_comment((gcmon(), 7), ("Thanks".to_owned(), sent_at), None)
+            .unwrap_err();
+        let activity = gcmon_activity(&session);
+        assert_eq!(activity.last_seen.get(&7), None);
+        assert_eq!(activity.marked_unseen.get(&7), Some(&flagged));
+    }
+
+    // Confirmed read-back moves Last seen to the original `sent_at` and clears Marked unseen.
+    session
+        .fetching()
+        .send_comment((gcmon(), 7), ("Thanks".to_owned(), sent_at), None)
+        .unwrap();
+    let activity = gcmon_activity(&session);
+    assert_eq!(activity.last_seen.get(&7), Some(&sent_at));
+    assert!(!activity.marked_unseen.contains_key(&7));
+
+    // A later Last seen stays when an earlier-stamped confirmation lands.
+    session.fetching().mark_seen(
+        gcmon(),
+        crate::work::SeenMark {
+            numbers: vec![7],
+            up_to: Some(later),
+            findings: vec![],
+        },
+        None,
+    );
+    session
+        .fetching()
+        .send_comment((gcmon(), 7), ("Late".to_owned(), sent_at), None)
+        .unwrap();
+    assert_eq!(gcmon_activity(&session).last_seen.get(&7), Some(&later));
     session.stop(PLENTY);
 }

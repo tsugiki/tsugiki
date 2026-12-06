@@ -191,17 +191,18 @@ pub struct ActionHistoryEntry {
 }
 
 /// The page of Action history the window asks for (#1172).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ActionHistoryPage {
     /// The newest batch of entries.
     Latest,
     /// The next older batch: entries older than `after`.
     Older { after: ActionHistoryId },
-    /// Entries from newest down through `until`, for rereading loaded pages after a change.
-    Through { until: ActionHistoryId },
-    /// Entries kept for the Repository, for rereading once the list reached the end.
-    All,
+    /// Bounded refresh: entries newer than `after` plus updates to specific loaded `ids`.
+    Updates {
+        after: ActionHistoryId,
+        ids: Vec<ActionHistoryId>,
+    },
 }
 
 /// A page of a Repository's Action history (#1172).

@@ -173,7 +173,7 @@ fn full_scans(connection: &Connection, sql: &str) -> Vec<String> {
     scans
 }
 
-/// Runs all four Action history page queries so the query-plan check sees every SQL path (#1172).
+/// Runs all Action history page queries so the query-plan check sees every SQL path (#1172).
 fn read_action_history_pages(
     connection: &Connection,
     repository: &RepositoryName,
@@ -200,18 +200,14 @@ fn read_action_history_pages(
         action_history::read(
             connection,
             repository,
-            ActionHistoryPage::Through { until: history_id },
+            ActionHistoryPage::Updates {
+                after: history_id,
+                ids: vec![history_id],
+            },
         )
         .unwrap()
         .entries
         .len(),
-        1
-    );
-    assert_eq!(
-        action_history::read(connection, repository, ActionHistoryPage::All)
-            .unwrap()
-            .entries
-            .len(),
         1
     );
 }

@@ -103,6 +103,16 @@ function joinedHistory(entries: ActionHistoryEntry[], more: ActionHistoryEntry[]
   return [...entries, ...more.filter((entry) => !listed.has(entry.id))];
 }
 
+/** Applies newer and updated Action history entries to `current`, preserving newest-first order (#1172). */
+function mergeHistory(current: ActionHistoryEntry[], updates: ActionHistoryEntry[]): ActionHistoryEntry[] {
+  if (updates.length === 0) return current;
+  const byId = new Map(updates.map((entry) => [entry.id, entry]));
+  const existing = new Set(current.map((entry) => entry.id));
+  const newer = updates.filter((entry) => !existing.has(entry.id));
+  const refreshed = current.map((entry) => byId.get(entry.id) ?? entry);
+  return [...newer, ...refreshed];
+}
+
 /** What Archive and Mute act on: the key of an item, and its tree's part in Mark Seen as the window drew
  * it. */
 export type Hiding = { key: ItemKey; mark: SeenMark };
@@ -244,6 +254,13 @@ export class WorkbenchState {
   #reach = $state<InboxCursor | null>();
   /** Next older Action history page cursor, or null once all loaded pages reach the end (#1172). */
   #historyReach = $state<ActionHistoryId | null>();
+  /** Item numbers touched by `changed` or `undo` while Action history is shown, cleared on refresh (#1172).
+   * Plain `Set`: no render reads it. */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity
+  #pendingHistoryItems = new Set<number>();
+  /** Whether an itemless `changed` event arrived while Action history is shown, so the newest undoable
+   * entry is rechecked on refresh (#1172). */
+  #pendingHistoryCheckUndo = false;
   /** The Inbox's reads, each chained after the one asked before it. */
   #reading: Promise<void> = Promise.resolve();
   /** Whether the Inbox's next older page is asked for and not yet read, so it is asked for once. */
@@ -291,6 +308,13 @@ export class WorkbenchState {
       const settled = await Promise.allSettled([
         events.changed.listen(({ payload }) => {
           if (payload.repository !== this.#repository) return;
+          if (this.#shown.kind === "action_history") {
+            if (payload.items.length === 0) {
+              this.#pendingHistoryCheckUndo = true;
+            } else {
+              for (const item of payload.items) this.#pendingHistoryItems.add(item);
+            }
+          }
           // Nothing waits on this question, so a page hook that throws while it goes on show says so here.
           this.#ask().catch((e: unknown) => {
             this.error = String(e);
@@ -892,6 +916,9 @@ export class WorkbenchState {
       if (this.#cursorEpoch === epoch) {
         this.#pendingUndoCursor = result.data.key;
       }
+      if (this.#shown.kind === "action_history") {
+        this.#pendingHistoryItems.add(result.data.key.number);
+      }
       await this.#ask();
     }
     return result.data;
@@ -1089,10 +1116,11 @@ export class WorkbenchState {
     const inbox = view.kind === "inbox";
     const history = view.kind === "action_history";
     const search = this.search.trim();
+    const historyRequest = history ? this.#historyRequest() : undefined;
     const [answer, list, actions] = await Promise.all([
       ask(hud.timed(() => commands.workbench(this.#repository, inbox || history ? { kind: "whole" } : view))),
       inbox ? this.#inboxPage(this.#againPage()) : undefined,
-      history ? this.#actionHistoryPage(this.#againHistoryPage()) : undefined,
+      historyRequest ? this.#actionHistoryPage(historyRequest.page) : undefined,
     ]);
     if (!this.#current(question)) return;
     if (answer.status === "ok") {
@@ -1113,10 +1141,16 @@ export class WorkbenchState {
       this.truncated = null;
       this.#filterQuery = undefined;
     }
-    if (history) {
+    if (historyRequest) {
       if (actions?.status === "ok") {
-        this.actionHistory = actions.data.entries;
-        this.#historyReach = actions.data.older;
+        if (historyRequest.loaded) {
+          this.actionHistory = mergeHistory(historyRequest.loaded, actions.data.entries);
+        } else {
+          this.actionHistory = actions.data.entries;
+          this.#historyReach = actions.data.older;
+        }
+        this.#pendingHistoryItems.clear();
+        this.#pendingHistoryCheckUndo = false;
         this.#show(view, order, { items: [], muted: [] }, null);
         this.olderError = undefined;
       }
@@ -1157,6 +1191,8 @@ export class WorkbenchState {
     if (view.kind !== "action_history") {
       this.actionHistory = undefined;
       this.#historyReach = undefined;
+      this.#pendingHistoryItems.clear();
+      this.#pendingHistoryCheckUndo = false;
     }
     this.#shown = view;
     this.#shownOrder = order;
@@ -1182,11 +1218,36 @@ export class WorkbenchState {
     return reach === null ? { kind: "all" } : { kind: "through", until: reach };
   }
 
-  /** The page of Action history that rereads the entries on show (#1172). */
-  #againHistoryPage(): ActionHistoryPage {
-    const reach = this.#actionHistoryReach;
-    if (reach === undefined) return { kind: "latest" };
-    return reach === null ? { kind: "all" } : { kind: "through", until: reach };
+  /** Action history query for an initial load or bounded incremental refresh (#1172). */
+  #historyRequest(): { page: ActionHistoryPage; loaded?: ActionHistoryEntry[] } {
+    const loaded = this.#shown.kind === "action_history" ? this.actionHistory : undefined;
+    const newest = loaded?.[0];
+    if (loaded === undefined || newest === undefined) {
+      return { page: { kind: "latest" } };
+    }
+    return {
+      page: { kind: "updates", after: newest.id, ids: this.#affectedHistoryIds(loaded) },
+      loaded,
+    };
+  }
+
+  /** Loaded Action history entry IDs affected by pending item or undo changes (#1172). */
+  #affectedHistoryIds(entries: ActionHistoryEntry[]): ActionHistoryId[] {
+    const undoableId = this.#pendingHistoryCheckUndo
+      ? entries.find(
+          (entry) =>
+            !entry.undone &&
+            entry.target === "item" &&
+            (entry.action === "archive" || entry.action === "mute"),
+        )?.id
+      : undefined;
+    return entries
+      .filter(
+        (entry) =>
+          entry.id === undoableId ||
+          (entry.target === "item" && this.#pendingHistoryItems.has(entry.key.number)),
+      )
+      .map((entry) => entry.id);
   }
 
   /** Reads page `page` of the Inbox, timed as a view query, narrowed by the search box's forms (#464). */

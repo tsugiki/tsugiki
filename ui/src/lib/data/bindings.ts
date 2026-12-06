@@ -562,10 +562,8 @@ export type ActionHistoryPage =
 { kind: "latest" } | 
 /**  The next older batch: entries older than `after`. */
 { kind: "older"; after: ActionHistoryId } | 
-/**  Entries from newest down through `until`, for rereading loaded pages after a change. */
-{ kind: "through"; until: ActionHistoryId } | 
-/**  Entries kept for the Repository, for rereading once the list reached the end. */
-{ kind: "all" };
+/**  Bounded refresh: entries newer than `after` plus updates to specific loaded `ids`. */
+{ kind: "updates"; after: ActionHistoryId; ids: ActionHistoryId[] };
 
 /**  A page of a Repository's Action history (#1172). */
 export type ActionHistory_Deserialize = {

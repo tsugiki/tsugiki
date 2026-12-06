@@ -865,9 +865,10 @@ impl Store {
     pub fn unmute_author(&self, repository: &RepositoryName, author: &Login) -> Result<(), Error> {
         let (repository, author) = (repository.clone(), author.clone());
         let now = OffsetDateTime::now_utc();
-        let saved = self.call(move |connection| {
+        let job = move |connection: &mut Connection| {
             activity::unmute_author(connection, &repository, &author, now)
-        })?;
+        };
+        let saved = self.call(job)?;
         saved.map_err(saying(CANT_WRITE))
     }
 

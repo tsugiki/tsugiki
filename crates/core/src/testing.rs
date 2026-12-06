@@ -11,7 +11,7 @@ use time::{Duration, OffsetDateTime};
 
 use crate::facts::CommitSha;
 #[cfg(test)]
-use crate::facts::activity::{ActionHistory, ItemAction, RecordedAction};
+use crate::facts::activity::{ActionHistory, RecordedAction};
 use crate::facts::issue_content::IssueContent;
 use crate::facts::issues::{IssueFacts, IssueState};
 use crate::facts::pull_requests::{PrState, PullRequestFacts};
@@ -174,15 +174,12 @@ pub fn recordings() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/github")
 }
 
-/// Extracts `(action, number, undone)` tuples from an item-only Action history page (#1172).
+/// Extracts `(action, undone)` tuples from an Action history page (#1172).
 #[cfg(test)]
-pub(crate) fn item_history_rows(history: ActionHistory) -> Vec<(ItemAction, u32, bool)> {
+pub(crate) fn history_actions(history: ActionHistory) -> Vec<(RecordedAction, bool)> {
     history
         .entries
         .into_iter()
-        .map(|entry| match entry.action {
-            RecordedAction::Item { action, key, .. } => (action, key.number(), entry.undone),
-            RecordedAction::Author { .. } => panic!("expected item action"),
-        })
+        .map(|entry| (entry.action, entry.undone))
         .collect()
 }

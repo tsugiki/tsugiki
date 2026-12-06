@@ -7888,6 +7888,7 @@ it("shows Action history from the Sidebar and palette, opens items in the Detail
   core.inbox.mockResolvedValueOnce(inboxPage([]));
   await fireEvent.click(within(rows[1]!).getByRole("button", { name: "noisy-bot" }));
   await vi.waitFor(() => expect(core.personQuery).toHaveBeenCalledWith("noisy-bot"));
+  await screen.findByRole("heading", { name: "Inbox" });
 
   // Re-open Action history via the command palette and verify older-page failure alert.
   core.actionHistory

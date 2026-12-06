@@ -171,7 +171,7 @@ fn records_all_local_triage_actions_newest_first_with_titles_and_authors() {
     )
     .unwrap();
 
-    let history = read(&connection, &repo, ActionHistoryPage::All).unwrap();
+    let history = read(&connection, &repo, ActionHistoryPage::Latest).unwrap();
     assert_eq!(history.older, None);
     let summary: Vec<(RecordedAction, OffsetDateTime, bool)> = history
         .entries
@@ -348,14 +348,19 @@ fn undo_marks_the_original_entry_undone_in_place_and_refused_undo_leaves_it_alon
         Err(activity::UndoConflict::VisibilityChanged(UndoAction::Mute))
     );
 
-    let history = read(&connection, &repo, ActionHistoryPage::All).unwrap();
+    let history = read(&connection, &repo, ActionHistoryPage::Latest).unwrap();
+    let item = |action, key| RecordedAction::Item {
+        action,
+        key,
+        title: None,
+    };
     assert_eq!(
-        crate::testing::item_history_rows(history),
+        crate::testing::history_actions(history),
         vec![
-            (ItemAction::Unmute, 2, false),
-            (ItemAction::Pin, 3, false),
-            (ItemAction::Mute, 2, false),
-            (ItemAction::Archive, 1, true),
+            (item(ItemAction::Unmute, pr_key), false),
+            (item(ItemAction::Pin, ItemKey::Issue { number: 3 }), false),
+            (item(ItemAction::Mute, pr_key), false),
+            (item(ItemAction::Archive, issue_key), true),
         ]
     );
 }
@@ -396,7 +401,7 @@ fn pages_older_entries_and_rereads_through_a_cursor_across_restarts() {
 }
 
 #[test]
-fn paginates_latest_older_through_and_all_with_a_limit() {
+fn paginates_latest_and_older_with_a_limit() {
     let mut connection = migrated();
     let repo = cpython();
     for number in 1..=5 {
@@ -428,30 +433,99 @@ fn paginates_latest_older_through_and_all_with_a_limit() {
     .unwrap();
     assert_eq!(third.entries.len(), 1);
     assert_eq!(third.older, None);
+}
 
-    // Through rereads entries from newest down to cursor1 and reports older = Some(cursor1).
-    activity::pin(&mut connection, &repo, 6, at_second(6)).unwrap();
-    let reread = read_with_limit(
-        &connection,
+#[test]
+fn reads_bounded_updates_for_newer_and_affected_entries() {
+    let mut connection = migrated();
+    let repo = cpython();
+    let other = gcmon();
+    let mut issue1 = issue_facts(1);
+    issue1.title = "Old title".to_owned();
+    crate::store::issues::save(&mut connection, &repo, &[issue1], &[]).unwrap();
+
+    let archived = activity::archive(
+        &mut connection,
         &repo,
-        ActionHistoryPage::Through { until: cursor1 },
-        2,
+        &Archiving {
+            key: ItemKey::Issue { number: 1 },
+            numbers: vec![1],
+            up_to: Some(at_second(1)),
+            put_away: PutAway::Now,
+            findings: vec![],
+        },
+        at_second(1),
     )
     .unwrap();
-    assert_eq!(reread.entries.len(), 3);
-    assert_eq!(reread.older, Some(cursor1));
+    activity::pin(&mut connection, &repo, 2, at_second(2)).unwrap();
+    activity::pin(&mut connection, &other, 99, at_second(3)).unwrap();
+    let other_id = read(&connection, &other, ActionHistoryPage::Latest)
+        .unwrap()
+        .entries[0]
+        .id;
 
-    // Through down to the oldest entry reports older = None.
-    let oldest = third.entries[0].id;
-    let to_end = read_with_limit(
+    let initial = read(&connection, &repo, ActionHistoryPage::Latest).unwrap();
+    let newest = initial.entries[0].id;
+    let oldest = initial.entries[1].id;
+
+    // Unrelated updates return no rows when nothing newer exists and no loaded IDs were affected.
+    let quiet = read(
         &connection,
         &repo,
-        ActionHistoryPage::Through { until: oldest },
-        2,
+        ActionHistoryPage::Updates {
+            after: newest,
+            ids: vec![],
+        },
     )
     .unwrap();
-    assert_eq!(to_end.entries.len(), 6);
-    assert_eq!(to_end.older, None);
+    assert!(quiet.entries.is_empty());
+    assert_eq!(quiet.older, None);
+
+    // A new action, an Undo on an older row, and a title update return only the delta rows.
+    activity::pin(&mut connection, &repo, 6, at_second(4)).unwrap();
+    assert_eq!(
+        activity::undo_hide(&mut connection, &archived, at_second(5)).unwrap(),
+        Ok(())
+    );
+    let mut renamed = issue_facts(1);
+    renamed.title = "New title".to_owned();
+    crate::store::issues::save(&mut connection, &repo, &[renamed], &[]).unwrap();
+
+    let new_pin_id = read_with_limit(&connection, &repo, ActionHistoryPage::Latest, 1)
+        .unwrap()
+        .entries[0]
+        .id;
+    let delta = read(
+        &connection,
+        &repo,
+        ActionHistoryPage::Updates {
+            after: newest,
+            ids: vec![oldest, new_pin_id, other_id, ActionHistoryId::new(999_999)],
+        },
+    )
+    .unwrap();
+    assert_eq!(delta.older, None);
+    assert_eq!(
+        crate::testing::history_actions(delta),
+        vec![
+            (
+                RecordedAction::Item {
+                    action: ItemAction::Pin,
+                    key: ItemKey::Issue { number: 6 },
+                    title: None,
+                },
+                false,
+            ),
+            (
+                RecordedAction::Item {
+                    action: ItemAction::Archive,
+                    key: ItemKey::Issue { number: 1 },
+                    title: Some("New title".to_owned()),
+                },
+                true,
+            ),
+        ]
+    );
 }
 
 #[test]
@@ -485,7 +559,7 @@ fn skips_rows_from_future_versions_with_unknown_kinds_or_missing_targets() {
         );
     }
 
-    let history = read(&connection, &repo, ActionHistoryPage::All).unwrap();
+    let history = read(&connection, &repo, ActionHistoryPage::Latest).unwrap();
     assert_eq!(history.entries.len(), 1);
     assert_eq!(
         history.entries[0].action,

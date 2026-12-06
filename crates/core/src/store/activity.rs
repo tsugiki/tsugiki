@@ -778,12 +778,8 @@ pub(super) fn archive(
             (ItemAction::MarkSeen, target)
         }
     };
-    let history_id = action_history::record(
-        &transaction,
-        repository,
-        action_history::ActionEntry::Item(history_action, history_key),
-        now,
-    )?;
+    let entry = action_history::ActionEntry::Item(history_action, history_key);
+    let history_id = action_history::record(&transaction, repository, entry, now)?;
     transaction.commit()?;
     Ok(HideUndo {
         repository: repository.clone(),
@@ -874,12 +870,8 @@ pub(super) fn mute(
     let after_muted = read_muted_row(&transaction, repository, *key)?
         .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
     let seen = finish_seen_snapshots(&transaction, repository, before_seen)?;
-    let history_id = action_history::record(
-        &transaction,
-        repository,
-        action_history::ActionEntry::Item(ItemAction::Mute, *key),
-        now,
-    )?;
+    let entry = action_history::ActionEntry::Item(ItemAction::Mute, *key);
+    let history_id = action_history::record(&transaction, repository, entry, now)?;
     transaction.commit()?;
     Ok(HideUndo {
         repository: repository.clone(),

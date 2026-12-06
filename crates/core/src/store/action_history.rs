@@ -36,47 +36,39 @@ const TARGET_ISSUE: &str = "issue";
 const TARGET_PULL_REQUEST: &str = "pull_request";
 const TARGET_AUTHOR: &str = "author";
 
-const fn item_action_text(action: ItemAction) -> &'static str {
-    match action {
-        ItemAction::Archive => "archive",
-        ItemAction::Unarchive => "unarchive",
-        ItemAction::Mute => "mute",
-        ItemAction::Unmute => "unmute",
-        ItemAction::MarkSeen => "mark_seen",
-        ItemAction::MarkUnseen => "mark_unseen",
-        ItemAction::Pin => "pin",
-        ItemAction::Unpin => "unpin",
-    }
+/// Declares one authoritative spelling table for encoding and forward-compatible decoding (#1172).
+macro_rules! action_codec {
+    ($enum:ident, $encode:ident, $decode:ident { $($variant:ident => $text:literal),+ $(,)? }) => {
+        const fn $encode(action: $enum) -> &'static str {
+            match action {
+                $($enum::$variant => $text),+
+            }
+        }
+
+        fn $decode(text: &str) -> Option<$enum> {
+            match text {
+                $($text => Some($enum::$variant),)+
+                _ => None,
+            }
+        }
+    };
 }
 
-fn parse_item_action(text: &str) -> Option<ItemAction> {
-    match text {
-        "archive" => Some(ItemAction::Archive),
-        "unarchive" => Some(ItemAction::Unarchive),
-        "mute" => Some(ItemAction::Mute),
-        "unmute" => Some(ItemAction::Unmute),
-        "mark_seen" => Some(ItemAction::MarkSeen),
-        "mark_unseen" => Some(ItemAction::MarkUnseen),
-        "pin" => Some(ItemAction::Pin),
-        "unpin" => Some(ItemAction::Unpin),
-        _ => None,
-    }
-}
+action_codec!(ItemAction, item_action_text, parse_item_action {
+    Archive => "archive",
+    Unarchive => "unarchive",
+    Mute => "mute",
+    Unmute => "unmute",
+    MarkSeen => "mark_seen",
+    MarkUnseen => "mark_unseen",
+    Pin => "pin",
+    Unpin => "unpin",
+});
 
-const fn author_action_text(action: AuthorAction) -> &'static str {
-    match action {
-        AuthorAction::MuteAuthor => "mute_author",
-        AuthorAction::UnmuteAuthor => "unmute_author",
-    }
-}
-
-fn parse_author_action(text: &str) -> Option<AuthorAction> {
-    match text {
-        "mute_author" => Some(AuthorAction::MuteAuthor),
-        "unmute_author" => Some(AuthorAction::UnmuteAuthor),
-        _ => None,
-    }
-}
+action_codec!(AuthorAction, author_action_text, parse_author_action {
+    MuteAuthor => "mute_author",
+    UnmuteAuthor => "unmute_author",
+});
 
 /// Action and target written to `action_history` (#1172).
 pub(super) enum ActionEntry<'a> {
@@ -208,23 +200,6 @@ fn entry_in(row: &Row<'_>) -> rusqlite::Result<(ActionHistoryId, Option<ActionHi
     ))
 }
 
-fn has_older(
-    connection: &Connection,
-    repository: &RepositoryName,
-    before: ActionHistoryId,
-) -> rusqlite::Result<bool> {
-    let found = connection
-        .query_row(
-            "SELECT 1 FROM action_history
-             WHERE repository = :repository AND id < :before
-             LIMIT 1",
-            named_params! { ":repository": repository, ":before": before },
-            |_| Ok(()),
-        )
-        .optional()?;
-    Ok(found.is_some())
-}
-
 /// Reads `page` of `repository`'s Action history, newest first, with titles joined from `issues` and
 /// `pull_requests` where available (#1172).
 pub(super) fn read(
@@ -251,10 +226,8 @@ pub(super) fn read_with_limit(
                  LIMIT :limit"
             );
             let mut statement = connection.prepare(&sql)?;
-            let rows = statement.query_map(
-                named_params! { ":repository": repository, ":limit": limit },
-                entry_in,
-            )?;
+            let params = named_params! { ":repository": repository, ":limit": limit };
+            let rows = statement.query_map(params, entry_in)?;
             finish_paged(rows, page_size)
         }
         ActionHistoryPage::Older { after } => {
@@ -265,50 +238,54 @@ pub(super) fn read_with_limit(
                  LIMIT :limit"
             );
             let mut statement = connection.prepare(&sql)?;
-            let rows = statement.query_map(
-                named_params! { ":repository": repository, ":after": after, ":limit": limit },
-                entry_in,
-            )?;
+            let params =
+                named_params! { ":repository": repository, ":after": after, ":limit": limit };
+            let rows = statement.query_map(params, entry_in)?;
             finish_paged(rows, page_size)
         }
-        ActionHistoryPage::Through { until } => {
-            let sql = format!(
-                "{SELECT_HISTORY}
-                 WHERE action_history.repository = :repository AND action_history.id >= :until
-                 ORDER BY action_history.id DESC"
-            );
-            let mut statement = connection.prepare(&sql)?;
-            let rows = statement.query_map(
-                named_params! { ":repository": repository, ":until": until },
-                entry_in,
-            )?;
-            let parsed: Vec<(ActionHistoryId, Option<ActionHistoryEntry>)> =
-                rows.collect::<rusqlite::Result<_>>()?;
-            let tail = parsed.last().map_or(until, |(id, _)| *id);
-            let entries: Vec<ActionHistoryEntry> =
-                parsed.into_iter().filter_map(|(_, entry)| entry).collect();
-            let older = has_older(connection, repository, tail)?.then_some(tail);
-            Ok(ActionHistory { entries, older })
-        }
-        ActionHistoryPage::All => {
-            let sql = format!(
-                "{SELECT_HISTORY}
-                 WHERE action_history.repository = :repository
-                 ORDER BY action_history.id DESC"
-            );
-            let mut statement = connection.prepare(&sql)?;
-            let rows =
-                statement.query_map(named_params! { ":repository": repository }, entry_in)?;
-            let parsed: Vec<(ActionHistoryId, Option<ActionHistoryEntry>)> =
-                rows.collect::<rusqlite::Result<_>>()?;
-            let entries: Vec<ActionHistoryEntry> =
-                parsed.into_iter().filter_map(|(_, entry)| entry).collect();
-            Ok(ActionHistory {
-                entries,
-                older: None,
-            })
+        ActionHistoryPage::Updates { after, ids } => {
+            read_updates(connection, repository, after, &ids)
         }
     }
+}
+
+fn read_updates(
+    connection: &Connection,
+    repository: &RepositoryName,
+    after: ActionHistoryId,
+    ids: &[ActionHistoryId],
+) -> rusqlite::Result<ActionHistory> {
+    let newer_sql = format!(
+        "{SELECT_HISTORY}
+         WHERE action_history.repository = :repository AND action_history.id > :after
+         ORDER BY action_history.id DESC"
+    );
+    let mut statement = connection.prepare(&newer_sql)?;
+    let params = named_params! { ":repository": repository, ":after": after };
+    let rows = statement.query_map(params, entry_in)?;
+    let parsed: Vec<(ActionHistoryId, Option<ActionHistoryEntry>)> =
+        rows.collect::<rusqlite::Result<_>>()?;
+    let mut entries: Vec<ActionHistoryEntry> =
+        parsed.into_iter().filter_map(|(_, entry)| entry).collect();
+    if !ids.is_empty() {
+        let by_id_sql = format!(
+            "{SELECT_HISTORY}
+             WHERE action_history.id = :id AND action_history.repository = :repository"
+        );
+        let mut by_id = connection.prepare(&by_id_sql)?;
+        for &id in ids {
+            if id <= after {
+                let params = named_params! { ":id": id, ":repository": repository };
+                if let Some((_, Some(entry))) = by_id.query_row(params, entry_in).optional()? {
+                    entries.push(entry);
+                }
+            }
+        }
+    }
+    Ok(ActionHistory {
+        entries,
+        older: None,
+    })
 }
 
 fn finish_paged<I>(rows: I, page_size: usize) -> rusqlite::Result<ActionHistory>

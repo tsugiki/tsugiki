@@ -5515,7 +5515,7 @@ fn session_undo_reverts_mute_with_reach_move_and_reports_conflict_or_store_error
 
 #[test]
 fn session_records_successful_triage_actions_marks_undo_and_skips_failed_actions() {
-    use crate::facts::activity::{ActionHistoryPage, ItemAction, UndoAction};
+    use crate::facts::activity::{ActionHistoryPage, ItemAction, RecordedAction, UndoAction};
 
     let store = empty_store();
     stores_issue_5_with_its_prs(&store);
@@ -5586,14 +5586,19 @@ fn session_records_successful_triage_actions_marks_undo_and_skips_failed_actions
     );
 
     let history = store
-        .action_history(&gcmon(), ActionHistoryPage::All)
+        .action_history(&gcmon(), ActionHistoryPage::Latest)
         .unwrap();
+    let item = |action| RecordedAction::Item {
+        action,
+        key: ItemKey::Issue { number: 5 },
+        title: Some(issue_facts(5).title),
+    };
     assert_eq!(
-        crate::testing::item_history_rows(history),
+        crate::testing::history_actions(history),
         vec![
-            (ItemAction::Unmute, 5, false),
-            (ItemAction::Mute, 5, false),
-            (ItemAction::Mute, 5, true),
+            (item(ItemAction::Unmute), false),
+            (item(ItemAction::Mute), false),
+            (item(ItemAction::Mute), true),
         ]
     );
 }

@@ -17,6 +17,9 @@ import {
   type SyncActivity,
 } from "$lib/data/bindings";
 
+/** Round-trip ceiling (ms) below which the monotonic clock offset needs no further calibration. */
+const CALIBRATION_CEILING_MS = 100;
+
 /** A monotonic start-to-end window in `performance.now()` milliseconds. */
 export type RefreshWindow = { startedAt: number; dueAt: number };
 
@@ -102,6 +105,8 @@ export class StatusState {
   refreshSchedule = $state<RefreshSchedule | null>(null);
   #rawRefreshSchedule: RefreshScheduleSnapshot | null = null;
   #clockOffset: number | null = null;
+  #clockUncertainty = Infinity;
+  #calibrating = false;
   #heardRefreshSchedule = false;
   /**
    * The hour's GitHub points. Nothing, until GitHub's first answer of the run says, and from the hour's reset
@@ -150,6 +155,9 @@ export class StatusState {
         this.#rawRefreshSchedule = payload;
         this.#heardRefreshSchedule = true;
         this.refreshSchedule = projectRefreshSchedule(payload, this.#clockOffset);
+        if (payload?.state.kind === "scheduled" && this.#clockUncertainty > CALIBRATION_CEILING_MS) {
+          void this.#calibrateClock();
+        }
       });
       await events.hourPointsChanged.listen(({ payload }) => {
         this.hourPoints = payload;
@@ -182,13 +190,7 @@ export class StatusState {
       await events.newVersionFound.listen(({ payload }) => {
         this.newVersion = payload;
       });
-      const before = performance.now();
-      const running = await commands.timeRunning();
-      const after = performance.now();
-      this.#clockOffset = running === null ? null : (before + after) / 2 - running;
-      if (this.#heardRefreshSchedule) {
-        this.refreshSchedule = projectRefreshSchedule(this.#rawRefreshSchedule, this.#clockOffset);
-      }
+      await this.#calibrateClock();
       const current = await commands.status();
       const lastSync = await commands.lastSync();
       const syncActivity = await commands.syncActivity();
@@ -217,8 +219,33 @@ export class StatusState {
       if (!this.#heardQuestion) this.mirrorQuestion = mirrorQuestion;
       if (!this.#heardStates) this.mirrorStates = mirrorStates;
       this.newVersion ??= newVersion;
+      if (this.#clockUncertainty > CALIBRATION_CEILING_MS) {
+        await this.#calibrateClock();
+      }
     } catch (e) {
       this.error = String(e);
+    }
+  }
+
+  /** Samples `timeRunning()` and keeps the offset from the narrowest round trip so a slow startup IPC reply
+   * doesn't skew every subsequent refresh countdown. */
+  async #calibrateClock() {
+    if (this.#calibrating) return;
+    this.#calibrating = true;
+    try {
+      const before = performance.now();
+      const running = await commands.timeRunning();
+      const after = performance.now();
+      const rtt = after - before;
+      if (running !== null && rtt < this.#clockUncertainty) {
+        this.#clockOffset = (before + after) / 2 - running;
+        this.#clockUncertainty = rtt;
+        this.refreshSchedule = projectRefreshSchedule(this.#rawRefreshSchedule, this.#clockOffset);
+      }
+    } catch {
+      // Keep the best offset sampled so far rather than surfacing calibration failures over live status.
+    } finally {
+      this.#calibrating = false;
     }
   }
 

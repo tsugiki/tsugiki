@@ -198,6 +198,66 @@ describe("StatusState's last sync", () => {
       }
     });
 
+    it("re-calibrates after a slow startup round trip and keeps the narrowest sample", async () => {
+      const now = vi
+        .spyOn(performance, "now")
+        // 1st sample during load(): 5000 ms round trip -> skewed offset (+2000 ms instead of -500 ms).
+        .mockReturnValueOnce(100)
+        .mockReturnValueOnce(5_100)
+        // 2nd sample at end of load(): 6000 ms (worse) -> ignored; keeps previous offset and stays > 100 ms.
+        .mockReturnValueOnce(5_200)
+        .mockReturnValueOnce(11_200)
+        // 3rd sample triggered by a later scheduled event: rejects -> keeps previous offset.
+        .mockReturnValueOnce(11_300)
+        // 4th sample triggered by the next scheduled event: 2 ms round trip -> snaps to -500 ms and stops.
+        .mockReturnValueOnce(12_000)
+        .mockReturnValueOnce(12_002);
+      try {
+        catchLastSync();
+        const changed = catchSchedule();
+        vi.mocked(commands.timeRunning)
+          .mockResolvedValueOnce(600)
+          .mockResolvedValueOnce(5_700)
+          .mockRejectedValueOnce(new Error("busy"))
+          .mockResolvedValueOnce(12_501);
+        vi.mocked(commands.refreshSchedule).mockResolvedValue(schedule);
+        const state = new StatusState();
+        await state.load();
+        // Still holding the initial skewed offset (midpoint 2600 - 600 = +2000) after the worse 2nd sample.
+        expect(state.refreshSchedule).toEqual({
+          repository: "python/cpython",
+          state: { kind: "scheduled", startedAt: 12_000, dueAt: 192_000 },
+        });
+        expect(state.error).toBeUndefined();
+
+        // A failing background recalibration leaves the previous offset intact without setting an error.
+        changed(schedule);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(state.refreshSchedule).toEqual({
+          repository: "python/cpython",
+          state: { kind: "scheduled", startedAt: 12_000, dueAt: 192_000 },
+        });
+        expect(state.error).toBeUndefined();
+
+        // Next scheduled event gets a tight 2 ms round trip (midpoint 12001 - 12501 = -500) and stops
+        // retrying.
+        changed(schedule);
+        await vi.waitFor(() => {
+          expect(state.refreshSchedule).toEqual({
+            repository: "python/cpython",
+            state: { kind: "scheduled", startedAt: 9_500, dueAt: 189_500 },
+          });
+        });
+        const callsAfterTight = vi.mocked(commands.timeRunning).mock.calls.length;
+        changed(schedule);
+        await Promise.resolve();
+        expect(vi.mocked(commands.timeRunning).mock.calls.length).toBe(callsAfterTight);
+      } finally {
+        now.mockRestore();
+      }
+    });
+
     it("handles null clock offsets and passes through queued and running snapshots", async () => {
       expect(projectRefreshSchedule(null, -500)).toBeNull();
       expect(projectRefreshSchedule(schedule, null)).toBeNull();

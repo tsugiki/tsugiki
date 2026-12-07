@@ -62,10 +62,10 @@ pub(super) fn save_origin(link: &Link<'_>, leads: &mut Leads, number: u32) -> Re
         .fetch_origin_pull_request(link.repository, number)?;
     let step = if let Some((pull_request, activity)) = answer.pull_request {
         let named = possible_numbers(&pull_request, link.repository);
-        let resets = std::collections::BTreeMap::from([(pull_request.number, answer.ref_resets)]);
-        link.store.save_fetched_pull_requests_with_resets(
+        link.store.save_fetched_pull_requests(
             link.repository,
-            (vec![pull_request], vec![activity], resets),
+            vec![pull_request],
+            vec![activity],
         )?;
         leads.named.extend(named);
         Step::Saved {

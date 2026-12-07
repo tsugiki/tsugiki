@@ -422,13 +422,10 @@ fn fetch_batch(
     let batch = link
         .github
         .fetch_pull_requests(PrFetch::Tree, &ids, FETCH_BATCH)?;
-    link.store.save_fetched_pull_requests_with_resets(
+    link.store.save_fetched_pull_requests(
         link.repository,
-        (
-            batch.pull_requests.clone(),
-            batch.activity,
-            batch.ref_resets,
-        ),
+        batch.pull_requests.clone(),
+        batch.activity,
     )?;
     let urgent_asked = loading.urgent.len().min(batch.asked_for);
     let urgent: BTreeSet<u32> = loading

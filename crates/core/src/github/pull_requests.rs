@@ -2,8 +2,6 @@
 //! look for, how much to ask for and when to pause are Tsugiki's choices, and `sync` makes them
 //! (ADR 0015).
 
-use std::collections::BTreeMap;
-
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -19,7 +17,7 @@ use crate::facts::CommitSha;
 use crate::facts::activity::ItemActivity;
 use crate::facts::pull_requests::{
     CiState, LatestReview, MergeObservation, MergeableState, NodeId, OffDefault, PrState,
-    PullRequestFacts, RefReset, RefResets, ReviewState,
+    PullRequestFacts, ReviewState,
 };
 use crate::login::Login;
 use crate::repository::RepositoryName;
@@ -52,27 +50,13 @@ fn search_query(operation: &str) -> String {
     )
 }
 
-/// The latest force-pushes to a PR's head and Target branches, proving `before -> after` transitions so a
-/// superseded commit pair can recover even when `updatedAt` stays fixed (#1213).
-macro_rules! ref_reset_fields {
-    () => {
-        "headForcePush: timelineItems(last: 1, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT]) \
-         { nodes { ... on HeadRefForcePushedEvent { createdAt beforeCommit { oid } afterCommit { oid } } } } \
-         baseForcePush: timelineItems(last: 1, itemTypes: [BASE_REF_FORCE_PUSHED_EVENT]) \
-         { nodes { ... on BaseRefForcePushedEvent { createdAt beforeCommit { oid } afterCommit { oid } } } }"
-    };
-}
-pub(super) use ref_reset_fields;
-
 /// The Workbench works out from these lists why a PR is the user's, so a list cut short would hide a PR the
 /// searches found. GitHub returns at most 100 at a time, and it limits a PR to 10 assignees. `lastCommit`
 /// asks for CI on its own, because CI rollups are slow and `commits` can run to 100. The last 50 items of a
 /// timeline are enough for New activity, which has to say that someone did something lately.
-pub(super) const PULL_REQUEST_FIELDS: &str = concat!(
-    "number title state isDraft updatedAt baseRefName body \
-     mergeCommit { oid } baseRefOid headRefOid mergeable ",
-    ref_reset_fields!(),
-    " repository { nameWithOwner defaultBranchRef { name } } \
+pub(super) const PULL_REQUEST_FIELDS: &str = "number title state isDraft updatedAt baseRefName body \
+     mergeCommit { oid } baseRefOid headRefOid mergeable \
+     repository { nameWithOwner defaultBranchRef { name } } \
      closingIssuesReferences(first: 100) { nodes { number \
      repository { nameWithOwner } } } author { login } assignees(first: 20) { nodes { login } } \
      labels(first: 100) { nodes { name } } \
@@ -96,8 +80,7 @@ pub(super) const PULL_REQUEST_FIELDS: &str = concat!(
      ... on ReviewRequestedEvent { createdAt requestedReviewer { \
      ... on User { login } ... on Bot { login } } } \
      ... on AssignedEvent { createdAt assignee { \
-     ... on User { login } ... on Bot { login } } } } }"
-);
+     ... on User { login } ... on Bot { login } } } } }";
 
 /// The text of a fetch of PRs by ID.
 fn fetch_by_ids_query(operation: PrFetch) -> String {
@@ -170,8 +153,6 @@ pub struct SearchPage {
 pub struct FetchedBatch {
     pub pull_requests: Vec<PullRequestFacts>,
     pub activity: Vec<ItemActivity>,
-    /// Latest head and Target force-push events keyed by PR number (#1213).
-    pub ref_resets: BTreeMap<u32, RefResets>,
     /// The number of IDs it asked for, which is fewer than offered after a retry.
     pub asked_for: usize,
     pub rate_limit: RateLimit,
@@ -182,7 +163,6 @@ pub struct FetchedBatch {
 pub struct FetchedOrigin {
     /// Nothing, when that number names an Issue or nothing.
     pub pull_request: Option<(PullRequestFacts, ItemActivity)>,
-    pub ref_resets: RefResets,
     pub rate_limit: RateLimit,
 }
 
@@ -274,25 +254,6 @@ struct MergeCommitWire {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct RefForcePushWire {
-    #[serde(default, with = "time::serde::rfc3339::option")]
-    created_at: Option<OffsetDateTime>,
-    #[serde(default)]
-    before_commit: Option<MergeCommitWire>,
-    #[serde(default)]
-    after_commit: Option<MergeCommitWire>,
-}
-
-pub(super) fn ref_reset_of(nodes: Option<Nodes<RefForcePushWire>>) -> Option<RefReset> {
-    let event = nodes?.nodes.into_iter().flatten().next()?;
-    let at = event.created_at?;
-    let before = CommitSha::parse(&event.before_commit?.oid)?;
-    let after = CommitSha::parse(&event.after_commit?.oid)?;
-    Some(RefReset { before, after, at })
-}
-
-#[derive(Deserialize)]
 struct RollupWire {
     state: CiState,
 }
@@ -338,10 +299,6 @@ pub(super) struct PullRequestWire {
     head_ref_oid: String,
     #[serde(default)]
     mergeable: Option<MergeableState>,
-    #[serde(default)]
-    head_force_push: Option<Nodes<RefForcePushWire>>,
-    #[serde(default)]
-    base_force_push: Option<Nodes<RefForcePushWire>>,
     repository: RepositoryWire,
     closing_issues_references: Nodes<ClosingReference>,
     author: Option<Person>,
@@ -430,14 +387,14 @@ pub(super) fn ci_of(last_commit: Nodes<LastCommitNode>) -> Option<CiState> {
     Some(rollup.state)
 }
 
-impl PullRequestWire {
-    pub(super) fn into_parts(self) -> (PullRequestFacts, ItemActivity, RefResets) {
-        let conventions = Conventions::for_repository(&self.repository.name_with_owner);
-        let activity = pull_request_activity(self.number, self.timeline_items, conventions);
-        let review_requests = requested_logins(self.review_requests);
-        let latest_reviews = reviews_of(self.latest_reviews);
-        let ci = ci_of(self.last_commit);
-        let mut assignees: Vec<Login> = self
+impl From<PullRequestWire> for (PullRequestFacts, ItemActivity) {
+    fn from(wire: PullRequestWire) -> Self {
+        let conventions = Conventions::for_repository(&wire.repository.name_with_owner);
+        let activity = pull_request_activity(wire.number, wire.timeline_items, conventions);
+        let review_requests = requested_logins(wire.review_requests);
+        let latest_reviews = reviews_of(wire.latest_reviews);
+        let ci = ci_of(wire.last_commit);
+        let mut assignees: Vec<Login> = wire
             .assignees
             .nodes
             .into_iter()
@@ -445,9 +402,9 @@ impl PullRequestWire {
             .map(|person| person.login)
             .collect();
         assignees.sort_by_cached_key(store_order);
-        let here = self.repository.name_with_owner;
+        let here = wire.repository.name_with_owner;
         // A reference to another Repository's Issue can't put this PR under an Issue here (ADR 0011).
-        let mut closing_issues: Vec<u32> = self
+        let mut closing_issues: Vec<u32> = wire
             .closing_issues_references
             .nodes
             .into_iter()
@@ -456,47 +413,42 @@ impl PullRequestWire {
             .map(|reference| reference.number)
             .collect();
         closing_issues.sort_unstable();
-        let on_default = self
+        let on_default = wire
             .repository
             .default_branch_ref
-            .is_none_or(|branch| branch.name == self.base_ref_name);
-        let base = CommitSha::parse(&self.base_ref_oid);
-        let head = CommitSha::parse(&self.head_ref_oid);
-        let resets = RefResets {
-            head: ref_reset_of(self.head_force_push),
-            base: ref_reset_of(self.base_force_push),
-        };
+            .is_none_or(|branch| branch.name == wire.base_ref_name);
+        let base = CommitSha::parse(&wire.base_ref_oid);
+        let head = CommitSha::parse(&wire.head_ref_oid);
         let mergeability = MergeObservation {
             head: head.clone(),
             base: base.clone(),
-            mergeable: self.mergeable,
-            resets: resets.clone(),
+            mergeable: wire.mergeable,
         }
         .confirmed();
         let facts = PullRequestFacts {
-            number: self.number,
-            title: self.title,
-            state: self.state,
-            is_draft: self.is_draft,
-            author: self.author.map(|person| person.login),
-            target_branch: self.base_ref_name,
+            number: wire.number,
+            title: wire.title,
+            state: wire.state,
+            is_draft: wire.is_draft,
+            author: wire.author.map(|person| person.login),
+            target_branch: wire.base_ref_name,
             ci,
-            updated_at: self.updated_at,
+            updated_at: wire.updated_at,
             review_requests,
             latest_reviews,
             assignees,
-            labels: label_names(self.labels),
+            labels: label_names(wire.labels),
             closing_issues,
-            merge_commit: self
+            merge_commit: wire
                 .merge_commit
-                .filter(|_| self.state == PrState::Merged)
+                .filter(|_| wire.state == PrState::Merged)
                 .and_then(|commit| CommitSha::parse(&commit.oid)),
             base,
             head,
             mergeability,
-            off_default: (!on_default).then(|| self.commits.off_default(self.body)),
+            off_default: (!on_default).then(|| wire.commits.off_default(wire.body)),
         };
-        (facts, activity, resets)
+        (facts, activity)
     }
 }
 
@@ -567,19 +519,10 @@ impl GitHub {
                 variables: json!({ "ids": asked }),
             }
         })?;
-        let mut pull_requests = Vec::new();
-        let mut activity = Vec::new();
-        let mut ref_resets = BTreeMap::new();
-        for wire in data.nodes.into_iter().flatten() {
-            let (facts, events, resets) = wire.into_parts();
-            drop(ref_resets.insert(facts.number, resets));
-            pull_requests.push(facts);
-            activity.push(events);
-        }
+        let (pull_requests, activity) = data.nodes.into_iter().flatten().map(Into::into).unzip();
         Ok(FetchedBatch {
             pull_requests,
             activity,
-            ref_resets,
             asked_for,
             rate_limit: data.rate_limit,
         })
@@ -612,16 +555,8 @@ impl GitHub {
                 "number": number,
             }),
         })?;
-        let (pull_request, ref_resets) = match data.repository.pull_request {
-            Some(wire) => {
-                let (facts, events, resets) = wire.into_parts();
-                (Some((facts, events)), resets)
-            }
-            None => (None, RefResets::default()),
-        };
         Ok(FetchedOrigin {
-            pull_request,
-            ref_resets,
+            pull_request: data.repository.pull_request.map(Into::into),
             rate_limit: data.rate_limit,
         })
     }

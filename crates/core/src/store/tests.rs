@@ -255,8 +255,7 @@ fn view_statements(connection: &mut Connection) -> Vec<String> {
         state: Some(IssueState::Open),
     };
     write_last_login(connection, &viewer).unwrap();
-    let none = std::collections::BTreeMap::new();
-    pull_requests::save(connection, &cpython, (&[pull_request], &none), &[]).unwrap();
+    pull_requests::save(connection, &cpython, &[pull_request], &[]).unwrap();
     issues::save(connection, &cpython, &[issue], &[]).unwrap();
     let query: FilterQuery = "is:open".to_owned().try_into().unwrap();
     let results = FilterResults {
@@ -598,11 +597,7 @@ fn a_placeholder_fill_saves_both_kinds_and_skips_the_numbers_the_store_holds() {
         .save_fetched_items(
             &repository,
             (vec![issue], vec![issue_activity]),
-            vec![(
-                pull_request,
-                pull_request_activity,
-                crate::facts::pull_requests::RefResets::default(),
-            )],
+            vec![(pull_request, pull_request_activity)],
         )
         .unwrap();
 
@@ -648,7 +643,6 @@ fn a_placeholder_pr_updated_since_the_last_sync_may_have_opened() {
                     number: 9,
                     events: vec![],
                 },
-                crate::facts::pull_requests::RefResets::default(),
             )],
         )
         .unwrap();

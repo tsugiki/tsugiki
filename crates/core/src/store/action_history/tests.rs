@@ -21,13 +21,7 @@ fn records_all_local_triage_actions_newest_first_with_titles_and_authors() {
     let mut pr = pr_facts(20);
     pr.title = "gh-10: Fix parser crash".to_owned();
     crate::store::issues::save(&mut connection, &repo, &[issue], &[]).unwrap();
-    crate::store::pull_requests::save(
-        &mut connection,
-        &repo,
-        (&[pr], &std::collections::BTreeMap::new()),
-        &[],
-    )
-    .unwrap();
+    crate::store::pull_requests::save(&mut connection, &repo, &[pr], &[]).unwrap();
 
     let issue_key = ItemKey::Issue { number: 10 };
     let pr_key = ItemKey::PullRequest { number: 20 };

@@ -1316,9 +1316,8 @@ pub(super) fn fill_placeholders(
                     issues.push(facts);
                     issue_activity.push(activity);
                 }
-                Numbered::PullRequest(pr, activity) => {
-                    let (facts, resets) = *pr;
-                    pull_requests.push((facts, activity, resets));
+                Numbered::PullRequest(facts, activity) => {
+                    pull_requests.push((*facts, activity));
                 }
                 Numbered::Missing => {
                     log::warn!("GitHub has no #{number} of {repository}, which a search found");
@@ -1328,7 +1327,7 @@ pub(super) fn fill_placeholders(
             }
         }
         let mut touched: Vec<u32> = issues.iter().map(|issue| issue.number).collect();
-        touched.extend(pull_requests.iter().map(|(facts, _, _)| facts.number));
+        touched.extend(pull_requests.iter().map(|(facts, _)| facts.number));
         if !touched.is_empty() {
             if let Err(problem) =
                 store.save_fetched_items(repository, (issues, issue_activity), pull_requests)

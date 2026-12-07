@@ -532,26 +532,11 @@ fn a_probe_reads_updated_at_commits_and_mergeable() {
 
     let base = "1111111111111111111111111111111111111111";
     let head = "2222222222222222222222222222222222222222";
-    let prev = "3333333333333333333333333333333333333333";
     let mut with_merge = probed(5);
     with_merge["updatedAt"] = json!(NEWER);
     with_merge["baseRefOid"] = json!(base);
     with_merge["headRefOid"] = json!(head);
     with_merge["mergeable"] = json!("CONFLICTING");
-    with_merge["headForcePush"] = json!({
-        "nodes": [{
-            "createdAt": NEWER,
-            "beforeCommit": { "oid": prev },
-            "afterCommit": { "oid": head },
-        }]
-    });
-    with_merge["baseForcePush"] = json!({
-        "nodes": [{
-            "createdAt": NEWER,
-            "beforeCommit": { "oid": prev },
-            "afterCommit": { "oid": base },
-        }]
-    });
     let (script, _asked) = Scripted::new(vec![probe_answer(&json!({
         "p5": with_merge,
         "p6": probed(6),
@@ -571,18 +556,6 @@ fn a_probe_reads_updated_at_commits_and_mergeable() {
             head: CommitSha::parse(head),
             base: CommitSha::parse(base),
             mergeable: Some(MergeableState::Conflicting),
-            resets: crate::facts::pull_requests::RefResets {
-                head: Some(crate::facts::pull_requests::RefReset {
-                    before: CommitSha::parse(prev).unwrap(),
-                    after: CommitSha::parse(head).unwrap(),
-                    at: moment(NEWER),
-                }),
-                base: Some(crate::facts::pull_requests::RefReset {
-                    before: CommitSha::parse(prev).unwrap(),
-                    after: CommitSha::parse(base).unwrap(),
-                    at: moment(NEWER),
-                }),
-            },
         }
     );
     assert_eq!(sixth.updated_at, None);

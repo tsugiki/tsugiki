@@ -84,22 +84,6 @@ pub struct Mergeability {
     pub base: CommitSha,
 }
 
-/// Server-reported force-push to a PR's head or Target branch (`HeadRefForcePushedEvent` or
-/// `BaseRefForcePushedEvent`), proving the transition `before -> after` at GitHub's timestamp (#1213).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RefReset {
-    pub before: CommitSha,
-    pub after: CommitSha,
-    pub at: OffsetDateTime,
-}
-
-/// Latest head and Target force-push events observed on a PR (#1213).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct RefResets {
-    pub head: Option<RefReset>,
-    pub base: Option<RefReset>,
-}
-
 /// Mergeability and `(head, base)` commit pair observed by a GitHub read. Missing fields on
 /// a partial read stay `None`, leaving any confirmed result alone.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -107,7 +91,6 @@ pub struct MergeObservation {
     pub head: Option<CommitSha>,
     pub base: Option<CommitSha>,
     pub mergeable: Option<MergeableState>,
-    pub resets: RefResets,
 }
 
 impl MergeObservation {

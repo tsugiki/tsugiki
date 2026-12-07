@@ -143,7 +143,7 @@ impl CloseItem {
             }
             Self::PullRequest(pr) => {
                 let repository = pr.repository().clone();
-                let (facts, activity, _resets) = pr.into_parts();
+                let (facts, activity) = (*pr).into();
                 CloseFacts::PullRequest {
                     facts: Box::new(facts),
                     activity,

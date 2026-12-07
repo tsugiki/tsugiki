@@ -13,7 +13,7 @@ use super::{GitHub, RATE_LIMIT_FIELDS, Request};
 use crate::error::Error;
 use crate::facts::activity::ItemActivity;
 use crate::facts::issues::IssueFacts;
-use crate::facts::pull_requests::{PullRequestFacts, RefResets};
+use crate::facts::pull_requests::PullRequestFacts;
 use crate::repository::RepositoryName;
 
 /// The field under `repository` that asks for the item, which GitHub can refuse alone.
@@ -93,7 +93,7 @@ enum Wire {
 pub enum Numbered {
     Issue(IssueFacts, ItemActivity),
     /// Boxed, as a PR's facts are many times the size of the other answers.
-    PullRequest(Box<(PullRequestFacts, RefResets)>, ItemActivity),
+    PullRequest(Box<PullRequestFacts>, ItemActivity),
     /// GitHub has nothing under that number here. An Issue transferred to another Repository answers from
     /// there, under the number it has there, which can be the same, and counts as nothing here too.
     Missing,
@@ -162,8 +162,8 @@ impl GitHub {
                 Numbered::Issue(facts, activity)
             }
             Some(Wire::PullRequest(pull_request)) => {
-                let (facts, activity, resets) = pull_request.into_parts();
-                Numbered::PullRequest(Box::new((facts, resets)), activity)
+                let (facts, activity) = (*pull_request).into();
+                Numbered::PullRequest(Box::new(facts), activity)
             }
             Some(Wire::Issue(_)) | None => Numbered::Missing,
         };
@@ -237,8 +237,8 @@ impl GitHub {
                     Numbered::Issue(facts, activity)
                 }
                 Some(Wire::PullRequest(pull_request)) => {
-                    let (facts, activity, resets) = pull_request.into_parts();
-                    Numbered::PullRequest(Box::new((facts, resets)), activity)
+                    let (facts, activity) = (*pull_request).into();
+                    Numbered::PullRequest(Box::new(facts), activity)
                 }
                 Some(Wire::Issue(_)) | None => Numbered::Missing,
             };

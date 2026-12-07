@@ -1,0 +1,2 @@
+This file gives the GitHub write fixture a known diff.
+Tsugiki maintainers use the open pull request to record responses for replay tests.

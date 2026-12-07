@@ -15,7 +15,7 @@ mod refresh;
 mod searches;
 mod trees;
 
-pub use queue::{InboxDisplay, Progress, Syncs};
+pub use queue::{InboxDisplay, OpenRefresh, Progress, Syncs};
 pub use searches::WORK_SEARCHES;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -402,6 +402,11 @@ impl UserWorkSync {
             Kind::First(first_sync) => Some(first_sync),
             Kind::Refresh | Kind::Tree => None,
         }
+    }
+
+    /// Whether this sync has started past its initial queued state.
+    fn has_started(&self) -> bool {
+        !matches!(self.phase, Phase::Starting)
     }
 
     /// Runs one step, then saves a first sync's place, so quitting, a crash or going offline comes back to

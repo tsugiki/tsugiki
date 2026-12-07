@@ -1570,6 +1570,95 @@ fn an_opened_trees_requests_are_in_flight_as_its_repositorys_sync() {
 }
 
 #[test]
+fn open_refresh_reports_queued_behind_a_tree_held_after_failure_and_paused_at_rate_limit() {
+    let (mut syncs, harness) = after_a_first_sync(
+        "open-refresh-states",
+        vec![cross_references(&[], None, RATE_LIMIT), refused()],
+    );
+
+    assert_eq!(syncs.open_repository(), Some(&cpython()));
+    assert_eq!(syncs.open_refresh(), None);
+    assert!(!syncs.will_step_open_refresh());
+    assert!(!syncs.is_paused());
+
+    // A refresh queued behind an opened Issue's tree waits to run.
+    syncs.open_issue(&cpython(), 7);
+    syncs.refresh_open(&harness.db.store);
+    assert_eq!(syncs.open_refresh(), Some(OpenRefresh::Queued));
+    assert!(!syncs.will_step_open_refresh());
+
+    // Once the tree finishes, the open Repository's refresh is next to step.
+    while !syncs.trees.is_empty() {
+        drop(syncs.step(&harness.github, &harness.db.store).unwrap());
+    }
+    assert_eq!(syncs.open_refresh(), Some(OpenRefresh::Queued));
+    assert!(syncs.will_step_open_refresh());
+
+    // A transient error holds the refresh back until its retry, so it reads as queued.
+    let failure = syncs.step(&harness.github, &harness.db.store).unwrap_err();
+    drop(syncs.after_failure(&failure, Instant::now() + Duration::from_secs(60)));
+    assert_eq!(syncs.open_refresh(), Some(OpenRefresh::Queued));
+
+    // A rate-limit hold pauses the queue.
+    let reset = (OffsetDateTime::now_utc() + time::Duration::minutes(5)).unix_timestamp();
+    let limited = Error::new(
+        ErrorKind::RateLimited {
+            resets_at: Some(u32::try_from(reset).unwrap()),
+        },
+        "Rate limit",
+    );
+    syncs.after_fetch_failure(&limited, Instant::now() + Duration::from_secs(60));
+    assert!(syncs.is_paused());
+    harness.finish();
+}
+
+#[test]
+fn open_refresh_reports_running_while_a_multi_step_refresh_is_under_way() {
+    let (mut syncs, harness) = after_a_first_sync(
+        "open-refresh-running",
+        vec![answer(
+            serde_json::json!({
+                "repository": {
+                    "openIssues": { "totalCount": 1 },
+                    "openPrs": { "totalCount": 0 },
+                    "issues": {
+                        "pageInfo": { "hasNextPage": true, "endCursor": "c1" },
+                        "nodes": []
+                    },
+                    "pullRequests": {
+                        "pageInfo": { "hasNextPage": false, "endCursor": null },
+                        "nodes": []
+                    }
+                }
+            }),
+            RATE_LIMIT,
+        )],
+    );
+
+    syncs.refresh_open(&harness.db.store);
+    assert_eq!(syncs.open_refresh(), Some(OpenRefresh::Queued));
+    assert!(syncs.will_step_open_refresh());
+    drop(syncs.step(&harness.github, &harness.db.store).unwrap());
+    assert_eq!(syncs.open_refresh(), Some(OpenRefresh::Running));
+
+    // An opened Issue's tree or a saved Filter's search steps ahead of the queue, so an already-started
+    // refresh waits behind it as queued.
+    syncs.open_issue(&cpython(), 7);
+    assert_eq!(syncs.open_refresh(), Some(OpenRefresh::Queued));
+    syncs.trees.clear();
+    assert_eq!(syncs.open_refresh(), Some(OpenRefresh::Running));
+
+    syncs.search_filter(
+        &cpython(),
+        FilterQuery::try_from("label:bug".to_owned()).unwrap(),
+    );
+    assert_eq!(syncs.open_refresh(), Some(OpenRefresh::Queued));
+    syncs.searches.clear();
+    assert_eq!(syncs.open_refresh(), Some(OpenRefresh::Running));
+    harness.finish();
+}
+
+#[test]
 fn displayed_prs_prioritizes_open_issues_and_active_list_without_dropping_tail() {
     use crate::testing::gcmon;
 

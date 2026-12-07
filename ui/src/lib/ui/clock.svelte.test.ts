@@ -1,6 +1,6 @@
 import { flushSync } from "svelte";
 import { afterEach, expect, it, vi } from "vitest";
-import { minuteClock } from "./clock.svelte";
+import { minuteClock, monotonicSecondClock } from "./clock.svelte";
 import { agoWords, MINUTE_MS } from "./time";
 
 /** The moment the window opened, and the moment of the comment it words. */
@@ -92,4 +92,38 @@ it("stops hearing the window when the component goes", () => {
   flushSync();
 
   expect(clock.now()).toBe("2026-11-22T07:05:00.000Z");
+});
+
+it("ticks a monotonicSecondClock across its window, stops at dueAt, and ignores wall-clock jumps", async () => {
+  vi.useFakeTimers({ now: new Date("2026-11-22T07:05:00.000Z") });
+  const startedAt = performance.now();
+  const dueAt = startedAt + 2500;
+  let clock!: { readonly now: number };
+  const stop = $effect.root(() => {
+    clock = monotonicSecondClock(() => ({ startedAt, dueAt }));
+  });
+  flushSync();
+  expect(clock.now).toBe(startedAt);
+
+  // A wall-clock jump past the window (such as waking from macOS sleep or clock drift) doesn't move it.
+  vi.setSystemTime(new Date("2026-11-22T07:15:00.000Z"));
+  window.dispatchEvent(new Event("focus"));
+  flushSync();
+  expect(clock.now).toBe(startedAt);
+
+  await vi.advanceTimersByTimeAsync(1000);
+  flushSync();
+  expect(clock.now).toBe(startedAt + 1000);
+
+  // Wakes on the exact sub-second deadline and stops scheduling further timers.
+  await vi.advanceTimersByTimeAsync(1500);
+  flushSync();
+  expect(clock.now).toBe(dueAt);
+  expect(vi.getTimerCount()).toBe(0);
+
+  // Focusing again after the deadline doesn't schedule further timers.
+  window.dispatchEvent(new Event("focus"));
+  flushSync();
+  expect(vi.getTimerCount()).toBe(0);
+  stop();
 });

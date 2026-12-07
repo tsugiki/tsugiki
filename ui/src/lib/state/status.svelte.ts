@@ -11,10 +11,48 @@ import {
   type MirrorState_Serialize as MirrorState,
   type NewVersion,
   type PointsBack_Serialize as PointsBack,
+  type RefreshScheduleSnapshot,
   type RepositoryMirror_Serialize as RepositoryMirror,
   type Status_Serialize as Status,
   type SyncActivity,
 } from "$lib/data/bindings";
+
+/** Round-trip ceiling (ms) below which the monotonic clock offset needs no further calibration. */
+const CALIBRATION_CEILING_MS = 100;
+
+/** A monotonic start-to-end window in `performance.now()` milliseconds. */
+export type RefreshWindow = { startedAt: number; dueAt: number };
+
+/** State of the open Repository's automatic Workbench refresh, anchored on the monotonic clock. */
+export type RefreshState = ({ kind: "scheduled" } & RefreshWindow) | { kind: "queued" } | { kind: "running" };
+
+/** The open Repository's automatic Workbench refresh schedule, anchored on `performance.now()`. */
+export type RefreshSchedule = {
+  repository: string;
+  state: RefreshState;
+};
+
+/** Projects a wire snapshot from the core's monotonic `Started` clock onto `performance.now()` using the
+ * calibrated `clockOffset` (`performance.now() - timeRunning()`), so delayed IPC delivery doesn't shift the
+ * displayed deadline and macOS sleep or wall-clock drift stays aligned with the scheduler. */
+export function projectRefreshSchedule(
+  snapshot: RefreshScheduleSnapshot | null,
+  clockOffset: number | null,
+): RefreshSchedule | null {
+  if (snapshot === null) return null;
+  if (snapshot.state.kind !== "scheduled") {
+    return { repository: snapshot.repository, state: snapshot.state };
+  }
+  if (clockOffset === null) return null;
+  return {
+    repository: snapshot.repository,
+    state: {
+      kind: "scheduled",
+      startedAt: snapshot.state.started_ms + clockOffset,
+      dueAt: snapshot.state.due_ms + clockOffset,
+    },
+  };
+}
 
 export type {
   Account,
@@ -26,6 +64,7 @@ export type {
   MirrorState,
   NewVersion,
   PointsBack,
+  RefreshScheduleSnapshot,
   RepositoryMirror,
   Status,
   SyncActivity,
@@ -62,6 +101,13 @@ export class StatusState {
   syncActivity = $state<SyncActivity | null>(null);
   /** An event has said, so an answer asked for before it is out of date. */
   #heardActivity = false;
+  /** The open Repository's automatic Workbench refresh schedule. Nothing, while none is scheduled. */
+  refreshSchedule = $state<RefreshSchedule | null>(null);
+  #rawRefreshSchedule: RefreshScheduleSnapshot | null = null;
+  #clockOffset: number | null = null;
+  #clockUncertainty = Infinity;
+  #calibrating = false;
+  #heardRefreshSchedule = false;
   /**
    * The hour's GitHub points. Nothing, until GitHub's first answer of the run says, and from the hour's reset
    * until an answer of the next hour says.
@@ -105,6 +151,14 @@ export class StatusState {
         this.syncActivity = payload;
         this.#heardActivity = true;
       });
+      await events.refreshScheduleChanged.listen(({ payload }) => {
+        this.#rawRefreshSchedule = payload;
+        this.#heardRefreshSchedule = true;
+        this.refreshSchedule = projectRefreshSchedule(payload, this.#clockOffset);
+        if (payload?.state.kind === "scheduled" && this.#clockUncertainty > CALIBRATION_CEILING_MS) {
+          void this.#calibrateClock();
+        }
+      });
       await events.hourPointsChanged.listen(({ payload }) => {
         this.hourPoints = payload;
         this.#heardPoints = true;
@@ -136,9 +190,13 @@ export class StatusState {
       await events.newVersionFound.listen(({ payload }) => {
         this.newVersion = payload;
       });
+      // Calibrate the monotonic clock offset in parallel so a slow `timeRunning()` reply doesn't hold up
+      // showing the account status, last sync, or rate-limit state.
+      const calibrated = this.#calibrateClock();
       const current = await commands.status();
       const lastSync = await commands.lastSync();
       const syncActivity = await commands.syncActivity();
+      const refreshSchedule = await commands.refreshSchedule();
       const hourPoints = await commands.hourPoints();
       const pointsBack = await commands.pointsBack();
       const inFlight = await commands.inFlight();
@@ -151,6 +209,10 @@ export class StatusState {
       this.status ??= current;
       this.lastSync ??= lastSync;
       if (!this.#heardActivity) this.syncActivity = syncActivity;
+      if (!this.#heardRefreshSchedule) {
+        this.#rawRefreshSchedule = refreshSchedule;
+        this.refreshSchedule = projectRefreshSchedule(refreshSchedule, this.#clockOffset);
+      }
       if (!this.#heardPoints) this.hourPoints = hourPoints;
       if (!this.#heardBack) this.pointsBack = pointsBack;
       if (!this.#heardInFlight) this.inFlight = inFlight;
@@ -159,8 +221,34 @@ export class StatusState {
       if (!this.#heardQuestion) this.mirrorQuestion = mirrorQuestion;
       if (!this.#heardStates) this.mirrorStates = mirrorStates;
       this.newVersion ??= newVersion;
+      await calibrated;
+      if (this.#clockUncertainty > CALIBRATION_CEILING_MS) {
+        await this.#calibrateClock();
+      }
     } catch (e) {
       this.error = String(e);
+    }
+  }
+
+  /** Samples `timeRunning()` and keeps the offset from the narrowest round trip so a slow startup IPC reply
+   * doesn't skew every subsequent refresh countdown. */
+  async #calibrateClock() {
+    if (this.#calibrating) return;
+    this.#calibrating = true;
+    try {
+      const before = performance.now();
+      const running = await commands.timeRunning();
+      const after = performance.now();
+      const rtt = after - before;
+      if (running !== null && rtt < this.#clockUncertainty) {
+        this.#clockOffset = (before + after) / 2 - running;
+        this.#clockUncertainty = rtt;
+        this.refreshSchedule = projectRefreshSchedule(this.#rawRefreshSchedule, this.#clockOffset);
+      }
+    } catch {
+      // Keep the best offset sampled so far rather than surfacing calibration failures over live status.
+    } finally {
+      this.#calibrating = false;
     }
   }
 

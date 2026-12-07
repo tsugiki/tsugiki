@@ -33,7 +33,10 @@ use crate::settings::{ListOrder, SettingsFiles, SettingsOwner};
 use crate::status::testing::{
     announced, changes_board, failed_reads_board, quiet_board, showing, watched_board,
 };
-use crate::status::{Account, Change, FailedRead, ItemUnread, LastSync, ReadFailure, Status};
+use crate::status::{
+    Account, Change, FailedRead, ItemUnread, LastSync, ReadFailure, RefreshSchedule, RefreshState,
+    Status,
+};
 use crate::store::testing::{OpenStore, kept_fixes, store_with_old_links};
 use crate::store::{ChangeCheck, SyncState};
 use crate::sync::Syncs;
@@ -5606,6 +5609,151 @@ fn session_records_successful_triage_actions_marks_undo_and_skips_failed_actions
     );
 }
 
+fn schedule_board() -> (StatusBoard, Receiver<Option<RefreshSchedule>>) {
+    let (passed, seen) = mpsc::channel();
+    let board =
+        quiet_board().with_refresh_schedule(Box::new(move |schedule: Option<&RefreshSchedule>| {
+            passed.send(schedule.cloned()).unwrap();
+        }));
+    (board, seen)
+}
+
+fn wait_for_schedule<T>(
+    seen: &Receiver<Option<RefreshSchedule>>,
+    mut want: impl FnMut(Option<RefreshSchedule>) -> Option<T>,
+) -> T {
+    loop {
+        let next = seen.recv_timeout(PLENTY).unwrap();
+        if let Some(found) = want(next) {
+            return found;
+        }
+    }
+}
+
+#[test]
+fn refresh_schedule_tracks_open_manual_refresh_and_switch_while_ignoring_account_and_on_screen_reads()
+ {
+    let (folders, _folder) = temp_folders("refresh-schedule");
+    after_a_finished_sync(&folders);
+    let (access, asked) = quiet_repository();
+    let (board, schedules) = schedule_board();
+    // Fast status & on-screen intervals so both fire while the repository countdown is still open.
+    let intervals = Intervals {
+        status: Duration::from_millis(20),
+        repository: Duration::from_secs(180),
+        on_screen: Duration::from_millis(20),
+    };
+    let session = Session::start(board, Ok(folders.clone()), reaching(access), intervals);
+
+    // Opening a synced Repository runs its refresh and publishes a 180s scheduling window.
+    session.fetching().sync(gcmon());
+    wait_for(&asked, "RefreshRepository");
+    let first_window = wait_for_schedule(&schedules, |schedule| match schedule {
+        Some(RefreshSchedule {
+            repository,
+            state: RefreshState::Scheduled { started, due },
+        }) if repository == gcmon() => Some((started, due)),
+        _ => None,
+    });
+    assert_eq!(
+        first_window.1.duration_since(first_window.0),
+        Duration::from_secs(180)
+    );
+
+    // Both an account check and an on-screen PR reread leave the Workbench countdown untouched.
+    session.fetching().fetch_pull_request(gcmon(), 7);
+    session
+        .fetching()
+        .screen_moved(ScreenMove::Opened(Fetched::PullRequest(issue_7())));
+    wait_for(&asked, "FetchPullRequestContent");
+    wait_for(&asked, "FetchPullRequestContent");
+    wait_for(&asked, "Viewer");
+    assert_eq!(schedules.try_recv(), Err(TryRecvError::Empty));
+
+    // A manual Refresh runs and publishes a newer scheduling window.
+    session.fetching().refresh();
+    wait_for(&asked, "RefreshRepository");
+    let after_manual = wait_for_schedule(&schedules, |schedule| match schedule {
+        Some(RefreshSchedule {
+            repository,
+            state: RefreshState::Scheduled { started, due },
+        }) if repository == gcmon() => Some((started, due)),
+        _ => None,
+    });
+    assert_eq!(
+        after_manual.1.duration_since(after_manual.0),
+        Duration::from_secs(180)
+    );
+    assert!(after_manual.1 > first_window.1);
+
+    // Switching to an unsynced Repository clears the schedule while its first sync runs.
+    session.fetching().sync(cpython());
+    wait_for_schedule(&schedules, |schedule| schedule.is_none().then_some(()));
+    session.stop(PLENTY);
+}
+
+#[test]
+fn refresh_schedule_clears_while_offline_and_returns_on_reconnect() {
+    let (folders, _folder) = temp_folders("refresh-schedule-offline");
+    after_a_finished_sync(&folders);
+    let offline = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&offline);
+    let (asked_tx, asked) = mpsc::channel();
+    struct ToggleTransport {
+        offline: Arc<AtomicBool>,
+        quiet: QuietRepository,
+    }
+    impl Transport for ToggleTransport {
+        fn post(&self, token: &Token, request: &Request<'_>) -> Result<Reply, Unreachable> {
+            if self.offline.load(Ordering::Relaxed) {
+                drop(self.quiet.asked.send(request.operation.to_owned()));
+                return Err(Unreachable::Offline);
+            }
+            self.quiet.post(token, request)
+        }
+    }
+    let access = GitHubAccess {
+        transport: Box::new(ToggleTransport {
+            offline: flag,
+            quiet: QuietRepository { asked: asked_tx },
+        }),
+        token_from: SIGNED_IN,
+    };
+    let (board, schedules) = schedule_board();
+    let intervals = Intervals {
+        status: Duration::from_millis(20),
+        repository: Duration::from_secs(180),
+        on_screen: Duration::from_secs(3600),
+    };
+    let session = Session::start(board, Ok(folders.clone()), reaching(access), intervals);
+
+    session.fetching().sync(gcmon());
+    let first_due = wait_for_schedule(&schedules, |schedule| match schedule {
+        Some(RefreshSchedule {
+            repository,
+            state: RefreshState::Scheduled { due, .. },
+        }) if repository == gcmon() => Some(due),
+        _ => None,
+    });
+
+    // Going offline clears the published refresh schedule.
+    offline.store(true, Ordering::Relaxed);
+    wait_for_schedule(&schedules, |schedule| schedule.is_none().then_some(()));
+
+    // Coming back online restores the same scheduled deadline untouched.
+    offline.store(false, Ordering::Relaxed);
+    wait_for(&asked, "Viewer");
+    let restored_due = wait_for_schedule(&schedules, |schedule| match schedule {
+        Some(RefreshSchedule {
+            repository,
+            state: RefreshState::Scheduled { due, .. },
+        }) if repository == gcmon() => Some(due),
+        _ => None,
+    });
+    assert_eq!(restored_due, first_due);
+    session.stop(PLENTY);
+}
+
 #[test]
 fn a_pr_content_read_updates_merge_conflicts_and_publishes_a_change() {
     use crate::fetching::DisplayedSurface;
@@ -5782,15 +5930,11 @@ fn a_pr_content_read_updates_merge_conflicts_and_publishes_a_change() {
         })
         .unwrap();
     to_turn_loop.send(GitHubMessage::Stop).unwrap();
-    let far = Instant::now() + Duration::from_secs(60);
     assert!(matches!(
         refreshes2.next_turn(
             &github,
             &mut syncs2,
-            Due {
-                status: far,
-                repository: far,
-            },
+            Due::starting_at(Instant::now(), HOURLY)
         ),
         Turn::Stop
     ));

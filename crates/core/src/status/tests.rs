@@ -300,3 +300,70 @@ fn the_hour_points_reach_the_ui_from_the_first_answer_until_the_reset_and_only_w
         })
     );
 }
+
+#[test]
+fn the_refresh_schedule_reaches_the_ui_only_when_it_changes_and_clears_when_stopped() {
+    let (passed, seen) = std::sync::mpsc::channel();
+    let mut board = super::testing::quiet_board().with_refresh_schedule(Box::new(
+        move |schedule: Option<&RefreshSchedule>| {
+            passed.send(schedule.cloned()).unwrap();
+        },
+    ));
+    let epoch = Instant::now();
+    let started = epoch + Duration::from_secs(10);
+    let due = started + Duration::from_secs(180);
+    let scheduled = RefreshSchedule {
+        repository: cpython(),
+        state: RefreshState::Scheduled { started, due },
+    };
+    let queued = RefreshSchedule {
+        repository: cpython(),
+        state: RefreshState::Queued,
+    };
+    let running = RefreshSchedule {
+        repository: cpython(),
+        state: RefreshState::Running,
+    };
+
+    board.refresh_schedule(None);
+    board.refresh_schedule(Some(scheduled.clone()));
+    board.refresh_schedule(Some(scheduled.clone()));
+    board.refresh_schedule(Some(queued.clone()));
+    board.refresh_schedule(Some(running.clone()));
+    board.stopped(database_problem());
+
+    assert_eq!(
+        seen.try_iter().collect::<Vec<_>>(),
+        [
+            Some(scheduled.clone()),
+            Some(queued.clone()),
+            Some(running.clone()),
+            None
+        ]
+    );
+    assert_eq!(
+        serde_json::to_value(scheduled.snapshot(epoch)).unwrap(),
+        serde_json::json!({
+            "repository": "python/cpython",
+            "state": {
+                "kind": "scheduled",
+                "started_ms": 10_000,
+                "due_ms": 190_000,
+            },
+        })
+    );
+    assert_eq!(
+        serde_json::to_value(queued.snapshot(epoch)).unwrap(),
+        serde_json::json!({
+            "repository": "python/cpython",
+            "state": { "kind": "queued" },
+        })
+    );
+    assert_eq!(
+        serde_json::to_value(running.snapshot(epoch)).unwrap(),
+        serde_json::json!({
+            "repository": "python/cpython",
+            "state": { "kind": "running" },
+        })
+    );
+}

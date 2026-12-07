@@ -1522,3 +1522,68 @@ fn newer_partial_read_moving_head_or_base_invalidates_cached_warning_without_cac
     assert!(!after_base.has_merge_conflicts());
     db.close();
 }
+
+#[test]
+fn delayed_list_reply_does_not_roll_back_base_from_newer_conversation_read() {
+    use crate::facts::pull_requests::{MergeObservation, Mergeability, Mergeable, MergeableState};
+
+    let db = OpenStore::new("pr-base-no-rollback");
+    let h1 = sha("1111111111111111111111111111111111111111");
+    let a = sha("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    let b = sha("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+    let c = sha("cccccccccccccccccccccccccccccccccccccccc");
+    let d = sha("dddddddddddddddddddddddddddddddddddddddd");
+    let t30 = OffsetDateTime::from_unix_timestamp(30).unwrap();
+    let read_pr = || {
+        db.reader
+            .work_facts(&cpython())
+            .unwrap()
+            .pull_requests
+            .remove(0)
+    };
+
+    // List row starts at t10 with base a; a Conversation read at t30 advances base to c.
+    db.store
+        .save_pull_requests(&cpython(), vec![conflicting_pr_at(10, &h1, &a)])
+        .unwrap();
+    let conv_merge = MergeObservation {
+        head: Some(h1.clone()),
+        base: Some(c.clone()),
+        mergeable: Some(MergeableState::Mergeable),
+    };
+    drop(
+        db.store
+            .save_pull_request_read(
+                &cpython(),
+                1,
+                (pr_content_with_head(Some(h1.clone())), t30, conv_merge),
+            )
+            .unwrap(),
+    );
+    assert_eq!(read_pr().base, Some(c.clone()));
+
+    // A delayed list reply at t20 (newer than t10, older than t30) leaves base and mergeability on c.
+    db.store
+        .save_pull_requests(&cpython(), vec![conflicting_pr_at(20, &h1, &b)])
+        .unwrap();
+    let kept = read_pr();
+    assert_eq!(kept.base, Some(c.clone()));
+    assert_eq!(
+        kept.mergeability,
+        Some(Mergeability {
+            state: Mergeable::Mergeable,
+            head: h1.clone(),
+            base: c,
+        })
+    );
+    assert!(!kept.has_merge_conflicts());
+
+    // A list reply at t40 (newer than t30) advances base to d.
+    db.store
+        .save_pull_requests(&cpython(), vec![conflicting_pr_at(40, &h1, &d)])
+        .unwrap();
+    let advanced = read_pr();
+    assert_eq!(advanced.base, Some(d));
+    assert!(advanced.has_merge_conflicts());
+    db.close();
+}

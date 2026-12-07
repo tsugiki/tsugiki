@@ -301,7 +301,10 @@ fn save_pull_request(
                  off_default_description = excluded.off_default_description,
                  merge_commit = excluded.merge_commit,
                  base = CASE
-                     WHEN excluded.updated_at > pull_requests.updated_at THEN excluded.base
+                     WHEN excluded.updated_at > MAX(
+                         pull_requests.updated_at,
+                         COALESCE(pull_requests.mergeable_at, pull_requests.updated_at)
+                     ) THEN excluded.base
                      ELSE pull_requests.base END
              WHERE excluded.updated_at >= pull_requests.updated_at",
         named_params! {
@@ -425,7 +428,7 @@ fn keep_same_pair(
     if needs_write {
         let sql = "UPDATE pull_requests
                    SET mergeable = :state, mergeable_head = :head, mergeable_base = :base,
-                       mergeable_at = :at
+                       mergeable_at = :at, base = :base
                    WHERE repository = :repository AND number = :number";
         let asked = named_params! {
             ":repository": repository,

@@ -207,7 +207,11 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
         header on the panel colour with the author, the age and a Review's state chip, green for an
         approval and red for changes requested, then the body.
       - A PR's state words are 11.5 px, joined by a muted "·": a Review request in the accent colour at
-        weight 600, failed CI in the danger colour and passed CI in green.
+        weight 600, failed CI in the danger colour, passed CI in green, and confirmed merge conflicts
+        ("Merge conflicts") in the danger colour with an accessible name (#1213). Open PRs and open drafts
+        show "Merge conflicts" in the PR header, on Standalone PR rows in the Issue list (with or without
+        Needs attention), and on Origin PR and Backport rows in the PR tree (folded Backports included);
+        closed and merged PRs hide it.
       - In a description or comment, code sits on the panel colour, a quote has a muted line on its left,
         images keep inside the pane and emoji images are as tall as the text. Images show from the hosts
         GitHub serves them from, and from no other ([ADR 0005](../adr/0005-token-stays-in-the-rust-core.md)):

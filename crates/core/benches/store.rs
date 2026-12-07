@@ -392,6 +392,7 @@ fn pull_request(number: u32) -> (PullRequestFacts, ItemActivity) {
         merge_commit: (state == PrState::Merged).then(|| sha(u64::from(number) << 8)),
         base: None,
         head: None,
+        mergeability: None,
         state,
         is_draft: number.is_multiple_of(9),
         author: Some(author.clone()),

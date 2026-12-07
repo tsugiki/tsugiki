@@ -3230,3 +3230,230 @@ fn an_issue_a_pr_brought_back_stays_out_of_archived_on_mark_seen_and_leaves_the_
     assert_eq!(inbox(&harness, &settings), Vec::<Vec<u32>>::new());
     harness.finish();
 }
+
+#[test]
+fn a_displayed_untracked_pr_is_probed_on_refresh_when_target_moves_with_fixed_updated_at() {
+    use crate::facts::pull_requests::{Mergeability, Mergeable};
+    use crate::testing::sha;
+
+    let h1 = "1111111111111111111111111111111111111111";
+    let b1 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let b2 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let probed_merge = |base: &str, state: &str| {
+        let probe = json!({
+            "number": 50,
+            "updatedAt": LAST_SYNC,
+            "headRefOid": h1,
+            "baseRefOid": base,
+            "mergeable": state,
+            "reviewRequests": { "nodes": [] },
+            "timelineItems": { "nodes": [] },
+            "latestReviews": { "nodes": [] },
+            "lastCommit": { "nodes": [] },
+        });
+        answer(json!({ "repository": { "p50": probe } }), RATE_LIMIT)
+    };
+
+    // Refresh 1: poll sees no updatedAt change; probe reports Target move b1 -> b2 with UNKNOWN.
+    // Refresh 2: poll still sees no updatedAt change; retry probe reports CONFLICTING for (h1, b2).
+    let replies = vec![
+        quiet_poll(),
+        probed_merge(b2, "UNKNOWN"),
+        quiet_poll(),
+        probed_merge(b2, "CONFLICTING"),
+    ];
+    let harness = after_a_sync("displayed-untracked-target-move", replies);
+    // Colleague's open PR outside the user's tracked set, starting confirmed CONFLICTING on (h1, b1).
+    let mut colleague_pr = read_pr(&strangers_pr(50, LAST_SYNC)).remove(0);
+    colleague_pr.head = Some(sha(h1));
+    colleague_pr.base = Some(sha(b1));
+    colleague_pr.mergeability = Some(Mergeability {
+        state: Mergeable::Conflicting,
+        head: sha(h1),
+        base: sha(b1),
+    });
+    harness
+        .db
+        .store
+        .save_pull_requests(&cpython(), vec![colleague_pr])
+        .unwrap();
+
+    let settings = filtering(&[]);
+    let mut syncs = refreshing(settings.clone());
+    syncs.set_displayed_inbox(&cpython(), crate::sync::InboxDisplay::Replace, vec![50]);
+
+    // Refresh 1 clears the stale warning when Target moves from b1 to b2 with UNKNOWN.
+    let first_changes = run(&mut syncs, &harness);
+    let after_first = harness
+        .db
+        .reader
+        .work_facts(&cpython())
+        .unwrap()
+        .pull_requests
+        .remove(0);
+    assert_eq!(after_first.base, Some(sha(b2)));
+    assert_eq!(after_first.mergeability, None);
+    assert!(!after_first.has_merge_conflicts());
+    assert!(
+        first_changes
+            .iter()
+            .any(|change| change.items.contains(&50))
+    );
+
+    // Refresh 2 retries and confirms CONFLICTING for (h1, b2).
+    syncs.refresh_open(&harness.db.store);
+    let second_changes = run(&mut syncs, &harness);
+    let after_second = harness
+        .db
+        .reader
+        .work_facts(&cpython())
+        .unwrap()
+        .pull_requests
+        .remove(0);
+    assert!(after_second.has_merge_conflicts());
+    assert_eq!(
+        after_second.mergeability,
+        Some(Mergeability {
+            state: Mergeable::Conflicting,
+            head: sha(h1),
+            base: sha(b2),
+        })
+    );
+    assert!(
+        second_changes
+            .iter()
+            .any(|change| change.items.contains(&50))
+    );
+    harness.finish();
+}
+
+#[test]
+fn fetched_unknown_mergeability_on_same_commit_pair_keeps_confirmed_without_marking_moved() {
+    use crate::facts::pull_requests::{Mergeability, Mergeable};
+    use crate::testing::{pr_facts, sha};
+
+    let h1 = sha("1111111111111111111111111111111111111111");
+    let b1 = sha("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    let kept = PullRequestFacts {
+        updated_at: moment(LAST_SYNC),
+        head: Some(h1.clone()),
+        base: Some(b1.clone()),
+        mergeability: Some(Mergeability {
+            state: Mergeable::Conflicting,
+            head: h1.clone(),
+            base: b1.clone(),
+        }),
+        ..pr_facts(7)
+    };
+    let incoming_unknown = PullRequestFacts {
+        mergeability: None,
+        ..kept.clone()
+    };
+    let incoming_older = PullRequestFacts {
+        updated_at: moment(LONG_BEFORE),
+        title: "Older title".to_owned(),
+        ..kept.clone()
+    };
+    let incoming_title = PullRequestFacts {
+        title: "New title".to_owned(),
+        mergeability: None,
+        ..kept.clone()
+    };
+
+    assert!(!pr_facts_moved(&kept, &incoming_unknown));
+    assert!(!pr_facts_moved(&kept, &incoming_older));
+    assert!(pr_facts_moved(&kept, &incoming_title));
+}
+
+#[test]
+fn tracked_displayed_prs_do_not_consume_untracked_budget_and_overflow_rotates_across_refreshes() {
+    use crate::testing::pr_facts;
+
+    let harness = after_a_sync("displayed-probe-budget", vec![]);
+    let mut prs = Vec::new();
+    // 55 tracked open PRs (authored by viewer), followed by 55 untracked colleague open PRs.
+    let limit = u32::try_from(DISPLAYED_PROBE_LIMIT).unwrap();
+    let tracked_count = limit + 5;
+    for number in 1..=tracked_count {
+        let mut pr = pr_facts(number);
+        pr.author = Some(me());
+        prs.push(pr);
+    }
+    let first_untracked = tracked_count + 1;
+    let last_untracked = tracked_count + limit + 5;
+    for number in first_untracked..=last_untracked {
+        let mut pr = pr_facts(number);
+        pr.author = Some(Login::new("colleague"));
+        prs.push(pr);
+    }
+    harness
+        .db
+        .store
+        .save_pull_requests(&cpython(), prs)
+        .unwrap();
+
+    let repo = cpython();
+    let link = Link {
+        github: &harness.github,
+        store: &harness.db.store,
+        repository: &repo,
+        filters: &[],
+        keep_filters: Vec::new(),
+        window_since: None,
+    };
+    let displayed: Vec<u32> = (1..=last_untracked).collect();
+    let mut cursor = 0;
+
+    // Refresh 1: all tracked PRs plus the first DISPLAYED_PROBE_LIMIT untracked PRs.
+    let first = probe_targets(
+        &link,
+        &BTreeSet::new(),
+        &mut DisplayedProbe {
+            numbers: &displayed,
+            cursor: &mut cursor,
+        },
+    )
+    .unwrap();
+    let first_end = first_untracked + limit;
+    let expected_first: Vec<u32> = (1..=tracked_count)
+        .rev()
+        .chain(first_untracked..first_end)
+        .collect();
+    assert_eq!(first, expected_first);
+    assert_eq!(cursor, DISPLAYED_PROBE_LIMIT);
+
+    // Refresh 2: rotates to cover the 5 remaining untracked PRs beyond the cap, then wraps around.
+    let second = probe_targets(
+        &link,
+        &BTreeSet::new(),
+        &mut DisplayedProbe {
+            numbers: &displayed,
+            cursor: &mut cursor,
+        },
+    )
+    .unwrap();
+    let wrapped_end = first_untracked + limit - 5;
+    let expected_second: Vec<u32> = (1..=tracked_count)
+        .rev()
+        .chain(first_end..=last_untracked)
+        .chain(first_untracked..wrapped_end)
+        .collect();
+    assert_eq!(second, expected_second);
+    assert_eq!(cursor, DISPLAYED_PROBE_LIMIT - 5);
+
+    // Shrinking the displayed list within the cap resets the rotation cursor to 0.
+    let small: Vec<u32> = (first_untracked..first_untracked + 3).collect();
+    let third = probe_targets(
+        &link,
+        &BTreeSet::new(),
+        &mut DisplayedProbe {
+            numbers: &small,
+            cursor: &mut cursor,
+        },
+    )
+    .unwrap();
+    let expected_third: Vec<u32> = (1..=tracked_count).rev().chain(small).collect();
+    assert_eq!(third, expected_third);
+    assert_eq!(cursor, 0);
+    harness.finish();
+}

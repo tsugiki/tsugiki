@@ -16,9 +16,10 @@ use time::OffsetDateTime;
 use crate::error::{Error, ErrorKind};
 use crate::facts::issue_content::IssueContent;
 use crate::facts::pull_request_content::PullRequestContent;
+use crate::facts::pull_requests::MergeObservation;
 use crate::fetching::{
-    Fetched, Fetching, Headless, InboxSearchAsk, Item, ItemFetch, ItemUnfetched, NoHead,
-    PLACEHOLDER_BATCH, ScreenMove, WriteAction, WriteAsk, WriteWait,
+    DisplayedSurface, Fetched, Fetching, Headless, InboxSearchAsk, Item, ItemFetch, ItemUnfetched,
+    NoHead, PLACEHOLDER_BATCH, ScreenMove, WriteAction, WriteAsk, WriteWait,
 };
 use crate::filters::FilterQuery;
 use crate::github::close::{Close, CloseFacts};
@@ -71,6 +72,12 @@ pub(super) enum GitHubMessage {
     Fetch(Fetched),
     /// What the user did with an item on screen, or with the window.
     Screen(ScreenMove),
+    /// Open PR numbers displayed on a screen of `repository` (#1213).
+    DisplayedPullRequests {
+        repository: RepositoryName,
+        surface: DisplayedSurface,
+        numbers: Vec<u32>,
+    },
     /// A fetch of an Issue or a PR the database lacks, which answers what it found (#981).
     FetchUnstored {
         item: Item,
@@ -467,8 +474,14 @@ impl Refreshes {
                     syncs.search_filter(&repository, query);
                 }
                 Ok(GitHubMessage::Screen(moved)) => {
+                    record_screen_move(syncs, &moved);
                     self.on_screen.borrow_mut().moved(moved, Instant::now());
                 }
+                Ok(GitHubMessage::DisplayedPullRequests {
+                    repository,
+                    surface,
+                    numbers,
+                }) => record_displayed(syncs, &repository, surface, numbers),
                 // Each dropped reply answers its caller that GitHub can't be asked.
                 Ok(
                     GitHubMessage::Check { .. }
@@ -547,8 +560,14 @@ impl Refreshes {
                 }
                 Ok(GitHubMessage::Problem(problem)) => return Turn::Problem(problem),
                 Ok(GitHubMessage::Screen(moved)) => {
+                    record_screen_move(syncs, &moved);
                     self.on_screen.borrow_mut().moved(moved, Instant::now());
                 }
+                Ok(GitHubMessage::DisplayedPullRequests {
+                    repository,
+                    surface,
+                    numbers,
+                }) => record_displayed(syncs, &repository, surface, numbers),
                 Ok(GitHubMessage::Check { name, reply }) => {
                     let today = github.clock().now().date();
                     let asked = Asking::Check {
@@ -1444,7 +1463,9 @@ pub(super) fn fill_placeholders(
                     issues.push(facts);
                     issue_activity.push(activity);
                 }
-                Numbered::PullRequest(facts, activity) => pull_requests.push((*facts, activity)),
+                Numbered::PullRequest(facts, activity) => {
+                    pull_requests.push((*facts, activity));
+                }
                 Numbered::Missing => {
                     log::warn!("GitHub has no #{number} of {repository}, which a search found");
                 }
@@ -1516,8 +1537,46 @@ fn hand_over_heads(fetching: &Fetching, syncs: &Syncs, saved: &Change) {
 /// An Issue's or a PR's content, as GitHub answered.
 enum Content {
     Issue(IssueContent),
-    /// A PR's, and GitHub's `updatedAt` for it at the read.
-    PullRequest(PullRequestContent, OffsetDateTime),
+    /// A PR's, GitHub's `updatedAt` for it at the read, and its commit pair / `mergeable` observation.
+    PullRequest(Box<(PullRequestContent, OffsetDateTime, MergeObservation)>),
+}
+
+fn record_displayed(
+    syncs: &mut Syncs,
+    repository: &RepositoryName,
+    surface: DisplayedSurface,
+    numbers: Vec<u32>,
+) {
+    use crate::sync::InboxDisplay;
+
+    match surface {
+        DisplayedSurface::Workbench => {
+            syncs.set_displayed_workbench(repository, numbers);
+        }
+        DisplayedSurface::Inbox { append } => {
+            let mode = if append {
+                InboxDisplay::Append
+            } else {
+                InboxDisplay::Replace
+            };
+            syncs.set_displayed_inbox(repository, mode, numbers);
+        }
+        DisplayedSurface::Issue(issue) => {
+            syncs.set_displayed_issue(repository, issue, numbers);
+        }
+    }
+}
+
+fn record_screen_move(syncs: &mut Syncs, moved: &ScreenMove) {
+    match moved {
+        ScreenMove::Closed(item) => syncs.closed_issue(&item.repository, item.number),
+        ScreenMove::WindowLoaded => syncs.clear_displayed(),
+        ScreenMove::Opened(_)
+        | ScreenMove::Hid(_)
+        | ScreenMove::Showed(_)
+        | ScreenMove::WindowHid
+        | ScreenMove::WindowShowed => {}
+    }
 }
 
 /// What a read of a conversation asks: GitHub, the thread's queue, whose demands for the same read share
@@ -1659,7 +1718,9 @@ fn ask_github(
         }
         Fetched::PullRequest(_) => {
             let read = github.pull_request_content(&item.repository, item.number);
-            let read = read.map(|read| Content::PullRequest(read.content, read.updated_at));
+            let read = read.map(|read| {
+                Content::PullRequest(Box::new((read.content, read.updated_at, read.merge)))
+            });
             ("PR", read)
         }
     });
@@ -1704,10 +1765,8 @@ fn keep_conversation(
         Content::Issue(content) => {
             (store.save_issue_content(repository, *number, content)).map(|()| Kept::Issue(change))
         }
-        Content::PullRequest(content, updated_at) => {
-            (store.save_read_of_pull_request(repository, *number, (content, updated_at)))
-                .map(|saved| Kept::PullRequest(change, saved))
-        }
+        Content::PullRequest(read) => (store.save_pull_request_read(repository, *number, *read))
+            .map(|saved| Kept::PullRequest(change, saved)),
     };
     match kept {
         Ok(kept) => Some(kept),

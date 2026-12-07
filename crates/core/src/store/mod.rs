@@ -56,9 +56,12 @@ use crate::facts::issue_content::{IssueComment, IssueContent};
 use crate::facts::issues::{IssueFacts, IssuePlace, IssueState};
 use crate::facts::patch_ids::{CommitPatches, Findings, LastCheck, ReviewFacts, UncheckedCommit};
 use crate::facts::pull_request_content::PullRequestContent;
-use crate::facts::pull_requests::{NodeId, PrLinks, PrState, PullRequestFacts, ReviewedCommit};
+use crate::facts::pull_requests::{
+    MergeObservation, NodeId, PrLinks, PrState, PullRequestFacts, ReviewedCommit,
+};
 use crate::facts::{CommitSha, WorkFacts};
 use crate::filters::FilterQuery;
+use crate::github::refresh::PrProbe;
 use crate::login::Login;
 use crate::read_only::TokenSeen;
 use crate::repository::{OpenItems, RepositoryName, RepositorySync};
@@ -155,10 +158,10 @@ impl Store {
         saved.map_err(saying(CANT_WRITE))
     }
 
-    /// Stores PRs a refresh fetched or probed, as `save_fetched_pull_requests` does, and in the same
-    /// transaction owes a read of the Conversation of each of `changed`. A refresh that stops after this has
-    /// saved them can't tell they changed, so the next one reads them ahead from here (#205). A PR the store
-    /// doesn't hold yet may have opened since the last refresh (#823).
+    /// Stores PRs a refresh fetched, as `save_fetched_pull_requests` does, and in the same transaction owes
+    /// a read of the Conversation of each of `changed`. A refresh that stops after this has saved them can't
+    /// tell they changed, so the next one reads them ahead from here (#205). A PR the store doesn't hold yet
+    /// may have opened since the last refresh (#823).
     pub fn save_changed_pull_requests(
         &self,
         repository: &RepositoryName,
@@ -172,6 +175,26 @@ impl Store {
             pull_requests::save_in(&transaction, &repository, saving, &events)?;
             sync_state::owe_read_ahead(&transaction, &repository, &changed)?;
             transaction.commit()
+        })?;
+        saved.map_err(saying(CANT_WRITE))
+    }
+
+    /// Applies probed PR updates and activity in one transaction, owing a Conversation read-ahead only for
+    /// PRs whose CI, reviews, or review requests changed, and returns each PR number whose stored facts
+    /// changed (#1213).
+    pub fn save_probed_pull_requests(
+        &self,
+        repository: &RepositoryName,
+        probes: Vec<PrProbe>,
+        events: Vec<ItemActivity>,
+    ) -> Result<Vec<u32>, Error> {
+        let repository = repository.clone();
+        let saved = self.call(move |connection| {
+            let transaction = connection.transaction()?;
+            let saved = pull_requests::save_probed_in(&transaction, &repository, &probes, &events)?;
+            sync_state::owe_read_ahead(&transaction, &repository, &saved.read_ahead)?;
+            transaction.commit()?;
+            Ok::<_, rusqlite::Error>(saved.touched)
         })?;
         saved.map_err(saying(CANT_WRITE))
     }
@@ -585,7 +608,11 @@ impl Store {
         number: u32,
         read: (PullRequestContent, OffsetDateTime),
     ) -> Result<(), Error> {
-        let saved = self.save_read_of_pull_request(repository, number, read);
+        let merge = MergeObservation {
+            head: read.0.head.clone(),
+            ..MergeObservation::default()
+        };
+        let saved = self.save_pull_request_read(repository, number, (read.0, read.1, merge));
         saved.map(|_kept| ())
     }
 
@@ -597,9 +624,28 @@ impl Store {
         number: u32,
         (content, updated_at): (PullRequestContent, OffsetDateTime),
     ) -> Result<ConversationSaved, Error> {
+        let merge = MergeObservation {
+            head: content.head.clone(),
+            ..MergeObservation::default()
+        };
+        self.save_pull_request_read(repository, number, (content, updated_at, merge))
+    }
+
+    /// Keeps what PR `number` says together with its `(head, base)` and `mergeable` observation (#1213).
+    pub fn save_pull_request_read(
+        &self,
+        repository: &RepositoryName,
+        number: u32,
+        (content, updated_at, merge): (PullRequestContent, OffsetDateTime, MergeObservation),
+    ) -> Result<ConversationSaved, Error> {
         let repository = repository.clone();
         let saved = self.call(move |connection| {
-            pull_request_content::save(connection, &repository, number, (&content, updated_at))
+            pull_request_content::save(
+                connection,
+                &repository,
+                number,
+                (&content, updated_at, &merge),
+            )
         })?;
         saved.map_err(saying(CANT_WRITE))
     }

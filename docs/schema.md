@@ -34,7 +34,8 @@ erDiagram
         TEXT mergeable_head "nullable"
         TEXT mergeable_base "nullable"
         INTEGER mergeable_at "nullable"
-        INTEGER mergeable_read_at "nullable"
+        INTEGER mergeable_reset_at "nullable"
+        TEXT mergeable_reset_after "nullable"
     }
     review_requests {
         TEXT repository PK, FK
@@ -177,7 +178,6 @@ erDiagram
         INTEGER number PK, FK
         TEXT head PK
         TEXT base PK
-        INTEGER superseded_at
     }
     review_requests }o--|| pull_requests : "repository, number"
     latest_reviews }o--|| pull_requests : "repository, number"

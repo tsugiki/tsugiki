@@ -448,6 +448,7 @@ fn a_conversation_asks_for_pages_that_cost_about_a_point() {
 
     for page in [
         "comments(last: 30)",
+        "timelineItems(last: 1",
         "reviews(last: 100)",
         "reviewThreads(last: 100)",
         "comments(first: 100)",
@@ -456,7 +457,7 @@ fn a_conversation_asks_for_pages_that_cost_about_a_point() {
     }
     assert_eq!(
         query.matches("(last: ").count() + query.matches("(first: ").count(),
-        4,
+        5,
         "{query}"
     );
 }
@@ -574,6 +575,7 @@ fn a_pr_content_read_carries_base_head_and_mergeable() {
             head: CommitSha::parse(head),
             base: CommitSha::parse(base),
             mergeable: Some(MergeableState::Conflicting),
+            base_reset: None,
         }
     );
     assert_eq!(
@@ -590,6 +592,26 @@ fn a_pr_content_read_carries_base_head_and_mergeable() {
             head: CommitSha::parse(head),
             base: None,
             mergeable: None,
+            base_reset: None,
         }
+    );
+
+    let mut reset_pr = pr_content(&json!({}));
+    reset_pr["headRefOid"] = json!(head);
+    reset_pr["baseRefOid"] = json!(base);
+    reset_pr["baseForcePush"] = json!({
+        "nodes": [{
+            "createdAt": "2026-11-04T12:00:00Z",
+            "afterCommit": { "oid": base },
+        }]
+    });
+    let (script, _asked) = Scripted::new(vec![pull_request_answer(reset_pr, RATE_LIMIT)]);
+    let read = github(script).pull_request_content(&cpython(), 7).unwrap();
+    assert_eq!(
+        read.merge.base_reset,
+        Some(crate::facts::pull_requests::BaseRefReset {
+            after: CommitSha::parse(base).unwrap(),
+            at: moment("2026-11-04T12:00:00Z"),
+        })
     );
 }

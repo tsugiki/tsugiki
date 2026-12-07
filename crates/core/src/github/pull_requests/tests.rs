@@ -330,6 +330,7 @@ fn a_fetched_pr_is_read_into_its_facts() {
             base: Some(sha("0123456789abcdef0123456789abcdef01234567")),
             head: Some(sha("89abcdef0123456789abcdef0123456789abcdef")),
             mergeability: None,
+            base_reset: None,
             off_default: None,
         }
     );
@@ -610,4 +611,23 @@ fn a_fetched_pr_maps_mergeable_states_and_checks_open_conflicts() {
 
     assert!(!read_state("CLOSED", false, Some("CONFLICTING")).has_merge_conflicts());
     assert!(!read_state("MERGED", false, Some("CONFLICTING")).has_merge_conflicts());
+}
+
+#[test]
+fn a_fetched_pr_reads_base_force_push_reset() {
+    let base = "0123456789abcdef0123456789abcdef01234567";
+    let mut with_reset = pr_json();
+    with_reset["baseForcePush"] = json!({
+        "nodes": [{
+            "createdAt": "2026-11-04T11:00:00Z",
+            "afterCommit": { "oid": base },
+        }]
+    });
+    assert_eq!(
+        read_back(&with_reset).base_reset,
+        Some(crate::facts::pull_requests::BaseRefReset {
+            after: sha(base),
+            at: moment("2026-11-04T11:00:00Z"),
+        })
+    );
 }

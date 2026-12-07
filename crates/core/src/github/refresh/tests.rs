@@ -442,6 +442,7 @@ fn a_probe_changes_only_what_it_read() {
         base: None,
         head: None,
         mergeability: None,
+        base_reset: None,
         off_default: None,
     };
     let probe = PrProbe {
@@ -537,6 +538,12 @@ fn a_probe_reads_updated_at_commits_and_mergeable() {
     with_merge["baseRefOid"] = json!(base);
     with_merge["headRefOid"] = json!(head);
     with_merge["mergeable"] = json!("CONFLICTING");
+    with_merge["baseForcePush"] = json!({
+        "nodes": [{
+            "createdAt": NEWER,
+            "afterCommit": { "oid": base },
+        }]
+    });
     let (script, _asked) = Scripted::new(vec![probe_answer(&json!({
         "p5": with_merge,
         "p6": probed(6),
@@ -556,6 +563,10 @@ fn a_probe_reads_updated_at_commits_and_mergeable() {
             head: CommitSha::parse(head),
             base: CommitSha::parse(base),
             mergeable: Some(MergeableState::Conflicting),
+            base_reset: Some(crate::facts::pull_requests::BaseRefReset {
+                after: CommitSha::parse(base).unwrap(),
+                at: moment(NEWER),
+            }),
         }
     );
     assert_eq!(sixth.updated_at, None);

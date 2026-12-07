@@ -239,6 +239,7 @@ fn view_statements(connection: &mut Connection) -> Vec<String> {
         base: None,
         head: CommitSha::parse("4567def"),
         mergeability: None,
+        base_reset: None,
         off_default: Some(OffDefault {
             description: String::new(),
             cherry_picked_from: CommitSha::parse("0123abc").into_iter().collect(),

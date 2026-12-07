@@ -16,8 +16,8 @@ use crate::error::{Error, ErrorKind};
 use crate::facts::CommitSha;
 use crate::facts::activity::ItemActivity;
 use crate::facts::pull_requests::{
-    CiState, LatestReview, MergeObservation, MergeableState, NodeId, OffDefault, PrState,
-    PullRequestFacts, ReviewState,
+    BaseRefReset, CiState, LatestReview, MergeObservation, MergeableState, NodeId, OffDefault,
+    PrState, PullRequestFacts, ReviewState,
 };
 use crate::login::Login;
 use crate::repository::RepositoryName;
@@ -50,37 +50,50 @@ fn search_query(operation: &str) -> String {
     )
 }
 
+/// The latest force-push to a PR's Target branch, giving server-authoritative proof that a superseded
+/// commit pair became current again even when `updatedAt` stayed fixed (#1213).
+macro_rules! base_reset_fields {
+    () => {
+        "baseForcePush: timelineItems(last: 1, itemTypes: [BASE_REF_FORCE_PUSHED_EVENT]) \
+         { nodes { ... on BaseRefForcePushedEvent { createdAt afterCommit { oid } } } }"
+    };
+}
+pub(super) use base_reset_fields;
+
 /// The Workbench works out from these lists why a PR is the user's, so a list cut short would hide a PR the
 /// searches found. GitHub returns at most 100 at a time, and it limits a PR to 10 assignees. `lastCommit`
 /// asks for CI on its own, because CI rollups are slow and `commits` can run to 100. The last 50 items of a
 /// timeline are enough for New activity, which has to say that someone did something lately.
-pub(super) const PULL_REQUEST_FIELDS: &str = "number title state isDraft updatedAt baseRefName body \
-                                   mergeCommit { oid } baseRefOid headRefOid mergeable \
-                                   repository { nameWithOwner defaultBranchRef { name } } \
-                                   closingIssuesReferences(first: 100) { nodes { number \
-                                   repository { nameWithOwner } } } author { login } assignees(first: 20) { nodes { login } } \
-                                   labels(first: 100) { nodes { name } } \
-                                   reviewRequests(first: 100) { nodes { requestedReviewer { \
-                                   ... on User { login } ... on Bot { login } } } } \
-                                   latestReviews(first: 100) { nodes { author { login } state } } \
-                                   lastCommit: commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } \
-                                   commits(first: 100) { totalCount nodes { commit { message \
-                                   parents { totalCount } committer { user { login } } } } } \
-                                   timelineItems(last: 50, itemTypes: [PULL_REQUEST_COMMIT, ISSUE_COMMENT, \
-                                   PULL_REQUEST_REVIEW, READY_FOR_REVIEW_EVENT, HEAD_REF_FORCE_PUSHED_EVENT, \
-                                   MENTIONED_EVENT, REVIEW_REQUESTED_EVENT, ASSIGNED_EVENT]) { \
-                                   nodes { __typename \
-                                   ... on PullRequestCommit { commit { committedDate \
-                                   author { name user { login } } committer { name user { login } } } } \
-                                   ... on IssueComment { createdAt author { __typename login } bodyText } \
-                                   ... on PullRequestReview { submittedAt author { __typename login } } \
-                                   ... on ReadyForReviewEvent { createdAt actor { __typename login } } \
-                                   ... on HeadRefForcePushedEvent { createdAt actor { __typename login } } \
-                                   ... on MentionedEvent { createdAt actor { __typename login } } \
-                                   ... on ReviewRequestedEvent { createdAt requestedReviewer { \
-                                   ... on User { login } ... on Bot { login } } } \
-                                   ... on AssignedEvent { createdAt assignee { \
-                                   ... on User { login } ... on Bot { login } } } } }";
+pub(super) const PULL_REQUEST_FIELDS: &str = concat!(
+    "number title state isDraft updatedAt baseRefName body \
+     mergeCommit { oid } baseRefOid headRefOid mergeable ",
+    base_reset_fields!(),
+    " repository { nameWithOwner defaultBranchRef { name } } \
+     closingIssuesReferences(first: 100) { nodes { number \
+     repository { nameWithOwner } } } author { login } assignees(first: 20) { nodes { login } } \
+     labels(first: 100) { nodes { name } } \
+     reviewRequests(first: 100) { nodes { requestedReviewer { \
+     ... on User { login } ... on Bot { login } } } } \
+     latestReviews(first: 100) { nodes { author { login } state } } \
+     lastCommit: commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } \
+     commits(first: 100) { totalCount nodes { commit { message \
+     parents { totalCount } committer { user { login } } } } } \
+     timelineItems(last: 50, itemTypes: [PULL_REQUEST_COMMIT, ISSUE_COMMENT, \
+     PULL_REQUEST_REVIEW, READY_FOR_REVIEW_EVENT, HEAD_REF_FORCE_PUSHED_EVENT, \
+     MENTIONED_EVENT, REVIEW_REQUESTED_EVENT, ASSIGNED_EVENT]) { \
+     nodes { __typename \
+     ... on PullRequestCommit { commit { committedDate \
+     author { name user { login } } committer { name user { login } } } } \
+     ... on IssueComment { createdAt author { __typename login } bodyText } \
+     ... on PullRequestReview { submittedAt author { __typename login } } \
+     ... on ReadyForReviewEvent { createdAt actor { __typename login } } \
+     ... on HeadRefForcePushedEvent { createdAt actor { __typename login } } \
+     ... on MentionedEvent { createdAt actor { __typename login } } \
+     ... on ReviewRequestedEvent { createdAt requestedReviewer { \
+     ... on User { login } ... on Bot { login } } } \
+     ... on AssignedEvent { createdAt assignee { \
+     ... on User { login } ... on Bot { login } } } } }"
+);
 
 /// The text of a fetch of PRs by ID.
 fn fetch_by_ids_query(operation: PrFetch) -> String {
@@ -254,6 +267,22 @@ struct MergeCommitWire {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct BaseForcePushWire {
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    created_at: Option<OffsetDateTime>,
+    #[serde(default)]
+    after_commit: Option<MergeCommitWire>,
+}
+
+pub(super) fn base_reset_of(nodes: Option<Nodes<BaseForcePushWire>>) -> Option<BaseRefReset> {
+    let event = nodes?.nodes.into_iter().flatten().next()?;
+    let at = event.created_at?;
+    let after = CommitSha::parse(&event.after_commit?.oid)?;
+    Some(BaseRefReset { after, at })
+}
+
+#[derive(Deserialize)]
 struct RollupWire {
     state: CiState,
 }
@@ -299,6 +328,8 @@ pub(super) struct PullRequestWire {
     head_ref_oid: String,
     #[serde(default)]
     mergeable: Option<MergeableState>,
+    #[serde(default)]
+    base_force_push: Option<Nodes<BaseForcePushWire>>,
     repository: RepositoryWire,
     closing_issues_references: Nodes<ClosingReference>,
     author: Option<Person>,
@@ -419,10 +450,12 @@ impl From<PullRequestWire> for (PullRequestFacts, ItemActivity) {
             .is_none_or(|branch| branch.name == wire.base_ref_name);
         let base = CommitSha::parse(&wire.base_ref_oid);
         let head = CommitSha::parse(&wire.head_ref_oid);
+        let base_reset = base_reset_of(wire.base_force_push);
         let mergeability = MergeObservation {
             head: head.clone(),
             base: base.clone(),
             mergeable: wire.mergeable,
+            base_reset: base_reset.clone(),
         }
         .confirmed();
         let facts = PullRequestFacts {
@@ -446,6 +479,7 @@ impl From<PullRequestWire> for (PullRequestFacts, ItemActivity) {
             base,
             head,
             mergeability,
+            base_reset,
             off_default: (!on_default).then(|| wire.commits.off_default(wire.body)),
         };
         (facts, activity)

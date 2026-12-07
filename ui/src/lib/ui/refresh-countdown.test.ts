@@ -8,11 +8,12 @@ import {
 } from "./refresh-countdown";
 import { stampOf } from "./time";
 
-const START = "2026-11-05T12:00:00Z";
-const DUE = "2026-11-05T12:03:00Z";
+const START_MS = 10_000;
+const DUE_MS = START_MS + 180_000;
+const SYNCED_AT = "2026-11-05T12:00:00Z";
 const scheduled = {
   repository: "python/cpython",
-  state: { kind: "scheduled", started_at: START, due_at: DUE },
+  state: { kind: "scheduled", startedAt: START_MS, dueAt: DUE_MS },
 } as const;
 
 describe("nextRefreshWords", () => {
@@ -35,43 +36,43 @@ describe("ringOffset", () => {
 
 describe("refreshDisplay", () => {
   it("returns null when no schedule is published", () => {
-    expect(refreshDisplay(null, Date.parse(START))).toBeNull();
+    expect(refreshDisplay(null, START_MS)).toBeNull();
   });
 
   it("tracks beginning, halfway, near-end and deadline of a scheduled interval", () => {
-    expect(refreshDisplay(scheduled, Date.parse("2026-11-05T12:00:00Z"))).toEqual({
+    expect(refreshDisplay(scheduled, START_MS)).toEqual({
       kind: "counting",
       progress: 0,
       tip: "Next automatic refresh in about 3 min",
     });
-    // Before start (tiny clock skew) clamps progress at 0.
-    expect(refreshDisplay(scheduled, Date.parse("2026-11-05T11:59:59Z"))).toEqual({
+    // Before start clamps progress at 0.
+    expect(refreshDisplay(scheduled, START_MS - 1_000)).toEqual({
       kind: "counting",
       progress: 0,
       tip: "Next automatic refresh in about 3 min",
     });
-    expect(refreshDisplay(scheduled, Date.parse("2026-11-05T12:01:30Z"))).toEqual({
+    expect(refreshDisplay(scheduled, START_MS + 90_000)).toEqual({
       kind: "counting",
       progress: 0.5,
       tip: "Next automatic refresh in about 2 min",
     });
-    expect(refreshDisplay(scheduled, Date.parse("2026-11-05T12:02:00Z"))).toEqual({
+    expect(refreshDisplay(scheduled, START_MS + 120_000)).toEqual({
       kind: "counting",
       progress: 2 / 3,
       tip: "Next automatic refresh in about 1 min",
     });
-    expect(refreshDisplay(scheduled, Date.parse("2026-11-05T12:02:30Z"))).toEqual({
+    expect(refreshDisplay(scheduled, START_MS + 150_000)).toEqual({
       kind: "counting",
       progress: 5 / 6,
       tip: "Next automatic refresh in under 1 min",
     });
     // At and past the deadline, switches to Refresh queued instead of sticking at zero.
-    expect(refreshDisplay(scheduled, Date.parse("2026-11-05T12:03:00Z"))).toEqual({
+    expect(refreshDisplay(scheduled, DUE_MS)).toEqual({
       kind: "queued",
       text: "Refresh queued",
       tip: "Refresh queued",
     });
-    expect(refreshDisplay(scheduled, Date.parse("2026-11-05T12:04:00Z"))).toEqual({
+    expect(refreshDisplay(scheduled, DUE_MS + 60_000)).toEqual({
       kind: "queued",
       text: "Refresh queued",
       tip: "Refresh queued",
@@ -81,9 +82,9 @@ describe("refreshDisplay", () => {
   it("treats a zero-length window as queued", () => {
     const empty = {
       repository: "python/cpython",
-      state: { kind: "scheduled", started_at: START, due_at: START },
+      state: { kind: "scheduled", startedAt: START_MS, dueAt: START_MS },
     } as const;
-    expect(refreshDisplay(empty, Date.parse(START))).toEqual({
+    expect(refreshDisplay(empty, START_MS)).toEqual({
       kind: "queued",
       text: "Refresh queued",
       tip: "Refresh queued",
@@ -107,16 +108,16 @@ describe("refreshDisplay", () => {
 describe("syncStatusTip", () => {
   it("keeps the last sync timestamp and appends the refresh state when present", () => {
     expect(syncStatusTip(null, null)).toBeUndefined();
-    expect(syncStatusTip(START, null)).toBe(`Last synced ${stampOf(START)}`);
+    expect(syncStatusTip(SYNCED_AT, null)).toBe(`Last synced ${stampOf(SYNCED_AT)}`);
     expect(
-      syncStatusTip(START, {
+      syncStatusTip(SYNCED_AT, {
         kind: "counting",
         progress: 0.5,
         tip: "Next automatic refresh in about 1 min",
       }),
-    ).toBe(`Last synced ${stampOf(START)} · Next automatic refresh in about 1 min`);
-    expect(syncStatusTip(START, { kind: "queued", text: "Refresh queued", tip: "Refresh queued" })).toBe(
-      `Last synced ${stampOf(START)} · Refresh queued`,
+    ).toBe(`Last synced ${stampOf(SYNCED_AT)} · Next automatic refresh in about 1 min`);
+    expect(syncStatusTip(SYNCED_AT, { kind: "queued", text: "Refresh queued", tip: "Refresh queued" })).toBe(
+      `Last synced ${stampOf(SYNCED_AT)} · Refresh queued`,
     );
   });
 });

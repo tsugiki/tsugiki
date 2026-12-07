@@ -34,7 +34,7 @@
     syncedWords,
     syncingWords,
   } from "./synced";
-  import { minuteClock, secondClock } from "./clock.svelte";
+  import { minuteClock, monotonicSecondClock, secondClock } from "./clock.svelte";
   import { inFlightWords, SLOW_MS } from "./in-flight";
 
   const GIT_DOWNLOADS = "https://git-scm.com/downloads";
@@ -213,7 +213,8 @@
     syncActivity?.open?.repository === lastSync?.repository ? syncingWords(syncActivity) : null,
   );
   // Automatic Workbench refresh countdowns apply only while the bar is visible, the open Repository has
-  // synced once, no first sync or Issue tree is in place of it, and GitHub can be asked (#1214).
+  // synced once, and GitHub can be asked. Opened Issue tree fetches run ahead of the queue on synced
+  // Repositories and keep the schedule visible so a queued refresh stays in view (#1214).
   const accountCanRefresh = $derived(
     account?.state === "online" || account?.state === "unconfirmed" || account?.state === "unconfirmed_as",
   );
@@ -222,7 +223,6 @@
       !error &&
       lastSync !== null &&
       lastSync.at !== null &&
-      syncing === null &&
       paused === null &&
       accountCanRefresh &&
       refreshSchedule !== null &&
@@ -231,7 +231,7 @@
       : null,
   );
   const scheduledWindow = $derived(activeSchedule?.state.kind === "scheduled" ? activeSchedule.state : null);
-  const countdown = secondClock(() => scheduledWindow, 0);
+  const countdown = monotonicSecondClock(() => scheduledWindow);
   const refresh = $derived(refreshDisplay(activeSchedule, countdown.now));
   const elsewhere = $derived(elsewhereWords(syncActivity));
   // The core says a clone waits for the network only while none is under way.
@@ -246,7 +246,9 @@
       .filter((words) => words !== null)
       .join(" · "),
   );
-  const syncTip = $derived(syncing === null ? syncStatusTip(lastSync?.at ?? null, refresh) : undefined);
+  const syncTip = $derived(
+    syncing === null || refresh !== null ? syncStatusTip(lastSync?.at ?? null, refresh) : undefined,
+  );
 </script>
 
 <!-- One row, so the sync words take the room they need and the status gets the rest. -->

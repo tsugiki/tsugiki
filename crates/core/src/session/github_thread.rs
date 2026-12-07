@@ -223,26 +223,24 @@ pub(super) struct Refreshes {
     pub(super) done_copy: RefCell<LatestWriter<u64>>,
 }
 
-/// The current automatic Workbench refresh window for the open Repository, pairing the monotonic deadline
-/// the scheduler sleeps on with the wall-clock bounds the status bar draws (#1214).
+/// The current automatic Workbench refresh window for the open Repository, sharing the monotonic deadline
+/// the scheduler sleeps on with the status bar (#1214).
 #[derive(Debug, Clone, Copy)]
 pub(super) struct RefreshWindow {
-    pub(super) started_at: OffsetDateTime,
-    pub(super) due_at: OffsetDateTime,
+    pub(super) interval: Duration,
     pub(super) due: Instant,
 }
 
 impl RefreshWindow {
-    pub(super) fn starting_at(now: Instant, wall: OffsetDateTime, interval: Duration) -> Self {
+    pub(super) fn starting_at(now: Instant, interval: Duration) -> Self {
         Self {
-            started_at: wall,
-            due_at: wall + interval,
+            interval,
             due: now + interval,
         }
     }
 
     pub(super) fn starting_now(interval: Duration) -> Self {
-        Self::starting_at(Instant::now(), OffsetDateTime::now_utc(), interval)
+        Self::starting_at(Instant::now(), interval)
     }
 }
 
@@ -257,11 +255,7 @@ impl Due {
     pub(super) fn starting_at(now: Instant, intervals: Intervals) -> Self {
         Self {
             status: now + intervals.status,
-            repository: RefreshWindow::starting_at(
-                now,
-                OffsetDateTime::now_utc(),
-                intervals.repository,
-            ),
+            repository: RefreshWindow::starting_at(now, intervals.repository),
         }
     }
 }
@@ -1291,8 +1285,8 @@ impl RefreshTracker {
                     Some(OpenRefresh::Queued) => RefreshState::Queued,
                     Some(OpenRefresh::Running) => RefreshState::Running,
                     None => RefreshState::Scheduled {
-                        started_at: window.started_at,
-                        due_at: window.due_at,
+                        interval: window.interval,
+                        due: window.due,
                     },
                 };
                 Some(RefreshSchedule { repository, state })

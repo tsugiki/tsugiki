@@ -1,7 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { commands, events } from "$lib/data/bindings";
 import { HOUR_POINTS, OCTOCAT_ONLINE, statusOf } from "$lib/testing/fixtures";
-import { isOffline, StatusState, type RepositoryMirror, type Status } from "./status.svelte";
+import {
+  anchorRefreshSchedule,
+  isOffline,
+  StatusState,
+  type RepositoryMirror,
+  type Status,
+} from "./status.svelte";
 
 vi.mock("$lib/data/bindings", () => ({
   commands: {
@@ -70,6 +76,7 @@ describe("StatusState's last sync", () => {
     vi.resetAllMocks();
     catchListener();
     vi.mocked(commands.status).mockResolvedValue(online);
+    vi.mocked(commands.refreshSchedule).mockResolvedValue(null);
   });
 
   describe("the sync under way", () => {
@@ -126,8 +133,8 @@ describe("StatusState's last sync", () => {
       repository: "python/cpython",
       state: {
         kind: "scheduled",
-        started_at: "2026-11-05T12:00:00Z",
-        due_at: "2026-11-05T12:03:00Z",
+        interval_ms: 180_000,
+        remaining_ms: 120_000,
       },
     } as const;
     const catchSchedule = () => {
@@ -141,13 +148,31 @@ describe("StatusState's last sync", () => {
       return listener;
     };
 
-    it("holds what the core says when the window loads", async () => {
-      catchLastSync();
-      catchSchedule();
-      vi.mocked(commands.refreshSchedule).mockResolvedValue(schedule);
-      const state = new StatusState();
-      await state.load();
-      expect(state.refreshSchedule).toEqual(schedule);
+    it("anchors what the core says when the window loads onto the monotonic clock", async () => {
+      const now = vi.spyOn(performance, "now").mockReturnValue(50_000);
+      try {
+        catchLastSync();
+        catchSchedule();
+        vi.mocked(commands.refreshSchedule).mockResolvedValue(schedule);
+        const state = new StatusState();
+        await state.load();
+        expect(state.refreshSchedule).toEqual({
+          repository: "python/cpython",
+          state: { kind: "scheduled", startedAt: -10_000, dueAt: 170_000 },
+        });
+      } finally {
+        now.mockRestore();
+      }
+    });
+
+    it("anchors queued and running snapshots without altering their state", () => {
+      expect(anchorRefreshSchedule(null, 5_000)).toBeNull();
+      expect(
+        anchorRefreshSchedule({ repository: "python/cpython", state: { kind: "queued" } }, 5_000),
+      ).toEqual({ repository: "python/cpython", state: { kind: "queued" } });
+      expect(
+        anchorRefreshSchedule({ repository: "python/cpython", state: { kind: "running" } }, 5_000),
+      ).toEqual({ repository: "python/cpython", state: { kind: "running" } });
     });
 
     it("follows the core, down to nothing", async () => {
@@ -617,6 +642,7 @@ describe("StatusState's last sync", () => {
 describe("StatusState", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(commands.refreshSchedule).mockResolvedValue(null);
   });
 
   it("holds what the core says when the window loads", async () => {

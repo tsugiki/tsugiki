@@ -28,7 +28,7 @@ export function nextRefreshWords(remainingMs: number): string {
   return `Next automatic refresh in about ${String(minutes)} min`;
 }
 
-/** The ring or status for `schedule` at `now` (milliseconds since epoch), or null when nothing is
+/** The ring or status for `schedule` at `now` (`performance.now()` milliseconds), or null when nothing is
  * scheduled. */
 export function refreshDisplay(schedule: RefreshSchedule | null, now: number): RefreshDisplay | null {
   if (schedule === null) return null;
@@ -38,17 +38,16 @@ export function refreshDisplay(schedule: RefreshSchedule | null, now: number): R
     case "running":
       return { kind: "running", text: "Refreshing", tip: "Refreshing" };
     case "scheduled": {
-      const start = Date.parse(schedule.state.started_at);
-      const due = Date.parse(schedule.state.due_at);
-      const total = due - start;
-      if (total <= 0 || now >= due) {
+      const { startedAt, dueAt } = schedule.state;
+      const total = dueAt - startedAt;
+      if (total <= 0 || now >= dueAt) {
         return { kind: "queued", text: "Refresh queued", tip: "Refresh queued" };
       }
-      const progress = Math.max(0, Math.min(1, (now - start) / total));
+      const progress = Math.max(0, Math.min(1, (now - startedAt) / total));
       return {
         kind: "counting",
         progress,
-        tip: nextRefreshWords(due - now),
+        tip: nextRefreshWords(dueAt - now),
       };
     }
   }

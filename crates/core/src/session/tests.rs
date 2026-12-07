@@ -5648,14 +5648,11 @@ fn refresh_schedule_tracks_open_manual_refresh_and_switch_while_ignoring_account
     let first_window = wait_for_schedule(&schedules, |schedule| match schedule {
         Some(RefreshSchedule {
             repository,
-            state: RefreshState::Scheduled { started_at, due_at },
-        }) if repository == gcmon() => Some((started_at, due_at)),
+            state: RefreshState::Scheduled { interval, due },
+        }) if repository == gcmon() => Some((interval, due)),
         _ => None,
     });
-    assert_eq!(
-        first_window.1 - first_window.0,
-        time::Duration::seconds(180)
-    );
+    assert_eq!(first_window.0, Duration::from_secs(180));
 
     // Both an account check and an on-screen PR reread leave the Workbench countdown untouched.
     session.fetching().fetch_pull_request(gcmon(), 7);
@@ -5673,10 +5670,11 @@ fn refresh_schedule_tracks_open_manual_refresh_and_switch_while_ignoring_account
     let after_manual = wait_for_schedule(&schedules, |schedule| match schedule {
         Some(RefreshSchedule {
             repository,
-            state: RefreshState::Scheduled { started_at, due_at },
-        }) if repository == gcmon() => Some((started_at, due_at)),
+            state: RefreshState::Scheduled { interval, due },
+        }) if repository == gcmon() => Some((interval, due)),
         _ => None,
     });
+    assert_eq!(after_manual.0, Duration::from_secs(180));
     assert!(after_manual.1 > first_window.1);
 
     // Switching to an unsynced Repository clears the schedule while its first sync runs.
@@ -5724,8 +5722,8 @@ fn refresh_schedule_clears_while_offline_and_returns_on_reconnect() {
     let first_due = wait_for_schedule(&schedules, |schedule| match schedule {
         Some(RefreshSchedule {
             repository,
-            state: RefreshState::Scheduled { due_at, .. },
-        }) if repository == gcmon() => Some(due_at),
+            state: RefreshState::Scheduled { due, .. },
+        }) if repository == gcmon() => Some(due),
         _ => None,
     });
 
@@ -5739,8 +5737,8 @@ fn refresh_schedule_clears_while_offline_and_returns_on_reconnect() {
     let restored_due = wait_for_schedule(&schedules, |schedule| match schedule {
         Some(RefreshSchedule {
             repository,
-            state: RefreshState::Scheduled { due_at, .. },
-        }) if repository == gcmon() => Some(due_at),
+            state: RefreshState::Scheduled { due, .. },
+        }) if repository == gcmon() => Some(due),
         _ => None,
     });
     assert_eq!(restored_due, first_due);

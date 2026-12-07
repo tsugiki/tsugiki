@@ -11,12 +11,44 @@ import {
   type MirrorState_Serialize as MirrorState,
   type NewVersion,
   type PointsBack_Serialize as PointsBack,
-  type RefreshSchedule,
-  type RefreshState,
+  type RefreshScheduleSnapshot,
   type RepositoryMirror_Serialize as RepositoryMirror,
   type Status_Serialize as Status,
   type SyncActivity,
 } from "$lib/data/bindings";
+
+/** A monotonic start-to-end window in `performance.now()` milliseconds. */
+export type RefreshWindow = { startedAt: number; dueAt: number };
+
+/** State of the open Repository's automatic Workbench refresh, anchored on the monotonic clock. */
+export type RefreshState = ({ kind: "scheduled" } & RefreshWindow) | { kind: "queued" } | { kind: "running" };
+
+/** The open Repository's automatic Workbench refresh schedule, anchored on `performance.now()`. */
+export type RefreshSchedule = {
+  repository: string;
+  state: RefreshState;
+};
+
+/** Anchors a wire snapshot from the core onto `now` (`performance.now()` milliseconds) so the countdown
+ * shares the monotonic clock with the scheduler across macOS sleep and wall-clock drift. */
+export function anchorRefreshSchedule(
+  snapshot: RefreshScheduleSnapshot | null,
+  now: number = performance.now(),
+): RefreshSchedule | null {
+  if (snapshot === null) return null;
+  if (snapshot.state.kind !== "scheduled") {
+    return { repository: snapshot.repository, state: snapshot.state };
+  }
+  const dueAt = now + snapshot.state.remaining_ms;
+  return {
+    repository: snapshot.repository,
+    state: {
+      kind: "scheduled",
+      startedAt: dueAt - snapshot.state.interval_ms,
+      dueAt,
+    },
+  };
+}
 
 export type {
   Account,
@@ -28,8 +60,7 @@ export type {
   MirrorState,
   NewVersion,
   PointsBack,
-  RefreshSchedule,
-  RefreshState,
+  RefreshScheduleSnapshot,
   RepositoryMirror,
   Status,
   SyncActivity,
@@ -113,7 +144,7 @@ export class StatusState {
         this.#heardActivity = true;
       });
       await events.refreshScheduleChanged.listen(({ payload }) => {
-        this.refreshSchedule = payload;
+        this.refreshSchedule = anchorRefreshSchedule(payload);
         this.#heardRefreshSchedule = true;
       });
       await events.hourPointsChanged.listen(({ payload }) => {
@@ -150,7 +181,7 @@ export class StatusState {
       const current = await commands.status();
       const lastSync = await commands.lastSync();
       const syncActivity = await commands.syncActivity();
-      const refreshSchedule = await commands.refreshSchedule();
+      const refreshSchedule = anchorRefreshSchedule(await commands.refreshSchedule());
       const hourPoints = await commands.hourPoints();
       const pointsBack = await commands.pointsBack();
       const inFlight = await commands.inFlight();

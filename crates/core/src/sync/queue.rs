@@ -384,7 +384,12 @@ impl Syncs {
             .iter()
             .find(|queued| queued.sync.repository.is_same(open))
             .filter(|queued| queued.sync.first_sync().is_none())?;
-        if queued.held_until.is_some() || self.not_before.is_some() || !queued.sync.has_started() {
+        if queued.held_until.is_some()
+            || self.not_before.is_some()
+            || !queued.sync.has_started()
+            || !self.trees.is_empty()
+            || !self.searches.is_empty()
+        {
             Some(OpenRefresh::Queued)
         } else {
             Some(OpenRefresh::Running)

@@ -2,6 +2,7 @@
 //! syncs' work, the hour's points and the request to GitHub in flight.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use specta::Type;
@@ -269,29 +270,69 @@ pub struct PointsBack {
 type AnnouncePointsBack = Box<dyn FnMut(Option<&PointsBack>) + Send>;
 
 /// The open Repository's scheduled automatic Workbench refresh, owned by the GitHub thread (#1214).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+/// Keeps the scheduler's monotonic deadline so the status bar counts down on the same clock across macOS
+/// sleep and wall-clock drift.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RefreshSchedule {
     pub repository: RepositoryName,
     pub state: RefreshState,
 }
 
-/// State of the open Repository's automatic Workbench refresh.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+impl RefreshSchedule {
+    /// Captures the schedule as remaining monotonic milliseconds at `now`, for the window.
+    pub fn snapshot(&self, now: Instant) -> RefreshScheduleSnapshot {
+        RefreshScheduleSnapshot {
+            repository: self.repository.clone(),
+            state: self.state.snapshot(now),
+        }
+    }
+}
+
+/// Monotonic state of the open Repository's automatic Workbench refresh.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefreshState {
-    /// Counting down from `started_at` until `due_at`, when the next automatic Workbench refresh runs.
-    Scheduled {
-        #[serde(with = "time::serde::rfc3339")]
-        #[specta(type = String)]
-        started_at: OffsetDateTime,
-        #[serde(with = "time::serde::rfc3339")]
-        #[specta(type = String)]
-        due_at: OffsetDateTime,
-    },
+    /// Counting down across `interval` until the scheduler's monotonic `due` deadline.
+    Scheduled { interval: Duration, due: Instant },
     /// A Workbench refresh for the open Repository is queued and waiting to run.
     Queued,
     /// A Workbench refresh for the open Repository is running.
     Running,
+}
+
+impl RefreshState {
+    fn snapshot(self, now: Instant) -> RefreshStateSnapshot {
+        match self {
+            Self::Scheduled { interval, due } => RefreshStateSnapshot::Scheduled {
+                interval_ms: duration_ms(interval),
+                remaining_ms: duration_ms(due.saturating_duration_since(now)),
+            },
+            Self::Queued => RefreshStateSnapshot::Queued,
+            Self::Running => RefreshStateSnapshot::Running,
+        }
+    }
+}
+
+/// Wire snapshot of [`RefreshSchedule`] sent to the window (#1214).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct RefreshScheduleSnapshot {
+    pub repository: RepositoryName,
+    pub state: RefreshStateSnapshot,
+}
+
+/// Wire snapshot of [`RefreshState`] sent to the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RefreshStateSnapshot {
+    /// Counting down across `interval_ms` with `remaining_ms` left on the monotonic clock.
+    Scheduled { interval_ms: u32, remaining_ms: u32 },
+    /// A Workbench refresh for the open Repository is queued and waiting to run.
+    Queued,
+    /// A Workbench refresh for the open Repository is running.
+    Running,
+}
+
+fn duration_ms(duration: Duration) -> u32 {
+    u32::try_from(duration.as_millis()).unwrap_or(u32::MAX)
 }
 
 type AnnounceRefreshSchedule = Box<dyn FnMut(Option<&RefreshSchedule>) + Send>;

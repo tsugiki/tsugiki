@@ -1640,5 +1640,20 @@ fn open_refresh_reports_running_while_a_multi_step_refresh_is_under_way() {
     assert!(syncs.will_step_open_refresh());
     drop(syncs.step(&harness.github, &harness.db.store).unwrap());
     assert_eq!(syncs.open_refresh(), Some(OpenRefresh::Running));
+
+    // An opened Issue's tree or a saved Filter's search steps ahead of the queue, so an already-started
+    // refresh waits behind it as queued.
+    syncs.open_issue(&cpython(), 7);
+    assert_eq!(syncs.open_refresh(), Some(OpenRefresh::Queued));
+    syncs.trees.clear();
+    assert_eq!(syncs.open_refresh(), Some(OpenRefresh::Running));
+
+    syncs.search_filter(
+        &cpython(),
+        FilterQuery::try_from("label:bug".to_owned()).unwrap(),
+    );
+    assert_eq!(syncs.open_refresh(), Some(OpenRefresh::Queued));
+    syncs.searches.clear();
+    assert_eq!(syncs.open_refresh(), Some(OpenRefresh::Running));
     harness.finish();
 }

@@ -3020,13 +3020,11 @@ describe("automatic refresh ring on Home and Repository screens", () => {
     await screen.findByRole("button", { name: gcmon.name });
     await screen.findByText("octocat");
 
-    const now = Date.now();
-    const startedAt = new Date(now).toISOString();
-    const dueAt = new Date(now + 180_000).toISOString();
+    const startedAt = new Date().toISOString();
     lastSyncEvents.changed({ repository: gcmon.name, at: startedAt });
     refreshSchedules.changed({
       repository: gcmon.name,
-      state: { kind: "scheduled", started_at: startedAt, due_at: dueAt },
+      state: { kind: "scheduled", interval_ms: 180_000, remaining_ms: 180_000 },
     });
     await tick();
     expect(document.querySelector(".refresh-ring")).not.toBeNull();

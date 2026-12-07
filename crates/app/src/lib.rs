@@ -51,7 +51,8 @@ use tsugiki_core::settings::{
     CommandId, Home, LoadedSettings, PaneLayout, SettingsOwner, TokenSource,
 };
 use tsugiki_core::status::{
-    Change, FailedRead, LastSync, PointsBack, RefreshSchedule, Status, SyncActivity,
+    Change, FailedRead, LastSync, PointsBack, RefreshSchedule, RefreshScheduleSnapshot, Status,
+    SyncActivity,
 };
 use tsugiki_core::theme::ThemeKind;
 use tsugiki_core::version::Version;
@@ -151,8 +152,10 @@ type LatestRefreshSchedule = LatestReader<Option<RefreshSchedule>>;
 /// The open Repository's automatic Workbench refresh schedule, for a window that has just loaded (#1214).
 #[tauri::command]
 #[specta::specta]
-fn refresh_schedule(latest: State<'_, LatestRefreshSchedule>) -> Option<RefreshSchedule> {
-    latest.get()
+fn refresh_schedule(latest: State<'_, LatestRefreshSchedule>) -> Option<RefreshScheduleSnapshot> {
+    latest
+        .get()
+        .map(|schedule| schedule.snapshot(Instant::now()))
 }
 
 type LatestHourPoints = LatestReader<Option<HourPoints>>;
@@ -1094,7 +1097,7 @@ struct SyncActivityChanged(Option<SyncActivity>);
 /// Sent when the open Repository's automatic Workbench refresh schedule changes, so the status bar can draw
 /// its countdown ring or status (#1214).
 #[derive(Clone, Serialize, Type, Event)]
-struct RefreshScheduleChanged(Option<RefreshSchedule>);
+struct RefreshScheduleChanged(Option<RefreshScheduleSnapshot>);
 
 /// Sent when an answer from GitHub changes the hour's points, and with nothing when the hour resets, so the
 /// status bar can say.

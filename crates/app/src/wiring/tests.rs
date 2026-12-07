@@ -3131,6 +3131,17 @@ fn refresh_schedule_command_and_event_follow_the_open_repository() {
         (value["repository"] == CPYTHON && value["state"]["kind"] == "scheduled")
             .then(|| value.clone())
     });
-    assert_eq!(wired.ask("refresh_schedule", json!({})), Ok(scheduled));
+    let current = wired.ask("refresh_schedule", json!({})).unwrap();
+    assert_eq!(current["repository"], CPYTHON);
+    assert_eq!(current["state"]["kind"], "scheduled");
+    assert_eq!(
+        current["state"]["interval_ms"],
+        scheduled["state"]["interval_ms"]
+    );
+    assert!(
+        current["state"]["remaining_ms"].as_u64().unwrap()
+            <= scheduled["state"]["remaining_ms"].as_u64().unwrap(),
+        "command snapshot {current} should not be ahead of event snapshot {scheduled}"
+    );
     drop(wired.stop());
 }

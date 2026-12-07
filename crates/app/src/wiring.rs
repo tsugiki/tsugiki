@@ -147,7 +147,9 @@ fn status_board<R: Runtime>(app: &AppHandle<R>, following: MirrorRequests) -> St
         activity_state.set(activity.cloned(), SyncActivityChanged);
     }))
     .with_refresh_schedule(Box::new(move |schedule| {
-        schedule_state.set(schedule.cloned(), RefreshScheduleChanged);
+        schedule_state.set(schedule.cloned(), |current| {
+            RefreshScheduleChanged(current.map(|next| next.snapshot(Instant::now())))
+        });
     }))
     .with_hour_points(Box::new(move |points| {
         points_state.set(points.copied(), HourPointsChanged);

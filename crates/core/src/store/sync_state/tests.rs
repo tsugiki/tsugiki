@@ -79,11 +79,19 @@ fn the_reads_a_refresh_owes_last_until_a_refresh_finishes() {
         .save_sync_state(&cpython(), under_way.clone())
         .unwrap();
     store
-        .save_changed_pull_requests(&cpython(), (vec![], vec![]), vec![3, 2, 1])
+        .save_changed_pull_requests(
+            &cpython(),
+            (vec![], vec![], std::collections::BTreeMap::new()),
+            vec![3, 2, 1],
+        )
         .unwrap();
     let shouted = RepositoryName::parse("Python/CPython").unwrap();
     store
-        .save_changed_pull_requests(&shouted, (vec![], vec![]), vec![3])
+        .save_changed_pull_requests(
+            &shouted,
+            (vec![], vec![], std::collections::BTreeMap::new()),
+            vec![3],
+        )
         .unwrap();
     store.save_sync_state(&cpython(), under_way).unwrap();
     store

@@ -13,8 +13,8 @@ use super::activity::{TimelineWire, pull_request_activity};
 use super::filters::{FOUND_FIELDS, FilterPage, FilterSearch, SearchWire};
 use super::issues::{ISSUE_FIELDS, IssueWire};
 use super::pull_requests::{
-    BaseForcePushWire, LastCommitNode, LatestReviewWire, Nodes, PageRequest, RateLimit,
-    ReviewRequestWire, base_reset_fields, base_reset_of, ci_of, requested_logins, reviews_of,
+    LastCommitNode, LatestReviewWire, Nodes, PageRequest, RateLimit, RefForcePushWire,
+    ReviewRequestWire, ci_of, ref_reset_fields, ref_reset_of, requested_logins, reviews_of,
 };
 use super::{ConditionalGet, GitHub, RATE_LIMIT_FIELDS, Request, RestPath, Unreachable};
 use crate::conventions::Conventions;
@@ -23,7 +23,7 @@ use crate::facts::CommitSha;
 use crate::facts::activity::ItemActivity;
 use crate::facts::issues::IssueFacts;
 use crate::facts::pull_requests::{
-    CiState, LatestReview, MergeObservation, MergeableState, NodeId, PullRequestFacts,
+    CiState, LatestReview, MergeObservation, MergeableState, NodeId, PullRequestFacts, RefResets,
 };
 use crate::filters::FilterQuery;
 use crate::login::Login;
@@ -203,7 +203,9 @@ struct ProbeWire {
     #[serde(default)]
     mergeable: Option<MergeableState>,
     #[serde(default)]
-    base_force_push: Option<Nodes<BaseForcePushWire>>,
+    head_force_push: Option<Nodes<RefForcePushWire>>,
+    #[serde(default)]
+    base_force_push: Option<Nodes<RefForcePushWire>>,
     review_requests: Nodes<ReviewRequestWire>,
     latest_reviews: Nodes<LatestReviewWire>,
     last_commit: Nodes<LastCommitNode>,
@@ -218,7 +220,10 @@ impl ProbeWire {
             head: self.head_ref_oid.as_deref().and_then(CommitSha::parse),
             base: self.base_ref_oid.as_deref().and_then(CommitSha::parse),
             mergeable: self.mergeable,
-            base_reset: base_reset_of(self.base_force_push),
+            resets: RefResets {
+                head: ref_reset_of(self.head_force_push),
+                base: ref_reset_of(self.base_force_push),
+            },
         };
         let probe = PrProbe {
             number: self.number,
@@ -269,10 +274,10 @@ fn probe_query(numbers: &[u32]) -> String {
     let fields: Vec<String> = numbers
         .iter()
         .map(|number| {
-            let base_reset = base_reset_fields!();
+            let ref_resets = ref_reset_fields!();
             format!(
                 "p{number}: pullRequest(number: {number}) {{ number updatedAt baseRefOid headRefOid mergeable \
-                 {base_reset} \
+                 {ref_resets} \
                  reviewRequests(first: 100) {{ nodes {{ requestedReviewer {{ \
                  ... on User {{ login }} ... on Bot {{ login }} }} }} }} \
                  latestReviews(first: 100) {{ nodes {{ author {{ login }} state }} }} \

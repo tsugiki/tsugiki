@@ -393,7 +393,6 @@ fn pull_request(number: u32) -> (PullRequestFacts, ItemActivity) {
         base: None,
         head: None,
         mergeability: None,
-        base_reset: None,
         state,
         is_draft: number.is_multiple_of(9),
         author: Some(author.clone()),

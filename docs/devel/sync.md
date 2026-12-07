@@ -19,8 +19,8 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
     the screen. `UNKNOWN` keeps a confirmed warning for the same commit pair and retries on the next
     scheduled refresh; once head or Target moves, Tsugiki clears the old warning until a confirmed result for
     the new pair arrives, rejects lagging answers for a superseded pair, and accepts a superseded pair again
-    only when `updatedAt` advances or GitHub reports a newer `BaseRefForcePushedEvent` moving Target back to
-    that commit.
+    only when `updatedAt` advances or GitHub reports a newer `HeadRefForcePushedEvent` or
+    `BaseRefForcePushedEvent` proving the commit transition back from the stored commit.
   - Before it finishes, a refresh fetches each Issue that a PR the database holds links to and the
     database lacks, and saves it as any other Issue ([workbench.md](workbench.md), #980). A number
     GitHub refuses alone waits for the next refresh while the rest of its batch is saved, and a batch

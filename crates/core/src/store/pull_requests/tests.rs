@@ -30,7 +30,6 @@ fn facts(number: u32) -> PullRequestFacts {
         base: Some(sha("4567abcd")),
         head: Some(sha("89abcdef")),
         mergeability: None,
-        base_reset: None,
         off_default: Some(OffDefault::described("Fixes #9")),
     }
 }
@@ -526,7 +525,8 @@ fn a_reader_doesnt_wait_for_a_write_in_progress() {
             title: "unfinished".to_owned(),
             ..facts(1)
         };
-        let saving = (std::slice::from_ref(&unfinished), FirstSave::Loaded);
+        let none = BTreeMap::new();
+        let saving = (std::slice::from_ref(&unfinished), &none, FirstSave::Loaded);
         super::save_in(&transaction, &cpython(), saving, &[]).unwrap();
         started.send(()).unwrap();
         released.recv().unwrap();
@@ -711,7 +711,7 @@ fn mergeability_caches_confirmed_results_across_offline_reopen_and_ignores_missi
                 head: Some(h1.clone()),
                 base: Some(b1.clone()),
                 mergeable: Some(MergeableState::Unknown),
-                base_reset: None,
+                ..MergeObservation::default()
             })],
             vec![],
         )
@@ -726,7 +726,7 @@ fn mergeability_caches_confirmed_results_across_offline_reopen_and_ignores_missi
                 head: Some(h1.clone()),
                 base: Some(b1.clone()),
                 mergeable: Some(MergeableState::Conflicting),
-                base_reset: None,
+                ..MergeObservation::default()
             })],
             vec![],
         )
@@ -741,7 +741,7 @@ fn mergeability_caches_confirmed_results_across_offline_reopen_and_ignores_missi
                 head: Some(h1.clone()),
                 base: Some(b1.clone()),
                 mergeable: Some(MergeableState::Unknown),
-                base_reset: None,
+                ..MergeObservation::default()
             })],
             vec![],
         )
@@ -763,7 +763,7 @@ fn mergeability_caches_confirmed_results_across_offline_reopen_and_ignores_missi
                     head: Some(h1.clone()),
                     base: None,
                     mergeable: Some(MergeableState::Mergeable),
-                    base_reset: None,
+                    ..MergeObservation::default()
                 })],
                 vec![],
             )
@@ -864,7 +864,7 @@ fn merge_probe(
             head: Some(head.clone()),
             base: Some(base.clone()),
             mergeable: Some(state),
-            base_reset: None,
+            ..MergeObservation::default()
         },
     }
 }
@@ -1093,7 +1093,7 @@ fn save_probed_pull_requests_handles_empty_missing_lagging_and_read_ahead_rules(
             head: Some(h1.clone()),
             base: Some(b1.clone()),
             mergeable: Some(MergeableState::Conflicting),
-            base_reset: None,
+            ..MergeObservation::default()
         },
     };
     assert_eq!(
@@ -1117,7 +1117,7 @@ fn save_probed_pull_requests_handles_empty_missing_lagging_and_read_ahead_rules(
             head: Some(h1),
             base: Some(b1),
             mergeable: Some(MergeableState::Conflicting),
-            base_reset: None,
+            ..MergeObservation::default()
         },
     };
     assert_eq!(
@@ -1146,7 +1146,7 @@ fn save_probed_pull_requests_handles_empty_missing_lagging_and_read_ahead_rules(
         head: Some(sha("3333333333333333333333333333333333333333")),
         base: Some(sha("cccccccccccccccccccccccccccccccccccccccc")),
         mergeable: None,
-        base_reset: None,
+        ..MergeObservation::default()
     };
     let unstored = db
         .store
@@ -1233,13 +1233,13 @@ fn partial_response_leaves_confirmed_conflicts_and_current_pair_untouched() {
                         head: None,
                         base: Some(b1),
                         mergeable: None,
-                        base_reset: None,
+                        ..MergeObservation::default()
                     }),
                     probe_with(MergeObservation {
                         head: Some(h1),
                         base: None,
                         mergeable: None,
-                        base_reset: None,
+                        ..MergeObservation::default()
                     }),
                 ],
                 vec![],
@@ -1266,15 +1266,33 @@ fn partial_response_leaves_confirmed_conflicts_and_current_pair_untouched() {
     db.close();
 }
 
-fn probe_with_reset(
+fn probe_with_resets(
     at: OffsetDateTime,
     (head, base): (&CommitSha, &CommitSha),
     state: crate::facts::pull_requests::MergeableState,
-    reset: Option<crate::facts::pull_requests::BaseRefReset>,
+    resets: crate::facts::pull_requests::RefResets,
 ) -> crate::github::refresh::PrProbe {
     let mut probe = merge_probe(at, head, base, state);
-    probe.merge.base_reset = reset;
+    probe.merge.resets = resets;
     probe
+}
+
+fn base_resets(
+    reset: crate::facts::pull_requests::RefReset,
+) -> crate::facts::pull_requests::RefResets {
+    crate::facts::pull_requests::RefResets {
+        head: None,
+        base: Some(reset),
+    }
+}
+
+fn head_resets(
+    reset: crate::facts::pull_requests::RefReset,
+) -> crate::facts::pull_requests::RefResets {
+    crate::facts::pull_requests::RefResets {
+        head: Some(reset),
+        base: None,
+    }
 }
 
 fn conflicting_pr_at(seconds: i64, head: &CommitSha, base: &CommitSha) -> PullRequestFacts {
@@ -1313,15 +1331,17 @@ fn pr_content_with_head(
 }
 
 #[test]
-fn superseded_pair_stays_blocked_until_base_force_push_confirms_target_reset() {
-    use crate::facts::pull_requests::{BaseRefReset, MergeableState};
+fn superseded_pair_stays_blocked_until_base_force_push_proves_transition_from_current_base() {
+    use crate::facts::pull_requests::{MergeableState, RefReset, RefResets};
 
     let db = OpenStore::new("pr-mergeability-target-reset");
     let h1 = sha("1111111111111111111111111111111111111111");
+    let b0 = sha("9999999999999999999999999999999999999999");
     let b1 = sha("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
     let b2 = sha("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
     let b3 = sha("cccccccccccccccccccccccccccccccccccccccc");
     let fixed_at = OffsetDateTime::from_unix_timestamp(10).unwrap();
+    let t15 = OffsetDateTime::from_unix_timestamp(15).unwrap();
     let t20 = OffsetDateTime::from_unix_timestamp(20).unwrap();
     let read_pr = || {
         db.reader
@@ -1336,7 +1356,12 @@ fn superseded_pair_stays_blocked_until_base_force_push_confirms_target_reset() {
         .unwrap();
 
     // Target moves b1 -> b2, superseding (h1, b1).
-    let moved = probe_with_reset(fixed_at, (&h1, &b2), MergeableState::Unknown, None);
+    let moved = probe_with_resets(
+        fixed_at,
+        (&h1, &b2),
+        MergeableState::Unknown,
+        RefResets::default(),
+    );
     assert_eq!(
         db.store
             .save_probed_pull_requests(&cpython(), vec![moved], vec![])
@@ -1344,25 +1369,34 @@ fn superseded_pair_stays_blocked_until_base_force_push_confirms_target_reset() {
         vec![1]
     );
 
-    // Repeated stale reads for (h1, b1) without matching newer force-push are rejected:
-    // no reset, an older reset at fixed_at, and a reset pointing to another commit b3.
+    // Lagging replies for (h1, b1) stay blocked even when carrying an unseen earlier force-push
+    // (b0 -> b1 at t15 > updatedAt) or a force-push targeting another commit (b2 -> b3).
     let stale_probes = vec![
-        probe_with_reset(fixed_at, (&h1, &b1), MergeableState::Conflicting, None),
-        probe_with_reset(fixed_at, (&h1, &b1), MergeableState::Conflicting, None),
-        probe_with_reset(
+        probe_with_resets(
             fixed_at,
             (&h1, &b1),
             MergeableState::Conflicting,
-            Some(BaseRefReset {
+            RefResets::default(),
+        ),
+        probe_with_resets(
+            fixed_at,
+            (&h1, &b1),
+            MergeableState::Conflicting,
+            base_resets(RefReset {
+                before: b0,
                 after: b1.clone(),
-                at: fixed_at,
+                at: t15,
             }),
         ),
-        probe_with_reset(
+        probe_with_resets(
             fixed_at,
             (&h1, &b1),
             MergeableState::Conflicting,
-            Some(BaseRefReset { after: b3, at: t20 }),
+            base_resets(RefReset {
+                before: b2.clone(),
+                after: b3,
+                at: t20,
+            }),
         ),
     ];
     assert_eq!(
@@ -1371,19 +1405,19 @@ fn superseded_pair_stays_blocked_until_base_force_push_confirms_target_reset() {
             .unwrap(),
         Vec::<u32>::new()
     );
-    assert_eq!(read_pr().base, Some(b2));
+    assert_eq!(read_pr().base, Some(b2.clone()));
     assert_eq!(read_pr().mergeability, None);
 
-    // Genuine target reset b2 -> b1 with BaseRefForcePushedEvent recovers on the first read.
-    let reset_to_b1 = BaseRefReset {
-        after: b1.clone(),
-        at: t20,
-    };
-    let reset_probe = probe_with_reset(
+    // Genuine target reset b2 -> b1 with matching BaseRefForcePushedEvent recovers on the first read.
+    let reset_probe = probe_with_resets(
         fixed_at,
         (&h1, &b1),
         MergeableState::Conflicting,
-        Some(reset_to_b1.clone()),
+        base_resets(RefReset {
+            before: b2,
+            after: b1.clone(),
+            at: t20,
+        }),
     );
     assert_eq!(
         db.store
@@ -1393,14 +1427,13 @@ fn superseded_pair_stays_blocked_until_base_force_push_confirms_target_reset() {
     );
     let recovered = read_pr();
     assert_eq!(recovered.base, Some(b1));
-    assert_eq!(recovered.base_reset, Some(reset_to_b1));
     assert!(recovered.has_merge_conflicts());
     db.close();
 }
 
 #[test]
 fn base_force_push_rejects_older_resets_and_requires_strictly_newer_reset_after_next_move() {
-    use crate::facts::pull_requests::{BaseRefReset, MergeableState};
+    use crate::facts::pull_requests::{MergeableState, RefReset};
 
     let db = OpenStore::new("pr-mergeability-second-reset");
     let h1 = sha("1111111111111111111111111111111111111111");
@@ -1419,24 +1452,26 @@ fn base_force_push_rejects_older_resets_and_requires_strictly_newer_reset_after_
             .remove(0)
     };
 
-    let reset_t20 = BaseRefReset {
+    let reset_t20 = RefReset {
+        before: b2.clone(),
         after: b1.clone(),
         at: t20,
     };
-    let seeded = PullRequestFacts {
-        base_reset: Some(reset_t20.clone()),
-        ..conflicting_pr_at(10, &h1, &b1)
-    };
+    let seeded_resets = BTreeMap::from([(1, base_resets(reset_t20.clone()))]);
     db.store
-        .save_pull_requests(&cpython(), vec![seeded])
+        .save_fetched_pull_requests_with_resets(
+            &cpython(),
+            (vec![conflicting_pr_at(10, &h1, &b1)], vec![], seeded_resets),
+        )
         .unwrap();
 
     // Lagging reply carrying an older reset timestamp is rejected.
-    let older_reset = probe_with_reset(
+    let older_reset = probe_with_resets(
         fixed_at,
         (&h1, &b2),
         MergeableState::Mergeable,
-        Some(BaseRefReset {
+        base_resets(RefReset {
+            before: b1.clone(),
             after: b2.clone(),
             at: t15,
         }),
@@ -1450,17 +1485,21 @@ fn base_force_push_rejects_older_resets_and_requires_strictly_newer_reset_after_
     assert!(read_pr().has_merge_conflicts());
 
     // Target moves b1 -> b3 while carrying t20; a stale replay of (h1, b1) with t20 stays blocked.
-    let move_to_b3 = probe_with_reset(
+    let move_to_b3 = probe_with_resets(
         fixed_at,
         (&h1, &b3),
         MergeableState::Mergeable,
-        Some(reset_t20.clone()),
+        base_resets(reset_t20),
     );
-    let replay_b1 = probe_with_reset(
+    let replay_b1 = probe_with_resets(
         fixed_at,
         (&h1, &b1),
         MergeableState::Conflicting,
-        Some(reset_t20),
+        base_resets(RefReset {
+            before: b3.clone(),
+            after: b1.clone(),
+            at: t20,
+        }),
     );
     assert_eq!(
         db.store
@@ -1468,18 +1507,18 @@ fn base_force_push_rejects_older_resets_and_requires_strictly_newer_reset_after_
             .unwrap(),
         vec![1]
     );
-    assert_eq!(read_pr().base, Some(b3));
+    assert_eq!(read_pr().base, Some(b3.clone()));
 
-    // A newer force-push at t30 (> t20) confirms a second target reset back to b1.
-    let reset_t30 = BaseRefReset {
-        after: b1.clone(),
-        at: t30,
-    };
-    let second_reset = probe_with_reset(
+    // A newer force-push at t30 (> t20) confirms a second target reset b3 -> b1.
+    let second_reset = probe_with_resets(
         fixed_at,
         (&h1, &b1),
         MergeableState::Conflicting,
-        Some(reset_t30.clone()),
+        base_resets(RefReset {
+            before: b3,
+            after: b1.clone(),
+            at: t30,
+        }),
     );
     assert_eq!(
         db.store
@@ -1489,8 +1528,183 @@ fn base_force_push_rejects_older_resets_and_requires_strictly_newer_reset_after_
     );
     let after_second = read_pr();
     assert_eq!(after_second.base, Some(b1));
-    assert_eq!(after_second.base_reset, Some(reset_t30));
     assert!(after_second.has_merge_conflicts());
+    db.close();
+}
+
+#[test]
+fn head_force_push_confirms_head_reset_with_fixed_updated_at() {
+    use crate::facts::pull_requests::{MergeableState, RefReset, RefResets};
+
+    let db = OpenStore::new("pr-mergeability-head-reset");
+    let h0 = sha("0000000000000000000000000000000000000000");
+    let h1 = sha("1111111111111111111111111111111111111111");
+    let h2 = sha("2222222222222222222222222222222222222222");
+    let b1 = sha("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    let fixed_at = OffsetDateTime::from_unix_timestamp(10).unwrap();
+    let t15 = OffsetDateTime::from_unix_timestamp(15).unwrap();
+    let t20 = OffsetDateTime::from_unix_timestamp(20).unwrap();
+    let read_pr = || {
+        db.reader
+            .work_facts(&cpython())
+            .unwrap()
+            .pull_requests
+            .remove(0)
+    };
+
+    db.store
+        .save_pull_requests(&cpython(), vec![conflicting_pr_at(10, &h1, &b1)])
+        .unwrap();
+
+    // Head moves h1 -> h2 with fixed updatedAt, superseding (h1, b1).
+    let moved = probe_with_resets(
+        fixed_at,
+        (&h2, &b1),
+        MergeableState::Mergeable,
+        RefResets::default(),
+    );
+    assert_eq!(
+        db.store
+            .save_probed_pull_requests(&cpython(), vec![moved], vec![])
+            .unwrap(),
+        vec![1]
+    );
+    assert!(!read_pr().has_merge_conflicts());
+
+    // Lagging reply for (h1, b1) with an earlier h0 -> h1 force-push is rejected.
+    let stale_head = probe_with_resets(
+        fixed_at,
+        (&h1, &b1),
+        MergeableState::Conflicting,
+        head_resets(RefReset {
+            before: h0,
+            after: h1.clone(),
+            at: t15,
+        }),
+    );
+    assert_eq!(
+        db.store
+            .save_probed_pull_requests(&cpython(), vec![stale_head], vec![])
+            .unwrap(),
+        Vec::<u32>::new()
+    );
+    assert!(!read_pr().has_merge_conflicts());
+
+    // Genuine head reset h2 -> h1 with HeadRefForcePushedEvent recovers at fixed updatedAt.
+    let reset_head = probe_with_resets(
+        fixed_at,
+        (&h1, &b1),
+        MergeableState::Conflicting,
+        head_resets(RefReset {
+            before: h2.clone(),
+            after: h1.clone(),
+            at: t20,
+        }),
+    );
+    assert_eq!(
+        db.store
+            .save_probed_pull_requests(&cpython(), vec![reset_head], vec![])
+            .unwrap(),
+        vec![1]
+    );
+    assert!(read_pr().has_merge_conflicts());
+
+    // Lagging reply with an older head force-push timestamp is rejected.
+    let older_head_reset = probe_with_resets(
+        fixed_at,
+        (&h2, &b1),
+        MergeableState::Mergeable,
+        head_resets(RefReset {
+            before: h1,
+            after: h2.clone(),
+            at: t15,
+        }),
+    );
+    assert_eq!(
+        db.store
+            .save_probed_pull_requests(&cpython(), vec![older_head_reset], vec![])
+            .unwrap(),
+        Vec::<u32>::new()
+    );
+    assert!(read_pr().has_merge_conflicts());
+    db.close();
+}
+
+#[test]
+fn partial_read_does_not_consume_target_reset_evidence_before_complete_read() {
+    use crate::facts::pull_requests::{MergeObservation, MergeableState, RefReset, RefResets};
+
+    let db = OpenStore::new("pr-mergeability-partial-reset");
+    let h1 = sha("1111111111111111111111111111111111111111");
+    let b1 = sha("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    let b2 = sha("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+    let t10 = OffsetDateTime::from_unix_timestamp(10).unwrap();
+    let t25 = OffsetDateTime::from_unix_timestamp(25).unwrap();
+    let t30 = OffsetDateTime::from_unix_timestamp(30).unwrap();
+    let read_pr = || {
+        db.reader
+            .work_facts(&cpython())
+            .unwrap()
+            .pull_requests
+            .remove(0)
+    };
+
+    db.store
+        .save_pull_requests(&cpython(), vec![conflicting_pr_at(10, &h1, &b1)])
+        .unwrap();
+    // Move Target b1 -> b2, superseding (h1, b1).
+    let moved = probe_with_resets(
+        t10,
+        (&h1, &b2),
+        MergeableState::Mergeable,
+        RefResets::default(),
+    );
+    assert_eq!(
+        db.store
+            .save_probed_pull_requests(&cpython(), vec![moved], vec![])
+            .unwrap(),
+        vec![1]
+    );
+
+    // Partial read at t30 carries the b2 -> b1 reset event while omitting baseRefOid; it advances
+    // mergeable_at without consuming the unapplied base reset.
+    let reset = RefReset {
+        before: b2,
+        after: b1.clone(),
+        at: t25,
+    };
+    let partial = MergeObservation {
+        head: Some(h1.clone()),
+        base: None,
+        mergeable: None,
+        resets: base_resets(reset.clone()),
+    };
+    drop(
+        db.store
+            .save_pull_request_read(
+                &cpython(),
+                1,
+                (pr_content_with_head(Some(h1.clone())), t30, partial),
+            )
+            .unwrap(),
+    );
+
+    // Complete read at the same t30 restores (h1, b1) using the unconsumed reset evidence.
+    let complete = probe_with_resets(
+        t30,
+        (&h1, &b1),
+        MergeableState::Conflicting,
+        base_resets(reset),
+    );
+    assert_eq!(
+        db.store
+            .save_probed_pull_requests(&cpython(), vec![complete], vec![])
+            .unwrap(),
+        vec![1]
+    );
+    let restored = read_pr();
+    assert_eq!(restored.base, Some(b1));
+    assert!(restored.has_merge_conflicts());
     db.close();
 }
 
@@ -1535,7 +1749,7 @@ fn newer_partial_read_confirming_head_advances_freshness_against_delayed_complet
         head: Some(h1.clone()),
         base: None,
         mergeable: Some(MergeableState::Mergeable),
-        base_reset: None,
+        ..MergeObservation::default()
     };
     drop(
         db.store
@@ -1572,17 +1786,42 @@ fn newer_partial_read_moving_head_or_base_invalidates_cached_warning_without_cac
     let b2 = sha("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
     let t40 = OffsetDateTime::from_unix_timestamp(40).unwrap();
     let t50 = OffsetDateTime::from_unix_timestamp(50).unwrap();
-    let read_pr = || {
+    let read_pr = |number: u32| {
         db.reader
             .work_facts(&cpython())
             .unwrap()
             .pull_requests
-            .remove(0)
+            .into_iter()
+            .find(|pr| pr.number == number)
+            .unwrap()
     };
 
+    let headless = PullRequestFacts {
+        head: None,
+        base: Some(b1.clone()),
+        ..at(10, facts(2))
+    };
     db.store
-        .save_pull_requests(&cpython(), vec![conflicting_pr_at(10, &h1, &b1)])
+        .save_pull_requests(&cpython(), vec![conflicting_pr_at(10, &h1, &b1), headless])
         .unwrap();
+
+    // Newer partial read on a PR without a stored head updates mergeable_head without superseding.
+    let first_head = MergeObservation {
+        head: Some(h1.clone()),
+        base: None,
+        mergeable: None,
+        ..MergeObservation::default()
+    };
+    drop(
+        db.store
+            .save_pull_request_read(
+                &cpython(),
+                2,
+                (pr_content_with_head(Some(h1)), t40, first_head),
+            )
+            .unwrap(),
+    );
+    assert_eq!(read_pr(2).mergeability, None);
 
     // Newer PR content read moving head (h1 -> h2) with missing base invalidates the old warning
     // without caching a new result.
@@ -1590,7 +1829,7 @@ fn newer_partial_read_moving_head_or_base_invalidates_cached_warning_without_cac
         head: Some(h2.clone()),
         base: None,
         mergeable: Some(MergeableState::Conflicting),
-        base_reset: None,
+        ..MergeObservation::default()
     };
     drop(
         db.store
@@ -1605,7 +1844,7 @@ fn newer_partial_read_moving_head_or_base_invalidates_cached_warning_without_cac
             )
             .unwrap(),
     );
-    let after_head = read_pr();
+    let after_head = read_pr(1);
     assert_eq!(after_head.head, Some(h2.clone()));
     assert_eq!(after_head.mergeability, None);
     assert!(!after_head.has_merge_conflicts());
@@ -1622,7 +1861,7 @@ fn newer_partial_read_moving_head_or_base_invalidates_cached_warning_without_cac
             .unwrap(),
         vec![1]
     );
-    assert!(read_pr().has_merge_conflicts());
+    assert!(read_pr(1).has_merge_conflicts());
 
     let b2_c = b2.clone();
     let base_invalidated = db
@@ -1632,7 +1871,7 @@ fn newer_partial_read_moving_head_or_base_invalidates_cached_warning_without_cac
                 head: None,
                 base: Some(b2_c),
                 mergeable: Some(MergeableState::Conflicting),
-                base_reset: None,
+                ..MergeObservation::default()
             };
             super::keep_mergeability(
                 connection,
@@ -1648,7 +1887,7 @@ fn newer_partial_read_moving_head_or_base_invalidates_cached_warning_without_cac
         .unwrap()
         .unwrap();
     assert!(base_invalidated);
-    let after_base = read_pr();
+    let after_base = read_pr(1);
     assert_eq!(after_base.base, Some(b2));
     assert_eq!(after_base.mergeability, None);
     assert!(!after_base.has_merge_conflicts());

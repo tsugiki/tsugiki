@@ -1316,7 +1316,10 @@ pub(super) fn fill_placeholders(
                     issues.push(facts);
                     issue_activity.push(activity);
                 }
-                Numbered::PullRequest(facts, activity) => pull_requests.push((*facts, activity)),
+                Numbered::PullRequest(pr, activity) => {
+                    let (facts, resets) = *pr;
+                    pull_requests.push((facts, activity, resets));
+                }
                 Numbered::Missing => {
                     log::warn!("GitHub has no #{number} of {repository}, which a search found");
                 }
@@ -1325,7 +1328,7 @@ pub(super) fn fill_placeholders(
             }
         }
         let mut touched: Vec<u32> = issues.iter().map(|issue| issue.number).collect();
-        touched.extend(pull_requests.iter().map(|(facts, _)| facts.number));
+        touched.extend(pull_requests.iter().map(|(facts, _, _)| facts.number));
         if !touched.is_empty() {
             if let Err(problem) =
                 store.save_fetched_items(repository, (issues, issue_activity), pull_requests)
@@ -1389,7 +1392,7 @@ fn hand_over_heads(fetching: &Fetching, syncs: &Syncs, saved: &Change) {
 enum Content {
     Issue(IssueContent),
     /// A PR's, GitHub's `updatedAt` for it at the read, and its commit pair / `mergeable` observation.
-    PullRequest(PullRequestContent, OffsetDateTime, MergeObservation),
+    PullRequest(Box<(PullRequestContent, OffsetDateTime, MergeObservation)>),
 }
 
 fn record_displayed(
@@ -1569,8 +1572,9 @@ fn ask_github(
         }
         Fetched::PullRequest(_) => {
             let read = github.pull_request_content(&item.repository, item.number);
-            let read =
-                read.map(|read| Content::PullRequest(read.content, read.updated_at, read.merge));
+            let read = read.map(|read| {
+                Content::PullRequest(Box::new((read.content, read.updated_at, read.merge)))
+            });
             ("PR", read)
         }
     });
@@ -1615,10 +1619,8 @@ fn keep_conversation(
         Content::Issue(content) => {
             (store.save_issue_content(repository, *number, content)).map(|()| Kept::Issue(change))
         }
-        Content::PullRequest(content, updated_at, merge) => {
-            (store.save_pull_request_read(repository, *number, (content, updated_at, merge)))
-                .map(|saved| Kept::PullRequest(change, saved))
-        }
+        Content::PullRequest(read) => (store.save_pull_request_read(repository, *number, *read))
+            .map(|saved| Kept::PullRequest(change, saved)),
     };
     match kept {
         Ok(kept) => Some(kept),

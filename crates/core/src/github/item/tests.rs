@@ -36,9 +36,10 @@ fn a_number_that_names_an_issue_comes_back_as_the_issue() {
 
 #[test]
 fn a_number_that_names_a_pr_comes_back_as_the_pr() {
-    let Numbered::PullRequest(facts, _) = fetched(item_answer(&cpython(), pr_item(12))) else {
+    let Numbered::PullRequest(pr, _) = fetched(item_answer(&cpython(), pr_item(12))) else {
         panic!("not a PR");
     };
+    let (facts, _) = *pr;
     assert_eq!(facts.number, 12);
 }
 

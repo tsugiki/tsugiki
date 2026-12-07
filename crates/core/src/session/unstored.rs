@@ -51,10 +51,13 @@ pub(super) fn fetch(
             store.save_fetched_issues(repository, vec![facts], vec![activity]),
             ItemFetch::Issue,
         ),
-        Numbered::PullRequest(facts, activity) => (
-            store.save_unstored_pull_request(repository, (*facts, activity)),
-            ItemFetch::PullRequest,
-        ),
+        Numbered::PullRequest(pr, activity) => {
+            let (facts, resets) = *pr;
+            (
+                store.save_unstored_pull_request(repository, (facts, activity, resets)),
+                ItemFetch::PullRequest,
+            )
+        }
         Numbered::Missing => return Ok(Err(ItemUnfetched::Missing)),
         Numbered::Hidden => return Ok(Err(ItemUnfetched::Hidden)),
     };

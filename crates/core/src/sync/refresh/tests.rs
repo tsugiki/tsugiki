@@ -130,7 +130,11 @@ fn saved_by_a_stopped_refresh(harness: &Harness, node: &Value) {
     harness
         .db
         .store
-        .save_changed_pull_requests(&cpython(), (pull_requests, vec![]), changed)
+        .save_changed_pull_requests(
+            &cpython(),
+            (pull_requests, vec![], BTreeMap::new()),
+            changed,
+        )
         .unwrap();
     let state = SyncState {
         started_at: moment(LAST_SYNC),

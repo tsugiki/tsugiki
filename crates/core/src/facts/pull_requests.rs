@@ -84,12 +84,20 @@ pub struct Mergeability {
     pub base: CommitSha,
 }
 
-/// Server-reported force-push to a PR's Target branch (`BaseRefForcePushedEvent`), giving monotonic proof
-/// that a superseded commit pair became current again even when `updatedAt` stayed fixed (#1213).
+/// Server-reported force-push to a PR's head or Target branch (`HeadRefForcePushedEvent` or
+/// `BaseRefForcePushedEvent`), proving the transition `before -> after` at GitHub's timestamp (#1213).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BaseRefReset {
+pub struct RefReset {
+    pub before: CommitSha,
     pub after: CommitSha,
     pub at: OffsetDateTime,
+}
+
+/// Latest head and Target force-push events observed on a PR (#1213).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RefResets {
+    pub head: Option<RefReset>,
+    pub base: Option<RefReset>,
 }
 
 /// Mergeability and `(head, base)` commit pair observed by a GitHub read. Missing fields on
@@ -99,7 +107,7 @@ pub struct MergeObservation {
     pub head: Option<CommitSha>,
     pub base: Option<CommitSha>,
     pub mergeable: Option<MergeableState>,
-    pub base_reset: Option<BaseRefReset>,
+    pub resets: RefResets,
 }
 
 impl MergeObservation {
@@ -156,8 +164,6 @@ pub struct PullRequestFacts {
     /// The last confirmed mergeability GitHub reported for the PR's current `(head, base)` commit pair.
     /// Nothing for a PR from an older database or while GitHub has not confirmed the current pair.
     pub mergeability: Option<Mergeability>,
-    /// The latest `BaseRefForcePushedEvent` GitHub reported for this PR's Target branch, if any.
-    pub base_reset: Option<BaseRefReset>,
     /// The facts the link rules read on a PR that doesn't target the default branch (ADR 0011).
     pub off_default: Option<OffDefault>,
 }

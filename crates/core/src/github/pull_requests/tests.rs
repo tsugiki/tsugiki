@@ -330,7 +330,6 @@ fn a_fetched_pr_is_read_into_its_facts() {
             base: Some(sha("0123456789abcdef0123456789abcdef01234567")),
             head: Some(sha("89abcdef0123456789abcdef0123456789abcdef")),
             mergeability: None,
-            base_reset: None,
             off_default: None,
         }
     );
@@ -614,20 +613,45 @@ fn a_fetched_pr_maps_mergeable_states_and_checks_open_conflicts() {
 }
 
 #[test]
-fn a_fetched_pr_reads_base_force_push_reset() {
-    let base = "0123456789abcdef0123456789abcdef01234567";
-    let mut with_reset = pr_json();
-    with_reset["baseForcePush"] = json!({
+fn a_fetched_pr_reads_head_and_base_force_push_resets() {
+    use crate::facts::pull_requests::{RefReset, RefResets};
+
+    let head_before = "1111111111111111111111111111111111111111";
+    let head_after = "2222222222222222222222222222222222222222";
+    let base_before = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let base_after = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let mut with_resets = pr_json();
+    with_resets["headForcePush"] = json!({
         "nodes": [{
-            "createdAt": "2026-11-04T11:00:00Z",
-            "afterCommit": { "oid": base },
+            "createdAt": "2026-11-04T10:30:00Z",
+            "beforeCommit": { "oid": head_before },
+            "afterCommit": { "oid": head_after },
         }]
     });
+    with_resets["baseForcePush"] = json!({
+        "nodes": [{
+            "createdAt": "2026-11-04T11:00:00Z",
+            "beforeCommit": { "oid": base_before },
+            "afterCommit": { "oid": base_after },
+        }]
+    });
+    let (script, _asked) = Scripted::new(vec![fetched_nodes(&[with_resets], RATE_LIMIT)]);
+    let batch = github(script)
+        .fetch_pull_requests(PrFetch::Work, &ids(&["a"]), 25)
+        .unwrap();
     assert_eq!(
-        read_back(&with_reset).base_reset,
-        Some(crate::facts::pull_requests::BaseRefReset {
-            after: sha(base),
-            at: moment("2026-11-04T11:00:00Z"),
+        batch.ref_resets.get(&batch.pull_requests[0].number),
+        Some(&RefResets {
+            head: Some(RefReset {
+                before: sha(head_before),
+                after: sha(head_after),
+                at: moment("2026-11-04T10:30:00Z"),
+            }),
+            base: Some(RefReset {
+                before: sha(base_before),
+                after: sha(base_after),
+                at: moment("2026-11-04T11:00:00Z"),
+            }),
         })
     );
 }

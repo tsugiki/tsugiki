@@ -49,7 +49,8 @@ fn issue(number: u32) -> IssueFacts {
 }
 
 fn save(connection: &mut Connection, prs: &[PullRequestFacts]) {
-    pull_requests::save(connection, &cpython(), prs, &[]).unwrap();
+    let none = std::collections::BTreeMap::new();
+    pull_requests::save(connection, &cpython(), (prs, &none), &[]).unwrap();
 }
 
 fn save_issues(connection: &mut Connection, numbers: &[u32]) {

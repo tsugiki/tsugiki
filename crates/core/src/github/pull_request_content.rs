@@ -7,7 +7,7 @@ use time::OffsetDateTime;
 use super::GitHub;
 use super::issue_content::{IssueWire, MinimizedWire, Thread, big_int};
 use super::pull_requests::{
-    BaseForcePushWire, Nodes, Person, RateLimit, base_reset_fields, base_reset_of,
+    Nodes, Person, RateLimit, RefForcePushWire, ref_reset_fields, ref_reset_of,
 };
 use crate::error::Error;
 use crate::facts::CommitSha;
@@ -16,7 +16,7 @@ use crate::facts::pull_request_content::{
     Anchor, DiffHunk, Opening, PullRequestContent, Resolution, Review, ReviewId, Side, Subject,
     Submission, ThreadComment, ThreadCommentId, ThreadId, ThreadLine,
 };
-use crate::facts::pull_requests::{MergeObservation, MergeableState, ReviewState};
+use crate::facts::pull_requests::{MergeObservation, MergeableState, RefResets, ReviewState};
 use crate::repository::RepositoryName;
 
 /// The Reviews and threads the Conversation reads beside the comments. The last 100 Reviews and the last 100
@@ -25,7 +25,7 @@ use crate::repository::RepositoryName;
 /// its own on GitHub, so a busy PR needs all 100 to hold the Reviews worth showing.
 pub(super) const REVIEW_FIELDS: &str = concat!(
     " updatedAt baseRefOid headRefOid mergeable ",
-    base_reset_fields!(),
+    ref_reset_fields!(),
     " reviews(last: 100) { totalCount nodes { id \
      fullDatabaseId author { login } state submittedAt bodyHTML \
      isMinimized minimizedReason commit { oid } } } \
@@ -163,7 +163,9 @@ pub(super) struct PullRequestWire {
     #[serde(default)]
     mergeable: Option<MergeableState>,
     #[serde(default)]
-    base_force_push: Option<Nodes<BaseForcePushWire>>,
+    head_force_push: Option<Nodes<RefForcePushWire>>,
+    #[serde(default)]
+    base_force_push: Option<Nodes<RefForcePushWire>>,
     reviews: ReviewsWire,
     review_threads: ThreadsWire,
 }
@@ -318,7 +320,10 @@ impl GitHub {
             head: CommitSha::parse(&wire.head_ref_oid),
             base: wire.base_ref_oid.as_deref().and_then(CommitSha::parse),
             mergeable: wire.mergeable,
-            base_reset: base_reset_of(wire.base_force_push.take()),
+            resets: RefResets {
+                head: ref_reset_of(wire.head_force_push.take()),
+                base: ref_reset_of(wire.base_force_push.take()),
+            },
         };
         Ok(PullRequestRead {
             updated_at,

@@ -708,7 +708,7 @@ fn a_changed_pr_saved_for_the_first_time_is_an_opening_when_it_names_an_archived
         titled(11, "gh-1: Follow up", now),
         titled(12, "gh-1: Fix it", now),
     ];
-    let saved = (changed, Vec::new());
+    let saved = (changed, Vec::new(), std::collections::BTreeMap::new());
     (store.save_changed_pull_requests(&repository, saved, Vec::new())).unwrap();
     let loaded = titled(13, "gh-1: Fix it long ago", now - Duration::days(900));
     store.save_pull_requests(&repository, vec![loaded]).unwrap();
@@ -733,7 +733,10 @@ fn a_fetched_pr_is_an_opening_only_when_the_next_refresh_would_find_it_changed()
             events: Vec::new(),
         };
         store
-            .save_unstored_pull_request(&repository, (pr, quiet))
+            .save_unstored_pull_request(
+                &repository,
+                (pr, quiet, crate::facts::pull_requests::RefResets::default()),
+            )
             .unwrap();
     };
     fetch(titled(10, "gh-1: Fix it before any sync", now));

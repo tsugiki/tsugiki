@@ -386,7 +386,11 @@ pub(super) fn fetch_changed(
     let touched: Vec<u32> = moved.iter().map(|pr| pr.number).collect();
     link.store.save_changed_pull_requests(
         link.repository,
-        (batch.pull_requests.clone(), batch.activity),
+        (
+            batch.pull_requests.clone(),
+            batch.activity,
+            batch.ref_resets,
+        ),
         touched.clone(),
     )?;
     fetched.extend(batch.pull_requests.iter().map(|pr| pr.number));

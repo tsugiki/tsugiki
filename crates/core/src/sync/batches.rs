@@ -21,10 +21,13 @@ pub(super) fn fetch(
         return Ok((Step::Moved, Some(next)));
     }
     let batch = link.github.fetch_pull_requests(*why, ids, FETCH_BATCH)?;
-    link.store.save_fetched_pull_requests(
+    link.store.save_fetched_pull_requests_with_resets(
         link.repository,
-        batch.pull_requests.clone(),
-        batch.activity,
+        (
+            batch.pull_requests.clone(),
+            batch.activity,
+            batch.ref_resets,
+        ),
     )?;
     for pull_request in &batch.pull_requests {
         leads.learn_from(pull_request, link.repository);

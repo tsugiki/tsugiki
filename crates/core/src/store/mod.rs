@@ -57,7 +57,7 @@ use crate::facts::issues::{IssueFacts, IssuePlace, IssueState};
 use crate::facts::patch_ids::{CommitPatches, Findings, LastCheck, ReviewFacts, UncheckedCommit};
 use crate::facts::pull_request_content::PullRequestContent;
 use crate::facts::pull_requests::{
-    MergeObservation, NodeId, PrLinks, PrState, PullRequestFacts, ReviewedCommit,
+    MergeObservation, NodeId, PrLinks, PrState, PullRequestFacts, RefResets, ReviewedCommit,
 };
 use crate::facts::{CommitSha, WorkFacts};
 use crate::filters::FilterQuery;
@@ -136,9 +136,25 @@ impl Store {
         pull_requests: Vec<PullRequestFacts>,
         events: Vec<ItemActivity>,
     ) -> Result<(), Error> {
+        self.save_fetched_pull_requests_with_resets(
+            repository,
+            (pull_requests, events, BTreeMap::new()),
+        )
+    }
+
+    /// Stores `pull_requests`, their activity, and any force-push events reported with them (#1213).
+    pub fn save_fetched_pull_requests_with_resets(
+        &self,
+        repository: &RepositoryName,
+        (pull_requests, events, resets): (
+            Vec<PullRequestFacts>,
+            Vec<ItemActivity>,
+            BTreeMap<u32, RefResets>,
+        ),
+    ) -> Result<(), Error> {
         let repository = repository.clone();
         let saved = self.call(move |connection| {
-            pull_requests::save(connection, &repository, &pull_requests, &events)
+            pull_requests::save(connection, &repository, (&pull_requests, &resets), &events)
         })?;
         saved.map_err(saying(CANT_WRITE))
     }
@@ -151,9 +167,9 @@ impl Store {
     pub fn save_unstored_pull_request(
         &self,
         repository: &RepositoryName,
-        (facts, activity): (PullRequestFacts, ItemActivity),
+        (facts, activity, resets): (PullRequestFacts, ItemActivity, RefResets),
     ) -> Result<(), Error> {
-        let (repository, pr) = (repository.clone(), (facts, activity));
+        let (repository, pr) = (repository.clone(), (facts, activity, resets));
         let saved = self.call(move |connection| save_unstored_in(connection, &repository, pr))?;
         saved.map_err(saying(CANT_WRITE))
     }
@@ -165,13 +181,17 @@ impl Store {
     pub fn save_changed_pull_requests(
         &self,
         repository: &RepositoryName,
-        (pull_requests, events): (Vec<PullRequestFacts>, Vec<ItemActivity>),
+        (pull_requests, events, resets): (
+            Vec<PullRequestFacts>,
+            Vec<ItemActivity>,
+            BTreeMap<u32, RefResets>,
+        ),
         changed: Vec<u32>,
     ) -> Result<(), Error> {
         let repository = repository.clone();
         let saved = self.call(move |connection| {
             let transaction = connection.transaction()?;
-            let saving = (pull_requests.as_slice(), FirstSave::MayHaveOpened);
+            let saving = (pull_requests.as_slice(), &resets, FirstSave::MayHaveOpened);
             pull_requests::save_in(&transaction, &repository, saving, &events)?;
             sync_state::owe_read_ahead(&transaction, &repository, &changed)?;
             transaction.commit()
@@ -471,14 +491,14 @@ impl Store {
         &self,
         repository: &RepositoryName,
         (issues, issue_events): (Vec<IssueFacts>, Vec<ItemActivity>),
-        pull_requests: Vec<(PullRequestFacts, ItemActivity)>,
+        pull_requests: Vec<(PullRequestFacts, ItemActivity, RefResets)>,
     ) -> Result<(), Error> {
         let repository = repository.clone();
         let saved = self.call(move |connection| {
             let transaction = connection.transaction()?;
             issues::save_in(&transaction, &repository, &issues, &issue_events)?;
             let synced = sync_state::read(&transaction, &repository)?;
-            for (facts, activity) in pull_requests {
+            for (facts, activity, resets) in pull_requests {
                 let first = if synced
                     .as_ref()
                     .is_some_and(|state| facts.updated_at >= state.changes_since())
@@ -487,7 +507,8 @@ impl Store {
                 } else {
                     FirstSave::Loaded
                 };
-                let saving = (std::slice::from_ref(&facts), first);
+                let map = BTreeMap::from([(facts.number, resets)]);
+                let saving = (std::slice::from_ref(&facts), &map, first);
                 pull_requests::save_in(&transaction, &repository, saving, &[activity])?;
             }
             transaction.commit()
@@ -1146,7 +1167,7 @@ pub enum TitledKind {
 fn save_unstored_in(
     connection: &mut Connection,
     repository: &RepositoryName,
-    (facts, activity): (PullRequestFacts, ItemActivity),
+    (facts, activity, resets): (PullRequestFacts, ItemActivity, RefResets),
 ) -> rusqlite::Result<()> {
     let transaction = connection.transaction()?;
     let synced = sync_state::read(&transaction, repository)?;
@@ -1155,7 +1176,8 @@ fn save_unstored_in(
     } else {
         FirstSave::Loaded
     };
-    let saving = (std::slice::from_ref(&facts), first);
+    let map = BTreeMap::from([(facts.number, resets)]);
+    let saving = (std::slice::from_ref(&facts), &map, first);
     pull_requests::save_in(&transaction, repository, saving, &[activity])?;
     transaction.commit()
 }

@@ -34,8 +34,8 @@ erDiagram
         TEXT mergeable_head "nullable"
         TEXT mergeable_base "nullable"
         INTEGER mergeable_at "nullable"
-        INTEGER mergeable_reset_at "nullable"
-        TEXT mergeable_reset_after "nullable"
+        INTEGER mergeable_head_reset_at "nullable"
+        INTEGER mergeable_base_reset_at "nullable"
     }
     review_requests {
         TEXT repository PK, FK

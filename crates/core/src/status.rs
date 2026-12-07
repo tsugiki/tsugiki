@@ -279,11 +279,11 @@ pub struct RefreshSchedule {
 }
 
 impl RefreshSchedule {
-    /// Captures the schedule as remaining monotonic milliseconds at `now`, for the window.
-    pub fn snapshot(&self, now: Instant) -> RefreshScheduleSnapshot {
+    /// Captures the schedule as monotonic milliseconds since `epoch`, for the window.
+    pub fn snapshot(&self, epoch: Instant) -> RefreshScheduleSnapshot {
         RefreshScheduleSnapshot {
             repository: self.repository.clone(),
-            state: self.state.snapshot(now),
+            state: self.state.snapshot(epoch),
         }
     }
 }
@@ -291,8 +291,8 @@ impl RefreshSchedule {
 /// Monotonic state of the open Repository's automatic Workbench refresh.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefreshState {
-    /// Counting down across `interval` until the scheduler's monotonic `due` deadline.
-    Scheduled { interval: Duration, due: Instant },
+    /// Counting down from `started` until the scheduler's monotonic `due` deadline.
+    Scheduled { started: Instant, due: Instant },
     /// A Workbench refresh for the open Repository is queued and waiting to run.
     Queued,
     /// A Workbench refresh for the open Repository is running.
@@ -300,11 +300,11 @@ pub enum RefreshState {
 }
 
 impl RefreshState {
-    fn snapshot(self, now: Instant) -> RefreshStateSnapshot {
+    fn snapshot(self, epoch: Instant) -> RefreshStateSnapshot {
         match self {
-            Self::Scheduled { interval, due } => RefreshStateSnapshot::Scheduled {
-                interval_ms: duration_ms(interval),
-                remaining_ms: duration_ms(due.saturating_duration_since(now)),
+            Self::Scheduled { started, due } => RefreshStateSnapshot::Scheduled {
+                started_ms: duration_ms(started.saturating_duration_since(epoch)),
+                due_ms: duration_ms(due.saturating_duration_since(epoch)),
             },
             Self::Queued => RefreshStateSnapshot::Queued,
             Self::Running => RefreshStateSnapshot::Running,
@@ -323,16 +323,21 @@ pub struct RefreshScheduleSnapshot {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RefreshStateSnapshot {
-    /// Counting down across `interval_ms` with `remaining_ms` left on the monotonic clock.
-    Scheduled { interval_ms: u32, remaining_ms: u32 },
+    /// Counting down from `started_ms` to `due_ms`, in monotonic milliseconds since app start.
+    Scheduled {
+        #[specta(type = specta_typescript::Number)]
+        started_ms: u64,
+        #[specta(type = specta_typescript::Number)]
+        due_ms: u64,
+    },
     /// A Workbench refresh for the open Repository is queued and waiting to run.
     Queued,
     /// A Workbench refresh for the open Repository is running.
     Running,
 }
 
-fn duration_ms(duration: Duration) -> u32 {
-    u32::try_from(duration.as_millis()).unwrap_or(u32::MAX)
+fn duration_ms(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 type AnnounceRefreshSchedule = Box<dyn FnMut(Option<&RefreshSchedule>) + Send>;

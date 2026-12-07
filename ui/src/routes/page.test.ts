@@ -116,6 +116,7 @@ vi.mock("$lib/data/bindings", async () => {
       lastSync: async () => ({ repository: "some-maintainer/gcmon", at: null }),
       syncActivity: async () => null,
       refreshSchedule: async () => null,
+      timeRunning: async () => 0,
       hourPoints: async () => null,
       undoAvailable: async () => null,
       actionHistory: async () => ({ status: "ok", data: { entries: [], older: null } }),
@@ -3024,7 +3025,7 @@ describe("automatic refresh ring on Home and Repository screens", () => {
     lastSyncEvents.changed({ repository: gcmon.name, at: startedAt });
     refreshSchedules.changed({
       repository: gcmon.name,
-      state: { kind: "scheduled", interval_ms: 180_000, remaining_ms: 180_000 },
+      state: { kind: "scheduled", started_ms: 0, due_ms: 180_000 },
     });
     await tick();
     expect(document.querySelector(".refresh-ring")).not.toBeNull();

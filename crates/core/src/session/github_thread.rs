@@ -227,14 +227,14 @@ pub(super) struct Refreshes {
 /// the scheduler sleeps on with the status bar (#1214).
 #[derive(Debug, Clone, Copy)]
 pub(super) struct RefreshWindow {
-    pub(super) interval: Duration,
+    pub(super) started: Instant,
     pub(super) due: Instant,
 }
 
 impl RefreshWindow {
     pub(super) fn starting_at(now: Instant, interval: Duration) -> Self {
         Self {
-            interval,
+            started: now,
             due: now + interval,
         }
     }
@@ -1285,7 +1285,7 @@ impl RefreshTracker {
                     Some(OpenRefresh::Queued) => RefreshState::Queued,
                     Some(OpenRefresh::Running) => RefreshState::Running,
                     None => RefreshState::Scheduled {
-                        interval: window.interval,
+                        started: window.started,
                         due: window.due,
                     },
                 };

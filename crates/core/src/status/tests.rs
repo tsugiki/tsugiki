@@ -309,12 +309,12 @@ fn the_refresh_schedule_reaches_the_ui_only_when_it_changes_and_clears_when_stop
             passed.send(schedule.cloned()).unwrap();
         },
     ));
-    let started = Instant::now();
-    let interval = Duration::from_secs(180);
-    let due = started + interval;
+    let epoch = Instant::now();
+    let started = epoch + Duration::from_secs(10);
+    let due = started + Duration::from_secs(180);
     let scheduled = RefreshSchedule {
         repository: cpython(),
-        state: RefreshState::Scheduled { interval, due },
+        state: RefreshState::Scheduled { started, due },
     };
     let queued = RefreshSchedule {
         repository: cpython(),
@@ -342,36 +342,25 @@ fn the_refresh_schedule_reaches_the_ui_only_when_it_changes_and_clears_when_stop
         ]
     );
     assert_eq!(
-        serde_json::to_value(scheduled.snapshot(started + Duration::from_secs(60))).unwrap(),
+        serde_json::to_value(scheduled.snapshot(epoch)).unwrap(),
         serde_json::json!({
             "repository": "python/cpython",
             "state": {
                 "kind": "scheduled",
-                "interval_ms": 180_000,
-                "remaining_ms": 120_000,
+                "started_ms": 10_000,
+                "due_ms": 190_000,
             },
         })
     );
     assert_eq!(
-        serde_json::to_value(scheduled.snapshot(due + Duration::from_secs(5))).unwrap(),
-        serde_json::json!({
-            "repository": "python/cpython",
-            "state": {
-                "kind": "scheduled",
-                "interval_ms": 180_000,
-                "remaining_ms": 0,
-            },
-        })
-    );
-    assert_eq!(
-        serde_json::to_value(queued.snapshot(started)).unwrap(),
+        serde_json::to_value(queued.snapshot(epoch)).unwrap(),
         serde_json::json!({
             "repository": "python/cpython",
             "state": { "kind": "queued" },
         })
     );
     assert_eq!(
-        serde_json::to_value(running.snapshot(started)).unwrap(),
+        serde_json::to_value(running.snapshot(epoch)).unwrap(),
         serde_json::json!({
             "repository": "python/cpython",
             "state": { "kind": "running" },

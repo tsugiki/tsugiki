@@ -44,6 +44,7 @@ export const mockCore = (page: Page, answers: CoreAnswers, unanswered: (keyof Co
       lastSync: null,
       syncActivity: null,
       refreshSchedule: null,
+      timeRunning: 0,
       hourPoints: null,
       pointsBack: null,
       inFlight: null,

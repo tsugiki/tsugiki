@@ -950,7 +950,7 @@ describe("StatusBar's automatic refresh countdown", () => {
     expect(screen.getByRole("button").textContent).toBe("Synced 2 min ago · Refresh queued");
   });
 
-  it("keeps a queued or scheduled refresh visible during an Issue tree fetch", async () => {
+  it("keeps the last sync time and scheduled or queued refresh visible during an Issue tree fetch", async () => {
     vi.useFakeTimers({ now: new Date("2026-11-05T12:02:00Z") });
     const treeActivity = {
       open: { repository, part: "trees" as const, pages: 0, load: null },
@@ -964,11 +964,10 @@ describe("StatusBar's automatic refresh countdown", () => {
       refreshSchedule: scheduled(120_000, 180_000),
     });
     expect(ring()).not.toBeNull();
-    expect(
-      screen.getByRole("button", {
-        name: "Syncing Issue trees · Next automatic refresh in about 1 min",
-      }),
-    ).toBeTruthy();
+    const counting = screen.getByRole("button", {
+      name: "Synced 2 min ago · Syncing Issue trees · Next automatic refresh in about 1 min",
+    });
+    expect(counting.textContent).toContain("Synced 2 min ago · Syncing Issue trees");
 
     await rerender({
       status: online,
@@ -977,8 +976,10 @@ describe("StatusBar's automatic refresh countdown", () => {
       refreshSchedule: { repository, state: { kind: "queued" } },
     });
     expect(ring()).toBeNull();
-    const button = screen.getByRole("button", { name: "Syncing Issue trees · Refresh queued" });
-    expect(button.textContent).toBe("Syncing Issue trees · Refresh queued");
+    const button = screen.getByRole("button", {
+      name: "Synced 2 min ago · Refresh queued · Syncing Issue trees",
+    });
+    expect(button.textContent).toBe("Synced 2 min ago · Refresh queued · Syncing Issue trees");
     expect(button.getAttribute("title")).toBe(`Last synced ${stampOf(syncedAt)} · Refresh queued`);
   });
 

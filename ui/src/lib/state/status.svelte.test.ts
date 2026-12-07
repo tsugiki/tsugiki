@@ -2,8 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { commands, events } from "$lib/data/bindings";
 import { HOUR_POINTS, OCTOCAT_ONLINE, statusOf } from "$lib/testing/fixtures";
 import {
-  anchorRefreshSchedule,
   isOffline,
+  projectRefreshSchedule,
   StatusState,
   type RepositoryMirror,
   type Status,
@@ -15,6 +15,7 @@ vi.mock("$lib/data/bindings", () => ({
     lastSync: vi.fn(),
     syncActivity: vi.fn(),
     refreshSchedule: vi.fn(),
+    timeRunning: vi.fn(),
     hourPoints: vi.fn(),
     pointsBack: vi.fn(),
     inFlight: vi.fn(),
@@ -77,6 +78,7 @@ describe("StatusState's last sync", () => {
     catchListener();
     vi.mocked(commands.status).mockResolvedValue(online);
     vi.mocked(commands.refreshSchedule).mockResolvedValue(null);
+    vi.mocked(commands.timeRunning).mockResolvedValue(0);
   });
 
   describe("the sync under way", () => {
@@ -133,8 +135,8 @@ describe("StatusState's last sync", () => {
       repository: "python/cpython",
       state: {
         kind: "scheduled",
-        interval_ms: 180_000,
-        remaining_ms: 120_000,
+        started_ms: 10_000,
+        due_ms: 190_000,
       },
     } as const;
     const catchSchedule = () => {
@@ -148,31 +150,71 @@ describe("StatusState's last sync", () => {
       return listener;
     };
 
-    it("anchors what the core says when the window loads onto the monotonic clock", async () => {
-      const now = vi.spyOn(performance, "now").mockReturnValue(50_000);
+    it("projects snapshots onto performance.now() with the calibrated offset regardless of IPC delay", async () => {
+      const now = vi.spyOn(performance, "now").mockReturnValueOnce(100).mockReturnValueOnce(104);
       try {
         catchLastSync();
-        catchSchedule();
+        const changed = catchSchedule();
+        // At performance.now() midpoint 102 ms, the core's Started clock is at 602 ms -> offset = -500 ms.
+        vi.mocked(commands.timeRunning).mockResolvedValue(602);
         vi.mocked(commands.refreshSchedule).mockResolvedValue(schedule);
         const state = new StatusState();
         await state.load();
         expect(state.refreshSchedule).toEqual({
           repository: "python/cpython",
-          state: { kind: "scheduled", startedAt: -10_000, dueAt: 170_000 },
+          state: { kind: "scheduled", startedAt: 9_500, dueAt: 189_500 },
+        });
+
+        // A delayed event handled 5 seconds later keeps the exact same deadline instead of shifting +5s.
+        now.mockReturnValue(5_102);
+        changed(schedule);
+        expect(state.refreshSchedule).toEqual({
+          repository: "python/cpython",
+          state: { kind: "scheduled", startedAt: 9_500, dueAt: 189_500 },
         });
       } finally {
         now.mockRestore();
       }
     });
 
-    it("anchors queued and running snapshots without altering their state", () => {
-      expect(anchorRefreshSchedule(null, 5_000)).toBeNull();
+    it("re-projects a schedule event that arrived before timeRunning calibrated the clock offset", async () => {
+      const now = vi.spyOn(performance, "now").mockReturnValue(200);
+      try {
+        catchLastSync();
+        const changed = catchSchedule();
+        vi.mocked(commands.timeRunning).mockImplementation(async () => {
+          changed(schedule);
+          return 700;
+        });
+        const state = new StatusState();
+        await state.load();
+        // offset = 200 - 700 = -500 ms.
+        expect(state.refreshSchedule).toEqual({
+          repository: "python/cpython",
+          state: { kind: "scheduled", startedAt: 9_500, dueAt: 189_500 },
+        });
+      } finally {
+        now.mockRestore();
+      }
+    });
+
+    it("handles null clock offsets and passes through queued and running snapshots", async () => {
+      expect(projectRefreshSchedule(null, -500)).toBeNull();
+      expect(projectRefreshSchedule(schedule, null)).toBeNull();
       expect(
-        anchorRefreshSchedule({ repository: "python/cpython", state: { kind: "queued" } }, 5_000),
+        projectRefreshSchedule({ repository: "python/cpython", state: { kind: "queued" } }, null),
       ).toEqual({ repository: "python/cpython", state: { kind: "queued" } });
       expect(
-        anchorRefreshSchedule({ repository: "python/cpython", state: { kind: "running" } }, 5_000),
+        projectRefreshSchedule({ repository: "python/cpython", state: { kind: "running" } }, null),
       ).toEqual({ repository: "python/cpython", state: { kind: "running" } });
+
+      catchLastSync();
+      catchSchedule();
+      vi.mocked(commands.timeRunning).mockResolvedValue(null);
+      vi.mocked(commands.refreshSchedule).mockResolvedValue(schedule);
+      const state = new StatusState();
+      await state.load();
+      expect(state.refreshSchedule).toBeNull();
     });
 
     it("follows the core, down to nothing", async () => {
@@ -643,6 +685,7 @@ describe("StatusState", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     vi.mocked(commands.refreshSchedule).mockResolvedValue(null);
+    vi.mocked(commands.timeRunning).mockResolvedValue(0);
   });
 
   it("holds what the core says when the window loads", async () => {

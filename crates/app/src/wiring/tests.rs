@@ -129,6 +129,7 @@ impl Wired {
             .invoke_handler(builder.invoke_handler())
             .build(mock_context(noop_assets()))
             .unwrap();
+        assert!(app.manage(Started::now()), "only this manages the start");
         builder.mount_events(&app);
         let statuses = hear(&app, "status-changed");
         let workbenches = hear(&app, "changed");
@@ -3131,17 +3132,12 @@ fn refresh_schedule_command_and_event_follow_the_open_repository() {
         (value["repository"] == CPYTHON && value["state"]["kind"] == "scheduled")
             .then(|| value.clone())
     });
-    let current = wired.ask("refresh_schedule", json!({})).unwrap();
-    assert_eq!(current["repository"], CPYTHON);
-    assert_eq!(current["state"]["kind"], "scheduled");
     assert_eq!(
-        current["state"]["interval_ms"],
-        scheduled["state"]["interval_ms"]
+        wired.ask("refresh_schedule", json!({})),
+        Ok(scheduled.clone())
     );
-    assert!(
-        current["state"]["remaining_ms"].as_u64().unwrap()
-            <= scheduled["state"]["remaining_ms"].as_u64().unwrap(),
-        "command snapshot {current} should not be ahead of event snapshot {scheduled}"
-    );
+    let started_ms = scheduled["state"]["started_ms"].as_u64().unwrap();
+    let due_ms = scheduled["state"]["due_ms"].as_u64().unwrap();
+    assert_eq!(due_ms - started_ms, 180_000);
     drop(wired.stop());
 }

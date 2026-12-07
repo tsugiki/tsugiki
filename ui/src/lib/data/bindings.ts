@@ -3477,8 +3477,8 @@ export type RefreshScheduleSnapshot = {
 
 /**  Wire snapshot of [`RefreshState`] sent to the window. */
 export type RefreshStateSnapshot = 
-/**  Counting down across `interval_ms` with `remaining_ms` left on the monotonic clock. */
-{ kind: "scheduled"; interval_ms: number; remaining_ms: number } | 
+/**  Counting down from `started_ms` to `due_ms`, in monotonic milliseconds since app start. */
+{ kind: "scheduled"; started_ms: number; due_ms: number } | 
 /**  A Workbench refresh for the open Repository is queued and waiting to run. */
 { kind: "queued" } | 
 /**  A Workbench refresh for the open Repository is running. */

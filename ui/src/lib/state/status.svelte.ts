@@ -29,23 +29,24 @@ export type RefreshSchedule = {
   state: RefreshState;
 };
 
-/** Anchors a wire snapshot from the core onto `now` (`performance.now()` milliseconds) so the countdown
- * shares the monotonic clock with the scheduler across macOS sleep and wall-clock drift. */
-export function anchorRefreshSchedule(
+/** Projects a wire snapshot from the core's monotonic `Started` clock onto `performance.now()` using the
+ * calibrated `clockOffset` (`performance.now() - timeRunning()`), so delayed IPC delivery doesn't shift the
+ * displayed deadline and macOS sleep or wall-clock drift stays aligned with the scheduler. */
+export function projectRefreshSchedule(
   snapshot: RefreshScheduleSnapshot | null,
-  now: number = performance.now(),
+  clockOffset: number | null,
 ): RefreshSchedule | null {
   if (snapshot === null) return null;
   if (snapshot.state.kind !== "scheduled") {
     return { repository: snapshot.repository, state: snapshot.state };
   }
-  const dueAt = now + snapshot.state.remaining_ms;
+  if (clockOffset === null) return null;
   return {
     repository: snapshot.repository,
     state: {
       kind: "scheduled",
-      startedAt: dueAt - snapshot.state.interval_ms,
-      dueAt,
+      startedAt: snapshot.state.started_ms + clockOffset,
+      dueAt: snapshot.state.due_ms + clockOffset,
     },
   };
 }
@@ -99,6 +100,8 @@ export class StatusState {
   #heardActivity = false;
   /** The open Repository's automatic Workbench refresh schedule. Nothing, while none is scheduled. */
   refreshSchedule = $state<RefreshSchedule | null>(null);
+  #rawRefreshSchedule: RefreshScheduleSnapshot | null = null;
+  #clockOffset: number | null = null;
   #heardRefreshSchedule = false;
   /**
    * The hour's GitHub points. Nothing, until GitHub's first answer of the run says, and from the hour's reset
@@ -144,8 +147,9 @@ export class StatusState {
         this.#heardActivity = true;
       });
       await events.refreshScheduleChanged.listen(({ payload }) => {
-        this.refreshSchedule = anchorRefreshSchedule(payload);
+        this.#rawRefreshSchedule = payload;
         this.#heardRefreshSchedule = true;
+        this.refreshSchedule = projectRefreshSchedule(payload, this.#clockOffset);
       });
       await events.hourPointsChanged.listen(({ payload }) => {
         this.hourPoints = payload;
@@ -178,10 +182,17 @@ export class StatusState {
       await events.newVersionFound.listen(({ payload }) => {
         this.newVersion = payload;
       });
+      const before = performance.now();
+      const running = await commands.timeRunning();
+      const after = performance.now();
+      this.#clockOffset = running === null ? null : (before + after) / 2 - running;
+      if (this.#heardRefreshSchedule) {
+        this.refreshSchedule = projectRefreshSchedule(this.#rawRefreshSchedule, this.#clockOffset);
+      }
       const current = await commands.status();
       const lastSync = await commands.lastSync();
       const syncActivity = await commands.syncActivity();
-      const refreshSchedule = anchorRefreshSchedule(await commands.refreshSchedule());
+      const refreshSchedule = await commands.refreshSchedule();
       const hourPoints = await commands.hourPoints();
       const pointsBack = await commands.pointsBack();
       const inFlight = await commands.inFlight();
@@ -194,7 +205,10 @@ export class StatusState {
       this.status ??= current;
       this.lastSync ??= lastSync;
       if (!this.#heardActivity) this.syncActivity = syncActivity;
-      if (!this.#heardRefreshSchedule) this.refreshSchedule = refreshSchedule;
+      if (!this.#heardRefreshSchedule) {
+        this.#rawRefreshSchedule = refreshSchedule;
+        this.refreshSchedule = projectRefreshSchedule(refreshSchedule, this.#clockOffset);
+      }
       if (!this.#heardPoints) this.hourPoints = hourPoints;
       if (!this.#heardBack) this.pointsBack = pointsBack;
       if (!this.#heardInFlight) this.inFlight = inFlight;

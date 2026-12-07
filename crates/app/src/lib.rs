@@ -152,10 +152,13 @@ type LatestRefreshSchedule = LatestReader<Option<RefreshSchedule>>;
 /// The open Repository's automatic Workbench refresh schedule, for a window that has just loaded (#1214).
 #[tauri::command]
 #[specta::specta]
-fn refresh_schedule(latest: State<'_, LatestRefreshSchedule>) -> Option<RefreshScheduleSnapshot> {
+fn refresh_schedule(
+    latest: State<'_, LatestRefreshSchedule>,
+    started: State<'_, Started>,
+) -> Option<RefreshScheduleSnapshot> {
     latest
         .get()
-        .map(|schedule| schedule.snapshot(Instant::now()))
+        .map(|schedule| schedule.snapshot(started.instant()))
 }
 
 type LatestHourPoints = LatestReader<Option<HourPoints>>;
@@ -581,6 +584,10 @@ pub(crate) struct Started(Instant);
 impl Started {
     pub(crate) fn now() -> Self {
         Self(Instant::now())
+    }
+
+    pub(crate) fn instant(&self) -> Instant {
+        self.0
     }
 }
 

@@ -236,19 +236,19 @@
   const elsewhere = $derived(elsewhereWords(syncActivity));
   // The core says a clone waits for the network only while none is under way.
   const clone = $derived(cloningWords(cloning) ?? offlineCloneWords(mirrorStates));
+  const lastSyncAt = $derived(lastSync?.at ?? null);
   const syncWords = $derived(
     [
-      syncing ?? syncedWords(lastSync?.at ?? null, clock.now),
+      lastSyncAt === null ? (syncing ?? syncedWords(null, clock.now)) : syncedWords(lastSyncAt, clock.now),
       refresh === null || refresh.kind === "counting" ? null : refresh.text,
+      lastSyncAt === null ? null : syncing,
       clone,
       elsewhere,
     ]
       .filter((words) => words !== null)
       .join(" · "),
   );
-  const syncTip = $derived(
-    syncing === null || refresh !== null ? syncStatusTip(lastSync?.at ?? null, refresh) : undefined,
-  );
+  const syncTip = $derived(syncStatusTip(lastSyncAt, refresh));
 </script>
 
 <!-- One row, so the sync words take the room they need and the status gets the rest. -->

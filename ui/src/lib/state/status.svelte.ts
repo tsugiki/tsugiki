@@ -190,7 +190,9 @@ export class StatusState {
       await events.newVersionFound.listen(({ payload }) => {
         this.newVersion = payload;
       });
-      await this.#calibrateClock();
+      // Calibrate the monotonic clock offset in parallel so a slow `timeRunning()` reply doesn't hold up
+      // showing the account status, last sync, or rate-limit state.
+      const calibrated = this.#calibrateClock();
       const current = await commands.status();
       const lastSync = await commands.lastSync();
       const syncActivity = await commands.syncActivity();
@@ -219,6 +221,7 @@ export class StatusState {
       if (!this.#heardQuestion) this.mirrorQuestion = mirrorQuestion;
       if (!this.#heardStates) this.mirrorStates = mirrorStates;
       this.newVersion ??= newVersion;
+      await calibrated;
       if (this.#clockUncertainty > CALIBRATION_CEILING_MS) {
         await this.#calibrateClock();
       }

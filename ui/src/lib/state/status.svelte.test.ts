@@ -258,6 +258,40 @@ describe("StatusState's last sync", () => {
       }
     });
 
+    it("loads account status and last sync without waiting for timeRunning(), then projects the schedule", async () => {
+      const now = vi.spyOn(performance, "now").mockReturnValue(200);
+      try {
+        catchLastSync();
+        catchSchedule();
+        let finishCalibration!: (running: number) => void;
+        vi.mocked(commands.timeRunning).mockImplementation(
+          () =>
+            new Promise<number>((resolve) => {
+              finishCalibration = resolve;
+            }),
+        );
+        vi.mocked(commands.lastSync).mockResolvedValue(synced);
+        vi.mocked(commands.refreshSchedule).mockResolvedValue(schedule);
+
+        const state = new StatusState();
+        const loading = state.load();
+        await vi.waitFor(() => {
+          expect(state.status).toEqual(online);
+          expect(state.lastSync).toEqual(synced);
+        });
+        expect(state.refreshSchedule).toBeNull();
+
+        finishCalibration(700);
+        await loading;
+        expect(state.refreshSchedule).toEqual({
+          repository: "python/cpython",
+          state: { kind: "scheduled", startedAt: 9_500, dueAt: 189_500 },
+        });
+      } finally {
+        now.mockRestore();
+      }
+    });
+
     it("handles null clock offsets and passes through queued and running snapshots", async () => {
       expect(projectRefreshSchedule(null, -500)).toBeNull();
       expect(projectRefreshSchedule(schedule, null)).toBeNull();

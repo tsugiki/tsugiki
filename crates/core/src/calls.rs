@@ -22,7 +22,7 @@ use crate::facts::CommitSha;
 use crate::facts::activity::{ActionHistory, ActionHistoryPage, ItemKey, ShowMuted};
 use crate::facts::pull_requests::HeadInMirror;
 pub use crate::fetching::{CloseAction, ItemFetch, ItemUnfetched, Queued, UndoOutcome};
-use crate::fetching::{Fetched, Fetching, Item, NoHead, ScreenMove};
+use crate::fetching::{DisplayedSurface, Fetched, Fetching, Item, NoHead, ScreenMove};
 use crate::filters::{Filter, FilterName, FilterQuery, OnWorkbench};
 use crate::folders::Folders;
 use crate::highlight::Span;
@@ -154,7 +154,15 @@ impl Calls {
     ) -> Result<Workbench, Error> {
         let settings = self.settings.view();
         let repository = settings.repository(repository);
-        Workbench::read(&self.reader, &repository, view, settings.panes.order)
+        let workbench = Workbench::read(&self.reader, &repository, view, settings.panes.order)?;
+        if *view != WorkbenchView::Counts {
+            self.fetching.displayed_pull_requests(
+                repository.name,
+                DisplayedSurface::Workbench,
+                workbench.open_pr_numbers(),
+            );
+        }
+        Ok(workbench)
     }
 
     /// Page `page` of `repository`'s Inbox, as of now, narrowed by the forms the cache reads in `search`
@@ -165,11 +173,16 @@ impl Calls {
         page: InboxPage,
         search: &str,
     ) -> Result<Inbox, Error> {
-        Inbox::read_now(
-            &self.reader,
-            &self.repository(repository),
-            InboxAsk { page, search },
-        )
+        let repository = self.repository(repository);
+        let inbox = Inbox::read_now(&self.reader, &repository, InboxAsk { page, search })?;
+        self.fetching.displayed_pull_requests(
+            repository.name,
+            DisplayedSurface::Inbox {
+                append: matches!(page, InboxPage::Older { .. }),
+            },
+            inbox.open_pr_numbers(),
+        );
+        Ok(inbox)
     }
 
     /// Page `page` of `repository`'s Action history, newest first (#1172).
@@ -240,7 +253,16 @@ impl Calls {
         repository: RepositoryName,
         number: u32,
     ) -> Result<Option<IssueView>, Error> {
-        IssueView::read(&self.reader, &self.repository(repository), number)
+        let repository = self.repository(repository);
+        let view = IssueView::read(&self.reader, &repository, number)?;
+        if let Some(issue) = &view {
+            self.fetching.displayed_pull_requests(
+                repository.name,
+                DisplayedSurface::Issue(number),
+                issue.open_pr_numbers(),
+            );
+        }
+        Ok(view)
     }
 
     /// The PR view of PR `number`, or nothing if Tsugiki doesn't hold it.

@@ -457,6 +457,17 @@ impl Keeper {
                 }
                 telling.to_github(GitHubMessage::Screen(moved));
             }
+            SessionMessage::DisplayedPullRequests {
+                repository,
+                surface,
+                numbers,
+            } => {
+                telling.to_github(GitHubMessage::DisplayedPullRequests {
+                    repository,
+                    surface,
+                    numbers,
+                });
+            }
             SessionMessage::ShowMuted {
                 repository,
                 show,

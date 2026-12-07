@@ -238,6 +238,7 @@ fn view_statements(connection: &mut Connection) -> Vec<String> {
         merge_commit: CommitSha::parse("0123abc"),
         base: None,
         head: CommitSha::parse("4567def"),
+        mergeability: None,
         off_default: Some(OffDefault {
             description: String::new(),
             cherry_picked_from: CommitSha::parse("0123abc").into_iter().collect(),
@@ -349,8 +350,13 @@ fn view_statements(connection: &mut Connection) -> Vec<String> {
         pending: vec![drafted],
     };
     let updated_at = OffsetDateTime::UNIX_EPOCH;
+    let merge = crate::facts::pull_requests::MergeObservation {
+        head: reviewed.head.clone(),
+        ..Default::default()
+    };
     let saved =
-        pull_request_content::save(connection, &cpython, 1, (&reviewed, updated_at)).unwrap();
+        pull_request_content::save(connection, &cpython, 1, (&reviewed, updated_at, &merge))
+            .unwrap();
     // The list read the PR as late as the Conversation, so the head stays the list's.
     let head = crate::facts::pull_requests::PrHead {
         number: 1,

@@ -346,6 +346,8 @@ pub enum WorkbenchView {
     Archived,
     /// The Pinned issues (#489).
     Pinned,
+    /// Sidebar counts and Filter lines only, read while another list such as Inbox is on screen (#1213).
+    Counts,
 }
 
 /// A Repository's Workbench or one of its views, with what the Sidebar shows beside it.
@@ -369,6 +371,11 @@ pub struct Workbench {
 }
 
 impl Workbench {
+    /// Open PR numbers listed in this view, in display order, deduplicated (#1213).
+    pub(crate) fn open_pr_numbers(&self) -> Vec<u32> {
+        open_pr_numbers_in(self.items.iter().chain(&self.muted))
+    }
+
     /// Reads the view `view` of `repository`'s Workbench, its items in `order`. This waits on the database
     /// and never on a sync (ADR 0018).
     pub(crate) fn read(
@@ -380,8 +387,8 @@ impl Workbench {
         let facts = reader.work_facts(&repository.name)?;
         let workbench = Self::from_facts(facts, repository, view);
         Ok(match view {
-            // Archived keeps its own order, the last archived first.
-            WorkbenchView::Archived => workbench,
+            // Archived keeps its own order, the last archived first; Counts returns no items.
+            WorkbenchView::Archived | WorkbenchView::Counts => workbench,
             WorkbenchView::Whole
             | WorkbenchView::Filter { .. }
             | WorkbenchView::ReviewRequests
@@ -416,7 +423,10 @@ impl Workbench {
         let filters = FilterFacts::new(repository, std::mem::take(&mut facts.filters));
         let matched = filters.matched();
         let selected = match view {
-            WorkbenchView::Whole | WorkbenchView::Archived | WorkbenchView::Pinned => None,
+            WorkbenchView::Whole
+            | WorkbenchView::Archived
+            | WorkbenchView::Pinned
+            | WorkbenchView::Counts => None,
             WorkbenchView::Filter { query } => Some(filters.numbers_of(query)),
             WorkbenchView::ReviewRequests => Some(&causes.review_requests),
             WorkbenchView::StaleReviews => Some(&causes.stale_reviews),
@@ -495,6 +505,7 @@ impl Workbench {
             WorkbenchView::StaleReviews => (shown_of(&unhidden), Vec::new()),
             WorkbenchView::Archived => (last_archived_first(&listed, &causes), Vec::new()),
             WorkbenchView::Pinned => (shown_of(&in_pinned), Vec::new()),
+            WorkbenchView::Counts => (Vec::new(), Vec::new()),
         };
         Self {
             items,
@@ -605,6 +616,20 @@ fn candidates(
         }
     }
     items
+}
+
+/// Open PR numbers held by `items`, in display order, deduplicated (#1213).
+pub(super) fn open_pr_numbers_in<'a>(items: impl IntoIterator<Item = &'a ListedItem>) -> Vec<u32> {
+    let mut seen = BTreeSet::new();
+    let mut numbers = Vec::new();
+    for listed in items {
+        for row in listed.item.rows() {
+            if row.state == PrState::Open && seen.insert(row.number) {
+                numbers.push(row.number);
+            }
+        }
+    }
+    numbers
 }
 
 #[cfg(test)]

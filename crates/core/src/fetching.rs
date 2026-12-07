@@ -261,6 +261,18 @@ impl Fetched {
     }
 }
 
+/// Screen surface that reported the open PR rows it displays, so refreshes can probe their mergeability
+/// even when they lie outside the user's tracked set (#1213).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DisplayedSurface {
+    /// The Workbench, a Filter, a Built-in view or Pinned issues.
+    Workbench,
+    /// The Inbox list. `append` is true when loading an older page below existing pages.
+    Inbox { append: bool },
+    /// An Issue view's PR tree.
+    Issue(u32),
+}
+
 /// What the user did with an Issue or a PR in the window, or with the window itself, which says what the
 /// session reads from GitHub again each minute.
 #[derive(Debug, PartialEq, Eq)]
@@ -322,6 +334,13 @@ pub(crate) enum SessionMessage {
     Fetch(Fetched),
     /// What the user did with an item on screen, or with the window.
     Screen(ScreenMove),
+    /// Open PR numbers displayed on a screen of `repository`, so refreshes can probe their mergeability
+    /// within a bounded cap even outside the user's tracked set (#1213).
+    DisplayedPullRequests {
+        repository: RepositoryName,
+        surface: DisplayedSurface,
+        numbers: Vec<u32>,
+    },
     /// The per-file patch-ids the Mirror worker read, or the commits it can't read, for the store to keep.
     Patched(RepositoryName, PatchReads),
     /// The GitHub thread saved facts of a Repository that can change what the rules want of the Mirror, and
@@ -531,6 +550,21 @@ impl Fetching {
     /// can see from GitHub again a minute after its last read.
     pub(crate) fn screen_moved(&self, moved: ScreenMove) {
         self.to_session(SessionMessage::Screen(moved));
+    }
+
+    /// Records the open PR rows displayed on `surface` of `repository` so refreshes can probe
+    /// their mergeability within a bounded cap (#1213).
+    pub(crate) fn displayed_pull_requests(
+        &self,
+        repository: RepositoryName,
+        surface: DisplayedSurface,
+        numbers: Vec<u32>,
+    ) {
+        self.to_session(SessionMessage::DisplayedPullRequests {
+            repository,
+            surface,
+            numbers,
+        });
     }
 
     /// The reason the session's last read of PR `number`'s Conversation since launch left it with no head,

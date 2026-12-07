@@ -15,7 +15,7 @@ use crate::facts::pull_request_content::{
     DiffHunk, Opening, PullRequestContent, Review, Side, Subject, ThreadComment, ThreadId,
     ThreadLine,
 };
-use crate::facts::pull_requests::{PrHead, ReviewState, ReviewedCommit};
+use crate::facts::pull_requests::{MergeObservation, PrHead, ReviewState, ReviewedCommit};
 use crate::repository::RepositoryName;
 
 /// The Reviews, and a line for each thread one started (#156). A comment hidden on GitHub keeps its reason.
@@ -111,12 +111,12 @@ pub(super) const DATABASE_IDS: &str = "
 ";
 
 /// Replaces what's kept of PR `number` with `content`, read when GitHub's `updatedAt` for it was
-/// `updated_at`, in one transaction.
+/// `updated_at`, and applies its mergeability observation `merge`, in one transaction.
 pub(super) fn save(
     connection: &mut Connection,
     repository: &RepositoryName,
     number: u32,
-    (content, updated_at): (&PullRequestContent, OffsetDateTime),
+    (content, updated_at, merge): (&PullRequestContent, OffsetDateTime, &MergeObservation),
 ) -> rusqlite::Result<ConversationSaved> {
     let transaction = connection.transaction()?;
     let reviewed_before = reviewed_commit(&transaction, repository, number)?;
@@ -154,6 +154,12 @@ pub(super) fn save(
         Some(commit) => head_kept(&transaction, repository, number, (commit, updated_at))?,
         None => HeadKept::Unnamed,
     };
+    let update = pull_requests::MergeUpdate {
+        observed_at: Some(updated_at),
+        merge,
+        previous_updated_at: None,
+    };
+    let _ = pull_requests::keep_mergeability(&transaction, repository, number, update)?;
     let mut position = 0_u32;
     for review in &content.reviews {
         save_review(&transaction, repository, (number, position), review)?;

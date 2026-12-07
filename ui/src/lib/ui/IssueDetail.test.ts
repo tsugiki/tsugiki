@@ -799,3 +799,47 @@ it("says atop the view why a Repository is Read-only, with a link for the user's
   await fireEvent.click(within(pane).getByRole("button", { name: "this Repository's settings" }));
   expect(settingsAsk.take()).toEqual({ repository: "python/cpython" });
 });
+
+it("shows an accessible merge-conflicts warning on open PR tree rows and folded backports only", async () => {
+  const conflictingView: IssueView = {
+    ...view,
+    pull_requests: [
+      {
+        kind: "pr",
+        ...row(10),
+        state: "OPEN",
+        is_draft: true,
+        merge_conflicts: true,
+        backports: [
+          { ...row(11), state: "MERGED", target_branch: "3.14", backport: "bot", merge_conflicts: true },
+          { ...row(12), state: "OPEN", target_branch: "3.13", backport: "manual", merge_conflicts: true },
+        ],
+      },
+      {
+        kind: "pr",
+        ...row(13),
+        state: "CLOSED",
+        merge_conflicts: true,
+        backports: [],
+      },
+      {
+        kind: "backport",
+        ...row(14),
+        state: "OPEN",
+        target_branch: "3.12",
+        backport: "manual",
+        merge_conflicts: true,
+      },
+    ],
+  };
+
+  await shown(conflictingView);
+
+  // Open draft Origin PR (#10), open folded Backport (#12), and open orphan Backport (#14) each show it;
+  // merged folded Backport (#11) and closed PR (#13) hide it.
+  const warnings = screen.getAllByRole("note", { name: "Merge conflicts" });
+  expect(warnings).toHaveLength(3);
+  for (const warning of warnings) {
+    expect(warning.textContent).toBe("Merge conflicts");
+  }
+});

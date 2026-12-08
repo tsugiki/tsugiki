@@ -163,7 +163,7 @@ jobs:
           persist-credentials: false
       - name: Install the Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: ${{ matrix.tool }}
           fallback: none
@@ -246,7 +246,7 @@ jobs:
           node-version-file: .node-version
       - name: Install the Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: ${{ env.LLVM_COV_TOOL }}, ${{ env.NEXTEST_TOOL }}
           fallback: none
@@ -356,7 +356,7 @@ jobs:
         if: ${{ env.RUST_STEPS == 'true' }}
         run: rustup toolchain install
       - if: ${{ env.RUST_STEPS == 'true' }}
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: ${{ env.LLVM_COV_TOOL }}, ${{ env.NEXTEST_TOOL }}
           fallback: none

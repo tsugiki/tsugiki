@@ -171,12 +171,19 @@ function openOfAll(entries: TreeEntry[]): string {
   return `${String(open)} open of ${prCount(rows.length)}`;
 }
 
+/** The visible text and accessible name for a PR with confirmed merge conflicts (#1213). */
+export const MERGE_CONFLICTS = "Merge conflicts";
+
+/** Whether `row` shows the merge conflict warning: only open PRs (drafts included) warn (#1213). */
+export const hasMergeConflicts = (row: Pick<WorkbenchRow, "state" | "merge_conflicts">) =>
+  row.state === "OPEN" && row.merge_conflicts;
+
 /** How a word of a PR's state stands out: a Review request, CI that failed or passed, a Stale review, or not
  * at all. */
 export type WordTone = "request" | "bad" | "good" | "plain";
 
 /** A word of a PR's state, and what its hover says, if it says more. */
-export type StateWord = { words: string; tone: WordTone; hover?: string };
+export type StateWord = { words: string; tone: WordTone; hover?: string; role?: "note" };
 
 const fileCount = (count: number) => counted(count, "file", "files");
 
@@ -251,6 +258,9 @@ export function detailWords(row: WorkbenchRow & { backport?: BackportKind }): St
     plain(`into ${row.target_branch}`),
     plain(STATES[row.state]),
     ...(showsAsDraft(row) ? [plain("Draft")] : []),
+    ...(hasMergeConflicts(row)
+      ? [{ words: MERGE_CONFLICTS, tone: "bad" as const, role: "note" as const }]
+      : []),
     ...(row.ci ? [plain(CI[row.ci])] : []),
   ];
 }
@@ -274,6 +284,9 @@ export function prStateWords(row: WorkbenchRow): StateWord[] {
   return [
     { words: STATES[row.state], tone: "plain" as const },
     ...(showsAsDraft(row) ? [{ words: "Draft", tone: "plain" as const }] : []),
+    ...(hasMergeConflicts(row)
+      ? [{ words: MERGE_CONFLICTS, tone: "bad" as const, role: "note" as const }]
+      : []),
     ...(row.ci ? [{ words: CI[row.ci], tone: CI_TONES[row.ci] }] : []),
     ...(row.reasons.includes("review_request")
       ? [{ words: REASONS.review_request, tone: "request" as const }]

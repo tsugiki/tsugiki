@@ -15,7 +15,7 @@ mod refresh;
 mod searches;
 mod trees;
 
-pub use queue::{Progress, Syncs};
+pub use queue::{InboxDisplay, Progress, Syncs};
 pub use searches::WORK_SEARCHES;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -50,6 +50,13 @@ use trees::read_cross_references;
 pub const SEARCH_PAGE: usize = 50;
 /// The number of PRs one fetch asks for: fewer than a search's, because CI rollups are slow (ADR 0015).
 pub const FETCH_BATCH: usize = 25;
+
+/// Open PR numbers displayed on screens of the open Repository, paired with the rotation cursor that shares
+/// the per-refresh probe budget across large lists (#1213).
+pub(super) struct DisplayedProbe<'a> {
+    pub(super) numbers: &'a [u32],
+    pub(super) cursor: &'a mut usize,
+}
 
 /// The distinct searches of `repository`'s Filters, each once, in the file's order.
 fn filter_queries(repository: &RepositorySettings) -> Vec<FilterQuery> {
@@ -400,15 +407,17 @@ impl UserWorkSync {
     /// Runs one step, then saves a first sync's place, so quitting, a crash or going offline comes back to
     /// the next page. A save that fails keeps the step, whose news still counts, for the next try to report.
     /// `settings` are the Repository's as they are now, which say which PRs a refresh reads ahead.
+    /// `displayed` names the open PRs shown on screen for this Repository and the rotation cursor across
+    /// refreshes.
     fn step(
         &mut self,
         github: &GitHub,
         store: &Store,
-        settings: &RepositorySettings,
+        (settings, displayed): (&RepositorySettings, DisplayedProbe<'_>),
     ) -> Result<Step, Error> {
         let step = match self.unsaved.take() {
             Some(step) => step,
-            None => self.advance(github, store, settings)?,
+            None => self.advance(github, store, (settings, displayed))?,
         };
         // The window must hear of what the step saved, and the closings wait for the next step that saves.
         if matches!(step, Step::Saved { .. })
@@ -535,9 +544,9 @@ impl UserWorkSync {
         &mut self,
         github: &GitHub,
         store: &Store,
-        settings: &RepositorySettings,
+        context: (&RepositorySettings, DisplayedProbe<'_>),
     ) -> Result<Step, Error> {
-        github.asking(self.asked(), || self.advance_phase(github, store, settings))
+        github.asking(self.asked(), || self.advance_phase(github, store, context))
     }
 
     /// Makes one request, or moves on to the next phase. A failure leaves the place it had, so the same step
@@ -546,7 +555,7 @@ impl UserWorkSync {
         &mut self,
         github: &GitHub,
         store: &Store,
-        settings: &RepositorySettings,
+        (settings, mut displayed): (&RepositorySettings, DisplayedProbe<'_>),
     ) -> Result<Step, Error> {
         let link = Link {
             github,
@@ -567,11 +576,13 @@ impl UserWorkSync {
                     Some(phase) => self.phase = phase,
                     None => self.start_first_sync(store)?,
                 }
-                return self.advance(github, store, settings);
+                return self.advance(github, store, (settings, displayed));
             }
             Phase::CheckingList(poll) => refresh::check_list(&link, poll, &self.check)?,
             Phase::Polling(poll) => refresh::poll(&link, poll, &mut self.check)?,
-            Phase::FetchingChanged(changed) => refresh::fetch_changed(&link, changed, fetched)?,
+            Phase::FetchingChanged(changed) => {
+                refresh::fetch_changed(&link, changed, fetched, &mut displayed)?
+            }
             Phase::Probing(probing) => refresh::probe(&link, probing)?,
             Phase::FetchingLackingIssues(asked) => {
                 refresh::fetch_lacking_issues(&link, asked, settings.conventions)?
@@ -618,7 +629,7 @@ impl UserWorkSync {
             };
             if let Some(next) = next {
                 self.phase = next;
-                return self.advance(github, store, settings);
+                return self.advance(github, store, (settings, displayed));
             }
         }
         if let (Kind::First(first_sync), Step::Searched | Step::Saved { .. } | Step::Recounted) =

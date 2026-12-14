@@ -6823,7 +6823,7 @@ it("lists the Inbox from the Sidebar, each Issue with its PRs, in its own order"
   await screen.findByRole("button", { name: "#112564 GIL drop during collection" });
   expect(screen.queryByRole("button", { name: "#5 Alone" })).toBeNull();
   expect(core.inbox).toHaveBeenCalledExactlyOnceWith("python/cpython", { kind: "latest" }, "");
-  expect(core.workbench).toHaveBeenLastCalledWith("python/cpython", { kind: "whole" });
+  expect(core.workbench).toHaveBeenLastCalledWith("python/cpython", { kind: "counts" });
   expect(screen.getByRole("button", { name: "Inbox" }).getAttribute("aria-current")).toBe("true");
   expect(screen.queryByRole("button", { name: /⇅$/ })).toBeNull();
   // The browser lays out and paints only the items on screen.
@@ -7916,4 +7916,101 @@ it("shows Action history from the Sidebar and palette, opens items in the Detail
   const listEl = screen.getByLabelText("Issue list");
   await fireEvent.keyDown(listEl, { key: "ArrowDown" });
   expect(screen.getByRole("list", { name: "Action history" })).toBeTruthy();
+});
+
+it("shows an accessible merge-conflicts warning on standalone PRs and unfolded tree rows", async () => {
+  const plainStandalone = {
+    kind: "standalone_pr" as const,
+    ...row,
+    number: 201,
+    title: "Plain standalone PR",
+    is_draft: true,
+    merge_conflicts: true,
+    backports: [],
+    attention: null,
+    key: { kind: "pull_request" as const, number: 201 },
+    hidden: null,
+    unpin: "stays" as const,
+  };
+  const attentionStandalone = {
+    kind: "standalone_pr" as const,
+    ...row,
+    number: 202,
+    title: "Attention standalone PR",
+    merge_conflicts: true,
+    backports: [],
+    attention: { why: [{ kind: "review_requested" as const }], since: "2026-11-04T10:00:00Z" },
+    key: { kind: "pull_request" as const, number: 202 },
+    hidden: null,
+    unpin: "stays" as const,
+  };
+  const closedStandalone = {
+    kind: "standalone_pr" as const,
+    ...row,
+    number: 203,
+    title: "Closed standalone PR",
+    state: "CLOSED" as const,
+    merge_conflicts: true,
+    backports: [],
+    attention: null,
+    key: { kind: "pull_request" as const, number: 203 },
+    hidden: null,
+    unpin: "stays" as const,
+  };
+  const linkedIssue = {
+    ...issue,
+    pull_requests: [
+      {
+        kind: "pr" as const,
+        ...row,
+        number: 204,
+        merge_conflicts: true,
+        backports: [
+          {
+            ...row,
+            number: 205,
+            target_branch: "3.14",
+            backport: "bot" as const,
+            merge_conflicts: true,
+          },
+          {
+            ...row,
+            number: 206,
+            state: "MERGED" as const,
+            target_branch: "3.13",
+            backport: "manual" as const,
+            merge_conflicts: true,
+          },
+        ],
+      },
+    ],
+    attention: null,
+    unpin: "stays" as const,
+  };
+  core.workbench.mockResolvedValue(
+    workbenchPage([plainStandalone, attentionStandalone, closedStandalone, linkedIssue]),
+  );
+
+  render(RepositoryHome, {
+    name: "python/cpython",
+    onpick: () => {},
+    onsettings: () => {},
+    onsavefilter: () => {},
+  });
+  await screen.findByText(/Plain standalone PR/);
+
+  // Both open standalone PRs (plain draft and attention) show the warning; closed standalone PR hides it.
+  expect(screen.getAllByRole("note", { name: "Merge conflicts" })).toHaveLength(2);
+
+  // Unfold the linked Issue to show its Origin PR (#204) and Backports (#205 open, #206 merged).
+  const unfold = screen.getByRole("button", { name: "PRs of #112564", expanded: false });
+  await fireEvent.click(unfold);
+  await screen.findByText(/#205/);
+
+  // Two standalone PRs + open Origin PR (#204) + open Backport (#205); merged Backport (#206) hides it.
+  const warnings = screen.getAllByRole("note", { name: "Merge conflicts" });
+  expect(warnings).toHaveLength(4);
+  for (const warning of warnings) {
+    expect(warning.textContent).toBe("Merge conflicts");
+  }
 });

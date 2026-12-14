@@ -48,7 +48,8 @@ pub(crate) fn named(message: SessionMessage) -> String {
         | SessionMessage::Mark { .. }
         | SessionMessage::ShowMuted { .. }
         | SessionMessage::Patched(..)
-        | SessionMessage::Saved(_) => "other".to_owned(),
+        | SessionMessage::Saved(_)
+        | SessionMessage::DisplayedPullRequests { .. } => "other".to_owned(),
     }
 }
 

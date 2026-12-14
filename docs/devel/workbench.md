@@ -128,6 +128,9 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   the user bound it. "View: Pinned Issues" in the command palette opens it.
 - Each Issue lists its **Matched PRs** first, followed by its other PRs that are open or that **Need
   attention**.
+- Open PRs, open drafts included, show "Merge conflicts" when GitHub confirms conflicts for the current
+  head and Target commits (#1213). Closed and merged PRs hide it even when the last cached result was
+  `CONFLICTING`. Merge conflicts leave CI, review state, list ordering, and Needs attention alone.
 - **Needs attention** means work waiting on the user:
   - on a PR: a Review request, a Stale review, failed CI on an Own PR, or New activity on a PR the user
     reviewed or wrote. Unreviewed PRs by colleagues are listed but don't count.

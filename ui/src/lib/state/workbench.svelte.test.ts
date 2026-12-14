@@ -1741,10 +1741,11 @@ describe("WorkbenchState's Inbox", () => {
     expect(state.title).toBe("Inbox");
     expect(state.shown).toEqual(inbox);
     expect(state.olderToRead).toBe(true);
-    expect(commands.workbench).toHaveBeenLastCalledWith("python/cpython", whole);
+    expect(commands.workbench).toHaveBeenLastCalledWith("python/cpython", { kind: "counts" });
     expect(pagesAsked()).toEqual(["latest"]);
 
     await state.select(whole);
+    expect(commands.workbench).toHaveBeenLastCalledWith("python/cpython", whole);
     expect(numbers(state)).toEqual([9]);
     expect(state.olderToRead).toBe(false);
     state.stop();

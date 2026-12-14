@@ -10,6 +10,7 @@ import type {
 import { placeholderItem, workbenchRow } from "$lib/testing/fixtures";
 import { stampOf } from "./time";
 import {
+  MERGE_CONFLICTS,
   actionTimeTip,
   actionWords,
   ago,
@@ -18,6 +19,7 @@ import {
   details,
   detailWords,
   foldedTip,
+  hasMergeConflicts,
   headline,
   preview,
   prStateWords,
@@ -477,4 +479,41 @@ it("names each local triage action and formats its tooltip timestamp", () => {
     ),
   ).toEqual(["Muted author", "Unmuted author"]);
   expect(actionTimeTip({ at })).toBe(stampOf(at));
+});
+
+it("shows merge conflicts on open PRs and open drafts, and hides them on closed or merged PRs", () => {
+  const openConflict = { ...row, merge_conflicts: true };
+  const draftConflict = { ...row, is_draft: true, merge_conflicts: true };
+  const closedConflict = { ...row, state: "CLOSED" as const, merge_conflicts: true };
+  const mergedConflict = { ...row, state: "MERGED" as const, merge_conflicts: true };
+
+  expect(hasMergeConflicts(row)).toBe(false);
+  expect(hasMergeConflicts(openConflict)).toBe(true);
+  expect(hasMergeConflicts(draftConflict)).toBe(true);
+  expect(hasMergeConflicts(closedConflict)).toBe(false);
+  expect(hasMergeConflicts(mergedConflict)).toBe(false);
+
+  expect(detailWords(openConflict)).toContainEqual({
+    words: MERGE_CONFLICTS,
+    tone: "bad",
+    role: "note",
+  });
+  expect(details(draftConflict)).toBe(
+    "Review request · some-author · into main · Open · Draft · Merge conflicts · CI passed",
+  );
+  expect(details(closedConflict)).not.toContain(MERGE_CONFLICTS);
+  expect(details(mergedConflict)).not.toContain(MERGE_CONFLICTS);
+
+  expect(prStateWords(openConflict)).toContainEqual({
+    words: MERGE_CONFLICTS,
+    tone: "bad",
+    role: "note",
+  });
+  expect(prStateWords(draftConflict)).toContainEqual({
+    words: MERGE_CONFLICTS,
+    tone: "bad",
+    role: "note",
+  });
+  expect(prStateWords(closedConflict).map((w) => w.words)).not.toContain(MERGE_CONFLICTS);
+  expect(prStateWords(mergedConflict).map((w) => w.words)).not.toContain(MERGE_CONFLICTS);
 });

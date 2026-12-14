@@ -30,6 +30,10 @@ erDiagram
         TEXT head "nullable"
         TEXT base "nullable"
         INTEGER head_at "nullable"
+        TEXT mergeable "nullable"
+        TEXT mergeable_head "nullable"
+        TEXT mergeable_base "nullable"
+        INTEGER mergeable_at "nullable"
     }
     review_requests {
         TEXT repository PK, FK

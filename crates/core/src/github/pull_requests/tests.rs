@@ -329,6 +329,7 @@ fn a_fetched_pr_is_read_into_its_facts() {
             merge_commit: None,
             base: Some(sha("0123456789abcdef0123456789abcdef01234567")),
             head: Some(sha("89abcdef0123456789abcdef0123456789abcdef")),
+            mergeability: None,
             off_default: None,
         }
     );
@@ -552,4 +553,61 @@ fn a_fetched_pr_keeps_its_head_and_drops_one_that_isnt_a_sha() {
     let whole = "89abcdef0123456789abcdef0123456789abcdef";
     assert_eq!(with_head(whole), Some(sha(whole)));
     assert_eq!(with_head("not a sha"), None);
+}
+
+#[test]
+fn a_fetched_pr_maps_mergeable_states_and_checks_open_conflicts() {
+    use crate::facts::pull_requests::{Mergeability, Mergeable};
+
+    let base = "0123456789abcdef0123456789abcdef01234567";
+    let head = "89abcdef0123456789abcdef0123456789abcdef";
+    let read_state = |state: &str, is_draft: bool, mergeable: Option<&str>| {
+        let mut pr = pr_json();
+        pr["state"] = json!(state);
+        pr["isDraft"] = json!(is_draft);
+        pr["baseRefOid"] = json!(base);
+        pr["headRefOid"] = json!(head);
+        if let Some(value) = mergeable {
+            pr["mergeable"] = json!(value);
+        } else {
+            drop(pr.as_object_mut().unwrap().remove("mergeable"));
+        }
+        read_back(&pr)
+    };
+
+    let conflicting = read_state("OPEN", false, Some("CONFLICTING"));
+    assert_eq!(
+        conflicting.mergeability,
+        Some(Mergeability {
+            state: Mergeable::Conflicting,
+            head: sha(head),
+            base: sha(base),
+        })
+    );
+    assert!(conflicting.has_merge_conflicts());
+
+    let draft_conflicting = read_state("OPEN", true, Some("CONFLICTING"));
+    assert!(draft_conflicting.has_merge_conflicts());
+
+    let mergeable = read_state("OPEN", false, Some("MERGEABLE"));
+    assert_eq!(
+        mergeable.mergeability,
+        Some(Mergeability {
+            state: Mergeable::Mergeable,
+            head: sha(head),
+            base: sha(base),
+        })
+    );
+    assert!(!mergeable.has_merge_conflicts());
+
+    let unknown = read_state("OPEN", false, Some("UNKNOWN"));
+    assert_eq!(unknown.mergeability, None);
+    assert!(!unknown.has_merge_conflicts());
+
+    let omitted = read_state("OPEN", false, None);
+    assert_eq!(omitted.mergeability, None);
+    assert!(!omitted.has_merge_conflicts());
+
+    assert!(!read_state("CLOSED", false, Some("CONFLICTING")).has_merge_conflicts());
+    assert!(!read_state("MERGED", false, Some("CONFLICTING")).has_merge_conflicts());
 }

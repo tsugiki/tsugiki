@@ -85,7 +85,8 @@ export const byMutedAuthor = (row: { mute_author: MuteAuthor }) => row.mute_auth
 
 /** A line of the Sidebar whose items the list shows: a view of the Workbench, the Inbox (#822), or Action
  * history (#1172). */
-export type SidebarView = WorkbenchView | { kind: "inbox" } | { kind: "action_history" };
+export type SidebarView =
+  Exclude<WorkbenchView, { kind: "counts" }> | { kind: "inbox" } | { kind: "action_history" };
 
 /** How long a pause in typing the Inbox's search box sends it to GitHub (#465). */
 export const SEARCH_PAUSE_MS = 1000;
@@ -1118,7 +1119,9 @@ export class WorkbenchState {
     const search = this.search.trim();
     const historyRequest = history ? this.#historyRequest() : undefined;
     const [answer, list, actions] = await Promise.all([
-      ask(hud.timed(() => commands.workbench(this.#repository, inbox || history ? { kind: "whole" } : view))),
+      ask(
+        hud.timed(() => commands.workbench(this.#repository, inbox || history ? { kind: "counts" } : view)),
+      ),
       inbox ? this.#inboxPage(this.#againPage()) : undefined,
       historyRequest ? this.#actionHistoryPage(historyRequest.page) : undefined,
     ]);

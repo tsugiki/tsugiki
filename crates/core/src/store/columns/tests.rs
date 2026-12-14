@@ -88,6 +88,7 @@ fn each_state_keeps_the_text_earlier_versions_stored() {
             "DISMISSED"
         ]
     );
+    assert_eq!(stored_texts(Mergeable::ALL), ["MERGEABLE", "CONFLICTING"]);
 }
 
 #[test]

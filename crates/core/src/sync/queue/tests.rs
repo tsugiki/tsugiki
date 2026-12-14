@@ -1727,6 +1727,9 @@ fn begin_step_and_pause_all_track_active_refresh_elapsed_and_ignore_queued_work(
     );
     let t0 = Instant::now();
 
+    // An empty queue has no sync to start.
+    Syncs::default().begin_step(t0);
+
     // Refresh queued behind an opened Issue's tree stays without an elapsed timer.
     syncs.open_issue(&cpython(), 7);
     syncs.refresh_open(&harness.db.store);
@@ -1758,11 +1761,12 @@ fn begin_step_and_pause_all_track_active_refresh_elapsed_and_ignore_queued_work(
     );
 
     // Pausing freezes accumulated elapsed time and clears the active timer until resumed.
-    syncs.wait_until(t0 + Duration::from_secs(60));
     syncs.pause_all(t0 + Duration::from_secs(5));
     assert_eq!(syncs.open_elapsed(), None);
     assert_eq!(syncs.open_refresh(), Some(OpenRefresh::Queued));
 
+    // Resuming past a queue-wide hold clears the expired hold and restores the running timer.
+    syncs.wait_until(t0 + Duration::from_secs(60));
     let resumed = t0 + Duration::from_secs(65);
     syncs.begin_step(resumed);
     assert_eq!(

@@ -50,7 +50,10 @@ use tsugiki_core::search::{Query, SearchId, SearchState, TextSearch};
 use tsugiki_core::settings::{
     CommandId, Home, LoadedSettings, PaneLayout, SettingsOwner, TokenSource,
 };
-use tsugiki_core::status::{Change, FailedRead, LastSync, PointsBack, Status, SyncActivity};
+use tsugiki_core::status::{
+    Change, FailedRead, LastSync, PointsBack, RefreshSchedule, RefreshScheduleSnapshot, Status,
+    SyncActivity,
+};
 use tsugiki_core::theme::ThemeKind;
 use tsugiki_core::version::Version;
 use tsugiki_core::web::{GitHubItem, WebAddress};
@@ -142,6 +145,20 @@ type LatestSyncActivity = LatestReader<Option<SyncActivity>>;
 #[specta::specta]
 fn sync_activity(latest: State<'_, LatestSyncActivity>) -> Option<SyncActivity> {
     latest.get()
+}
+
+type LatestRefreshSchedule = LatestReader<Option<RefreshSchedule>>;
+
+/// The open Repository's automatic Workbench refresh schedule, for a window that has just loaded (#1214).
+#[tauri::command]
+#[specta::specta]
+fn refresh_schedule(
+    latest: State<'_, LatestRefreshSchedule>,
+    started: State<'_, Started>,
+) -> Option<RefreshScheduleSnapshot> {
+    latest
+        .get()
+        .map(|schedule| schedule.snapshot(started.instant()))
 }
 
 type LatestHourPoints = LatestReader<Option<HourPoints>>;
@@ -567,6 +584,10 @@ pub(crate) struct Started(Instant);
 impl Started {
     pub(crate) fn now() -> Self {
         Self(Instant::now())
+    }
+
+    pub(crate) fn instant(&self) -> Instant {
+        self.0
     }
 }
 
@@ -1080,6 +1101,11 @@ struct RepositorySyncChanged {
 #[derive(Clone, Serialize, Type, Event)]
 struct SyncActivityChanged(Option<SyncActivity>);
 
+/// Sent when the open Repository's automatic Workbench refresh schedule changes, so the status bar can draw
+/// its countdown ring or status (#1214).
+#[derive(Clone, Serialize, Type, Event)]
+struct RefreshScheduleChanged(Option<RefreshScheduleSnapshot>);
+
 /// Sent when an answer from GitHub changes the hour's points, and with nothing when the hour resets, so the
 /// status bar can say.
 #[derive(Clone, Serialize, Type, Event)]
@@ -1164,6 +1190,7 @@ pub fn specta_builder<R: tauri::Runtime>() -> Builder<R> {
             status,
             last_sync,
             sync_activity,
+            refresh_schedule,
             hour_points,
             points_back,
             in_flight,
@@ -1263,6 +1290,7 @@ pub fn specta_builder<R: tauri::Runtime>() -> Builder<R> {
             LastSyncChanged,
             RepositorySyncChanged,
             SyncActivityChanged,
+            RefreshScheduleChanged,
             HourPointsChanged,
             PointsBackChanged,
             InFlightChanged,

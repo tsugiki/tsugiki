@@ -438,6 +438,11 @@
   const lastSync = $derived(
     openName === undefined || status.lastSync?.repository === openName ? status.lastSync : null,
   );
+  /** The open Repository's scheduled automatic Workbench refresh, hidden on Home and during a switch
+   * (#1214). */
+  const refreshSchedule = $derived(
+    onRepository() && status.refreshSchedule?.repository === openName ? status.refreshSchedule : null,
+  );
   /** Names the open Repository, so the user can tell which one this is with the Sidebar hidden, in the
    * taskbar and in Alt+Tab, or else the Home page, and then the build. The Repository comes first, as they
    * cut a long title short. `startup.rs` copies it to the window. */
@@ -620,6 +625,7 @@
   ]}
   {lastSync}
   syncActivity={status.syncActivity}
+  {refreshSchedule}
   hourPoints={status.hourPoints}
   pointsBack={status.pointsBack}
   inFlight={status.inFlight}

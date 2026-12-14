@@ -26,6 +26,8 @@ export const commands = {
 	lastSync: () => __TAURI_INVOKE<LastSync_Serialize | null>("last_sync"),
 	/**  What the queue of syncs is doing, for a window that has just loaded. */
 	syncActivity: () => __TAURI_INVOKE<SyncActivity_Serialize | null>("sync_activity"),
+	/**  The open Repository's automatic Workbench refresh schedule, for a window that has just loaded (#1214). */
+	refreshSchedule: () => __TAURI_INVOKE<RefreshScheduleSnapshot | null>("refresh_schedule"),
 	/**
 	 *  The hour's GitHub points, for a window that has just loaded. Nothing, until GitHub's first answer of the
 	 *  run says, and from the hour's reset until an answer of the next hour says.
@@ -443,6 +445,7 @@ export const events = {
 	newVersionFound: makeEvent<NewVersionFound, NewVersionFound>("new-version-found"),
 	pointsBackChanged: makeEvent<PointsBackChanged_Serialize, PointsBackChanged_Deserialize>("points-back-changed"),
 	readFailed: makeEvent<ReadFailed, ReadFailed>("read-failed"),
+	refreshScheduleChanged: makeEvent<RefreshScheduleChanged_Serialize, RefreshScheduleChanged_Deserialize>("refresh-schedule-changed"),
 	repositorySyncChanged: makeEvent<RepositorySyncChanged, RepositorySyncChanged>("repository-sync-changed"),
 	statusChanged: makeEvent<StatusChanged_Serialize, StatusChanged_Deserialize>("status-changed"),
 	syncActivityChanged: makeEvent<SyncActivityChanged_Serialize, SyncActivityChanged_Deserialize>("sync-activity-changed"),
@@ -3447,6 +3450,39 @@ export type Reference = {
 	/**  The address a click opens. */
 	url: string,
 };
+
+/**
+ *  Sent when the open Repository's automatic Workbench refresh schedule changes, so the status bar can draw
+ *  its countdown ring or status (#1214).
+ */
+export type RefreshScheduleChanged = RefreshScheduleChanged_Serialize | RefreshScheduleChanged_Deserialize;
+
+/**
+ *  Sent when the open Repository's automatic Workbench refresh schedule changes, so the status bar can draw
+ *  its countdown ring or status (#1214).
+ */
+export type RefreshScheduleChanged_Deserialize = RefreshScheduleSnapshot | null;
+
+/**
+ *  Sent when the open Repository's automatic Workbench refresh schedule changes, so the status bar can draw
+ *  its countdown ring or status (#1214).
+ */
+export type RefreshScheduleChanged_Serialize = RefreshScheduleSnapshot | null;
+
+/**  Wire snapshot of [`RefreshSchedule`] sent to the window (#1214). */
+export type RefreshScheduleSnapshot = {
+	repository: RepositoryName,
+	state: RefreshStateSnapshot,
+};
+
+/**  Wire snapshot of [`RefreshState`] sent to the window. */
+export type RefreshStateSnapshot = 
+/**  Counting down from `started_ms` to `due_ms`, in monotonic milliseconds since app start. */
+{ kind: "scheduled"; started_ms: number; due_ms: number } | 
+/**  A Workbench refresh for the open Repository is queued and waiting to run. */
+{ kind: "queued" } | 
+/**  A Workbench refresh for the open Repository is running. */
+{ kind: "running" };
 
 /**  The background refreshes that ran while the window drew frames. */
 export type Refreshes = {

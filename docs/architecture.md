@@ -61,7 +61,7 @@ flowchart LR
     mirrors[Mirror worker] -->|patch-ids read, commits it can't read, to keep| session
     mirrors -->|a Repository's size, before a clone| github
     mirrors -->|git CLI| git[("repos/*/mirror.git<br>and lookup/")]
-    github -->|status, activity, points, request in flight, last syncs, changes| board[StatusBoard and<br>mirror Announce callbacks]
+    github -->|status, activity, schedule, points, request in flight, last syncs, changes| board[StatusBoard and<br>mirror Announce callbacks]
     session -->|the changes its saves make| board
     mirrors -->|cloning, problems, each Mirror's state, held back| board
     board -->|latest copies + events| app[Commands in crates/app]

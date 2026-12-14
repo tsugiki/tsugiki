@@ -230,11 +230,111 @@ pub struct LoadProgress {
     pub prs_known: u32,
 }
 
+/// Scope of a first-sync remaining-time estimate (#1215).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum EstimateScope {
+    /// The recent Issue list of a first sync's window, while PR loading still has work.
+    RecentIssues,
+}
+
+/// Remaining-time estimate for a first-sync phase's stable work unit (#1215).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub struct PhaseEstimate {
+    pub scope: EstimateScope,
+    /// Estimated remaining active milliseconds for `scope`.
+    #[specta(type = specta_typescript::Number)]
+    pub remaining_ms: u64,
+}
+
+/// Monotonic active timer for a running sync, excluding any paused intervals (#1215).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ActiveElapsed {
+    /// Active time accumulated before the current running segment.
+    pub prior: Duration,
+    /// Monotonic instant when the current running segment began.
+    pub since: Instant,
+}
+
+impl ActiveElapsed {
+    /// Total active duration elapsed by `now`.
+    pub fn elapsed_at(self, now: Instant) -> Duration {
+        self.prior + now.saturating_duration_since(self.since)
+    }
+
+    /// Captures the timer as monotonic milliseconds since `epoch`, for the window.
+    pub fn snapshot(self, epoch: Instant) -> ActiveElapsedSnapshot {
+        ActiveElapsedSnapshot {
+            prior_ms: duration_ms(self.prior),
+            since_ms: duration_ms(self.since.saturating_duration_since(epoch)),
+        }
+    }
+}
+
+/// Wire snapshot of [`ActiveElapsed`] sent to the window (#1215).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub struct ActiveElapsedSnapshot {
+    #[specta(type = specta_typescript::Number)]
+    pub prior_ms: u64,
+    #[specta(type = specta_typescript::Number)]
+    pub since_ms: u64,
+}
+
 /// The work under way in the queue of syncs.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncActivity {
     /// The open Repository's sync, or the tree of an Issue the user opened in it, while there is one.
     pub open: Option<OpenSync>,
+    /// The time GitHub's points come back, while the syncs wait for them.
+    pub paused_until: Option<OffsetDateTime>,
+    /// The other Repositories with a sync queued, by name. They take turns with the open one (ADR 0015).
+    pub elsewhere: Vec<RepositoryName>,
+}
+
+impl SyncActivity {
+    /// Captures the sync activity with monotonic timestamps relative to `epoch`, for the window.
+    pub fn snapshot(&self, epoch: Instant) -> SyncActivitySnapshot {
+        SyncActivitySnapshot {
+            open: self.open.as_ref().map(|open| open.snapshot(epoch)),
+            paused_until: self.paused_until,
+            elsewhere: self.elsewhere.clone(),
+        }
+    }
+}
+
+/// How far the open Repository's sync has got.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenSync {
+    pub repository: RepositoryName,
+    pub part: SyncPart,
+    /// The pages a first sync has read.
+    pub pages: u32,
+    /// Its progress through the queue, once it gets there.
+    pub load: Option<LoadProgress>,
+    /// Active elapsed timer while a first sync is running, or nothing while queued or paused (#1215).
+    pub elapsed: Option<ActiveElapsed>,
+    /// Remaining-time estimate for the current phase while enough samples exist and the sync is running.
+    pub estimate: Option<PhaseEstimate>,
+}
+
+impl OpenSync {
+    fn snapshot(&self, epoch: Instant) -> OpenSyncSnapshot {
+        OpenSyncSnapshot {
+            repository: self.repository.clone(),
+            part: self.part,
+            pages: self.pages,
+            load: self.load,
+            elapsed: self.elapsed.map(|elapsed| elapsed.snapshot(epoch)),
+            estimate: self.estimate,
+        }
+    }
+}
+
+/// Wire snapshot of [`SyncActivity`] sent to the window (#1215).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct SyncActivitySnapshot {
+    /// The open Repository's sync, or the tree of an Issue the user opened in it, while there is one.
+    pub open: Option<OpenSyncSnapshot>,
     /// The time GitHub's points come back, while the syncs wait for them.
     #[serde(with = "time::serde::rfc3339::option")]
     #[specta(type = Option<String>)]
@@ -243,15 +343,19 @@ pub struct SyncActivity {
     pub elsewhere: Vec<RepositoryName>,
 }
 
-/// How far the open Repository's sync has got.
+/// Wire snapshot of [`OpenSync`] sent to the window (#1215).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
-pub struct OpenSync {
+pub struct OpenSyncSnapshot {
     pub repository: RepositoryName,
     pub part: SyncPart,
     /// The pages a first sync has read.
     pub pages: u32,
     /// Its progress through the queue, once it gets there.
     pub load: Option<LoadProgress>,
+    /// Active elapsed timer while a first sync is running, or nothing while queued or paused (#1215).
+    pub elapsed: Option<ActiveElapsedSnapshot>,
+    /// Remaining-time estimate for the current phase while enough samples exist and the sync is running.
+    pub estimate: Option<PhaseEstimate>,
 }
 
 type AnnounceActivity = Box<dyn FnMut(Option<&SyncActivity>) + Send>;
@@ -295,8 +399,8 @@ pub enum RefreshState {
     Scheduled { started: Instant, due: Instant },
     /// A Workbench refresh for the open Repository is queued and waiting to run.
     Queued,
-    /// A Workbench refresh for the open Repository is running.
-    Running,
+    /// A Workbench refresh for the open Repository is running, with its monotonic active timer (#1215).
+    Running(ActiveElapsed),
 }
 
 impl RefreshState {
@@ -307,7 +411,13 @@ impl RefreshState {
                 due_ms: duration_ms(due.saturating_duration_since(epoch)),
             },
             Self::Queued => RefreshStateSnapshot::Queued,
-            Self::Running => RefreshStateSnapshot::Running,
+            Self::Running(elapsed) => {
+                let elapsed = elapsed.snapshot(epoch);
+                RefreshStateSnapshot::Running {
+                    prior_ms: elapsed.prior_ms,
+                    since_ms: elapsed.since_ms,
+                }
+            }
         }
     }
 }
@@ -332,8 +442,13 @@ pub enum RefreshStateSnapshot {
     },
     /// A Workbench refresh for the open Repository is queued and waiting to run.
     Queued,
-    /// A Workbench refresh for the open Repository is running.
-    Running,
+    /// A Workbench refresh for the open Repository is running, with its monotonic active timer (#1215).
+    Running {
+        #[specta(type = specta_typescript::Number)]
+        prior_ms: u64,
+        #[specta(type = specta_typescript::Number)]
+        since_ms: u64,
+    },
 }
 
 fn duration_ms(duration: Duration) -> u64 {

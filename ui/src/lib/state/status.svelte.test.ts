@@ -4,9 +4,12 @@ import { HOUR_POINTS, OCTOCAT_ONLINE, statusOf } from "$lib/testing/fixtures";
 import {
   isOffline,
   projectRefreshSchedule,
+  projectSyncActivity,
   StatusState,
+  type RefreshScheduleSnapshot,
   type RepositoryMirror,
   type Status,
+  type SyncActivitySnapshot,
 } from "./status.svelte";
 
 vi.mock("$lib/data/bindings", () => ({
@@ -77,18 +80,26 @@ describe("StatusState's last sync", () => {
     vi.resetAllMocks();
     catchListener();
     vi.mocked(commands.status).mockResolvedValue(online);
+    vi.mocked(commands.syncActivity).mockResolvedValue(null);
     vi.mocked(commands.refreshSchedule).mockResolvedValue(null);
     vi.mocked(commands.timeRunning).mockResolvedValue(0);
   });
 
   describe("the sync under way", () => {
-    const activity = {
-      open: { repository: "python/cpython", part: "window", pages: 3, load: null },
+    const activity: SyncActivitySnapshot = {
+      open: {
+        repository: "python/cpython",
+        part: "window",
+        pages: 3,
+        load: null,
+        elapsed: null,
+        estimate: null,
+      },
       paused_until: null,
-      elsewhere: [] as string[],
-    } as const;
+      elsewhere: [],
+    };
     const catchActivity = () => {
-      const listener = vi.fn<(payload: typeof activity | null) => void>();
+      const listener = vi.fn<(payload: SyncActivitySnapshot | null) => void>();
       vi.mocked(events.syncActivityChanged.listen).mockImplementation(async (callback) => {
         listener.mockImplementation((payload) => {
           callback({ event: "sync-activity-changed", id: 1, payload });
@@ -105,6 +116,82 @@ describe("StatusState's last sync", () => {
       const state = new StatusState();
       await state.load();
       expect(state.syncActivity).toEqual(activity);
+    });
+
+    it("projects first-sync elapsed timers onto performance.now() and re-projects after calibration", async () => {
+      const now = vi
+        .spyOn(performance, "now")
+        // Initial calibration: 200 ms round trip (above ceiling), midpoint 200 - 700 = -500.
+        .mockReturnValueOnce(100)
+        .mockReturnValueOnce(300)
+        // Follow-up at end of load(): 300 ms (worse), ignored.
+        .mockReturnValueOnce(400)
+        .mockReturnValueOnce(700)
+        // Recalibration triggered by sync-activity event with elapsed: 2 ms round trip, offset = -600.
+        .mockReturnValueOnce(1_000)
+        .mockReturnValueOnce(1_002);
+      try {
+        catchLastSync();
+        const activityChanged = catchActivity();
+        vi.mocked(commands.timeRunning)
+          .mockResolvedValueOnce(700)
+          .mockResolvedValueOnce(1_000)
+          .mockResolvedValueOnce(1_601);
+        const withTiming: SyncActivitySnapshot = {
+          open: {
+            repository: "python/cpython",
+            part: "window",
+            pages: 3,
+            load: null,
+            elapsed: { prior_ms: 4_000, since_ms: 10_000 },
+            estimate: { scope: "recent_issues", remaining_ms: 60_000 },
+          },
+          paused_until: null,
+          elsewhere: [],
+        };
+        vi.mocked(commands.syncActivity).mockResolvedValue(withTiming);
+        const state = new StatusState();
+        await state.load();
+        expect(state.syncActivity?.open?.elapsed).toEqual({ priorMs: 4_000, sinceAt: 9_500 });
+        expect(state.syncActivity?.open?.estimate).toEqual({ scope: "recent_issues", remaining_ms: 60_000 });
+
+        // Event with elapsed triggers recalibration and re-projects onto the tighter offset (-600).
+        activityChanged(withTiming);
+        await vi.waitFor(() => {
+          expect(state.syncActivity?.open?.elapsed).toEqual({ priorMs: 4_000, sinceAt: 9_400 });
+        });
+      } finally {
+        now.mockRestore();
+      }
+    });
+
+    it("handles null snapshots and null offsets in projectSyncActivity", () => {
+      expect(projectSyncActivity(null, -500)).toBeNull();
+      expect(projectSyncActivity({ open: null, paused_until: null, elsewhere: ["a/b"] }, null)).toEqual({
+        open: null,
+        paused_until: null,
+        elsewhere: ["a/b"],
+      });
+      const running: SyncActivitySnapshot = {
+        open: {
+          repository: "python/cpython",
+          part: "window",
+          pages: 3,
+          load: null,
+          elapsed: { prior_ms: 1_000, since_ms: 5_000 },
+          estimate: { scope: "recent_issues", remaining_ms: 90_000 },
+        },
+        paused_until: null,
+        elsewhere: [],
+      };
+      expect(projectSyncActivity(running, null)?.open).toEqual({
+        ...running.open,
+        elapsed: null,
+      });
+      expect(projectSyncActivity(running, -500)?.open?.elapsed).toEqual({
+        priorMs: 1_000,
+        sinceAt: 4_500,
+      });
     });
 
     it("follows the core, down to nothing", async () => {
@@ -140,7 +227,7 @@ describe("StatusState's last sync", () => {
       },
     } as const;
     const catchSchedule = () => {
-      const listener = vi.fn<(payload: typeof schedule | null) => void>();
+      const listener = vi.fn<(payload: RefreshScheduleSnapshot | null) => void>();
       vi.mocked(events.refreshScheduleChanged.listen).mockImplementation(async (callback) => {
         listener.mockImplementation((payload) => {
           callback({ event: "refresh-schedule-changed", id: 1, payload });
@@ -299,8 +386,20 @@ describe("StatusState's last sync", () => {
         projectRefreshSchedule({ repository: "python/cpython", state: { kind: "queued" } }, null),
       ).toEqual({ repository: "python/cpython", state: { kind: "queued" } });
       expect(
-        projectRefreshSchedule({ repository: "python/cpython", state: { kind: "running" } }, null),
-      ).toEqual({ repository: "python/cpython", state: { kind: "running" } });
+        projectRefreshSchedule(
+          { repository: "python/cpython", state: { kind: "running", prior_ms: 2_000, since_ms: 10_000 } },
+          null,
+        ),
+      ).toEqual({ repository: "python/cpython", state: { kind: "running", elapsed: null } });
+      expect(
+        projectRefreshSchedule(
+          { repository: "python/cpython", state: { kind: "running", prior_ms: 2_000, since_ms: 10_000 } },
+          -500,
+        ),
+      ).toEqual({
+        repository: "python/cpython",
+        state: { kind: "running", elapsed: { priorMs: 2_000, sinceAt: 9_500 } },
+      });
 
       catchLastSync();
       catchSchedule();
@@ -778,6 +877,7 @@ describe("StatusState's last sync", () => {
 describe("StatusState", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(commands.syncActivity).mockResolvedValue(null);
     vi.mocked(commands.refreshSchedule).mockResolvedValue(null);
     vi.mocked(commands.timeRunning).mockResolvedValue(0);
   });

@@ -3,18 +3,22 @@ import {
   commands,
   events,
   type Account,
+  type ActiveElapsedSnapshot,
   type Cloning,
+  type EstimateScope,
   type HourPoints_Serialize as HourPoints,
   type InFlight_Serialize as InFlight,
   type LastSync,
   type MirrorProblem,
   type MirrorState_Serialize as MirrorState,
   type NewVersion,
+  type OpenSyncSnapshot_Serialize as OpenSyncSnapshot,
+  type PhaseEstimate,
   type PointsBack_Serialize as PointsBack,
   type RefreshScheduleSnapshot,
   type RepositoryMirror_Serialize as RepositoryMirror,
   type Status_Serialize as Status,
-  type SyncActivity,
+  type SyncActivitySnapshot_Serialize as SyncActivitySnapshot,
 } from "$lib/data/bindings";
 
 /** Round-trip ceiling (ms) below which the monotonic clock offset needs no further calibration. */
@@ -23,14 +27,41 @@ const CALIBRATION_CEILING_MS = 100;
 /** A monotonic start-to-end window in `performance.now()` milliseconds. */
 export type RefreshWindow = { startedAt: number; dueAt: number };
 
+/** Monotonic active elapsed timer anchored on `performance.now()` (#1215). */
+export type ActiveElapsed = { priorMs: number; sinceAt: number };
+
 /** State of the open Repository's automatic Workbench refresh, anchored on the monotonic clock. */
-export type RefreshState = ({ kind: "scheduled" } & RefreshWindow) | { kind: "queued" } | { kind: "running" };
+export type RefreshState =
+  | ({ kind: "scheduled" } & RefreshWindow)
+  | { kind: "queued" }
+  | { kind: "running"; elapsed: ActiveElapsed | null };
 
 /** The open Repository's automatic Workbench refresh schedule, anchored on `performance.now()`. */
 export type RefreshSchedule = {
   repository: string;
   state: RefreshState;
 };
+
+/** Progress of the open Repository's sync, with its elapsed timer projected onto `performance.now()`. */
+export type OpenSync = Omit<OpenSyncSnapshot, "elapsed"> & {
+  elapsed: ActiveElapsed | null;
+};
+
+/** The work under way in the queue of syncs, with monotonic timestamps anchored on `performance.now()`. */
+export type SyncActivity = Omit<SyncActivitySnapshot, "open"> & {
+  open: OpenSync | null;
+};
+
+function projectElapsed(
+  snapshot: ActiveElapsedSnapshot | null,
+  clockOffset: number | null,
+): ActiveElapsed | null {
+  if (snapshot === null || clockOffset === null) return null;
+  return {
+    priorMs: snapshot.prior_ms,
+    sinceAt: snapshot.since_ms + clockOffset,
+  };
+}
 
 /** Projects a wire snapshot from the core's monotonic `Started` clock onto `performance.now()` using the
  * calibrated `clockOffset` (`performance.now() - timeRunning()`), so delayed IPC delivery doesn't shift the
@@ -40,8 +71,20 @@ export function projectRefreshSchedule(
   clockOffset: number | null,
 ): RefreshSchedule | null {
   if (snapshot === null) return null;
-  if (snapshot.state.kind !== "scheduled") {
-    return { repository: snapshot.repository, state: snapshot.state };
+  if (snapshot.state.kind === "queued") {
+    return { repository: snapshot.repository, state: { kind: "queued" } };
+  }
+  if (snapshot.state.kind === "running") {
+    return {
+      repository: snapshot.repository,
+      state: {
+        kind: "running",
+        elapsed: projectElapsed(
+          { prior_ms: snapshot.state.prior_ms, since_ms: snapshot.state.since_ms },
+          clockOffset,
+        ),
+      },
+    };
   }
   if (clockOffset === null) return null;
   return {
@@ -54,20 +97,43 @@ export function projectRefreshSchedule(
   };
 }
 
+/** Projects a [`SyncActivitySnapshot`] onto `performance.now()`, keeping non-timing fields visible even
+ * before the monotonic clock offset finishes calibrating (#1215). */
+export function projectSyncActivity(
+  snapshot: SyncActivitySnapshot | null,
+  clockOffset: number | null,
+): SyncActivity | null {
+  if (snapshot === null) return null;
+  return {
+    ...snapshot,
+    open:
+      snapshot.open === null
+        ? null
+        : {
+            ...snapshot.open,
+            elapsed: projectElapsed(snapshot.open.elapsed, clockOffset),
+          },
+  };
+}
+
 export type {
   Account,
+  ActiveElapsedSnapshot,
   Cloning,
+  EstimateScope,
   HourPoints,
   InFlight,
   LastSync,
   MirrorProblem,
   MirrorState,
   NewVersion,
+  OpenSyncSnapshot,
+  PhaseEstimate,
   PointsBack,
   RefreshScheduleSnapshot,
   RepositoryMirror,
   Status,
-  SyncActivity,
+  SyncActivitySnapshot,
 };
 
 /** Whether `status`'s account says GitHub can't be reached, while Refresh asks it again too, as the core
@@ -99,6 +165,7 @@ export class StatusState {
   lastSync = $state<LastSync | null>(null);
   /** The queue of syncs' work. Nothing, while it's empty. */
   syncActivity = $state<SyncActivity | null>(null);
+  #rawSyncActivity: SyncActivitySnapshot | null = null;
   /** An event has said, so an answer asked for before it is out of date. */
   #heardActivity = false;
   /** The open Repository's automatic Workbench refresh schedule. Nothing, while none is scheduled. */
@@ -148,14 +215,21 @@ export class StatusState {
         this.lastSync = payload;
       });
       await events.syncActivityChanged.listen(({ payload }) => {
-        this.syncActivity = payload;
+        this.#rawSyncActivity = payload;
         this.#heardActivity = true;
+        this.syncActivity = projectSyncActivity(payload, this.#clockOffset);
+        if (payload?.open?.elapsed !== null && this.#clockUncertainty > CALIBRATION_CEILING_MS) {
+          void this.#calibrateClock();
+        }
       });
       await events.refreshScheduleChanged.listen(({ payload }) => {
         this.#rawRefreshSchedule = payload;
         this.#heardRefreshSchedule = true;
         this.refreshSchedule = projectRefreshSchedule(payload, this.#clockOffset);
-        if (payload?.state.kind === "scheduled" && this.#clockUncertainty > CALIBRATION_CEILING_MS) {
+        if (
+          (payload?.state.kind === "scheduled" || payload?.state.kind === "running") &&
+          this.#clockUncertainty > CALIBRATION_CEILING_MS
+        ) {
           void this.#calibrateClock();
         }
       });
@@ -208,7 +282,10 @@ export class StatusState {
       // An event that arrived while asking is newer than these answers.
       this.status ??= current;
       this.lastSync ??= lastSync;
-      if (!this.#heardActivity) this.syncActivity = syncActivity;
+      if (!this.#heardActivity) {
+        this.#rawSyncActivity = syncActivity;
+        this.syncActivity = projectSyncActivity(syncActivity, this.#clockOffset);
+      }
       if (!this.#heardRefreshSchedule) {
         this.#rawRefreshSchedule = refreshSchedule;
         this.refreshSchedule = projectRefreshSchedule(refreshSchedule, this.#clockOffset);
@@ -244,6 +321,7 @@ export class StatusState {
         this.#clockOffset = (before + after) / 2 - running;
         this.#clockUncertainty = rtt;
         this.refreshSchedule = projectRefreshSchedule(this.#rawRefreshSchedule, this.#clockOffset);
+        this.syncActivity = projectSyncActivity(this.#rawSyncActivity, this.#clockOffset);
       }
     } catch {
       // Keep the best offset sampled so far rather than surfacing calibration failures over live status.

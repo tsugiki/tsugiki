@@ -127,3 +127,20 @@ it("ticks a monotonicSecondClock across its window, stops at dueAt, and ignores 
   expect(vi.getTimerCount()).toBe(0);
   stop();
 });
+
+it("keeps ticking a monotonicSecondClock each whole second when dueAt is null", async () => {
+  vi.useFakeTimers({ now: new Date("2026-11-22T07:05:00.000Z") });
+  const startedAt = performance.now();
+  let clock!: { readonly now: number };
+  const stop = $effect.root(() => {
+    clock = monotonicSecondClock(() => ({ startedAt, dueAt: null }));
+  });
+  flushSync();
+  expect(clock.now).toBe(startedAt);
+
+  await vi.advanceTimersByTimeAsync(3_000);
+  flushSync();
+  expect(clock.now).toBe(startedAt + 3_000);
+  expect(vi.getTimerCount()).toBe(1);
+  stop();
+});

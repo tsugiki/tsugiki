@@ -1,8 +1,8 @@
 // Clocks that move words such as "3m ago" and "4 s" on by themselves.
 import { MINUTE_MS, SECOND_MS } from "./time";
 
-/** A monotonic start-to-end window in `performance.now()` milliseconds. */
-export type MonotonicWindow = { startedAt: number; dueAt: number };
+/** A monotonic window in `performance.now()` milliseconds; `dueAt` is null for an open-ended timer. */
+export type MonotonicWindow = { startedAt: number; dueAt: number | null };
 
 function tickingClock(
   readNow: () => number,

@@ -25,7 +25,7 @@ export const commands = {
 	 */
 	lastSync: () => __TAURI_INVOKE<LastSync_Serialize | null>("last_sync"),
 	/**  What the queue of syncs is doing, for a window that has just loaded. */
-	syncActivity: () => __TAURI_INVOKE<SyncActivity_Serialize | null>("sync_activity"),
+	syncActivity: () => __TAURI_INVOKE<SyncActivitySnapshot_Serialize | null>("sync_activity"),
 	/**  The open Repository's automatic Workbench refresh schedule, for a window that has just loaded (#1214). */
 	refreshSchedule: () => __TAURI_INVOKE<RefreshScheduleSnapshot | null>("refresh_schedule"),
 	/**
@@ -590,6 +590,12 @@ export type ActionHistory_Serialize = {
 	entries: ActionHistoryEntry_Serialize[],
 	/**  Cursor for the next older page, or nothing once no older entry exists in the store. */
 	older: ActionHistoryId | null,
+};
+
+/**  Wire snapshot of [`ActiveElapsed`] sent to the window (#1215). */
+export type ActiveElapsedSnapshot = {
+	prior_ms: number,
+	since_ms: number,
 };
 
 /**  Whether the code under a thread has changed since it began. */
@@ -1388,6 +1394,11 @@ export type Error_Deserialize = {
 export type Error_Serialize = {
 	message: string,
 } & ErrorKind_Serialize;
+
+/**  Scope of a first-sync remaining-time estimate (#1215). */
+export type EstimateScope = 
+/**  The recent Issue list of a first sync's window, while PR loading still has work. */
+"recent_issues";
 
 /**  The PR heads that aren't in a Repository's mirror once the worker stopped fetching them, and why. */
 export type FailedHeads = {
@@ -2891,27 +2902,35 @@ export type OpenItems = {
 	prs: number,
 };
 
-/**  How far the open Repository's sync has got. */
-export type OpenSync = OpenSync_Serialize | OpenSync_Deserialize;
+/**  Wire snapshot of [`OpenSync`] sent to the window (#1215). */
+export type OpenSyncSnapshot = OpenSyncSnapshot_Serialize | OpenSyncSnapshot_Deserialize;
 
-/**  How far the open Repository's sync has got. */
-export type OpenSync_Deserialize = {
+/**  Wire snapshot of [`OpenSync`] sent to the window (#1215). */
+export type OpenSyncSnapshot_Deserialize = {
 	repository: RepositoryName,
 	part: SyncPart,
 	/**  The pages a first sync has read. */
 	pages: number,
 	/**  Its progress through the queue, once it gets there. */
 	load?: LoadProgress_Deserialize | null,
+	/**  Active elapsed timer while a first sync is running, or nothing while queued or paused (#1215). */
+	elapsed?: ActiveElapsedSnapshot | null,
+	/**  Remaining-time estimate for the current phase while enough samples exist and the sync is running. */
+	estimate?: PhaseEstimate | null,
 };
 
-/**  How far the open Repository's sync has got. */
-export type OpenSync_Serialize = {
+/**  Wire snapshot of [`OpenSync`] sent to the window (#1215). */
+export type OpenSyncSnapshot_Serialize = {
 	repository: RepositoryName,
 	part: SyncPart,
 	/**  The pages a first sync has read. */
 	pages: number,
 	/**  Its progress through the queue, once it gets there. */
 	load: LoadProgress_Serialize | null,
+	/**  Active elapsed timer while a first sync is running, or nothing while queued or paused (#1215). */
+	elapsed: ActiveElapsedSnapshot | null,
+	/**  Remaining-time estimate for the current phase while enough samples exist and the sync is running. */
+	estimate: PhaseEstimate | null,
 };
 
 /**
@@ -3074,6 +3093,13 @@ export type PaneLayout_Serialize = {
 
 /**  The Sidebar, the Workbench list, or both. */
 export type Panes = "sidebar" | "list" | "both";
+
+/**  Remaining-time estimate for a first-sync phase's stable work unit (#1215). */
+export type PhaseEstimate = {
+	scope: EstimateScope,
+	/**  Estimated remaining active milliseconds for `scope`. */
+	remaining_ms: number,
+};
 
 /**  Where a hit is. */
 export type Place = 
@@ -3511,8 +3537,8 @@ export type RefreshStateSnapshot =
 { kind: "scheduled"; started_ms: number; due_ms: number } | 
 /**  A Workbench refresh for the open Repository is queued and waiting to run. */
 { kind: "queued" } | 
-/**  A Workbench refresh for the open Repository is running. */
-{ kind: "running" };
+/**  A Workbench refresh for the open Repository is running, with its monotonic active timer (#1215). */
+{ kind: "running"; prior_ms: number; since_ms: number };
 
 /**  The background refreshes that ran while the window drew frames. */
 export type Refreshes = {
@@ -4383,32 +4409,32 @@ export type SubmittedAt_Deserialize = string;
 /**  The local moment the app accepted a write action, carried across the Comment and close steps (#395). */
 export type SubmittedAt_Serialize = string;
 
-/**  The work under way in the queue of syncs. */
-export type SyncActivity = SyncActivity_Serialize | SyncActivity_Deserialize;
-
 /**  Sent when what the queue of syncs is doing changes, so the status bar can say. */
 export type SyncActivityChanged = SyncActivityChanged_Serialize | SyncActivityChanged_Deserialize;
 
 /**  Sent when what the queue of syncs is doing changes, so the status bar can say. */
-export type SyncActivityChanged_Deserialize = SyncActivity_Deserialize | null;
+export type SyncActivityChanged_Deserialize = SyncActivitySnapshot_Deserialize | null;
 
 /**  Sent when what the queue of syncs is doing changes, so the status bar can say. */
-export type SyncActivityChanged_Serialize = SyncActivity_Serialize | null;
+export type SyncActivityChanged_Serialize = SyncActivitySnapshot_Serialize | null;
 
-/**  The work under way in the queue of syncs. */
-export type SyncActivity_Deserialize = {
+/**  Wire snapshot of [`SyncActivity`] sent to the window (#1215). */
+export type SyncActivitySnapshot = SyncActivitySnapshot_Serialize | SyncActivitySnapshot_Deserialize;
+
+/**  Wire snapshot of [`SyncActivity`] sent to the window (#1215). */
+export type SyncActivitySnapshot_Deserialize = {
 	/**  The open Repository's sync, or the tree of an Issue the user opened in it, while there is one. */
-	open?: OpenSync_Deserialize | null,
+	open?: OpenSyncSnapshot_Deserialize | null,
 	/**  The time GitHub's points come back, while the syncs wait for them. */
 	paused_until: string | null,
 	/**  The other Repositories with a sync queued, by name. They take turns with the open one (ADR 0015). */
 	elsewhere: RepositoryName[],
 };
 
-/**  The work under way in the queue of syncs. */
-export type SyncActivity_Serialize = {
+/**  Wire snapshot of [`SyncActivity`] sent to the window (#1215). */
+export type SyncActivitySnapshot_Serialize = {
 	/**  The open Repository's sync, or the tree of an Issue the user opened in it, while there is one. */
-	open: OpenSync_Serialize | null,
+	open: OpenSyncSnapshot_Serialize | null,
 	/**  The time GitHub's points come back, while the syncs wait for them. */
 	paused_until: string | null,
 	/**  The other Repositories with a sync queued, by name. They take turns with the open one (ADR 0015). */

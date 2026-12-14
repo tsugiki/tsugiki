@@ -52,7 +52,7 @@ use tsugiki_core::settings::{
 };
 use tsugiki_core::status::{
     Change, FailedRead, LastSync, PointsBack, RefreshSchedule, RefreshScheduleSnapshot, Status,
-    SyncActivity,
+    SyncActivity, SyncActivitySnapshot,
 };
 use tsugiki_core::theme::ThemeKind;
 use tsugiki_core::version::Version;
@@ -143,8 +143,13 @@ type LatestSyncActivity = LatestReader<Option<SyncActivity>>;
 /// What the queue of syncs is doing, for a window that has just loaded.
 #[tauri::command]
 #[specta::specta]
-fn sync_activity(latest: State<'_, LatestSyncActivity>) -> Option<SyncActivity> {
-    latest.get()
+fn sync_activity(
+    latest: State<'_, LatestSyncActivity>,
+    started: State<'_, Started>,
+) -> Option<SyncActivitySnapshot> {
+    latest
+        .get()
+        .map(|activity| activity.snapshot(started.instant()))
 }
 
 type LatestRefreshSchedule = LatestReader<Option<RefreshSchedule>>;
@@ -1099,7 +1104,7 @@ struct RepositorySyncChanged {
 
 /// Sent when what the queue of syncs is doing changes, so the status bar can say.
 #[derive(Clone, Serialize, Type, Event)]
-struct SyncActivityChanged(Option<SyncActivity>);
+struct SyncActivityChanged(Option<SyncActivitySnapshot>);
 
 /// Sent when the open Repository's automatic Workbench refresh schedule changes, so the status bar can draw
 /// its countdown ring or status (#1214).

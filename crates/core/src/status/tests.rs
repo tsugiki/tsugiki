@@ -320,9 +320,13 @@ fn the_refresh_schedule_reaches_the_ui_only_when_it_changes_and_clears_when_stop
         repository: cpython(),
         state: RefreshState::Queued,
     };
+    let running_since = started + Duration::from_secs(5);
     let running = RefreshSchedule {
         repository: cpython(),
-        state: RefreshState::Running,
+        state: RefreshState::Running(ActiveElapsed {
+            prior: Duration::from_secs(3),
+            since: running_since,
+        }),
     };
 
     board.refresh_schedule(None);
@@ -363,7 +367,67 @@ fn the_refresh_schedule_reaches_the_ui_only_when_it_changes_and_clears_when_stop
         serde_json::to_value(running.snapshot(epoch)).unwrap(),
         serde_json::json!({
             "repository": "python/cpython",
-            "state": { "kind": "running" },
+            "state": {
+                "kind": "running",
+                "prior_ms": 3_000,
+                "since_ms": 15_000,
+            },
+        })
+    );
+}
+
+#[test]
+fn sync_activity_snapshot_projects_elapsed_and_phase_estimate() {
+    let epoch = Instant::now();
+    let since = epoch + Duration::from_secs(20);
+    let activity = SyncActivity {
+        open: Some(OpenSync {
+            repository: cpython(),
+            part: SyncPart::Window,
+            pages: 3,
+            load: Some(LoadProgress {
+                issues_read: 150,
+                issues_total: Some(500),
+                prs_fetched: 20,
+                prs_known: 40,
+            }),
+            elapsed: Some(ActiveElapsed {
+                prior: Duration::from_secs(5),
+                since,
+            }),
+            estimate: Some(PhaseEstimate {
+                scope: EstimateScope::RecentIssues,
+                remaining_ms: 70_000,
+            }),
+        }),
+        paused_until: None,
+        elsewhere: Vec::new(),
+    };
+
+    assert_eq!(
+        serde_json::to_value(activity.snapshot(epoch)).unwrap(),
+        serde_json::json!({
+            "open": {
+                "repository": "python/cpython",
+                "part": "window",
+                "pages": 3,
+                "load": {
+                    "issues_read": 150,
+                    "issues_total": 500,
+                    "prs_fetched": 20,
+                    "prs_known": 40,
+                },
+                "elapsed": {
+                    "prior_ms": 5_000,
+                    "since_ms": 20_000,
+                },
+                "estimate": {
+                    "scope": "recent_issues",
+                    "remaining_ms": 70_000,
+                },
+            },
+            "paused_until": null,
+            "elsewhere": [],
         })
     );
 }

@@ -19,6 +19,7 @@
   import {
     RING_CIRCUMFERENCE,
     RING_RADIUS,
+    firstSyncTip,
     refreshDisplay,
     ringOffset,
     syncStatusTip,
@@ -34,7 +35,7 @@
     syncedWords,
     syncingWords,
   } from "./synced";
-  import { minuteClock, monotonicSecondClock, secondClock } from "./clock.svelte";
+  import { minuteClock, monotonicSecondClock, secondClock, type MonotonicWindow } from "./clock.svelte";
   import { inFlightWords, SLOW_MS } from "./in-flight";
 
   const GIT_DOWNLOADS = "https://git-scm.com/downloads";
@@ -230,9 +231,37 @@
       ? refreshSchedule
       : null,
   );
-  const scheduledWindow = $derived(activeSchedule?.state.kind === "scheduled" ? activeSchedule.state : null);
-  const countdown = monotonicSecondClock(() => scheduledWindow);
+  const activeFirstSync = $derived(
+    showStatus &&
+      !error &&
+      lastSync !== null &&
+      lastSync.at === null &&
+      paused === null &&
+      accountCanRefresh &&
+      syncActivity?.open !== undefined &&
+      syncActivity.open !== null &&
+      syncActivity.open.repository === lastSync.repository &&
+      syncActivity.open.part !== "refresh"
+      ? syncActivity.open
+      : null,
+  );
+  const monotonicWindow = $derived.by((): MonotonicWindow | null => {
+    if (activeSchedule?.state.kind === "scheduled") {
+      return { startedAt: activeSchedule.state.startedAt, dueAt: activeSchedule.state.dueAt };
+    }
+    if (activeSchedule?.state.kind === "running" && activeSchedule.state.elapsed !== null) {
+      const { priorMs, sinceAt } = activeSchedule.state.elapsed;
+      return { startedAt: sinceAt - priorMs, dueAt: null };
+    }
+    if (activeFirstSync?.elapsed !== null && activeFirstSync?.elapsed !== undefined) {
+      const { priorMs, sinceAt } = activeFirstSync.elapsed;
+      return { startedAt: sinceAt - priorMs, dueAt: null };
+    }
+    return null;
+  });
+  const countdown = monotonicSecondClock(() => monotonicWindow);
   const refresh = $derived(refreshDisplay(activeSchedule, countdown.now));
+  const firstSync = $derived(firstSyncTip(activeFirstSync, countdown.now));
   const elsewhere = $derived(elsewhereWords(syncActivity));
   // The core says a clone waits for the network only while none is under way.
   const clone = $derived(cloningWords(cloning) ?? offlineCloneWords(mirrorStates));
@@ -248,7 +277,7 @@
       .filter((words) => words !== null)
       .join(" · "),
   );
-  const syncTip = $derived(syncStatusTip(lastSyncAt, refresh));
+  const syncTip = $derived(syncStatusTip(lastSyncAt, refresh, firstSync));
 </script>
 
 <!-- One row, so the sync words take the room they need and the status gets the rest. -->

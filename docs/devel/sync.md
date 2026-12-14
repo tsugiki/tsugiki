@@ -5,7 +5,10 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
 - Polling is tiered and every interval is configurable:
   - The Workbench is refreshed every few minutes, fetching only what has changed since the last poll. The
     GitHub thread owns the open Repository's refresh window on a monotonic clock and publishes its start,
-    deadline, queued, and running states for the status bar ([status-bar.md](status-bar.md)). Opening or
+    deadline, queued, and running states for the status bar ([status-bar.md](status-bar.md)). Each sync
+    starts its active monotonic elapsed timer when its first step begins, not while queued. It pauses the
+    timer while Offline, rate-limited, or held for retry, resumes from accumulated active time when the same
+    sync continues, and starts a new timer for a new sync. Opening or
     switching Repositories, clicking Refresh, and finishing the open Repository's sync start a fresh window;
     account checks and on-screen Issue or PR rereads leave it alone. No window is published before the open
     Repository finishes its first sync, or while Offline, rate-limited, or waiting for a token.
@@ -56,7 +59,13 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   Pinned issues), so the Workbench is right in about a minute, then the trees of the user's Issues, Pinned
   issues included, whatever their age, then the rest of the window
   newest first, with the PRs that changed in the window, and for a small one its open items from before the
-  window. The status bar shows its progress. An interrupted sync resumes where it stopped. A page saved whose
+  window. The status bar shows its progress, active elapsed time, and, when a phase has a known, stable total
+  of work units, a rough remaining-time estimate measured from comparable completed units in that phase. For
+  the recent Issue list, GitHub provides the window's total Issue count, and Tsugiki waits for at least
+  three completed Issue pages in that phase before publishing an estimate scoped to recent Issues while PR
+  loading still has work. Discovered PR counts grow as pages arrive and do not serve as a total. Pauses while
+  Offline or at the rate limit suppress the estimate and are excluded from the pace, and moving to another
+  phase discards the old phase's samples. An interrupted sync resumes where it stopped. A page saved whose
   place then fails to save reaches the screens on the retry, or, if the sync fails 10 times with no step
   working in between and leaves the queue, as it leaves (#1046). Failures offline, at the rate limit or on a
   wrong clock don't count. Widening the window loads only the added days; narrowing it deletes nothing.

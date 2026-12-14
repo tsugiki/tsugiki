@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use time::OffsetDateTime;
 
 use super::issues::fetch_issue_batch;
-use super::{DisplayedProbe, Link, Step, UserWorkSync};
+use super::{DisplayedProbe, Link, Step, StepDeps, UserWorkSync};
 use crate::error::{Error, ErrorKind};
 use crate::filters::FilterQuery;
 use crate::github::GitHub;
@@ -15,7 +15,7 @@ use crate::latest::LatestReader;
 use crate::repository::RepositoryName;
 use crate::repository_settings::RepositorySettings;
 use crate::settings::SettingsView;
-use crate::status::{Change, LastSync, OpenSync, SyncActivity, SyncPart};
+use crate::status::{ActiveElapsed, Change, LastSync, OpenSync, SyncActivity, SyncPart};
 use crate::store::Store;
 
 /// A sync's step can fail this many times in a row for any reason but the network or the rate limit, with
@@ -30,8 +30,8 @@ const TRIES: u8 = 10;
 pub enum OpenRefresh {
     /// Queued in the sync queue and waiting for its turn or retry.
     Queued,
-    /// Running its refresh steps.
-    Running,
+    /// Running its refresh steps, with its monotonic active timer (#1215).
+    Running(ActiveElapsed),
 }
 
 /// What a step of the queue did that the rest of the app can see.
@@ -394,11 +394,16 @@ impl Syncs {
             Some(Hold::Retry(_)) | None => None,
         };
         Some(SyncActivity {
-            open: open.map(|(sync, part)| OpenSync {
-                repository: sync.repository.clone(),
-                part,
-                pages: sync.first_sync().map_or(0, |first_sync| first_sync.pages),
-                load: sync.load_progress(),
+            open: open.map(|(sync, part)| {
+                let first_sync = sync.first_sync();
+                OpenSync {
+                    repository: sync.repository.clone(),
+                    part,
+                    pages: first_sync.map_or(0, |first_sync| first_sync.pages),
+                    load: sync.load_progress(),
+                    elapsed: first_sync.and_then(|_| sync.active_elapsed()),
+                    estimate: first_sync.and_then(|_| sync.phase_estimate()),
+                }
             }),
             paused_until,
             elsewhere,
@@ -511,10 +516,47 @@ impl Syncs {
             || !self.trees.is_empty()
             || !self.searches.is_empty()
         {
-            Some(OpenRefresh::Queued)
-        } else {
-            Some(OpenRefresh::Running)
+            return Some(OpenRefresh::Queued);
         }
+        Some(match queued.sync.active_elapsed() {
+            Some(elapsed) => OpenRefresh::Running(elapsed),
+            None => OpenRefresh::Queued,
+        })
+    }
+
+    /// Starts or resumes the active timer of the sync that the next [`Self::step`] will run, clearing any
+    /// expired queue-wide hold so the status board can announce resumed work before the GitHub request
+    /// blocks (#1215).
+    pub fn begin_step(&mut self, now: Instant) {
+        if self.not_before.is_some_and(|hold| hold.until() <= now) {
+            self.not_before = None;
+        }
+        let ready = self.queue.iter().any(|queued| queued.is_ready(now));
+        if !self.searches.is_empty() || !self.trees.is_empty() || (!ready && !self.fills.is_empty())
+        {
+            return;
+        }
+        if let Some(at) = self.next_sync()
+            && let Some(queued) = self.queue.get_mut(at)
+        {
+            queued.sync.start_or_resume(now);
+        }
+    }
+
+    /// Freezes active timers and suppresses phase estimates for all queued syncs while paused (#1215).
+    pub fn pause_all(&mut self, now: Instant) {
+        for queued in &mut self.queue {
+            queued.sync.pause(now);
+        }
+    }
+
+    /// Active elapsed timer of the open Repository's queued sync, if it has started and is not paused.
+    pub fn open_elapsed(&self) -> Option<ActiveElapsed> {
+        let open = self.open.as_ref()?;
+        self.queue
+            .iter()
+            .find(|queued| queued.sync.repository.is_same(open))
+            .and_then(|queued| queued.sync.active_elapsed())
     }
 
     /// Whether the next call to [`Self::step`] will run a step of the open Repository's refresh.
@@ -614,12 +656,14 @@ impl Syncs {
             Turn::Sync(repository) if !problem.kind.speaks_for_all_of_github() => {
                 if let Some(queued) = self.queued_mut(repository) {
                     queued.held_until = Some(hold.until());
+                    queued.sync.pause(Instant::now());
                 }
             }
             // A Filter retries its own failure on the next sync turn, without holding any work.
             Turn::Filter if !problem.kind.speaks_for_all_of_github() => {}
             Turn::Sync(_) | Turn::Tree | Turn::Filter | Turn::Fill => {
                 self.not_before = Some(hold);
+                self.pause_all(Instant::now());
             }
         }
         given_up
@@ -630,6 +674,7 @@ impl Syncs {
     pub fn after_fetch_failure(&mut self, problem: &Error, next_refresh: Instant) {
         if problem.kind.speaks_for_all_of_github() {
             self.not_before = Some(hold_after(problem, next_refresh));
+            self.pause_all(Instant::now());
         }
     }
 
@@ -687,39 +732,49 @@ impl Syncs {
         github: &GitHub,
         store: &Store,
     ) -> Result<Option<Progress>, StepFailure> {
+        self.step_with_clock(github, store, &mut Instant::now)
+    }
+
+    /// Runs one step using `now` for the sync's active elapsed clock, so tests can drive pace calculation
+    /// with a controlled clock (#1215).
+    pub(super) fn step_with_clock<F: FnMut() -> Instant>(
+        &mut self,
+        github: &GitHub,
+        store: &Store,
+        now: &mut F,
+    ) -> Result<Option<Progress>, StepFailure> {
+        let mut deps = StepDeps { github, store, now };
         // A Filter the user just saved searches first, then an opened Issue's tree, then a fill when no sync
         // is ready.
         if let Some(search) = self.searches.pop_front() {
-            return self.step_search(search, github, store);
+            return self.step_search(search, &mut deps);
         }
         if let Some(tree) = self.trees.pop_front() {
-            return self.step_tree(tree, github, store);
+            return self.step_tree(tree, &mut deps);
         }
-        let now = Instant::now();
-        if !self.queue.iter().any(|queued| queued.is_ready(now))
+        let current = (deps.now)();
+        if !self.queue.iter().any(|queued| queued.is_ready(current))
             && let Some(fill) = self.fills.pop_front()
         {
-            return self.step_fill(fill, github, store);
+            return self.step_fill(fill, deps.github, deps.store);
         }
         let Some(taken) = self.take_next() else {
             return Ok(None);
         };
-        self.step_sync(taken, github, store)
+        self.step_sync(taken, &mut deps)
     }
 
     /// Runs a step of `tree`, which goes back to the front of the trees until it finishes.
-    fn step_tree(
+    fn step_tree<F: FnMut() -> Instant>(
         &mut self,
         mut tree: OpenedTree,
-        github: &GitHub,
-        store: &Store,
+        deps: &mut StepDeps<'_, F>,
     ) -> Result<Option<Progress>, StepFailure> {
         self.not_before = None;
         let settings = self.settings_of(&tree.sync.repository);
         let mut unused_cursor = 0;
         let step = match tree.sync.step(
-            github,
-            store,
+            deps,
             (
                 &settings,
                 DisplayedProbe {
@@ -749,25 +804,23 @@ impl Syncs {
             return Ok(None);
         };
         self.trees.push_front(tree);
-        Ok(self.after_step(repository, stepped, github))
+        Ok(self.after_step(repository, stepped, deps.github))
     }
 
     /// Runs a step of `search`, the whole search of a Filter the user just saved, which goes back to the
     /// front until it finishes (#471). It is not a sync of the Repository, so it moves neither the time of
     /// the last one nor any other Filter's results. A failure of its own gets one retry on the next sync
     /// turn, ahead of other searches and syncs. A global failure holds back the sync queue.
-    fn step_search(
+    fn step_search<F: FnMut() -> Instant>(
         &mut self,
         mut search: FilterSearch,
-        github: &GitHub,
-        store: &Store,
+        deps: &mut StepDeps<'_, F>,
     ) -> Result<Option<Progress>, StepFailure> {
         self.not_before = None;
         let settings = self.settings_of(&search.sync.repository);
         let mut unused_cursor = 0;
         let step = match search.sync.step(
-            github,
-            store,
+            deps,
             (
                 &settings,
                 DisplayedProbe {
@@ -795,7 +848,7 @@ impl Syncs {
         let Some(stepped) = unfinished(step) else {
             // The queue drops a search once its steps end, so no `finish` marks read the pin trees it read.
             // A store that won't take them leaves them for the next sync, as a tree's trouble ends the tree.
-            if let Err(problem) = search.sync.mark_pin_trees_read(store) {
+            if let Err(problem) = search.sync.mark_pin_trees_read(deps.store) {
                 log::warn!(
                     "Tsugiki couldn't save the trees the saved Filter's search read: {}",
                     problem.message
@@ -804,20 +857,20 @@ impl Syncs {
             return Ok(None);
         };
         self.searches.push_front(search);
-        Ok(self.after_step(repository, stepped, github))
+        Ok(self.after_step(repository, stepped, deps.github))
     }
 
     /// Runs a step of the sync `queued`, taken from place `at`, which then goes to the back of the queue,
     /// behind the others'. A step that fails puts it back in its place.
-    fn step_sync(
+    fn step_sync<F: FnMut() -> Instant>(
         &mut self,
         (at, mut queued): (usize, Queued),
-        github: &GitHub,
-        store: &Store,
+        deps: &mut StepDeps<'_, F>,
     ) -> Result<Option<Progress>, StepFailure> {
         self.not_before = None;
         let is_open = self.is_open(&queued.sync.repository);
         queued.held_until = None;
+        queued.sync.start_or_resume((deps.now)());
         let settings = self.settings_of(&queued.sync.repository);
         let (displayed, mut unused_cursor) = if is_open {
             (self.displayed.numbers(), 0)
@@ -830,8 +883,7 @@ impl Syncs {
             &mut unused_cursor
         };
         let stepped = queued.sync.step(
-            github,
-            store,
+            deps,
             (
                 &settings,
                 DisplayedProbe {
@@ -842,7 +894,7 @@ impl Syncs {
         );
         let stepped = match stepped.map(unfinished) {
             Ok(Some(stepped)) => stepped,
-            Ok(None) => match queued.sync.finish(store) {
+            Ok(None) => match queued.sync.finish(deps.store) {
                 Ok(finished) => {
                     self.queue_fill(&finished.repository);
                     self.open_went_last = is_open;
@@ -860,7 +912,7 @@ impl Syncs {
         queued.failures = 0;
         let repository = queued.sync.repository.clone();
         self.queue.push_back(queued);
-        Ok(self.after_step(repository, stepped, github))
+        Ok(self.after_step(repository, stepped, deps.github))
     }
 
     /// Puts back a sync whose step failed, at `at`. The status bar shows the problem beside the open
@@ -941,6 +993,9 @@ impl Syncs {
         github: &GitHub,
     ) -> Option<Progress> {
         self.not_before = github.points_back().map(instant_of).map(points_hold);
+        if self.not_before.is_some() {
+            self.pause_all(Instant::now());
+        }
         news(repository, stepped)
     }
 }

@@ -1639,14 +1639,17 @@ fn open_refresh_reports_running_while_a_multi_step_refresh_is_under_way() {
     assert_eq!(syncs.open_refresh(), Some(OpenRefresh::Queued));
     assert!(syncs.will_step_open_refresh());
     drop(syncs.step(&harness.github, &harness.db.store).unwrap());
-    assert_eq!(syncs.open_refresh(), Some(OpenRefresh::Running));
+    let Some(OpenRefresh::Running(started)) = syncs.open_refresh() else {
+        panic!("expected open refresh to be running after first step");
+    };
+    assert_eq!(started.prior, Duration::ZERO);
 
     // An opened Issue's tree or a saved Filter's search steps ahead of the queue, so an already-started
     // refresh waits behind it as queued.
     syncs.open_issue(&cpython(), 7);
     assert_eq!(syncs.open_refresh(), Some(OpenRefresh::Queued));
     syncs.trees.clear();
-    assert_eq!(syncs.open_refresh(), Some(OpenRefresh::Running));
+    assert_eq!(syncs.open_refresh(), Some(OpenRefresh::Running(started)));
 
     syncs.search_filter(
         &cpython(),
@@ -1654,7 +1657,7 @@ fn open_refresh_reports_running_while_a_multi_step_refresh_is_under_way() {
     );
     assert_eq!(syncs.open_refresh(), Some(OpenRefresh::Queued));
     syncs.searches.clear();
-    assert_eq!(syncs.open_refresh(), Some(OpenRefresh::Running));
+    assert_eq!(syncs.open_refresh(), Some(OpenRefresh::Running(started)));
     harness.finish();
 }
 
@@ -1695,4 +1698,86 @@ fn displayed_prs_prioritizes_open_issues_and_active_list_without_dropping_tail()
     // Clearing displayed PRs drops all surfaces.
     syncs.clear_displayed();
     assert!(syncs.displayed.numbers().is_empty());
+}
+
+#[test]
+fn begin_step_and_pause_all_track_active_refresh_elapsed_and_ignore_queued_work() {
+    let (mut syncs, harness) = after_a_first_sync(
+        "open-refresh-elapsed",
+        vec![
+            cross_references(&[], None, RATE_LIMIT),
+            answer(
+                serde_json::json!({
+                    "repository": {
+                        "openIssues": { "totalCount": 1 },
+                        "openPrs": { "totalCount": 0 },
+                        "issues": {
+                            "pageInfo": { "hasNextPage": true, "endCursor": "c1" },
+                            "nodes": []
+                        },
+                        "pullRequests": {
+                            "pageInfo": { "hasNextPage": false, "endCursor": null },
+                            "nodes": []
+                        }
+                    }
+                }),
+                RATE_LIMIT,
+            ),
+        ],
+    );
+    let t0 = Instant::now();
+
+    // Refresh queued behind an opened Issue's tree stays without an elapsed timer.
+    syncs.open_issue(&cpython(), 7);
+    syncs.refresh_open(&harness.db.store);
+    syncs.begin_step(t0);
+    assert_eq!(syncs.open_elapsed(), None);
+    assert_eq!(syncs.open_refresh(), Some(OpenRefresh::Queued));
+
+    while !syncs.trees.is_empty() {
+        drop(syncs.step(&harness.github, &harness.db.store).unwrap());
+    }
+    assert_eq!(syncs.open_elapsed(), None);
+
+    // Starting the refresh step starts its active timer from t0.
+    syncs.begin_step(t0);
+    assert_eq!(
+        syncs.open_elapsed(),
+        Some(crate::status::ActiveElapsed {
+            prior: Duration::ZERO,
+            since: t0,
+        })
+    );
+    drop(syncs.step(&harness.github, &harness.db.store).unwrap());
+    assert_eq!(
+        syncs.open_refresh(),
+        Some(OpenRefresh::Running(crate::status::ActiveElapsed {
+            prior: Duration::ZERO,
+            since: t0,
+        }))
+    );
+
+    // Pausing freezes accumulated elapsed time and clears the active timer until resumed.
+    syncs.wait_until(t0 + Duration::from_secs(60));
+    syncs.pause_all(t0 + Duration::from_secs(5));
+    assert_eq!(syncs.open_elapsed(), None);
+    assert_eq!(syncs.open_refresh(), Some(OpenRefresh::Queued));
+
+    let resumed = t0 + Duration::from_secs(65);
+    syncs.begin_step(resumed);
+    assert_eq!(
+        syncs.open_elapsed(),
+        Some(crate::status::ActiveElapsed {
+            prior: Duration::from_secs(5),
+            since: resumed,
+        })
+    );
+    assert_eq!(
+        syncs.open_refresh(),
+        Some(OpenRefresh::Running(crate::status::ActiveElapsed {
+            prior: Duration::from_secs(5),
+            since: resumed,
+        }))
+    );
+    harness.finish();
 }

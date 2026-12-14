@@ -46,11 +46,17 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
 - A colleague's Draft PR only Needs attention when it has a Review request. When it becomes ready for review,
   that counts as **New activity**.
 - A Bot backport's Stale review is counted once, on its Origin PR.
-- **Last seen** is recorded per PR and per Issue. Mark Seen, Archive and Mute move it, and so will Unmute and
-  a write to GitHub. Opening an item, opening it on GitHub or handing a PR to a review tool doesn't. It never
-  moves back.
+- **Last seen** is recorded per PR and per Issue. Mark Seen, Archive, Mute and an accepted write to GitHub
+  move it, and Unmute will too. Opening an item, opening it on GitHub or handing a PR to a review tool
+  doesn't. It never moves back.
+- An accepted Conversation comment or Close advances **Last seen** on the written item alone to the original
+  local submission time and clears **Marked unseen** in the same Store commit as the saved facts, while
+  keeping existing acknowledgements of Review requests, Stale reviews and failed CI. A PR write leaves its
+  linked Issue and sibling PRs alone. A refused write or an unresolved read-back leaves the mark unchanged,
+  and a late confirmation keeps a later Last seen.
 - **New activity** covers people's commits, comments and reviews, a failed Bot backport, and CI changes on an
-  **Own PR** or on a PR the user holds a Review on. Other bot activity and label changes do not count.
+  **Own PR** or on a PR the user holds a Review on. The user's own posts, a `MentionedEvent` on that item
+  with the same timestamp as one of the user's posts, other bot activity and label changes do not count.
 - A Bot backport has failed when the bot says it could not make it, which counts on the Origin PR, or when
   its CI fails, which counts on it and on its Origin PR. A CI change means CI reached a result, so a push that
   sets CI back to pending is no news.

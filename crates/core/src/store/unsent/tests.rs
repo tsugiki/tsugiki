@@ -239,7 +239,7 @@ fn accepted_comment_clears_matching_revision_and_keeps_newer_edit_intact() {
         .save_accepted_comment(
             (&cpython(), 1),
             comment(10, "<p>First draft</p>"),
-            Some(rev(2)),
+            (Some(rev(2)), OffsetDateTime::now_utc()),
         )
         .unwrap();
     let after_match = db
@@ -261,7 +261,11 @@ fn accepted_comment_clears_matching_revision_and_keeps_newer_edit_intact() {
         .save_unsent_text(key, Some("Newer edit".to_owned()), rev(4))
         .unwrap();
     db.store
-        .save_accepted_comment((&cpython(), 1), comment(11, "<p>Older</p>"), Some(rev(3)))
+        .save_accepted_comment(
+            (&cpython(), 1),
+            comment(11, "<p>Older</p>"),
+            (Some(rev(3)), OffsetDateTime::now_utc()),
+        )
         .unwrap();
     let after_older = db
         .reader

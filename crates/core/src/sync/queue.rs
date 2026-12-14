@@ -25,6 +25,15 @@ use crate::store::Store;
 /// first sync costs thousands, so it waits for the user.
 const TRIES: u8 = 10;
 
+/// State of the open Repository's Workbench refresh in the sync queue (#1214).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenRefresh {
+    /// Queued in the sync queue and waiting for its turn or retry.
+    Queued,
+    /// Running its refresh steps.
+    Running,
+}
+
 /// What a step of the queue did that the rest of the app can see.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Progress {
@@ -470,10 +479,57 @@ impl Syncs {
         Some(self.settings_of(self.open.as_ref()?))
     }
 
-    fn is_open(&self, repository: &RepositoryName) -> bool {
+    /// The Repository the window has open, if any.
+    pub fn open_repository(&self) -> Option<&RepositoryName> {
+        self.open.as_ref()
+    }
+
+    /// Whether `repository` is the Repository the window has open.
+    pub fn is_open(&self, repository: &RepositoryName) -> bool {
         self.open
             .as_ref()
             .is_some_and(|open| open.is_same(repository))
+    }
+
+    /// Whether the queue is paused waiting for GitHub's rate-limit points.
+    pub fn is_paused(&self) -> bool {
+        matches!(self.not_before, Some(Hold::Points(..)))
+    }
+
+    /// State of the open Repository's Workbench refresh in the queue, or nothing when none is queued or its
+    /// first sync is running (#1214).
+    pub fn open_refresh(&self) -> Option<OpenRefresh> {
+        let open = self.open.as_ref()?;
+        let queued = self
+            .queue
+            .iter()
+            .find(|queued| queued.sync.repository.is_same(open))
+            .filter(|queued| queued.sync.first_sync().is_none())?;
+        if queued.held_until.is_some()
+            || self.not_before.is_some()
+            || !queued.sync.has_started()
+            || !self.trees.is_empty()
+            || !self.searches.is_empty()
+        {
+            Some(OpenRefresh::Queued)
+        } else {
+            Some(OpenRefresh::Running)
+        }
+    }
+
+    /// Whether the next call to [`Self::step`] will run a step of the open Repository's refresh.
+    pub fn will_step_open_refresh(&self) -> bool {
+        let now = Instant::now();
+        let ready = self.queue.iter().any(|queued| queued.is_ready(now));
+        self.searches.is_empty()
+            && self.trees.is_empty()
+            && (ready || self.fills.is_empty())
+            && self
+                .next_sync()
+                .and_then(|at| self.queue.get(at))
+                .is_some_and(|queued| {
+                    self.is_open(&queued.sync.repository) && queued.sync.first_sync().is_none()
+                })
     }
 
     fn position(&self, repository: &RepositoryName) -> Option<usize> {

@@ -180,10 +180,11 @@ it("shows the comment and close in the Issue's Conversation after the core saves
     ],
   };
   core.saveUnsentText.mockResolvedValue(done);
+  const submittedAt = NOW.toISOString();
   core.postComment.mockImplementationOnce(() => {
     core.issue.mockResolvedValue(ok({ ...view, content: withComment }));
     changed();
-    return done;
+    return ok(submittedAt);
   });
   core.closeOnGithub.mockImplementationOnce(() => {
     core.issue.mockResolvedValue(ok({ ...view, state: "CLOSED", content: withComment }));
@@ -203,7 +204,7 @@ it("shows the comment and close in the Issue's Conversation after the core saves
   );
   await waitFor(() =>
     expect(core.closeOnGithub).toHaveBeenCalledExactlyOnceWith(
-      { repository: "python/cpython", number: 7, action: { kind: "completed" } },
+      { repository: "python/cpython", number: 7, action: { kind: "completed" }, submitted_at: submittedAt },
       expect.anything(),
     ),
   );

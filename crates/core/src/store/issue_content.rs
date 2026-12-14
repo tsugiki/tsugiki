@@ -6,8 +6,10 @@ use rusqlite::{OptionalExtension, Row, Transaction, named_params};
 use time::OffsetDateTime;
 
 use super::Connection;
+use super::activity;
 use super::columns::{EventColumn, NodeColumn, UnixTime};
 use super::unsent;
+use crate::facts::activity::{Activity, ActivityKind};
 use crate::facts::issue_content::{Comment, IssueComment, IssueContent, IssueEvent};
 use crate::facts::pull_requests::NodeId;
 use crate::facts::unsent::{UnsentPlace, UnsentRevision};
@@ -86,13 +88,14 @@ pub(super) fn save_in(
     Ok(())
 }
 
-/// Appends a confirmed comment if the same GitHub comment wasn't already kept, and clears the matching
-/// Unsent text revision and pending check in the same transaction (#394).
+/// Appends a confirmed comment if the same GitHub comment wasn't already kept, clears the matching Unsent
+/// text revision and pending check (#394), records the comment on the item's activity timeline, and advances
+/// Last seen to `seen_at` while clearing Marked unseen (#395) in one transaction.
 pub(super) fn save_accepted_comment(
     connection: &mut Connection,
     (repository, number): (&RepositoryName, u32),
     comment: &IssueComment,
-    revision: Option<UnsentRevision>,
+    (revision, seen_at): (Option<UnsentRevision>, OffsetDateTime),
 ) -> rusqlite::Result<()> {
     let transaction = connection.transaction()?;
     let position: Option<u32> = transaction
@@ -112,6 +115,15 @@ pub(super) fn save_accepted_comment(
         let place = UnsentPlace::Conversation { number };
         unsent::clear_accepted(&transaction, repository, &place, revision)?;
     }
+    if let Some(author) = &comment.comment.author {
+        let event = Activity {
+            kind: ActivityKind::Comment,
+            who: author.clone(),
+            at: comment.comment.created_at,
+        };
+        activity::save_event(&transaction, repository, number, &event)?;
+    }
+    activity::seen_by_write_in(&transaction, repository, number, seen_at)?;
     transaction.commit()
 }
 

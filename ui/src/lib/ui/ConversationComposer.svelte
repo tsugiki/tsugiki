@@ -168,8 +168,8 @@
     void post();
   }
 
-  async function post(): Promise<boolean> {
-    if (cannotSend) return false;
+  async function post(): Promise<string | null> {
+    if (cannotSend) return null;
     const submittedBody = body;
     const submittedRevision = revision;
     const sent: SendState = { kind: "sending", body: submittedBody, revision: submittedRevision };
@@ -182,10 +182,10 @@
     });
     if (answer.status === "ok") {
       const clearedRevision = submittedRevision + 1;
-      if (activeSends.get(item)?.revision !== submittedRevision) return true;
+      if (activeSends.get(item)?.revision !== submittedRevision) return answer.data;
       if (destroyed) {
         activeSends.set(item, { kind: "accepted", revision: clearedRevision });
-        return true;
+        return answer.data;
       }
       activeSends.delete(item);
       clearTimer();
@@ -193,7 +193,7 @@
       body = "";
       revision = clearedRevision;
       onunsent?.({ revision: clearedRevision, state: { kind: "empty" } });
-      return true;
+      return answer.data;
     }
     const { error } = answer;
     const failed: SendState =
@@ -208,7 +208,7 @@
     if (activeSends.get(item)?.revision === submittedRevision) {
       activeSends.set(item, failed);
     }
-    return false;
+    return null;
   }
 </script>
 

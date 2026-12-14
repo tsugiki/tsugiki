@@ -353,3 +353,47 @@ fn a_repository_opened_without_a_token_shows_its_last_sync() {
     };
     assert_eq!(last_sync, never);
 }
+
+static OPENED_THEN_CONNECTED: ScriptedGh = ScriptedGh::new();
+
+fn gh_opened_then_connected() -> io::Result<GhOutput> {
+    OPENED_THEN_CONNECTED.answer()
+}
+
+#[test]
+fn a_repository_opened_without_a_token_publishes_its_refresh_schedule_once_a_token_arrives() {
+    let (folders, _folder) = temp_folders("no-token-refresh-schedule");
+    after_a_finished_sync(&folders);
+    let _asked = OPENED_THEN_CONNECTED.script(vec![GhAnswer::Missing, GhAnswer::Token]);
+    let (synced, last_syncs) = mpsc::channel();
+    let (passed, schedules) = mpsc::channel();
+    let board = quiet_board()
+        .with_last_syncs(Box::new(move |last: &LastSync| {
+            pass_on(&synced, last.clone());
+        }))
+        .with_refresh_schedule(Box::new(move |schedule: Option<&RefreshSchedule>| {
+            pass_on(&passed, schedule.cloned());
+        }));
+    let (quiet, _asked) = quiet_repository();
+    let access = GitHubAccess {
+        token_from: gh_alone(gh_opened_then_connected),
+        ..quiet
+    };
+    let session = Session::start(board, Ok(folders), reaching(access), HOURLY);
+
+    // Opening while waiting for a token shows the last sync and publishes no countdown yet.
+    session.fetching().sync(gcmon());
+    let _ = last_syncs.recv_timeout(PLENTY).unwrap();
+    assert_eq!(schedules.try_recv(), Err(TryRecvError::Empty));
+
+    // Once Try again finds a token, the queued Repository connects, refreshes, and schedules the next one.
+    session.fetching().refresh();
+    wait_for_schedule(&schedules, |schedule| match schedule {
+        Some(RefreshSchedule {
+            repository,
+            state: RefreshState::Scheduled { .. },
+        }) if repository == gcmon() => Some(()),
+        _ => None,
+    });
+    session.stop(PLENTY);
+}

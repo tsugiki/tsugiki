@@ -51,7 +51,13 @@ fn closing_rejects_an_answer_for_another_repository_or_a_failed_save() {
             duplicate: None,
             repository,
         };
-        let error = keep_close(board, &store, &context, (&item, observed)).unwrap_err();
+        let error = keep_close(
+            board,
+            &store,
+            &context,
+            (&item, observed, Some(OffsetDateTime::now_utc())),
+        )
+        .unwrap_err();
         assert_eq!(error.kind, ErrorKind::WriteOutcomeUnknown);
         error.message
     };
@@ -153,8 +159,8 @@ fn waiting_writes_go_ahead_of_refresh_and_conversation_reads_in_order() {
             action: WriteAction::Comment {
                 body: "Thanks".to_owned(),
                 revision: UnsentRevision::new(1),
-                sent_at: OffsetDateTime::now_utc(),
             },
+            sent_at: OffsetDateTime::now_utc(),
             wait: WriteWait {
                 reply: reply(),
                 checking: Default::default(),
@@ -187,6 +193,7 @@ fn waiting_writes_go_ahead_of_refresh_and_conversation_reads_in_order() {
     let late = WriteAsk {
         item: item(4),
         action: WriteAction::Close(crate::fetching::CloseAction::PullRequest),
+        sent_at: OffsetDateTime::now_utc(),
         wait: WriteWait {
             reply: reply(),
             checking: Default::default(),
@@ -381,8 +388,8 @@ fn pending_comment_checks_skip_other_places_and_report_store_errors() {
                 action: WriteAction::Comment {
                     body: "Lost".to_owned(),
                     revision: UnsentRevision::new(2),
-                    sent_at: now,
                 },
+                sent_at: now,
                 wait: WriteWait {
                     reply,
                     checking: CheckingWrite(None),

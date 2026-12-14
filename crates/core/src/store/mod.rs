@@ -98,6 +98,38 @@ const STOPPED: &str = "Tsugiki's database stopped working. Restart Tsugiki to op
 
 type Job = Box<dyn FnOnce(&mut Connection) + Send>;
 
+/// The facts GitHub returned for a closed or read-back Issue or PR (#395).
+pub(crate) enum ClosedItem {
+    Issue(IssueFacts, ItemActivity),
+    PullRequest(Box<PullRequestFacts>, ItemActivity),
+}
+
+fn save_close_result_in(
+    connection: &mut Connection,
+    repository: &RepositoryName,
+    item: &ClosedItem,
+    seen_at: Option<OffsetDateTime>,
+) -> rusqlite::Result<()> {
+    let transaction = connection.transaction()?;
+    let number = match item {
+        ClosedItem::Issue(facts, activity) => {
+            let (issues, events) = (std::slice::from_ref(facts), std::slice::from_ref(activity));
+            issues::save_in(&transaction, repository, issues, events)?;
+            facts.number
+        }
+        ClosedItem::PullRequest(facts, activity) => {
+            let saving = (std::slice::from_ref(facts.as_ref()), FirstSave::Loaded);
+            let events = std::slice::from_ref(activity);
+            pull_requests::save_in(&transaction, repository, saving, events)?;
+            facts.number
+        }
+    };
+    if let Some(at) = seen_at {
+        activity::seen_by_write_in(&transaction, repository, number, at)?;
+    }
+    transaction.commit()
+}
+
 /// The open database.
 pub struct Store {
     jobs: Arc<Sender<Job>>,
@@ -574,13 +606,14 @@ impl Store {
         saved.map_err(saying(CANT_WRITE))
     }
 
-    /// Keeps a comment GitHub accepted on an Issue or PR, and clears the matching Unsent text revision and
-    /// pending read-back in the same transaction (#394).
+    /// Keeps a comment GitHub accepted on an Issue or PR, clears the matching Unsent text revision and
+    /// pending read-back (#394), and advances Last seen to `seen_at` while clearing Marked unseen (#395) in
+    /// one transaction.
     pub(crate) fn save_accepted_comment(
         &self,
         (repository, number): (&RepositoryName, u32),
         comment: IssueComment,
-        revision: Option<UnsentRevision>,
+        (revision, seen_at): (Option<UnsentRevision>, OffsetDateTime),
     ) -> Result<(), Error> {
         let repository = repository.clone();
         let save = move |connection: &mut Connection| {
@@ -588,8 +621,23 @@ impl Store {
                 connection,
                 (&repository, number),
                 &comment,
-                revision,
+                (revision, seen_at),
             )
+        };
+        self.call(save)?.map_err(saying(CANT_WRITE))
+    }
+
+    /// Keeps a closed or read-back Issue or PR and, when `seen_at` is given, advances Last seen and clears
+    /// Marked unseen on that item in one transaction (#395).
+    pub(crate) fn save_close_result(
+        &self,
+        repository: &RepositoryName,
+        item: ClosedItem,
+        seen_at: Option<OffsetDateTime>,
+    ) -> Result<(), Error> {
+        let repository = repository.clone();
+        let save = move |connection: &mut Connection| {
+            save_close_result_in(connection, &repository, &item, seen_at)
         };
         self.call(save)?.map_err(saying(CANT_WRITE))
     }

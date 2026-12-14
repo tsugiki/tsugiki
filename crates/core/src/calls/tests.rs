@@ -878,8 +878,12 @@ fn saving_unsent_text_goes_straight_to_the_store_without_using_the_session_threa
         calls
             .post_comment(
                 (cpython(), 42),
-                ("hello".to_owned(), UnsentRevision::new(0)),
-                None
+                (
+                    "hello".to_owned(),
+                    UnsentRevision::new(0),
+                    SubmittedAt::now(),
+                ),
+                None,
             )
             .unwrap_err()
             .kind,

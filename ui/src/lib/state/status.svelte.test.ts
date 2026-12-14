@@ -1,13 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { commands, events } from "$lib/data/bindings";
 import { HOUR_POINTS, OCTOCAT_ONLINE, statusOf } from "$lib/testing/fixtures";
-import { isOffline, StatusState, type RepositoryMirror, type Status } from "./status.svelte";
+import {
+  isOffline,
+  projectRefreshSchedule,
+  StatusState,
+  type RepositoryMirror,
+  type Status,
+} from "./status.svelte";
 
 vi.mock("$lib/data/bindings", () => ({
   commands: {
     status: vi.fn(),
     lastSync: vi.fn(),
     syncActivity: vi.fn(),
+    refreshSchedule: vi.fn(),
+    timeRunning: vi.fn(),
     hourPoints: vi.fn(),
     pointsBack: vi.fn(),
     inFlight: vi.fn(),
@@ -23,6 +31,7 @@ vi.mock("$lib/data/bindings", () => ({
     statusChanged: { listen: vi.fn() },
     lastSyncChanged: { listen: vi.fn() },
     syncActivityChanged: { listen: vi.fn() },
+    refreshScheduleChanged: { listen: vi.fn() },
     hourPointsChanged: { listen: vi.fn() },
     pointsBackChanged: { listen: vi.fn() },
     inFlightChanged: { listen: vi.fn() },
@@ -68,6 +77,8 @@ describe("StatusState's last sync", () => {
     vi.resetAllMocks();
     catchListener();
     vi.mocked(commands.status).mockResolvedValue(online);
+    vi.mocked(commands.refreshSchedule).mockResolvedValue(null);
+    vi.mocked(commands.timeRunning).mockResolvedValue(0);
   });
 
   describe("the sync under way", () => {
@@ -116,6 +127,210 @@ describe("StatusState's last sync", () => {
       const state = new StatusState();
       await state.load();
       expect(state.syncActivity).toBeNull();
+    });
+  });
+
+  describe("the refresh schedule", () => {
+    const schedule = {
+      repository: "python/cpython",
+      state: {
+        kind: "scheduled",
+        started_ms: 10_000,
+        due_ms: 190_000,
+      },
+    } as const;
+    const catchSchedule = () => {
+      const listener = vi.fn<(payload: typeof schedule | null) => void>();
+      vi.mocked(events.refreshScheduleChanged.listen).mockImplementation(async (callback) => {
+        listener.mockImplementation((payload) => {
+          callback({ event: "refresh-schedule-changed", id: 1, payload });
+        });
+        return () => {};
+      });
+      return listener;
+    };
+
+    it("projects snapshots onto performance.now() with the calibrated offset regardless of IPC delay", async () => {
+      const now = vi.spyOn(performance, "now").mockReturnValueOnce(100).mockReturnValueOnce(104);
+      try {
+        catchLastSync();
+        const changed = catchSchedule();
+        // At performance.now() midpoint 102 ms, the core's Started clock is at 602 ms -> offset = -500 ms.
+        vi.mocked(commands.timeRunning).mockResolvedValue(602);
+        vi.mocked(commands.refreshSchedule).mockResolvedValue(schedule);
+        const state = new StatusState();
+        await state.load();
+        expect(state.refreshSchedule).toEqual({
+          repository: "python/cpython",
+          state: { kind: "scheduled", startedAt: 9_500, dueAt: 189_500 },
+        });
+
+        // A delayed event handled 5 seconds later keeps the exact same deadline instead of shifting +5s.
+        now.mockReturnValue(5_102);
+        changed(schedule);
+        expect(state.refreshSchedule).toEqual({
+          repository: "python/cpython",
+          state: { kind: "scheduled", startedAt: 9_500, dueAt: 189_500 },
+        });
+      } finally {
+        now.mockRestore();
+      }
+    });
+
+    it("re-projects a schedule event that arrived before timeRunning calibrated the clock offset", async () => {
+      const now = vi.spyOn(performance, "now").mockReturnValue(200);
+      try {
+        catchLastSync();
+        const changed = catchSchedule();
+        vi.mocked(commands.timeRunning).mockImplementation(async () => {
+          changed(schedule);
+          return 700;
+        });
+        const state = new StatusState();
+        await state.load();
+        // offset = 200 - 700 = -500 ms.
+        expect(state.refreshSchedule).toEqual({
+          repository: "python/cpython",
+          state: { kind: "scheduled", startedAt: 9_500, dueAt: 189_500 },
+        });
+      } finally {
+        now.mockRestore();
+      }
+    });
+
+    it("re-calibrates after a slow startup round trip and keeps the narrowest sample", async () => {
+      const now = vi
+        .spyOn(performance, "now")
+        // 1st sample during load(): 5000 ms round trip -> skewed offset (+2000 ms instead of -500 ms).
+        .mockReturnValueOnce(100)
+        .mockReturnValueOnce(5_100)
+        // 2nd sample at end of load(): 6000 ms (worse) -> ignored; keeps previous offset and stays > 100 ms.
+        .mockReturnValueOnce(5_200)
+        .mockReturnValueOnce(11_200)
+        // 3rd sample triggered by a later scheduled event: rejects -> keeps previous offset.
+        .mockReturnValueOnce(11_300)
+        // 4th sample triggered by the next scheduled event: 2 ms round trip -> snaps to -500 ms and stops.
+        .mockReturnValueOnce(12_000)
+        .mockReturnValueOnce(12_002);
+      try {
+        catchLastSync();
+        const changed = catchSchedule();
+        vi.mocked(commands.timeRunning)
+          .mockResolvedValueOnce(600)
+          .mockResolvedValueOnce(5_700)
+          .mockRejectedValueOnce(new Error("busy"))
+          .mockResolvedValueOnce(12_501);
+        vi.mocked(commands.refreshSchedule).mockResolvedValue(schedule);
+        const state = new StatusState();
+        await state.load();
+        // Still holding the initial skewed offset (midpoint 2600 - 600 = +2000) after the worse 2nd sample.
+        expect(state.refreshSchedule).toEqual({
+          repository: "python/cpython",
+          state: { kind: "scheduled", startedAt: 12_000, dueAt: 192_000 },
+        });
+        expect(state.error).toBeUndefined();
+
+        // A failing background recalibration leaves the previous offset intact without setting an error.
+        changed(schedule);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(state.refreshSchedule).toEqual({
+          repository: "python/cpython",
+          state: { kind: "scheduled", startedAt: 12_000, dueAt: 192_000 },
+        });
+        expect(state.error).toBeUndefined();
+
+        // Next scheduled event gets a tight 2 ms round trip (midpoint 12001 - 12501 = -500) and stops
+        // retrying.
+        changed(schedule);
+        await vi.waitFor(() => {
+          expect(state.refreshSchedule).toEqual({
+            repository: "python/cpython",
+            state: { kind: "scheduled", startedAt: 9_500, dueAt: 189_500 },
+          });
+        });
+        const callsAfterTight = vi.mocked(commands.timeRunning).mock.calls.length;
+        changed(schedule);
+        await Promise.resolve();
+        expect(vi.mocked(commands.timeRunning).mock.calls.length).toBe(callsAfterTight);
+      } finally {
+        now.mockRestore();
+      }
+    });
+
+    it("loads account status and last sync without waiting for timeRunning(), then projects the schedule", async () => {
+      const now = vi.spyOn(performance, "now").mockReturnValue(200);
+      try {
+        catchLastSync();
+        catchSchedule();
+        let finishCalibration!: (running: number) => void;
+        vi.mocked(commands.timeRunning).mockImplementation(
+          () =>
+            new Promise<number>((resolve) => {
+              finishCalibration = resolve;
+            }),
+        );
+        vi.mocked(commands.lastSync).mockResolvedValue(synced);
+        vi.mocked(commands.refreshSchedule).mockResolvedValue(schedule);
+
+        const state = new StatusState();
+        const loading = state.load();
+        await vi.waitFor(() => {
+          expect(state.status).toEqual(online);
+          expect(state.lastSync).toEqual(synced);
+        });
+        expect(state.refreshSchedule).toBeNull();
+
+        finishCalibration(700);
+        await loading;
+        expect(state.refreshSchedule).toEqual({
+          repository: "python/cpython",
+          state: { kind: "scheduled", startedAt: 9_500, dueAt: 189_500 },
+        });
+      } finally {
+        now.mockRestore();
+      }
+    });
+
+    it("handles null clock offsets and passes through queued and running snapshots", async () => {
+      expect(projectRefreshSchedule(null, -500)).toBeNull();
+      expect(projectRefreshSchedule(schedule, null)).toBeNull();
+      expect(
+        projectRefreshSchedule({ repository: "python/cpython", state: { kind: "queued" } }, null),
+      ).toEqual({ repository: "python/cpython", state: { kind: "queued" } });
+      expect(
+        projectRefreshSchedule({ repository: "python/cpython", state: { kind: "running" } }, null),
+      ).toEqual({ repository: "python/cpython", state: { kind: "running" } });
+
+      catchLastSync();
+      catchSchedule();
+      vi.mocked(commands.timeRunning).mockResolvedValue(null);
+      vi.mocked(commands.refreshSchedule).mockResolvedValue(schedule);
+      const state = new StatusState();
+      await state.load();
+      expect(state.refreshSchedule).toBeNull();
+    });
+
+    it("follows the core, down to nothing", async () => {
+      catchLastSync();
+      const changed = catchSchedule();
+      vi.mocked(commands.refreshSchedule).mockResolvedValue(schedule);
+      const state = new StatusState();
+      await state.load();
+      changed(null);
+      expect(state.refreshSchedule).toBeNull();
+    });
+
+    it("lets an event that arrives while asking win, even one that says nothing", async () => {
+      catchLastSync();
+      const changed = catchSchedule();
+      vi.mocked(commands.refreshSchedule).mockImplementation(async () => {
+        changed(null);
+        return schedule;
+      });
+      const state = new StatusState();
+      await state.load();
+      expect(state.refreshSchedule).toBeNull();
     });
   });
 
@@ -563,6 +778,8 @@ describe("StatusState's last sync", () => {
 describe("StatusState", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(commands.refreshSchedule).mockResolvedValue(null);
+    vi.mocked(commands.timeRunning).mockResolvedValue(0);
   });
 
   it("holds what the core says when the window loads", async () => {

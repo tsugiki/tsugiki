@@ -1,7 +1,8 @@
 import {
   commands,
   type CloseAction,
-  type CloseInput,
+  type CloseInput_Deserialize as CloseInput,
+  type Error_Serialize,
   type SavedUnsent,
   type UnsentKey_Deserialize as UnsentKey,
   type UnsentRevision,
@@ -17,7 +18,8 @@ export function saveUnsentText(key: UnsentKey, body: string | null, revision: Un
   return ask(() => commands.saveUnsentText(key, body, revision));
 }
 
-/** Posts the draft to the selected Issue or PR, keeping an interrupted call's error for the composer. */
+/** Posts the draft to the selected Issue or PR, returning its submission timestamp once kept and keeping an
+ * interrupted call's error for the composer. */
 export function postComment(
   repository: string,
   number: number,
@@ -36,8 +38,10 @@ export function closeItem(input: CloseInput, onChecking: () => void) {
   return withWriteCheck((checking) => commands.closeOnGithub(input, checking), onChecking);
 }
 
-function withWriteCheck(
-  send: (checking: Channel<boolean>) => ReturnType<typeof commands.postComment>,
+function withWriteCheck<T>(
+  send: (
+    checking: Channel<boolean>,
+  ) => Promise<{ status: "ok"; data: T } | { status: "error"; error: Error_Serialize }>,
   onChecking: () => void,
 ) {
   return ask(() => {

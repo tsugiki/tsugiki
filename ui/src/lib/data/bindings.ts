@@ -26,6 +26,8 @@ export const commands = {
 	lastSync: () => __TAURI_INVOKE<LastSync_Serialize | null>("last_sync"),
 	/**  What the queue of syncs is doing, for a window that has just loaded. */
 	syncActivity: () => __TAURI_INVOKE<SyncActivity_Serialize | null>("sync_activity"),
+	/**  The open Repository's automatic Workbench refresh schedule, for a window that has just loaded (#1214). */
+	refreshSchedule: () => __TAURI_INVOKE<RefreshScheduleSnapshot | null>("refresh_schedule"),
 	/**
 	 *  The hour's GitHub points, for a window that has just loaded. Nothing, until GitHub's first answer of the
 	 *  run says, and from the hour's reset until an answer of the next hour says.
@@ -366,10 +368,13 @@ export const commands = {
 	 *  (#394).
 	 */
 	saveUnsentText: (key: UnsentKey_Deserialize, body: string | null, revision: UnsentRevision) => typedError<null, Error_Serialize>(__TAURI_INVOKE("save_unsent_text", { key, body, revision })),
-	/**  Posts a comment on an Issue or PR and waits for GitHub and the Store off the window's thread. */
-	postComment: (input: CommentInput, checking: Channel<boolean>) => typedError<null, Error_Serialize>(__TAURI_INVOKE("post_comment", { input, checking })),
+	/**
+	 *  Posts a comment on an Issue or PR and waits for GitHub and the Store off the window's thread.
+	 *  Returns the local submission timestamp captured when the app accepted the action (#395).
+	 */
+	postComment: (input: CommentInput, checking: Channel<boolean>) => typedError<SubmittedAt_Serialize, Error_Serialize>(__TAURI_INVOKE("post_comment", { input, checking })),
 	/**  Closes an Issue or PR and waits for GitHub and the Store off the window's thread. */
-	closeOnGithub: (input: CloseInput, checking: Channel<boolean>) => typedError<null, Error_Serialize>(__TAURI_INVOKE("close_on_github", { input, checking })),
+	closeOnGithub: (input: CloseInput_Deserialize, checking: Channel<boolean>) => typedError<null, Error_Serialize>(__TAURI_INVOKE("close_on_github", { input, checking })),
 	/**
 	 *  Where the picked word is defined, which the Definition peek shows (#438). It waits on ty, which reads the
 	 *  Lookup checkout, and on ty's start if it hasn't started, and never on GitHub, so it works offline at any
@@ -448,6 +453,7 @@ export const events = {
 	newVersionFound: makeEvent<NewVersionFound, NewVersionFound>("new-version-found"),
 	pointsBackChanged: makeEvent<PointsBackChanged_Serialize, PointsBackChanged_Deserialize>("points-back-changed"),
 	readFailed: makeEvent<ReadFailed, ReadFailed>("read-failed"),
+	refreshScheduleChanged: makeEvent<RefreshScheduleChanged_Serialize, RefreshScheduleChanged_Deserialize>("refresh-schedule-changed"),
 	repositorySyncChanged: makeEvent<RepositorySyncChanged, RepositorySyncChanged>("repository-sync-changed"),
 	statusChanged: makeEvent<StatusChanged_Serialize, StatusChanged_Deserialize>("status-changed"),
 	syncActivityChanged: makeEvent<SyncActivityChanged_Serialize, SyncActivityChanged_Deserialize>("sync-activity-changed"),
@@ -919,10 +925,20 @@ export type CloningChanged_Serialize = Cloning | null;
 /**  The close actions the Detail pane can send to GitHub. */
 export type CloseAction = { kind: "completed" } | { kind: "not_planned" } | { kind: "duplicate"; repository: RepositoryName; number: number } | { kind: "pull_request" };
 
-export type CloseInput = {
+export type CloseInput = CloseInput_Serialize | CloseInput_Deserialize;
+
+export type CloseInput_Deserialize = {
 	repository: RepositoryName,
 	number: number,
 	action: CloseAction,
+	submitted_at?: SubmittedAt_Deserialize | null,
+};
+
+export type CloseInput_Serialize = {
+	repository: RepositoryName,
+	number: number,
+	action: CloseAction,
+	submitted_at: SubmittedAt_Serialize | null,
 };
 
 /**  Some lines of a hit's file. */
@@ -3465,6 +3481,39 @@ export type Reference = {
 	url: string,
 };
 
+/**
+ *  Sent when the open Repository's automatic Workbench refresh schedule changes, so the status bar can draw
+ *  its countdown ring or status (#1214).
+ */
+export type RefreshScheduleChanged = RefreshScheduleChanged_Serialize | RefreshScheduleChanged_Deserialize;
+
+/**
+ *  Sent when the open Repository's automatic Workbench refresh schedule changes, so the status bar can draw
+ *  its countdown ring or status (#1214).
+ */
+export type RefreshScheduleChanged_Deserialize = RefreshScheduleSnapshot | null;
+
+/**
+ *  Sent when the open Repository's automatic Workbench refresh schedule changes, so the status bar can draw
+ *  its countdown ring or status (#1214).
+ */
+export type RefreshScheduleChanged_Serialize = RefreshScheduleSnapshot | null;
+
+/**  Wire snapshot of [`RefreshSchedule`] sent to the window (#1214). */
+export type RefreshScheduleSnapshot = {
+	repository: RepositoryName,
+	state: RefreshStateSnapshot,
+};
+
+/**  Wire snapshot of [`RefreshState`] sent to the window. */
+export type RefreshStateSnapshot = 
+/**  Counting down from `started_ms` to `due_ms`, in monotonic milliseconds since app start. */
+{ kind: "scheduled"; started_ms: number; due_ms: number } | 
+/**  A Workbench refresh for the open Repository is queued and waiting to run. */
+{ kind: "queued" } | 
+/**  A Workbench refresh for the open Repository is running. */
+{ kind: "running" };
+
 /**  The background refreshes that ran while the window drew frames. */
 export type Refreshes = {
 	count: number,
@@ -4324,6 +4373,15 @@ original: number | null };
  *  until they submit it on github.com.
  */
 export type Submission = "submitted" | "pending";
+
+/**  The local moment the app accepted a write action, carried across the Comment and close steps (#395). */
+export type SubmittedAt = SubmittedAt_Serialize | SubmittedAt_Deserialize;
+
+/**  The local moment the app accepted a write action, carried across the Comment and close steps (#395). */
+export type SubmittedAt_Deserialize = string;
+
+/**  The local moment the app accepted a write action, carried across the Comment and close steps (#395). */
+export type SubmittedAt_Serialize = string;
 
 /**  The work under way in the queue of syncs. */
 export type SyncActivity = SyncActivity_Serialize | SyncActivity_Deserialize;

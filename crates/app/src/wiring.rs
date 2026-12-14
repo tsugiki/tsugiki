@@ -25,8 +25,8 @@ use crate::{
     Acted, Changed, CloningChanged, FailedHeads, HeadsFetchFailed, HeadsFetched, HourPointsChanged,
     InFlightChanged, LanguageServersChanged, LastSyncChanged, MirrorProblemChanged,
     MirrorQuestionChanged, MirrorStatesChanged, MirrorsHeld, MirrorsHeldChanged, NewVersionFound,
-    PickPath, Picker, PointsBackChanged, ReadFailed, RepositorySyncChanged, StatusChanged,
-    SyncActivityChanged, TextSearchChanged, UndoChanged,
+    PickPath, Picker, PointsBackChanged, ReadFailed, RefreshScheduleChanged, RepositorySyncChanged,
+    Started, StatusChanged, SyncActivityChanged, TextSearchChanged, UndoChanged,
 };
 
 /// How often the open Repository refreshes: a refresh costs a few points, and this is about 60 points an
@@ -112,9 +112,11 @@ fn status_board<R: Runtime>(app: &AppHandle<R>, following: MirrorRequests) -> St
     let mut status_state = WindowState::manage(app, Status::default(), "the status");
     let mut sync_state = WindowState::manage(app, None, "the last sync");
     let mut activity_state = WindowState::manage(app, None, "the sync activity");
+    let mut schedule_state = WindowState::manage(app, None, "the refresh schedule");
     let mut points_state = WindowState::manage(app, None, "the hour's points");
     let mut back_state = WindowState::manage(app, None, "the time the points come back");
     let mut in_flight_state = WindowState::manage(app, None, "the request in flight");
+    let started = app.state::<Started>().instant();
     let changes_handle = app.clone();
     let failed_reads_handle = app.clone();
     let repository_syncs_handle = app.clone();
@@ -144,6 +146,11 @@ fn status_board<R: Runtime>(app: &AppHandle<R>, following: MirrorRequests) -> St
     }))
     .with_sync_activity(Box::new(move |activity| {
         activity_state.set(activity.cloned(), SyncActivityChanged);
+    }))
+    .with_refresh_schedule(Box::new(move |schedule| {
+        schedule_state.set(schedule.cloned(), |current| {
+            RefreshScheduleChanged(current.map(|next| next.snapshot(started)))
+        });
     }))
     .with_hour_points(Box::new(move |points| {
         points_state.set(points.copied(), HourPointsChanged);

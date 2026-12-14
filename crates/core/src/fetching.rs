@@ -64,6 +64,26 @@ pub struct MirrorWant {
     pub patches: Vec<PatchesOf>,
 }
 
+/// The local moment the app accepted a write action, carried across the Comment and close steps (#395).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(transparent)]
+pub struct SubmittedAt(
+    #[serde(with = "time::serde::rfc3339")]
+    #[specta(type = String)]
+    OffsetDateTime,
+);
+
+impl SubmittedAt {
+    /// Captures the current local UTC timestamp when the app accepts a write action.
+    pub fn now() -> Self {
+        Self(OffsetDateTime::now_utc())
+    }
+
+    pub(crate) fn at(self) -> OffsetDateTime {
+        self.0
+    }
+}
+
 /// The close actions the Detail pane can send to GitHub.
 #[derive(Debug, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -82,7 +102,6 @@ pub(crate) enum WriteAction {
     Comment {
         body: String,
         revision: UnsentRevision,
-        sent_at: OffsetDateTime,
     },
     Close(CloseAction),
 }
@@ -92,6 +111,7 @@ pub(crate) enum WriteAction {
 pub(crate) struct WriteAsk {
     pub(crate) item: Item,
     pub(crate) action: WriteAction,
+    pub(crate) sent_at: OffsetDateTime,
     pub(crate) wait: WriteWait,
 }
 
@@ -780,22 +800,22 @@ impl Fetching {
         number: u32,
         body: String,
     ) -> Result<(), Error> {
-        self.send_comment((repository, number), (body, UnsentRevision::new(1)), None)
+        self.send_comment(
+            (repository, number),
+            (body, UnsentRevision::new(1), OffsetDateTime::now_utc()),
+            None,
+        )
     }
 
     pub(crate) fn send_comment(
         &self,
         item: (RepositoryName, u32),
-        (body, revision): (String, UnsentRevision),
+        (body, revision, sent_at): (String, UnsentRevision, OffsetDateTime),
         checking: Option<Box<dyn FnOnce() + Send>>,
     ) -> Result<(), Error> {
         self.write_item(
             item,
-            WriteAction::Comment {
-                body,
-                revision,
-                sent_at: OffsetDateTime::now_utc(),
-            },
+            (WriteAction::Comment { body, revision }, sent_at),
             checking,
         )
     }
@@ -803,7 +823,7 @@ impl Fetching {
     pub(crate) fn write_item(
         &self,
         (repository, number): (RepositoryName, u32),
-        action: WriteAction,
+        (action, sent_at): (WriteAction, OffsetDateTime),
         checking: Option<Box<dyn FnOnce() + Send>>,
     ) -> Result<(), Error> {
         let (reply, answer) = mpsc::channel();
@@ -811,6 +831,7 @@ impl Fetching {
             .send(SessionMessage::Write(WriteAsk {
                 item: Item { repository, number },
                 action,
+                sent_at,
                 wait: WriteWait {
                     reply,
                     checking: CheckingWrite(checking),

@@ -1760,3 +1760,123 @@ fn a_closed_pr_whose_check_cant_run_shows_why_and_waits_on_nobody() {
     assert_eq!(world.why(10), [Why::ReviewRequested]);
     world.finish();
 }
+
+fn post_accepted_comments(
+    world: &World,
+    numbers: &[u32],
+    posted_at: OffsetDateTime,
+    sent_at: OffsetDateTime,
+) {
+    use crate::facts::issue_content::{Comment, CommentId, IssueComment, IssueContent};
+    use crate::facts::pull_requests::NodeId;
+
+    for &number in numbers {
+        world
+            .db
+            .store
+            .save_issue_content(
+                &cpython(),
+                number,
+                IssueContent {
+                    id: Some(NodeId::new(format!("PR_{number}"))),
+                    body_html: String::new(),
+                    comments: vec![],
+                    earlier_comments: 0,
+                    events: vec![],
+                    earlier_events: 0,
+                    opened_at: None,
+                },
+            )
+            .unwrap();
+        let comment = IssueComment {
+            id: Some(CommentId::new(u64::from(number) + 100)),
+            comment: Comment {
+                author: Some(me()),
+                created_at: posted_at,
+                body_html: "<p>Replied</p>".to_owned(),
+                hidden: None,
+            },
+        };
+        world
+            .db
+            .store
+            .save_accepted_comment((&cpython(), number), comment, sent_at)
+            .unwrap();
+    }
+}
+
+#[test]
+fn an_accepted_write_clears_earlier_news_keeps_later_news_and_preserves_standing_causes() {
+    let world = World::new("attention-accepted-write");
+    let (before_write, sent_at, posted_at, after_write) =
+        (hours_ago(4), hours_ago(3), hours_ago(2), hours_ago(1));
+
+    world.has_issues(vec![issue(10)]);
+    let pr3 = PullRequestFacts {
+        ci: Some(CiState::Failure),
+        ..own(3)
+    };
+    world.has(vec![
+        fixing_too(requested(1), 10),
+        fixing_too(own(2), 10),
+        pr3,
+        requested(5),
+        requested(6),
+    ]);
+    world.reviewed_and_moved(reviewed_by_me(4), 'a', 'b');
+    world.happened(5, vec![review_requested(hours_ago(5))]);
+    world.happened(6, vec![review_requested(hours_ago(5))]);
+    world.mark_seen(world.seen(6));
+    world.happened(
+        5,
+        vec![
+            Activity {
+                kind: ActivityKind::Comment,
+                who: colleague(),
+                at: before_write,
+            },
+            Activity {
+                kind: ActivityKind::Comment,
+                who: colleague(),
+                at: after_write,
+            },
+            Activity {
+                kind: ActivityKind::Mentioned,
+                who: me(),
+                at: posted_at,
+            },
+        ],
+    );
+    for number in [1, 2, 5, 10] {
+        world.marked_unseen(number, before_write);
+    }
+
+    post_accepted_comments(&world, &[1, 3, 4, 5, 6], posted_at, sent_at);
+
+    assert_eq!(
+        world.why(5),
+        [Why::Comment { by: colleague() }, Why::ReviewRequested]
+    );
+    let facts = world.db.reader.work_facts(&cpython()).unwrap().activity;
+    assert_eq!(
+        (
+            facts.last_seen.get(&1),
+            facts.marked_unseen.contains_key(&1),
+            facts.last_seen.get(&2),
+            facts.last_seen.get(&10),
+            facts.marked_unseen.contains_key(&2),
+            facts.marked_unseen.contains_key(&10),
+        ),
+        (Some(&sent_at), false, None, None, true, true)
+    );
+    assert!(world.why(10).contains(&Why::MarkedUnseen));
+    assert!(
+        world
+            .why(3)
+            .iter()
+            .any(|why| matches!(why, Why::CiFailed { .. }))
+    );
+    assert!(world.why(4).contains(&Why::StaleReview));
+    assert_eq!(world.why_in(&WorkbenchView::ReviewRequests, 6), []);
+    world.finish();
+}

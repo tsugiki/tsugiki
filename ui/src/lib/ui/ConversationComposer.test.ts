@@ -11,6 +11,8 @@ vi.mock("$lib/state/item-write", () => ({ postComment: vi.fn(), closeItem: vi.fn
 const post = vi.mocked(postComment);
 const close = vi.mocked(closeItem);
 const issue = { repository: "owner/project", number: 42, kind: "issue", open: true } as const;
+const SUBMITTED_AT = "2026-11-04T10:00:00Z";
+const posted = { status: "ok", data: SUBMITTED_AT } as const;
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
 
 beforeEach(() => {
@@ -40,7 +42,7 @@ it("locks the text during Send and clears it after GitHub's comment is saved", a
   expect(box.readOnly).toBe(true);
   expect(screen.getByRole("status").textContent).toBe("Sending…");
 
-  answer.resolve({ status: "ok", data: null });
+  answer.resolve(posted);
   await waitFor(() => expect(box.value).toBe(""));
   const onChecking = post.mock.calls[0]![3];
   onChecking();
@@ -158,13 +160,14 @@ it("closes a duplicate only after GitHub confirms the comment, even after reopen
   unmount();
   const { rerender } = render(ConversationComposer, props);
   expect(screen.queryByRole("button", { name: "Comment and close" })).toBeNull();
-  comment.resolve(done);
+  comment.resolve(posted);
   await waitFor(() => expect(screen.getByText("Comment posted. Closing…")).toBeTruthy());
   expect(close).toHaveBeenCalledExactlyOnceWith(
     {
       repository: issue.repository,
       number: props.number,
       action: { kind: "duplicate", repository: "owner/other", number: 52 },
+      submitted_at: SUBMITTED_AT,
     },
     expect.any(Function),
   );
@@ -202,7 +205,7 @@ it("keeps the comment and skips closing when read-back reports the comment was r
 it("offers only a close retry after read-back finds the PR still open", async () => {
   const props = { ...issue, number: 54, kind: "pull_request" } as const;
   const checked = Promise.withResolvers<Awaited<ReturnType<typeof close>>>();
-  post.mockResolvedValueOnce(done);
+  post.mockResolvedValueOnce(posted);
   close.mockImplementationOnce((_input, checking) => {
     checking();
     return checked.promise;
@@ -230,16 +233,18 @@ it("offers only a close retry after read-back finds the PR still open", async ()
   close.mockResolvedValueOnce(done);
   await fireEvent.click(button("Retry close"));
   expect(close).toHaveBeenCalledTimes(2);
-  expect(close.mock.calls.map(([input]) => input.action)).toEqual([
-    { kind: "pull_request" },
-    { kind: "pull_request" },
+  expect(
+    close.mock.calls.map(([input]) => ({ action: input.action, submitted_at: input.submitted_at })),
+  ).toEqual([
+    { action: { kind: "pull_request" }, submitted_at: SUBMITTED_AT },
+    { action: { kind: "pull_request" }, submitted_at: undefined },
   ]);
   expect(post).toHaveBeenCalledOnce();
   expect(screen.getByText("Comment posted. Pull request closed.")).toBeTruthy();
 });
 
 it("keeps close retry unavailable when GitHub's answer stays unconfirmed", async () => {
-  post.mockResolvedValueOnce(done);
+  post.mockResolvedValueOnce(posted);
   close.mockResolvedValueOnce({
     status: "error",
     error: { kind: "write_outcome_unknown", message: "Lost the close reply." },

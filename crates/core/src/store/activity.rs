@@ -68,9 +68,8 @@ pub(super) const MARKED_UNSEEN: &str = "
 ";
 
 /// The moment the user last acknowledged what stands on each item: a Review request, a Stale review, failed
-/// CI on an Own PR (#865). Mark Seen moves it with Last seen, and the write to GitHub that #395 builds is to
-/// move Last seen alone. Null until the user marks the item seen, so what stood before this column still
-/// Needs attention.
+/// CI on an Own PR (#865). Mark Seen moves it with Last seen, and a write to GitHub (#395) moves Last seen
+/// alone. Null until the user marks the item seen, so what stood before this column still Needs attention.
 pub(super) const ACKNOWLEDGED: &str = "ALTER TABLE last_seen ADD COLUMN acknowledged_at INTEGER;";
 
 /// The items the user archived (#490), each under the key that names it, with the moment Archive marked it
@@ -207,7 +206,7 @@ pub(super) fn save(
     Ok(())
 }
 
-fn save_event(
+pub(super) fn save_event(
     connection: &Connection,
     repository: &RepositoryName,
     number: u32,
@@ -360,6 +359,35 @@ fn mark_seen_in(
         }
     }
     Ok(())
+}
+
+/// Moves Last seen on `number` to `at` without moving it back, and clears Marked unseen, in a transaction
+/// that saves an accepted write (#395). Leaves `acknowledged_at` and Stale review acknowledgements as they
+/// were.
+pub(super) fn seen_by_write_in(
+    transaction: &Transaction<'_>,
+    repository: &RepositoryName,
+    number: u32,
+    at: OffsetDateTime,
+) -> rusqlite::Result<()> {
+    transaction
+        .execute(
+            "DELETE FROM marked_unseen WHERE repository = :repository AND number = :number",
+            named_params! { ":repository": repository, ":number": number },
+        )
+        .map(drop)?;
+    transaction
+        .execute(
+            "INSERT INTO last_seen (repository, number, at)
+             VALUES (:repository, :number, :at)
+             ON CONFLICT (repository, number) DO UPDATE SET at = MAX(at, excluded.at)",
+            named_params! {
+                ":repository": repository,
+                ":number": number,
+                ":at": at.unix_timestamp(),
+            },
+        )
+        .map(drop)
 }
 
 /// What Mark Unseen writes: the flag on Issue or PR `number`, and the unarchive of `archived`, the item that

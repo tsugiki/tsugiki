@@ -45,8 +45,8 @@
     void post();
   }
 
-  async function post(): Promise<boolean> {
-    if (cannotSend) return false;
+  async function post(): Promise<string | null> {
+    if (cannotSend) return null;
     draft.status = { kind: "sending" };
     const sent = draft.status;
     drafts.set(item, draft);
@@ -57,14 +57,14 @@
       draft.body = "";
       draft.status = { kind: "ready" };
       drafts.delete(item);
-      return true;
+      return answer.data;
     }
     const { error } = answer;
     draft.status =
       !("kind" in error) || error.kind === "write_outcome_unknown"
         ? { kind: "uncertain", message: error.message }
         : { kind: "refused", message: error.message, resetsAt: pointsBackIn(error) };
-    return false;
+    return null;
   }
 </script>
 

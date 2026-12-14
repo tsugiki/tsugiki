@@ -13,6 +13,12 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   sending the close. An Issue offers Completed, Not planned and Duplicate. If the close fails after the
   comment posts, the Conversation gives the reason and offers Retry close while the item is open and
   writable. If GitHub's close answer is lost, Tsugiki checks the item's state before offering a retry.
+- An accepted Conversation comment or Close, whether confirmed on the write or through read-back, advances
+  **Last seen** on that item alone to the original local submission time captured when the action was
+  accepted, clears **Marked unseen** in the same Store commit, and publishes one change. A refusal or
+  unresolved read-back leaves the mark unchanged, and a later Last seen stays. For Comment and close, each
+  confirmed step saves with the original submission time; if the close fails, the accepted comment still
+  updates Last seen, and Retry close applies its own submission time once accepted.
 - Comments can cover a single line or a range of lines within one hunk. They go into the user's GitHub
   **Pending review**, which is then submitted as Approve, Request changes, or Comment.
 - The user can reply to threads, resolve and unresolve them, post `suggestion` blocks, and leave comments on

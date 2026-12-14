@@ -43,14 +43,56 @@ fn an_accepted_comment_joins_the_conversation_once() {
             content("<p>Issue</p>", vec![original.clone()]),
         )
         .unwrap();
+    let sent_at = OffsetDateTime::from_unix_timestamp(1_700_000_100).unwrap();
+    let earlier = OffsetDateTime::from_unix_timestamp(1_700_000_050).unwrap();
+    let later = OffsetDateTime::from_unix_timestamp(1_700_000_200).unwrap();
+    db.store
+        .mark_seen(
+            &cpython(),
+            crate::store::Seeing {
+                numbers: vec![1, 2],
+                up_to: Some(earlier),
+                findings: vec![],
+            },
+        )
+        .unwrap();
+    db.store
+        .mark_unseen(&cpython(), crate::store::Flagging::on(1), earlier)
+        .unwrap();
+    db.store
+        .mark_unseen(&cpython(), crate::store::Flagging::on(2), earlier)
+        .unwrap();
     for _ in 0..2 {
         db.store
-            .save_accepted_comment(&cpython(), 1, added.clone())
+            .save_accepted_comment((&cpython(), 1), added.clone(), sent_at)
             .unwrap();
     }
 
     let saved = db.reader.issue_content(&cpython(), 1).unwrap().unwrap();
     assert_eq!(saved.comments, vec![original, added]);
+    let facts = db.reader.work_facts(&cpython()).unwrap().activity;
+    assert_eq!(facts.last_seen.get(&1), Some(&sent_at));
+    assert_eq!(facts.last_seen.get(&2), Some(&earlier));
+    assert_eq!(facts.acknowledged.get(&1), Some(&earlier));
+    assert!(!facts.marked_unseen.contains_key(&1));
+    assert_eq!(facts.marked_unseen.get(&2), Some(&earlier));
+
+    // A late confirmation keeps a later Last seen.
+    db.store
+        .mark_seen(
+            &cpython(),
+            crate::store::Seeing {
+                numbers: vec![1],
+                up_to: Some(later),
+                findings: vec![],
+            },
+        )
+        .unwrap();
+    db.store
+        .save_accepted_comment((&cpython(), 1), comment(Some(3), "<p>Late</p>"), sent_at)
+        .unwrap();
+    let after = db.reader.work_facts(&cpython()).unwrap().activity;
+    assert_eq!(after.last_seen.get(&1), Some(&later));
     db.close();
 }
 

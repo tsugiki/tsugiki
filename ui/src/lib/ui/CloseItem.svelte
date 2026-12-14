@@ -30,7 +30,7 @@
     kind: "issue" | "pull_request";
     open: boolean;
     repositoryState?: RepositoryState | undefined;
-    comment?: { disabled: boolean; post: () => Promise<boolean> };
+    comment?: { disabled: boolean; post: () => Promise<string | null> };
   } = $props();
 
   const item = untrack(() => `${repository.toLowerCase()}#${String(number)}`);
@@ -95,23 +95,29 @@
     )
       return;
     const selected = action;
+    let submittedAt: string | null = null;
     if (comment) {
       attempt.status = { kind: "posting" };
       pending.set(key, attempt);
-      if (!(await comment.post())) {
+      submittedAt = await comment.post();
+      if (submittedAt === null) {
         attempt.status = { kind: "ready" };
         pending.delete(key);
         return;
       }
     }
-    await sendClose(selected);
+    await sendClose(selected, submittedAt);
   }
 
-  async function sendClose(action: CloseAction) {
+  async function sendClose(action: CloseAction, submittedAt: string | null = null) {
     attempt.status = { kind: "sending" };
     const sent = attempt.status;
     pending.set(key, attempt);
-    const result = await closeItem({ repository, number, action }, () => {
+    const input =
+      submittedAt === null
+        ? { repository, number, action }
+        : { repository, number, action, submitted_at: submittedAt };
+    const result = await closeItem(input, () => {
       if (attempt.status === sent) attempt.status = { kind: "checking" };
     });
     if (result.status === "ok") {

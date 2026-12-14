@@ -8,7 +8,13 @@
     undoneWords,
   } from "$lib/state/action-notice.svelte";
   import type { GitHubItem } from "$lib/state/browser";
-  import { lineOf, samePlace, type FileView, type HistoryPlace } from "$lib/state/file-view.svelte";
+  import {
+    lineOf,
+    samePlace,
+    type CodeLocation,
+    type HistoryMove,
+    type HistoryPlace,
+  } from "$lib/state/file-view.svelte";
   import { hud } from "$lib/state/hud.svelte";
   import { type IssueView, IssueViewState } from "$lib/state/issue-view.svelte";
   import { UnstoredViewState } from "$lib/state/unstored-view.svelte";
@@ -316,36 +322,67 @@
       .map((stop) => ({ stop, title: headlineOf(stop.number) }));
   }
 
-  /** A place's name in the history's lists: its item's headline, after the path for a file view. */
+  /** A place's name in the history's lists: its item's headline, after the path for a file view or diff
+   * jump stop. */
   const placeName = ({ place }: DetailVisit) =>
     place.kind === "file"
       ? `${place.view.place.path} · ${headlineOf(place.line.number)}`
-      : headlineOf(place.number);
+      : place.kind === "diff"
+        ? `${place.spot.path}:${String(place.spot.line)} · ${headlineOf(place.line.number)}`
+        : headlineOf(place.number);
   /** How many items back the history's lists go, newest first. */
   const RECENT = 12;
+
+  /** Saves the active PR code stop's live caret and scroll position onto the current history visit before
+   * navigating away (#1236). */
+  function saveCurrentVisit() {
+    const current = visits.current;
+    if (current !== undefined && detail instanceof PrViewState) detail.files.snapshotPlace(current.place);
+  }
 
   /** Goes `steps` places through the history, back for a negative number, as Alt+← and Alt+→ do. With
    * nothing open once the user finished with the last item of the list, the history is still at that item,
    * so a step back opens it again (#982). */
   function goThrough(steps: number) {
+    saveCurrentVisit();
     const visit = visits.go(detail === undefined && steps < 0 ? steps + 1 : steps);
     if (visit) showVisit(visit, "through");
   }
 
-  /** What hears of each file view the user opens over PR `line`'s Files tab, or closes with Back or Esc,
-   * and records it in this Repository's history (#456): an opened view is a place of its own, and closing
-   * it goes back to the PR's line. */
-  function fileViewMoved(line: Stop) {
+  /** Turns a code location inside PR `line`'s Files tab into a Detail history place (#1236). */
+  const codePlace = (line: Stop, at: CodeLocation): HistoryPlace =>
+    at.kind === "file"
+      ? { kind: "file", line, view: at.view, spot: at.spot }
+      : { kind: "diff", line, spot: at.spot };
+
+  /** Records each file view opened or closed and each successful Go to definition jump over PR `line`'s
+   * Files tab in this Repository's history (#456, #1236). */
+  function historyMoved(line: Stop) {
     const history = visits;
-    return (view: FileView | undefined) => {
-      history.visit({ place: view ? { kind: "file", line, view } : line });
+    return (move: HistoryMove) => {
+      if (move.kind === "file") {
+        saveCurrentVisit();
+        history.visit({ place: move.view ? { kind: "file", line, view: move.view } : line });
+        return;
+      }
+      const fromPlace = codePlace(line, move.from);
+      const toPlace = codePlace(line, move.to);
+      history.replaceCurrent({ place: fromPlace });
+      history.visit({ place: toPlace });
     };
   }
 
-  /** Shows `view` over `pr`'s Files tab, or that PR with none, where it was scrolled. */
-  function showFileView(pr: PrViewState, view: FileView | undefined) {
-    if (view) pr.tab = "files";
-    pr.files.showFileView(view);
+  /** Shows `place` on `pr`'s Files tab: a file view, a diff jump stop, or the PR with no file view. */
+  function showCodeVisit(pr: PrViewState, place: HistoryPlace) {
+    if (place.kind === "file") {
+      pr.tab = "files";
+      pr.files.showFileView(place.view, place.spot);
+    } else if (place.kind === "diff") {
+      pr.tab = "files";
+      pr.files.restoreDiff(place.spot);
+    } else {
+      pr.files.showFileView(undefined);
+    }
   }
 
   /** The mouse's back and forward buttons go through the history, unless a dialog takes the keys. WebView2
@@ -357,6 +394,18 @@
   }
 
   function open(place: HistoryPlace, how: "open" | "back" | "pick" = "open") {
+    saveCurrentVisit();
+    if (
+      place.kind === "pull_request" &&
+      detail instanceof PrViewState &&
+      sameStop(detail.line, place) &&
+      detail.files.fileView === undefined
+    ) {
+      workbench.moveTo(place);
+      if (how === "open") detail.switchTab();
+      else focusCursor();
+      return;
+    }
     const visit = visits.visit({ place });
     if (place.kind === "issue") {
       const resumed = how === "back" && kept?.number === place.number ? kept : undefined;
@@ -375,21 +424,22 @@
    * The PR on show switches its tab as Enter or a click on its row opens it, and the focus stays where it
    * was: the press came from the Issue list, which keeps its keys (#1075).
    *
-   * The history can go through to a file view too (#456): it shows its PR, on the Files tab, with the view
-   * over it, which takes the focus, and the cursor goes to the PR's row. Any other place shows its PR with no
-   * file view, and so does a click on the row of the PR on show, which the history records as the PR's line.
+   * The history can go through to a file view or a diff jump stop too (#456, #1236): it shows its PR on the
+   * Files tab, restores the view, caret and scroll position, puts focus back in its code, and keeps the
+   * cursor on the PR's row. Any other place shows its PR with no file view, and so does a click on the row
+   * of the PR on show, which the history records as the PR's line when it closes a file view.
    *
    * A `"pick"` from quick open opens as a click does, except that the cursor takes the focus, as the palette
    * has just handed it back, and the PR on show stays on its tab.
    */
   function showVisit({ place, issueScroll }: DetailVisit, how: "open" | "back" | "through" | "pick") {
     const stop = lineOf(place);
-    const fileView = place.kind === "file" ? place.view : undefined;
+    const restoresCode = place.kind === "file" || place.kind === "diff";
     workbench.moveTo(stop);
-    if (how !== "open" && fileView === undefined) focusCursor();
+    if (how !== "open" && !restoresCode) focusCursor();
     if (stop.kind === "pull_request" && detail instanceof PrViewState && sameStop(detail.line, stop)) {
       if (how === "open") detail.switchTab();
-      showFileView(detail, fileView);
+      showCodeVisit(detail, place);
       return;
     }
     if (issueScroll && kept?.number === stop.number) {
@@ -424,13 +474,13 @@
             panes,
             diffView,
             diffFiles,
-            fileViewMoved(stop),
+            historyMoved(stop),
             () => diffPeek,
           );
     if (next instanceof IssueViewState && issueScroll) next.scroll = issueScroll;
     swap(next);
     void next.load();
-    if (next instanceof PrViewState) showFileView(next, fileView);
+    if (next instanceof PrViewState) showCodeVisit(next, place);
   }
 
   /** Opens the Issue or PR targeted by an Action history entry in the Detail pane (#1172). */

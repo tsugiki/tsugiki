@@ -84,7 +84,14 @@
     untrack(() => {
       region.scrollTop = shown.scrollTop ?? Math.max(0, topOf(target) - LEAD * ROW);
       scrollTop = region.scrollTop;
+      shown.scrollTop = scrollTop;
     });
+  }
+
+  /** Tracks `region.scrollTop` on the active `HitCode` so history snapshots read its live value (#1236). */
+  function trackScroll(region: HTMLElement) {
+    const shown = code;
+    return untrack(() => shown.attachScroll(() => region.scrollTop));
   }
 
   $effect(() => {
@@ -154,7 +161,7 @@
     {
       pick: (text, caret) => code.pickWord(Number(text.dataset["codeLine"]), caret, false),
       drop: () => {
-        code.pick = undefined;
+        code.dropPick();
       },
       current: () => code.pick,
       select: (picked) => {
@@ -178,6 +185,7 @@
   data-scrolls
   bind:this={region}
   {@attach scrollToHit}
+  {@attach trackScroll}
   bind:clientHeight={height}
   bind:clientWidth={width}
   onscroll={(e) => {

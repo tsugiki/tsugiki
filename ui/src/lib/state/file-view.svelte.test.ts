@@ -1,6 +1,15 @@
 import { expect, it, vi } from "vitest";
 import type { DiffEnd } from "$lib/data/bindings";
-import { diffShows, fileViewWords, FileView, lineOf, samePlace, type HistoryPlace } from "./file-view.svelte";
+import {
+  diffShows,
+  fileViewWords,
+  FileView,
+  lineOf,
+  samePlace,
+  type DiffSpot,
+  type FileSpot,
+  type HistoryPlace,
+} from "./file-view.svelte";
 import type { HitCode } from "./hit-code.svelte";
 
 const place = (path: string, side: DiffEnd) => ({
@@ -66,15 +75,79 @@ it("takes a file view in the history for one place, which belongs to its PR's li
   const file: HistoryPlace = { kind: "file", line: pr, view };
   const again: HistoryPlace = { kind: "file", line: { ...pr }, view };
   const other: HistoryPlace = { kind: "file", line: pr, view: new FileView(view.place, 4, code) };
+  const spotA: FileSpot = {
+    line: 4,
+    caret: { kind: "pick", pick: { line: 4, word: "foo", start: 2, end: 5, caret: 3 } },
+    scrollTop: 20,
+  };
+  const spotB: FileSpot = { line: 20, caret: { kind: "column", column: 4 }, scrollTop: 340 };
+  const spotNone: FileSpot = { line: 4, caret: undefined, scrollTop: 0 };
+  const fileA: HistoryPlace = { kind: "file", line: pr, view, spot: spotA };
+  const fileACopy: HistoryPlace = { kind: "file", line: pr, view, spot: { ...spotA, scrollTop: 99 } };
+  const fileB: HistoryPlace = { kind: "file", line: pr, view, spot: spotB };
+  const fileNone: HistoryPlace = { kind: "file", line: pr, view, spot: spotNone };
 
   expect([samePlace(file, again), samePlace(file, other)]).toEqual([true, false]);
+  expect([samePlace(file, fileA), samePlace(fileA, file)]).toEqual([false, false]);
+  expect([samePlace(fileA, fileACopy), samePlace(fileA, fileB), samePlace(fileA, fileNone)]).toEqual([
+    true,
+    false,
+    false,
+  ]);
   expect([samePlace(file, pr), samePlace(pr, file), samePlace(pr, { ...pr })]).toEqual([false, false, true]);
   expect([lineOf(file), lineOf(pr)]).toEqual([pr, pr]);
 });
 
+it("compares diff history stops by diff, line and word start, while grouping by PR line", () => {
+  const pr = { number: 11, kind: "pull_request" as const, issue: 7 };
+  const rowSpot = (overrides: Partial<DiffSpot> = {}): DiffSpot => ({
+    diff: "base..head",
+    file: 0,
+    path: "a.py",
+    line: 10,
+    at: { kind: "row", row: 2 },
+    side: "head",
+    caret: { kind: "column", column: 4 },
+    scrollTop: 0,
+    mode: "all",
+    ...overrides,
+  });
+  const a: HistoryPlace = { kind: "diff", line: pr, spot: rowSpot() };
+  const aSame: HistoryPlace = { kind: "diff", line: { ...pr }, spot: rowSpot({ scrollTop: 80 }) };
+  const diffRow: HistoryPlace = { kind: "diff", line: pr, spot: rowSpot({ at: { kind: "row", row: 5 } }) };
+  const expanded: HistoryPlace = {
+    kind: "diff",
+    line: pr,
+    spot: rowSpot({ at: { kind: "line", file: 0, line: 10 } }),
+  };
+  const expandedSame: HistoryPlace = {
+    kind: "diff",
+    line: pr,
+    spot: rowSpot({ at: { kind: "line", file: 0, line: 10 } }),
+  };
+  const diffCol: HistoryPlace = {
+    kind: "diff",
+    line: pr,
+    spot: rowSpot({ caret: { kind: "column", column: 9 } }),
+  };
+
+  expect([
+    samePlace(a, aSame),
+    samePlace(a, diffRow),
+    samePlace(a, expanded),
+    samePlace(expanded, expandedSame),
+    samePlace(a, diffCol),
+    samePlace(a, pr),
+    samePlace(pr, a),
+  ]).toEqual([true, false, false, true, false, false, false]);
+  expect(lineOf(a)).toEqual(pr);
+});
+
 it("marks the line it opened on, then each line Go to definition lands on, with the caret on its word", () => {
-  const pickWord = vi.fn();
-  const code = { scrollTop: 400, pickWord } as unknown as HitCode;
+  const pickAt = vi.fn();
+  const restorePick = vi.fn();
+  const dropPick = vi.fn();
+  const code = { scrollTop: 400, pickAt, restorePick, dropPick } as unknown as HitCode;
   const view = new FileView(place("Lib/eggs.py", "base"), 4, code);
   const opened = view.landing;
 
@@ -87,8 +160,21 @@ it("marks the line it opened on, then each line Go to definition lands on, with 
   // Each landing is a new one, so the view scrolls to the same line again.
   expect(view.landing).not.toBe(landed);
   expect(code.scrollTop).toBeUndefined();
-  expect(pickWord.mock.calls).toEqual([
-    [30, 6, false],
-    [30, 6, false],
+  expect(pickAt.mock.calls).toEqual([
+    [30, 6],
+    [30, 6],
   ]);
+
+  const savedPick = { line: 12, word: "foo", start: 4, end: 7, caret: 5 };
+  view.restore({ line: 12, caret: { kind: "pick", pick: savedPick }, scrollTop: 180 });
+  expect([view.landing, code.scrollTop]).toEqual([{ line: 12 }, 180]);
+  expect(restorePick).toHaveBeenCalledExactlyOnceWith(savedPick);
+
+  view.restore({ line: 18, caret: { kind: "column", column: 2 }, scrollTop: 220 });
+  expect([view.landing, code.scrollTop]).toEqual([{ line: 18 }, 220]);
+  expect(pickAt).toHaveBeenLastCalledWith(18, 2);
+
+  view.restore({ line: 22, caret: undefined, scrollTop: 300 });
+  expect([view.landing, code.scrollTop]).toEqual([{ line: 22 }, 300]);
+  expect(dropPick).toHaveBeenCalledOnce();
 });

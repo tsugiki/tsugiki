@@ -18,6 +18,17 @@ export class Visits<T> {
     this.#recency = recency;
   }
 
+  /** The place on show, or undefined before the first visit. */
+  get current(): T | undefined {
+    return this.#places[this.#at];
+  }
+
+  /** Updates the current visit in place without adding a stop or clearing Forward (#1236). */
+  replaceCurrent(place: T): void {
+    if (this.#at < 0) return;
+    this.#places = [...this.#places.slice(0, this.#at), place, ...this.#places.slice(this.#at + 1)];
+  }
+
   /** Goes to `place`, dropping the places ahead of a new visit, and returns the entry on show. */
   visit(place: T): T {
     const here = this.#places[this.#at];

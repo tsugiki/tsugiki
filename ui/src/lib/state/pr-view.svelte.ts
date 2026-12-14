@@ -11,7 +11,7 @@ import {
 } from "$lib/data/bindings";
 import { DetailState } from "./detail-view.svelte";
 import { FileTreeState } from "./file-tree.svelte";
-import type { FileView } from "./file-view.svelte";
+import type { HistoryMove } from "./file-view.svelte";
 import { hud } from "./hud.svelte";
 import type { PanesState } from "./panes.svelte";
 import type { PeekLayout } from "./peek";
@@ -44,9 +44,9 @@ export class PrViewState extends DetailState<PrView> {
 
   /** `panes` is the layout of the panes the Repository's page read, which holds the Definition peek's
    * height, `choice` the view of the diff, which the page keeps from PR to PR, `mode` whether the Files
-   * tab opens on all the files or one at a time, as the settings say, and `fileViewMoved` hears of each file
-   * view the user opens or closes over the Files tab, for the Detail pane's history (#456), and `peekLayout`
-   * what `[diff] peek` says as each Definition peek opens (#459). */
+   * tab opens on all the files or one at a time, as the settings say, and `historyMoved` hears of each file
+   * view opened or closed and each successful Go to definition jump, for the Detail pane's history (#456,
+   * #1236), and `peekLayout` what `[diff] peek` says as each Definition peek opens (#459). */
   constructor(
     repository: string,
     number: number,
@@ -54,7 +54,7 @@ export class PrViewState extends DetailState<PrView> {
     panes: PanesState,
     choice: DiffViewChoice = new DiffViewChoice(),
     mode: FilesMode = "all",
-    fileViewMoved?: (view: FileView | undefined) => void,
+    historyMoved?: (move: HistoryMove) => void,
     peekLayout?: () => PeekLayout,
   ) {
     super(repository, number, {
@@ -62,7 +62,7 @@ export class PrViewState extends DetailState<PrView> {
       read: (repository, number) => commands.pullRequest(repository, number),
     });
     this.issue = issue;
-    this.files = new PrFilesState(repository, number, panes, hud, choice, mode, fileViewMoved, peekLayout);
+    this.files = new PrFilesState(repository, number, panes, hud, choice, mode, historyMoved, peekLayout);
     this.search = new TextSearchState(repository, () => this.files.ask());
     this.tree = new FileTreeState(this.files);
   }

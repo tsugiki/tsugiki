@@ -59,7 +59,18 @@ import {
 } from "./diff-layout";
 import { type DiffEnds, diffKey } from "./diff-ends";
 import { FilePages, samePage, type FilesMode, type Page } from "./file-pages";
-import { diffShows, FileView, inRepository, type RepositoryHit, type ViewLine } from "./file-view.svelte";
+import {
+  diffShows,
+  FileView,
+  inRepository,
+  type CodeLocation,
+  type DiffSpot,
+  type FileSpot,
+  type HistoryMove,
+  type HistoryPlace,
+  type RepositoryHit,
+  type ViewLine,
+} from "./file-view.svelte";
 import { HitCode, type CodePick } from "./hit-code.svelte";
 import { type Answer as CommandAnswer, ask } from "./answer";
 import { hud, type Jump, type JumpTimer } from "./hud.svelte";
@@ -162,8 +173,8 @@ type Landing = { at: LineInDiff; side: DiffEnd };
 /** Where Go to definition goes: a line of the diff, the file view of a file the PR doesn't change, or
  * another line of the file view it went from (#457). */
 type Goal =
-  | { kind: "diff"; landing: Landing }
-  | { kind: "file"; view: FileView }
+  | { kind: "diff"; landing: Landing; path: string; line: number; column: number }
+  | { kind: "file"; view: FileView; line: number; column: number }
   | { kind: "line"; view: FileView; line: number; column: number };
 
 /** A lookup's question: the peek that shows its answer, before it has one, and the word's place as the core
@@ -279,10 +290,12 @@ export class PrFilesState {
       this.shown,
     );
   });
-  /** The thread, the diff's row, a line at the head of a file that a gap or the file's end left out, or the
-   * top of the page to scroll to, until the diff has scrolled there. Each move is a new one, so a move back
-   * to the same place scrolls again. */
-  jump = $state<{ id: string } | { row: number } | { file: number; line: number } | { page: Page }>();
+  /** The thread, the diff's row, a line at the head of a file that a gap or the file's end left out, the
+   * top of the page, or an exact scroll position to scroll to, until the diff has scrolled there. Each move
+   * is a new one, so a move back to the same place scrolls again. */
+  jump = $state<
+    { id: string } | { row: number } | { file: number; line: number } | { page: Page } | { scrollTop: number }
+  >();
   /** Whether a peek opened that the diff hasn't yet scrolled into view, until the diff takes it (#458). Each
    * open is a new one, even on the same line, and a diff drawn again later doesn't scroll to it again. A
    * split peek takes the code's room below it, so the code keeps the line it opened under in view (#459). */
@@ -398,8 +411,19 @@ export class PrFilesState {
   readonly #peekSetting: () => PeekLayout;
   /** The file view over the tab, while it shows (#453). */
   #fileView = $state.raw<FileView>();
-  /** Tells the Detail pane's history that the user opened a file view, or closed it (#456). */
-  readonly #fileViewMoved: (view: FileView | undefined) => void;
+  /** Tells the Detail pane's history when a file view opens or closes, or Go to definition jumps (#456,
+   * #1236). */
+  readonly #historyMoved: (move: HistoryMove) => void;
+  /** Reads the mounted diff scroller's live `scrollTop` (#1236). */
+  #readDiffScroll: (() => number) | undefined;
+  /** The last known `scrollTop` of the diff scroller (#1236). */
+  #diffScrollTop = 0;
+  /** A diff caret waiting for its row's chunk to arrive (#1236). */
+  #pendingPick: { at: PickedLine; column: Column; offset: number } | undefined;
+  /** A diff history stop waiting for the diff to load before it can be restored (#1236). */
+  #restoring: DiffSpot | undefined;
+  /** Monotonic sequence for async diff history restores so a newer move cancels an earlier one (#1236). */
+  #restoreSeq = 0;
   /** The ticket of the newest lookup, so only its answer shows. Closing the peek takes a new one, which no
    * lookup answers to. */
   #lookups = 0;
@@ -419,9 +443,9 @@ export class PrFilesState {
   #stopped = false;
 
   /** `panes` is the layout of the panes the Repository's page read, which the peek's height is saved in, so
-   * a drag never saves the default widths over the user's. `fileViewMoved` hears of each file view the user
-   * opens or closes, for the Detail pane's history. `peekLayout` says what `[diff] peek` says at the time a
-   * peek opens (#459). */
+   * a drag never saves the default widths over the user's. `historyMoved` hears of each file view opened or
+   * closed and each successful Go to definition jump, for the Detail pane's history (#456, #1236).
+   * `peekLayout` says what `[diff] peek` says at the time a peek opens (#459). */
   constructor(
     repository: string,
     number: number,
@@ -429,7 +453,7 @@ export class PrFilesState {
     jumps: JumpTimer = hud,
     choice: DiffViewChoice = new DiffViewChoice(),
     mode: FilesMode = "all",
-    fileViewMoved: (view: FileView | undefined) => void = () => {},
+    historyMoved: (move: HistoryMove) => void = () => {},
     peekLayout: () => PeekLayout = () => "inline",
   ) {
     this.#repository = repository;
@@ -438,7 +462,7 @@ export class PrFilesState {
     this.#jumps = jumps;
     this.#choice = choice;
     this.mode = mode;
-    this.#fileViewMoved = fileViewMoved;
+    this.#historyMoved = historyMoved;
     this.#peekSetting = peekLayout;
   }
 
@@ -585,6 +609,8 @@ export class PrFilesState {
       this.#matchRow = undefined;
       // So do the pick, the peek under its line and the line Go to definition marked.
       this.#pick = undefined;
+      this.#pendingPick = undefined;
+      this.#diffScrollTop = 0;
       this.#dropPeek();
       this.marked = undefined;
       // The page a move went to has its place among the pages before.
@@ -601,6 +627,7 @@ export class PrFilesState {
       if (thread.at.kind !== "outside" || before.some((shown) => shown.id === thread.id)) continue;
       void this.#openAround(thread.at.file, thread.at.head_line);
     }
+    if (this.#restoring !== undefined && answer?.state === "ready") this.restoreDiff(this.#restoring);
     if (this.#revealing !== undefined && answer?.state === "ready") this.reveal(this.#revealing);
     if (this.#showingChanges && answer?.state === "ready") this.showChanges();
     // The rows of a new diff hold other matches, and the tab stays where the user is.
@@ -1116,9 +1143,32 @@ export class PrFilesState {
     return this.#pick;
   }
 
+  /** Registers how to read the mounted diff scroller's live `scrollTop`, returning a cleanup that keeps the
+   * last value on unmount (#1236). */
+  attachDiffScroll(read: () => number): () => void {
+    this.#readDiffScroll = read;
+    return () => {
+      if (this.#readDiffScroll === read) {
+        this.#diffScrollTop = read();
+        this.#readDiffScroll = undefined;
+      }
+    };
+  }
+
+  /** Records the diff scroller's latest `scrollTop` (#1236). */
+  noteDiffScroll(top: number) {
+    this.#diffScrollTop = top;
+  }
+
+  /** The diff scroller's live `scrollTop` while mounted, or the last known value otherwise (#1236). */
+  get diffScrollTop(): number {
+    return this.#readDiffScroll ? this.#readDiffScroll() : this.#diffScrollTop;
+  }
+
   /** Picks the word at offset `offset` of the line `at` shows in `column`, selected for a double-click, and
    * returns the pick. With no word there, or no line the core has sent, it drops the pick. */
   pickWord(at: PickedLine, column: Column, offset: number, selected: boolean): Pick | undefined {
+    this.#pendingPick = undefined;
     const view = this.view;
     const line = view?.state === "ready" ? this.#pickable(view, at) : undefined;
     const word = line && wordAt(line.text, offset);
@@ -1140,7 +1190,22 @@ export class PrFilesState {
   }
 
   dropPick() {
+    this.#pendingPick = undefined;
     this.#pick = undefined;
+  }
+
+  /** Picks the word at `offset` on `at`, or once its row's chunk arrives if it hasn't been read yet
+   * (#1236). */
+  #pickAt(at: PickedLine, column: Column, offset: number) {
+    this.pickWord(at, column, offset, false);
+    if (at.kind === "row" && this.row(at.row) === undefined) {
+      this.#pendingPick = { at, column, offset };
+    }
+  }
+
+  /** The side-by-side column for `side`, or null in the unified view. */
+  #columnFor(side: DiffEnd): Column {
+    return this.shownAs === "side-by-side" ? (side === "base" ? "left" : "right") : null;
   }
 
   /** The Definition peek, while it shows. */
@@ -1248,7 +1313,6 @@ export class PrFilesState {
       return;
     }
     this.#go(goal, view, lookup);
-    if (goal.kind === "diff") this.diffWantsFocus = true;
   }
 
   /** Goes to line `line` of file `path` at the head of the diff between `ends`, where the rail's Search
@@ -1293,31 +1357,109 @@ export class PrFilesState {
     }
   }
 
-  /** Goes to `goal`, which lookup `lookup` found in the diff `view`, and closes the peek. A line of the
-   * diff found from the file view closes the view, as Back does (#457). */
+  /** Goes to `goal`, which lookup `lookup` found in the diff `view`, closes the peek, and records the jump's
+   * source and destination in the Detail pane's history (#457, #1236). Cross-view jumps notify history once,
+   * so they count as a single step. */
   #go(goal: Goal, view: Ready, lookup: number) {
+    const from = this.#captureSource(view);
     this.#unwatch(lookup);
     this.#peek = undefined;
+    let to: CodeLocation;
     if (goal.kind === "file") {
-      this.openFileView(goal.view);
-      return;
-    }
-    if (goal.kind === "line") {
+      goal.view.code.pickAt(goal.line, goal.column);
+      this.#fileView = goal.view;
+      to = { kind: "file", view: goal.view, spot: this.#fileSpot(goal.view, goal.line, goal.column) };
+    } else if (goal.kind === "line") {
       goal.view.land(goal.line, goal.column);
       this.viewWantsFocus = true;
-      return;
+      to = { kind: "file", view: goal.view, spot: this.#fileSpot(goal.view, goal.line, goal.column) };
+    } else {
+      this.#fileView = undefined;
+      this.#land(goal.landing, view, goal.column);
+      this.diffWantsFocus = true;
+      const at = goal.landing.at;
+      const file = at.kind === "row" ? fileOf(view.files, at.row) : at.file;
+      const pickedLine: PickedLine =
+        at.kind === "row"
+          ? { kind: "row", row: at.row }
+          : { kind: "line", file: at.file, line: at.head_line };
+      to = {
+        kind: "diff",
+        spot: {
+          diff: diffKey(view),
+          file,
+          path: goal.path,
+          line: goal.line,
+          at: pickedLine,
+          side: goal.landing.side,
+          caret: this.#pick ? { kind: "pick", pick: this.#pick } : { kind: "column", column: goal.column },
+          scrollTop: undefined,
+          mode: this.mode,
+        },
+      };
     }
-    if (this.#fileView !== undefined) this.closeFileView();
-    this.#land(goal.landing, view);
+    if (from !== undefined) this.#historyMoved({ kind: "jump", from, to });
+    else if (to.kind === "file") this.#historyMoved({ kind: "file", view: to.view });
+  }
+
+  /** Builds a file-view stop from `view`'s current pick or the hit's column when its chunk isn't read yet. */
+  #fileSpot(view: FileView, line: number, column: number): FileSpot {
+    const pick = view.code.pick;
+    return {
+      line,
+      caret: pick ? { kind: "pick", pick } : { kind: "column", column },
+      scrollTop: undefined,
+    };
+  }
+
+  /** Captures the current diff or file-view stop before a Go to definition jump lands (#1236). */
+  #captureSource(view: Ready): CodeLocation | undefined {
+    const open = this.#fileView;
+    if (open !== undefined) {
+      const pick = open.code.pick;
+      return {
+        kind: "file",
+        view: open,
+        spot: {
+          line: pick?.line ?? open.landing.line,
+          caret: pick ? { kind: "pick", pick } : undefined,
+          scrollTop: open.code.currentScrollTop,
+        },
+      };
+    }
+    const pick = this.#pick;
+    const file = pick && view.files[pick.file];
+    if (pick === undefined || file === undefined) return undefined;
+    return {
+      kind: "diff",
+      spot: {
+        diff: diffKey(view),
+        file: pick.file,
+        path: pathOf(file, pick.side),
+        line: pick.line,
+        at: pick.at,
+        side: pick.side,
+        caret: { kind: "pick", pick },
+        scrollTop: this.diffScrollTop,
+        mode: this.mode,
+      },
+    };
   }
 
   /** Shows `landing`, a line of a file the diff `view` changes, as Go to definition does: scrolls there,
-   * opening the file if it is collapsed, and marks the line for a moment. A line no hunk shows is one whose
-   * lines around it `#goal` opened (#445). */
-  #land(landing: Landing, view: Ready) {
+   * opening the file if it is collapsed, marks the line for a moment, and moves the caret to `column` when
+   * given (#445, #1236). A line no hunk shows is one whose lines around it `#goal` opened. */
+  #land(landing: Landing, view: Ready, column?: number) {
     const at = landing.at;
     if (at.kind === "row") this.#moveTo(view.files, at.row);
     else this.#moveToLine(at.file, at.head_line);
+    if (column !== undefined) {
+      const line: PickedLine =
+        at.kind === "row"
+          ? { kind: "row", row: at.row }
+          : { kind: "line", file: at.file, line: at.head_line };
+      this.#pickAt(line, this.#columnFor(landing.side), column);
+    }
     this.marked = landing;
   }
 
@@ -1326,12 +1468,12 @@ export class PrFilesState {
     return this.#fileView;
   }
 
-  /** Opens `view` over the tab, as Go to definition does into a file the diff shows no lines of, which the
-   * history records (#456). The peek closes, as it shows on what the view covers or on another view. */
+  /** Opens `view` over the tab, as search or a test does, which the history records (#456). The peek closes,
+   * as it shows on what the view covers or on another view. */
   openFileView(view: FileView) {
     this.#dropPeek();
+    this.#historyMoved({ kind: "file", view });
     this.#fileView = view;
-    this.#fileViewMoved(view);
   }
 
   /** Closes the file view, as Back and Esc do, which the history records (#456), and hands the diff under
@@ -1339,19 +1481,95 @@ export class PrFilesState {
    * comes, as the user may have moved on by then. A peek in the view closes with it (#457). */
   closeFileView() {
     this.#dropPeek();
+    this.#historyMoved({ kind: "file", view: undefined });
     this.#fileView = undefined;
     this.diffWantsFocus = this.view?.state === "ready";
-    this.#fileViewMoved(undefined);
   }
 
   /** Shows `view` over the tab, or the diff with none, as `Alt+←` and `Alt+→` go through the Detail
-   * pane's history (#456), which records nothing. The view keeps where its code was scrolled, and the diff
-   * where it was. A view whose file couldn't be read reads it again. A move to another view, or to the
-   * diff, closes the peek, which showed on the one left (#457). */
-  showFileView(view: FileView | undefined) {
+   * pane's history (#456, #1236), which records nothing. With `spot`, restores that visit's line, caret,
+   * scroll position and code focus. A view whose file couldn't be read reads it again. A move to another
+   * view, another stop, or the diff closes the peek, which showed on the one left (#457). */
+  showFileView(view: FileView | undefined, spot?: FileSpot) {
+    this.#restoring = undefined;
+    this.#restoreSeq += 1;
     view?.code.retry();
-    if (view !== this.#fileView) this.#dropPeek();
+    if (view !== this.#fileView || spot !== undefined) this.#dropPeek();
     this.#fileView = view;
+    if (view !== undefined && spot !== undefined) {
+      view.restore(spot);
+      this.viewWantsFocus = true;
+    }
+  }
+
+  /** Restores a saved diff stop from the Detail pane's history without adding a visit or running another
+   * lookup (#1236). Waits for the diff to load if the PR reopened. */
+  restoreDiff(spot: DiffSpot) {
+    this.#dropPeek();
+    this.#fileView = undefined;
+    this.#pendingPick = undefined;
+    const seq = ++this.#restoreSeq;
+    const view = this.view;
+    if (view?.state !== "ready") {
+      this.#restoring = spot;
+      return;
+    }
+    this.#restoring = undefined;
+    if (diffKey(view) !== spot.diff) {
+      this.diffWantsFocus = true;
+      return;
+    }
+    if (spot.at.kind === "line" && !this.#lines.has(`${String(spot.at.file)}:${String(spot.at.line)}`)) {
+      void this.#openAround(spot.at.file, spot.at.line).then(() => {
+        if (seq === this.#restoreSeq && this.view?.state === "ready" && diffKey(this.view) === spot.diff) {
+          this.#applyDiffSpot(spot);
+        }
+      });
+      return;
+    }
+    this.#applyDiffSpot(spot);
+  }
+
+  #applyDiffSpot(spot: DiffSpot) {
+    this.#openFile(spot.file);
+    if (spot.caret.kind === "pick") this.#pick = spot.caret.pick;
+    else this.#pickAt(spot.at, this.#columnFor(spot.side), spot.caret.column);
+    if (spot.scrollTop !== undefined && spot.mode === this.mode) {
+      this.jump = { scrollTop: spot.scrollTop };
+    } else if (spot.at.kind === "row") {
+      this.jump = { row: spot.at.row };
+    } else {
+      this.jump = { file: spot.at.file, line: spot.at.line };
+    }
+    this.diffWantsFocus = true;
+  }
+
+  /** Updates `place`'s saved caret and scroll position from what this tab shows, before history moves away
+   * from it (#1236). */
+  snapshotPlace(place: HistoryPlace) {
+    if (place.kind === "file") {
+      if (this.#fileView !== place.view || place.spot === undefined) return;
+      const top = place.view.code.currentScrollTop;
+      if (top !== undefined) place.spot.scrollTop = top;
+      if (place.view.code.pick !== undefined) {
+        place.spot.caret = { kind: "pick", pick: place.view.code.pick };
+        place.spot.line = place.view.code.pick.line;
+      }
+      return;
+    }
+    if (place.kind !== "diff" || this.#fileView !== undefined || this.view?.state !== "ready") return;
+    if (diffKey(this.view) !== place.spot.diff) return;
+    place.spot.scrollTop = this.diffScrollTop;
+    place.spot.mode = this.mode;
+    const pick = this.#pick;
+    if (pick !== undefined) {
+      place.spot.caret = { kind: "pick", pick };
+      place.spot.at = pick.at;
+      place.spot.side = pick.side;
+      place.spot.line = pick.line;
+      place.spot.file = pick.file;
+      place.spot.path = pathOf(this.view.files[pick.file] as DiffFile, pick.side);
+    }
   }
 
   /** Where Go to definition goes for `hit`, which the lookup `asked` found: another line of the file view
@@ -1366,7 +1584,8 @@ export class PrFilesState {
     const from = asked?.at.kind === "view" ? asked.at.view : undefined;
     if (from?.place.path === place.path && from.place.commit === place.commit)
       return { kind: "line", view: from, line: hit.line, column: hit.column };
-    if (!diffShows(view.files, place)) return { kind: "file", view: new FileView(place, hit.line, code) };
+    if (!diffShows(view.files, place))
+      return { kind: "file", view: new FileView(place, hit.line, code), line: hit.line, column: hit.column };
     const line = {
       repository: this.#repository,
       number: this.#number,
@@ -1380,7 +1599,13 @@ export class PrFilesState {
     if (row?.status !== "ok" || row.data === null) return undefined;
     const at = row.data;
     if (at.kind === "hidden" && !(await this.#openAround(at.file, at.head_line))) return undefined;
-    return { kind: "diff", landing: { at, side: place.side } };
+    return {
+      kind: "diff",
+      landing: { at, side: place.side },
+      path: place.path,
+      line: hit.line,
+      column: hit.column,
+    };
   }
 
   /** Shows `words` over the diff, for `forMs` if it is given, or takes the words away. */
@@ -1410,7 +1635,7 @@ export class PrFilesState {
         // column, which a followed word then keeps (#1080).
         column: pick.column ?? (pick.side === "base" ? "left" : "right"),
       },
-      path: pick.side === "base" ? (file.old_path ?? file.path) : file.path,
+      path: pathOf(file, pick.side),
       line: pick.line,
       column: pick.start,
     };
@@ -1805,6 +2030,11 @@ export class PrFilesState {
     if (!this.#wanted(diff, chunk)) return;
     if (early !== undefined) this.#spans.set(chunk, early);
     this.#chunks.set(chunk, rows);
+    const pending = this.#pendingPick;
+    if (pending?.at.kind === "row" && this.row(pending.at.row) !== undefined) {
+      this.#pendingPick = undefined;
+      this.pickWord(pending.at, pending.column, pending.offset, false);
+    }
     jump?.rowsShown(early !== undefined);
     if (early !== undefined) return;
     const late = await spans;
@@ -1870,6 +2100,11 @@ function cycle(items: readonly number[], from: number, step: 1 | -1): number | u
   return step === 1
     ? (items.find((at) => at > from) ?? items[0])
     : (items.findLast((at) => at < from) ?? items.at(-1));
+}
+
+/** The path of `file` on `side`: its old path at the base for a rename, and its path otherwise. */
+function pathOf(file: DiffFile, side: DiffEnd): string {
+  return side === "base" ? (file.old_path ?? file.path) : file.path;
 }
 
 /** The place among `files` of the file a code row `row` of the diff is in. */

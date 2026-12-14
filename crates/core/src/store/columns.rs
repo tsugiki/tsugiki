@@ -15,7 +15,7 @@ use crate::facts::patch_ids::PatchId;
 use crate::facts::pull_request_content::{
     Anchor, Resolution, ReviewId, Side, Submission, ThreadCommentId,
 };
-use crate::facts::pull_requests::{CiState, NodeId, PrState, ReviewState};
+use crate::facts::pull_requests::{CiState, Mergeable, NodeId, PrState, ReviewState};
 use crate::filters::FilterQuery;
 use crate::github::refresh::Etag;
 use crate::login::Login;
@@ -377,6 +377,11 @@ text_column!(ReviewState {
     Approved => "APPROVED",
     ChangesRequested => "CHANGES_REQUESTED",
     Dismissed => "DISMISSED",
+});
+
+text_column!(Mergeable {
+    Mergeable => "MERGEABLE",
+    Conflicting => "CONFLICTING",
 });
 
 #[cfg(test)]

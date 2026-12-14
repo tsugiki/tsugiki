@@ -91,7 +91,8 @@ impl Setup {
                 | SessionMessage::SettingsChanged(..)
                 | SessionMessage::Mark { .. }
                 | SessionMessage::Patched(..)
-                | SessionMessage::Saved(_) => None,
+                | SessionMessage::Saved(_)
+                | SessionMessage::DisplayedPullRequests { .. } => None,
             })
             .collect()
     }
@@ -226,7 +227,8 @@ fn synced_and_saved(messages: &Receiver<SessionMessage>) -> Vec<String> {
             | SessionMessage::Write(_)
             | SessionMessage::Mark { .. }
             | SessionMessage::Patched(..)
-            | SessionMessage::Saved(_) => None,
+            | SessionMessage::Saved(_)
+            | SessionMessage::DisplayedPullRequests { .. } => None,
         })
         .collect()
 }
@@ -818,4 +820,78 @@ fn action_history_reads_recorded_entries_from_the_store_reader() {
             title: None,
         }
     );
+}
+
+#[test]
+fn workbench_inbox_and_issue_reads_report_displayed_open_prs() {
+    use crate::facts::pull_requests::PrState;
+    use crate::fetching::DisplayedSurface;
+    use crate::testing::{issue_facts, pr_facts};
+    use crate::workbench::WorkbenchView;
+    use crate::workbench::inbox::InboxPage;
+
+    let root = temp_path("calls-displayed-prs");
+    fs::create_dir_all(&root).unwrap();
+    let folders = one_folder(&root);
+    let settings = SettingsOwner::start(Ok(SettingsFiles::load(folders.clone())));
+    let (fetching, session, _heard, _headless) = handle_with_headless();
+    let db = OpenStore::new("calls-displayed-prs-store");
+    db.store.remember_login(&Login::new("octocat")).unwrap();
+    db.store
+        .save_issues(&cpython(), vec![issue_facts(10)])
+        .unwrap();
+    let mut linked_open = pr_facts(11);
+    linked_open.closing_issues = vec![10];
+    linked_open.author = Some(Login::new("octocat"));
+    let mut linked_closed = pr_facts(12);
+    linked_closed.closing_issues = vec![10];
+    linked_closed.state = PrState::Closed;
+    let mut standalone_open = pr_facts(13);
+    standalone_open.author = Some(Login::new("octocat"));
+    db.store
+        .save_pull_requests(
+            &cpython(),
+            vec![linked_open, linked_closed, standalone_open],
+        )
+        .unwrap();
+
+    let (_status, copy) = shown(Account::Offline);
+    let parts = CallParts {
+        folders: Ok(folders),
+        settings,
+        definitions: no_servers(),
+    };
+    let calls = Calls::launched(fetching, db.reader.clone(), copy, parts);
+
+    drop(calls.workbench(cpython(), &WorkbenchView::Whole).unwrap());
+    let counts = calls.workbench(cpython(), &WorkbenchView::Counts).unwrap();
+    assert!(counts.items.is_empty());
+    assert!(counts.muted.is_empty());
+    drop(calls.inbox(cpython(), InboxPage::All, "").unwrap());
+    drop(calls.issue(cpython(), 10).unwrap());
+    db.close();
+
+    let reported: Vec<(DisplayedSurface, Vec<u32>)> = session
+        .try_iter()
+        .filter_map(|msg| {
+            if let SessionMessage::DisplayedPullRequests {
+                surface, numbers, ..
+            } = msg
+            {
+                Some((surface, numbers))
+            } else {
+                None
+            }
+        })
+        .collect();
+    // WorkbenchView::Counts reports nothing so Inbox stays active during Sidebar count refreshes.
+    assert_eq!(reported.len(), 3);
+    assert_eq!(reported[0].0, DisplayedSurface::Workbench);
+    assert!(reported[0].1.contains(&11));
+    assert!(reported[0].1.contains(&13));
+    assert!(!reported[0].1.contains(&12));
+    assert_eq!(reported[1].0, DisplayedSurface::Inbox { append: false });
+    assert!(reported[1].1.contains(&11));
+    assert!(reported[1].1.contains(&13));
+    assert_eq!(reported[2], (DisplayedSurface::Issue(10), vec![11]));
 }

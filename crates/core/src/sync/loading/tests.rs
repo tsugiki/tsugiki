@@ -988,9 +988,20 @@ fn a_first_sync_taken_up_again_keeps_when_it_started() {
     drop(harness.github.viewer().unwrap());
     let settings = plain(cpython());
     let mut first = UserWorkSync::new(&settings);
+    let mut cursor = 0;
     drop(
         first
-            .step(&harness.github, &harness.db.store, &settings)
+            .step(
+                &harness.github,
+                &harness.db.store,
+                (
+                    &settings,
+                    crate::sync::DisplayedProbe {
+                        numbers: &[],
+                        cursor: &mut cursor,
+                    },
+                ),
+            )
             .unwrap(),
     );
     drop(harness.github.viewer().unwrap());
@@ -998,7 +1009,17 @@ fn a_first_sync_taken_up_again_keeps_when_it_started() {
     let mut taken_up = UserWorkSync::new(&settings);
     drop(
         taken_up
-            .step(&harness.github, &harness.db.store, &settings)
+            .step(
+                &harness.github,
+                &harness.db.store,
+                (
+                    &settings,
+                    crate::sync::DisplayedProbe {
+                        numbers: &[],
+                        cursor: &mut cursor,
+                    },
+                ),
+            )
             .unwrap(),
     );
 
@@ -1084,27 +1105,46 @@ fn a_step_whose_place_cant_be_saved_keeps_its_news_for_the_next_try() {
     let harness = Harness::with_window("window-unsaved", replies);
     let settings = plain(cpython());
     let mut sync = UserWorkSync::new(&settings);
+    let mut cursor = 0;
     // Four searches and the moves between them leave the page to read.
     while !matches!(
         sync.phase,
         crate::sync::Phase::Resumable(crate::sync::Resumable::Loading(_))
     ) {
+        let probe = crate::sync::DisplayedProbe {
+            numbers: &[],
+            cursor: &mut cursor,
+        };
         drop(
-            sync.step(&harness.github, &harness.db.store, &settings)
+            sync.step(&harness.github, &harness.db.store, (&settings, probe))
                 .unwrap(),
         );
     }
     // The count goes before the page.
+    let probe = crate::sync::DisplayedProbe {
+        numbers: &[],
+        cursor: &mut cursor,
+    };
     drop(
-        sync.step(&harness.github, &harness.db.store, &settings)
+        sync.step(&harness.github, &harness.db.store, (&settings, probe))
             .unwrap(),
     );
     // Reading the frozen PRs, this page's save and the reads of what closed and opened land, but saving its
     // place doesn't.
     let (saves_once, _calls) = harness.db.store.failing_at_call(Some(4));
 
-    let failed = sync.step(&harness.github, &saves_once, &settings);
-    let again = sync.step(&harness.github, &saves_once, &settings).unwrap();
+    let probe = crate::sync::DisplayedProbe {
+        numbers: &[],
+        cursor: &mut cursor,
+    };
+    let failed = sync.step(&harness.github, &saves_once, (&settings, probe));
+    let probe = crate::sync::DisplayedProbe {
+        numbers: &[],
+        cursor: &mut cursor,
+    };
+    let again = sync
+        .step(&harness.github, &saves_once, (&settings, probe))
+        .unwrap();
 
     saves_once.close();
     assert!(failed.is_err());

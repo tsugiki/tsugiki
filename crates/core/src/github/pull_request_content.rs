@@ -14,21 +14,22 @@ use crate::facts::pull_request_content::{
     Anchor, DiffHunk, Opening, PullRequestContent, Resolution, Review, ReviewId, Side, Subject,
     Submission, ThreadComment, ThreadCommentId, ThreadId, ThreadLine,
 };
-use crate::facts::pull_requests::ReviewState;
+use crate::facts::pull_requests::{MergeObservation, MergeableState, ReviewState};
 use crate::repository::RepositoryName;
 
 /// The Reviews and threads the Conversation reads beside the comments. The last 100 Reviews and the last 100
 /// threads, with the first 100 comments of each, cost GitHub about 104 requests: one point (ADR 0015). GitHub
 /// counts a request for each thread's comments, however many it gives. Each reply in a thread is a Review of
 /// its own on GitHub, so a busy PR needs all 100 to hold the Reviews worth showing.
-pub(super) const REVIEW_FIELDS: &str = " updatedAt headRefOid reviews(last: 100) { totalCount nodes { id \
-                                        fullDatabaseId author { login } state submittedAt bodyHTML \
-                                        isMinimized minimizedReason commit { oid } } } \
-                                        reviewThreads(last: 100) { nodes { id path line originalLine \
-                                        diffSide subjectType isResolved isOutdated comments(first: 100) { \
-                                        totalCount nodes { fullDatabaseId pullRequestReview { id } \
-                                        author { login } createdAt bodyHTML bodyText isMinimized \
-                                        minimizedReason diffHunk } } } }";
+pub(super) const REVIEW_FIELDS: &str = " updatedAt baseRefOid headRefOid mergeable \
+     reviews(last: 100) { totalCount nodes { id \
+     fullDatabaseId author { login } state submittedAt bodyHTML \
+     isMinimized minimizedReason commit { oid } } } \
+     reviewThreads(last: 100) { nodes { id path line originalLine \
+     diffSide subjectType isResolved isOutdated comments(first: 100) { \
+     totalCount nodes { fullDatabaseId pullRequestReview { id } \
+     author { login } createdAt bodyHTML bodyText isMinimized \
+     minimizedReason diffHunk } } } }";
 
 /// The longest start of a thread's first comment that Tsugiki keeps. The line cuts it again to fit the
 /// pane.
@@ -151,7 +152,11 @@ pub(super) struct PullRequestWire {
     conversation: IssueWire,
     #[serde(with = "time::serde::rfc3339")]
     updated_at: OffsetDateTime,
+    #[serde(default)]
+    base_ref_oid: Option<String>,
     head_ref_oid: String,
+    #[serde(default)]
+    mergeable: Option<MergeableState>,
     reviews: ReviewsWire,
     review_threads: ThreadsWire,
 }
@@ -287,6 +292,8 @@ pub struct PullRequestRead {
     /// GitHub's `updatedAt` for the PR at this read, which tells the store whether the head the content
     /// names is newer than the head it keeps.
     pub updated_at: OffsetDateTime,
+    /// The commit pair and `mergeable` state read with this Conversation, for the PR's merge conflict cache.
+    pub merge: MergeObservation,
     pub rate_limit: RateLimit,
 }
 
@@ -299,9 +306,16 @@ impl GitHub {
     ) -> Result<PullRequestRead, Error> {
         let (wire, rate_limit): (PullRequestWire, RateLimit) =
             self.conversation(Thread::PullRequest, repository, number)?;
+        let updated_at = wire.updated_at;
+        let merge = MergeObservation {
+            head: CommitSha::parse(&wire.head_ref_oid),
+            base: wire.base_ref_oid.as_deref().and_then(CommitSha::parse),
+            mergeable: wire.mergeable,
+        };
         Ok(PullRequestRead {
-            updated_at: wire.updated_at,
+            updated_at,
             content: wire.into(),
+            merge,
             rate_limit,
         })
     }

@@ -46,6 +46,67 @@ pub enum ReviewState {
     Dismissed,
 }
 
+/// Confirmed GitHub `PullRequest.mergeable` result. GitHub's `UNKNOWN` means it is still computing
+/// mergeability and is not kept as a confirmed result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Mergeable {
+    Mergeable,
+    Conflicting,
+}
+
+/// GitHub's `PullRequest.mergeable` wire state (`MergeableState`), before mapping `UNKNOWN` to pending.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum MergeableState {
+    Mergeable,
+    Conflicting,
+    Unknown,
+}
+
+impl MergeableState {
+    /// Confirmed mergeability, or `None` while GitHub reports `UNKNOWN`.
+    #[must_use]
+    pub const fn confirmed(self) -> Option<Mergeable> {
+        match self {
+            Self::Mergeable => Some(Mergeable::Mergeable),
+            Self::Conflicting => Some(Mergeable::Conflicting),
+            Self::Unknown => None,
+        }
+    }
+}
+
+/// The last confirmed `PullRequest.mergeable` result GitHub reported for a `(head, base)` commit pair.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mergeability {
+    pub state: Mergeable,
+    pub head: CommitSha,
+    pub base: CommitSha,
+}
+
+/// Mergeability and `(head, base)` commit pair observed by a GitHub read. Missing fields on
+/// a partial read stay `None`, leaving any confirmed result alone.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MergeObservation {
+    pub head: Option<CommitSha>,
+    pub base: Option<CommitSha>,
+    pub mergeable: Option<MergeableState>,
+}
+
+impl MergeObservation {
+    /// Confirmed mergeability for `(head, base)` when this observation carries both commits and a confirmed
+    /// state.
+    #[must_use]
+    pub fn confirmed(&self) -> Option<Mergeability> {
+        let state = self.mergeable?.confirmed()?;
+        Some(Mergeability {
+            state,
+            head: self.head.clone()?,
+            base: self.base.clone()?,
+        })
+    }
+}
+
 /// Someone's latest Review of a PR.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LatestReview {
@@ -83,6 +144,9 @@ pub struct PullRequestFacts {
     /// The commit the PR's branch is at, which the Repository's mirror fetches. Nothing for a PR stored
     /// before Tsugiki read heads.
     pub head: Option<CommitSha>,
+    /// The last confirmed mergeability GitHub reported for the PR's current `(head, base)` commit pair.
+    /// Nothing for a PR from an older database or while GitHub has not confirmed the current pair.
+    pub mergeability: Option<Mergeability>,
     /// The facts the link rules read on a PR that doesn't target the default branch (ADR 0011).
     pub off_default: Option<OffDefault>,
 }
@@ -190,6 +254,17 @@ impl PullRequestFacts {
     /// merged. A closed PR can reopen.
     pub fn stays_as_it_is(&self) -> bool {
         self.state == PrState::Merged && self.is_frozen()
+    }
+
+    /// True when the PR is open (including an open draft) and GitHub confirmed `CONFLICTING` for its
+    /// current commit pair. Closed and merged PRs return false.
+    #[must_use]
+    pub fn has_merge_conflicts(&self) -> bool {
+        self.state == PrState::Open
+            && self
+                .mergeability
+                .as_ref()
+                .is_some_and(|mergeability| mergeability.state == Mergeable::Conflicting)
     }
 }
 

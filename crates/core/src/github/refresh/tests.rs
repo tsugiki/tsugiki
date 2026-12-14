@@ -396,6 +396,8 @@ fn a_probe_reads_ci_and_reviews_and_skips_a_pr_that_has_gone() {
                 author: Login::new("some-author"),
                 state: ReviewState::Approved,
             }],
+            updated_at: None,
+            merge: MergeObservation::default(),
         }]
     );
 }
@@ -439,6 +441,7 @@ fn a_probe_changes_only_what_it_read() {
         merge_commit: None,
         base: None,
         head: None,
+        mergeability: None,
         off_default: None,
     };
     let probe = PrProbe {
@@ -446,6 +449,8 @@ fn a_probe_changes_only_what_it_read() {
         ci: Some(CiState::Failure),
         review_requests: vec![Login::new("some-reviewer")],
         latest_reviews: Vec::new(),
+        updated_at: None,
+        merge: MergeObservation::default(),
     };
 
     let after = probe.applied_to(&stored);
@@ -518,4 +523,41 @@ fn a_list_checks_date_sets_githubs_clock_and_a_proxys_doesnt() {
 
     assert!(clock_after(304) >= ahead);
     assert!(clock_after(407) < ahead - time::Duration::minutes(4));
+}
+
+#[test]
+fn a_probe_reads_updated_at_commits_and_mergeable() {
+    let query = probe_query(&[5]);
+    assert!(query.contains("updatedAt baseRefOid headRefOid mergeable"));
+
+    let base = "1111111111111111111111111111111111111111";
+    let head = "2222222222222222222222222222222222222222";
+    let mut with_merge = probed(5);
+    with_merge["updatedAt"] = json!(NEWER);
+    with_merge["baseRefOid"] = json!(base);
+    with_merge["headRefOid"] = json!(head);
+    with_merge["mergeable"] = json!("CONFLICTING");
+    let (script, _asked) = Scripted::new(vec![probe_answer(&json!({
+        "p5": with_merge,
+        "p6": probed(6),
+    }))]);
+
+    let batch = github(script)
+        .probe_pull_requests(&cpython(), &[5, 6], 2)
+        .unwrap();
+
+    assert_eq!(batch.probes.len(), 2);
+    let fifth = batch.probes.iter().find(|p| p.number == 5).unwrap();
+    let sixth = batch.probes.iter().find(|p| p.number == 6).unwrap();
+    assert_eq!(fifth.updated_at, Some(moment(NEWER)));
+    assert_eq!(
+        fifth.merge,
+        MergeObservation {
+            head: CommitSha::parse(head),
+            base: CommitSha::parse(base),
+            mergeable: Some(MergeableState::Conflicting),
+        }
+    );
+    assert_eq!(sixth.updated_at, None);
+    assert_eq!(sixth.merge, MergeObservation::default());
 }

@@ -16,7 +16,8 @@ use crate::error::{Error, ErrorKind};
 use crate::facts::CommitSha;
 use crate::facts::activity::ItemActivity;
 use crate::facts::pull_requests::{
-    CiState, LatestReview, NodeId, OffDefault, PrState, PullRequestFacts, ReviewState,
+    CiState, LatestReview, MergeObservation, MergeableState, NodeId, OffDefault, PrState,
+    PullRequestFacts, ReviewState,
 };
 use crate::login::Login;
 use crate::repository::RepositoryName;
@@ -54,32 +55,32 @@ fn search_query(operation: &str) -> String {
 /// asks for CI on its own, because CI rollups are slow and `commits` can run to 100. The last 50 items of a
 /// timeline are enough for New activity, which has to say that someone did something lately.
 pub(super) const PULL_REQUEST_FIELDS: &str = "number title state isDraft updatedAt baseRefName body \
-                                   mergeCommit { oid } baseRefOid headRefOid \
-                                   repository { nameWithOwner defaultBranchRef { name } } \
-                                   closingIssuesReferences(first: 100) { nodes { number \
-                                   repository { nameWithOwner } } } author { login } assignees(first: 20) { nodes { login } } \
-                                   labels(first: 100) { nodes { name } } \
-                                   reviewRequests(first: 100) { nodes { requestedReviewer { \
-                                   ... on User { login } ... on Bot { login } } } } \
-                                   latestReviews(first: 100) { nodes { author { login } state } } \
-                                   lastCommit: commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } \
-                                   commits(first: 100) { totalCount nodes { commit { message \
-                                   parents { totalCount } committer { user { login } } } } } \
-                                   timelineItems(last: 50, itemTypes: [PULL_REQUEST_COMMIT, ISSUE_COMMENT, \
-                                   PULL_REQUEST_REVIEW, READY_FOR_REVIEW_EVENT, HEAD_REF_FORCE_PUSHED_EVENT, \
-                                   MENTIONED_EVENT, REVIEW_REQUESTED_EVENT, ASSIGNED_EVENT]) { \
-                                   nodes { __typename \
-                                   ... on PullRequestCommit { commit { committedDate \
-                                   author { name user { login } } committer { name user { login } } } } \
-                                   ... on IssueComment { createdAt author { __typename login } bodyText } \
-                                   ... on PullRequestReview { submittedAt author { __typename login } } \
-                                   ... on ReadyForReviewEvent { createdAt actor { __typename login } } \
-                                   ... on HeadRefForcePushedEvent { createdAt actor { __typename login } } \
-                                   ... on MentionedEvent { createdAt actor { __typename login } } \
-                                   ... on ReviewRequestedEvent { createdAt requestedReviewer { \
-                                   ... on User { login } ... on Bot { login } } } \
-                                   ... on AssignedEvent { createdAt assignee { \
-                                   ... on User { login } ... on Bot { login } } } } }";
+     mergeCommit { oid } baseRefOid headRefOid mergeable \
+     repository { nameWithOwner defaultBranchRef { name } } \
+     closingIssuesReferences(first: 100) { nodes { number \
+     repository { nameWithOwner } } } author { login } assignees(first: 20) { nodes { login } } \
+     labels(first: 100) { nodes { name } } \
+     reviewRequests(first: 100) { nodes { requestedReviewer { \
+     ... on User { login } ... on Bot { login } } } } \
+     latestReviews(first: 100) { nodes { author { login } state } } \
+     lastCommit: commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } \
+     commits(first: 100) { totalCount nodes { commit { message \
+     parents { totalCount } committer { user { login } } } } } \
+     timelineItems(last: 50, itemTypes: [PULL_REQUEST_COMMIT, ISSUE_COMMENT, \
+     PULL_REQUEST_REVIEW, READY_FOR_REVIEW_EVENT, HEAD_REF_FORCE_PUSHED_EVENT, \
+     MENTIONED_EVENT, REVIEW_REQUESTED_EVENT, ASSIGNED_EVENT]) { \
+     nodes { __typename \
+     ... on PullRequestCommit { commit { committedDate \
+     author { name user { login } } committer { name user { login } } } } \
+     ... on IssueComment { createdAt author { __typename login } bodyText } \
+     ... on PullRequestReview { submittedAt author { __typename login } } \
+     ... on ReadyForReviewEvent { createdAt actor { __typename login } } \
+     ... on HeadRefForcePushedEvent { createdAt actor { __typename login } } \
+     ... on MentionedEvent { createdAt actor { __typename login } } \
+     ... on ReviewRequestedEvent { createdAt requestedReviewer { \
+     ... on User { login } ... on Bot { login } } } \
+     ... on AssignedEvent { createdAt assignee { \
+     ... on User { login } ... on Bot { login } } } } }";
 
 /// The text of a fetch of PRs by ID.
 fn fetch_by_ids_query(operation: PrFetch) -> String {
@@ -296,6 +297,8 @@ pub(super) struct PullRequestWire {
     merge_commit: Option<MergeCommitWire>,
     base_ref_oid: String,
     head_ref_oid: String,
+    #[serde(default)]
+    mergeable: Option<MergeableState>,
     repository: RepositoryWire,
     closing_issues_references: Nodes<ClosingReference>,
     author: Option<Person>,
@@ -414,6 +417,14 @@ impl From<PullRequestWire> for (PullRequestFacts, ItemActivity) {
             .repository
             .default_branch_ref
             .is_none_or(|branch| branch.name == wire.base_ref_name);
+        let base = CommitSha::parse(&wire.base_ref_oid);
+        let head = CommitSha::parse(&wire.head_ref_oid);
+        let mergeability = MergeObservation {
+            head: head.clone(),
+            base: base.clone(),
+            mergeable: wire.mergeable,
+        }
+        .confirmed();
         let facts = PullRequestFacts {
             number: wire.number,
             title: wire.title,
@@ -432,8 +443,9 @@ impl From<PullRequestWire> for (PullRequestFacts, ItemActivity) {
                 .merge_commit
                 .filter(|_| wire.state == PrState::Merged)
                 .and_then(|commit| CommitSha::parse(&commit.oid)),
-            base: CommitSha::parse(&wire.base_ref_oid),
-            head: CommitSha::parse(&wire.head_ref_oid),
+            base,
+            head,
+            mergeability,
             off_default: (!on_default).then(|| wire.commits.off_default(wire.body)),
         };
         (facts, activity)

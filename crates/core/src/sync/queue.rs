@@ -1,12 +1,12 @@
 //! The queue of syncs: which runs next, when it can run and when it gives up (ADR 0015).
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use time::OffsetDateTime;
 
 use super::issues::fetch_issue_batch;
-use super::{Link, Step, UserWorkSync};
+use super::{DisplayedProbe, Link, Step, UserWorkSync};
 use crate::error::{Error, ErrorKind};
 use crate::filters::FilterQuery;
 use crate::github::GitHub;
@@ -140,6 +140,80 @@ fn unfinished(step: Step) -> Option<Stepped> {
     })
 }
 
+/// Whether an Inbox read replaced the visible list or appended an older batch (#1213).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InboxDisplay {
+    Replace,
+    Append,
+}
+
+/// Open PR numbers displayed on screens of the open Repository (#1213).
+/// Keeps all deduplicated numbers so refresh can drop already-tracked PRs before applying its probe cap.
+#[derive(Default)]
+struct DisplayedPrs {
+    list: Vec<u32>,
+    issues: BTreeMap<u32, Vec<u32>>,
+    probe_cursor: usize,
+}
+
+impl DisplayedPrs {
+    fn clear(&mut self) {
+        self.list.clear();
+        self.issues.clear();
+        self.probe_cursor = 0;
+    }
+
+    fn set_list(&mut self, numbers: Vec<u32>) {
+        self.list = unique_numbers(numbers);
+    }
+
+    fn set_inbox(&mut self, mode: InboxDisplay, numbers: Vec<u32>) {
+        match mode {
+            InboxDisplay::Append => {
+                let mut seen: BTreeSet<u32> = self.list.iter().copied().collect();
+                push_unique(&mut self.list, &mut seen, &numbers);
+            }
+            InboxDisplay::Replace => {
+                self.list = unique_numbers(numbers);
+            }
+        }
+    }
+
+    fn set_issue(&mut self, issue: u32, numbers: Vec<u32>) {
+        let _ = self.issues.insert(issue, unique_numbers(numbers));
+    }
+
+    fn closed_issue(&mut self, issue: u32) {
+        let _ = self.issues.remove(&issue);
+    }
+
+    /// Deduplicated open PR numbers across open Issue views first, then the active list.
+    fn numbers(&self) -> Vec<u32> {
+        let mut seen = BTreeSet::new();
+        let mut out = Vec::new();
+        for numbers in self.issues.values() {
+            push_unique(&mut out, &mut seen, numbers);
+        }
+        push_unique(&mut out, &mut seen, &self.list);
+        out
+    }
+}
+
+fn push_unique(target: &mut Vec<u32>, seen: &mut BTreeSet<u32>, source: &[u32]) {
+    for &number in source {
+        if seen.insert(number) {
+            target.push(number);
+        }
+    }
+}
+
+fn unique_numbers(numbers: Vec<u32>) -> Vec<u32> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    push_unique(&mut out, &mut seen, &numbers);
+    out
+}
+
 /// The syncs still to run, one step at a time. Repositories take turns, so a big first sync doesn't keep
 /// the others waiting (ADR 0015). The open Repository has every other step, because the window shows it,
 /// and the others take theirs in the order they were asked for, the latest first.
@@ -173,6 +247,8 @@ pub struct Syncs {
     /// The Repositories whose fetch of Issues with no state has been queued since launch. An Issue GitHub no
     /// longer has keeps no state, so each launch asks for it once.
     fills_queued: Vec<RepositoryName>,
+    /// Bounded open PR numbers displayed in the open Repository, to probe during refreshes (#1213).
+    displayed: DisplayedPrs,
 }
 
 impl Syncs {
@@ -191,6 +267,7 @@ impl Syncs {
             open: None,
             fills: VecDeque::new(),
             fills_queued: Vec::new(),
+            displayed: DisplayedPrs::default(),
         }
     }
 
@@ -200,6 +277,7 @@ impl Syncs {
         if !self.is_open(&repository) {
             self.opened.clear();
             self.trees.clear();
+            self.displayed.clear();
             // A saved Filter's search belongs to the Repository it was saved in, so it waits, set aside,
             // while another Repository is open. It comes back ahead of the queue when its own opens again
             // (#471).
@@ -316,6 +394,49 @@ impl Syncs {
             paused_until,
             elsewhere,
         })
+    }
+
+    /// Records open PRs shown in a Workbench, Filter, Built-in or Pinned view (#1213).
+    pub fn set_displayed_workbench(&mut self, repository: &RepositoryName, numbers: Vec<u32>) {
+        if self.is_open(repository) {
+            self.displayed.set_list(numbers);
+        }
+    }
+
+    /// Records open PRs shown in the Inbox (#1213).
+    pub fn set_displayed_inbox(
+        &mut self,
+        repository: &RepositoryName,
+        mode: InboxDisplay,
+        numbers: Vec<u32>,
+    ) {
+        if self.is_open(repository) {
+            self.displayed.set_inbox(mode, numbers);
+        }
+    }
+
+    /// Records open PRs shown in Issue `issue`'s PR tree (#1213).
+    pub fn set_displayed_issue(
+        &mut self,
+        repository: &RepositoryName,
+        issue: u32,
+        numbers: Vec<u32>,
+    ) {
+        if self.is_open(repository) {
+            self.displayed.set_issue(issue, numbers);
+        }
+    }
+
+    /// Forgets the PR tree of Issue `issue` once its Issue view closes (#1213).
+    pub fn closed_issue(&mut self, repository: &RepositoryName, issue: u32) {
+        if self.is_open(repository) {
+            self.displayed.closed_issue(issue);
+        }
+    }
+
+    /// Forgets all displayed open PR sets, as when the window reloads (#1213).
+    pub fn clear_displayed(&mut self) {
+        self.displayed.clear();
     }
 
     /// Tells the syncs the user opened Issue `number` of the open Repository. A first sync's queue moves its
@@ -539,7 +660,18 @@ impl Syncs {
     ) -> Result<Option<Progress>, StepFailure> {
         self.not_before = None;
         let settings = self.settings_of(&tree.sync.repository);
-        let step = match tree.sync.step(github, store, &settings) {
+        let mut unused_cursor = 0;
+        let step = match tree.sync.step(
+            github,
+            store,
+            (
+                &settings,
+                DisplayedProbe {
+                    numbers: &[],
+                    cursor: &mut unused_cursor,
+                },
+            ),
+        ) {
             Ok(step) => step,
             // One Issue's trouble mustn't stand in the way of the syncs behind it.
             Err(problem) if !problem.kind.speaks_for_all_of_github() => {
@@ -576,7 +708,18 @@ impl Syncs {
     ) -> Result<Option<Progress>, StepFailure> {
         self.not_before = None;
         let settings = self.settings_of(&search.sync.repository);
-        let step = match search.sync.step(github, store, &settings) {
+        let mut unused_cursor = 0;
+        let step = match search.sync.step(
+            github,
+            store,
+            (
+                &settings,
+                DisplayedProbe {
+                    numbers: &[],
+                    cursor: &mut unused_cursor,
+                },
+            ),
+        ) {
             Ok(step) => step,
             Err(problem) => {
                 if problem.kind.speaks_for_all_of_github() {
@@ -620,7 +763,27 @@ impl Syncs {
         let is_open = self.is_open(&queued.sync.repository);
         queued.held_until = None;
         let settings = self.settings_of(&queued.sync.repository);
-        let stepped = queued.sync.step(github, store, &settings);
+        let (displayed, mut unused_cursor) = if is_open {
+            (self.displayed.numbers(), 0)
+        } else {
+            (Vec::new(), 0)
+        };
+        let cursor = if is_open {
+            &mut self.displayed.probe_cursor
+        } else {
+            &mut unused_cursor
+        };
+        let stepped = queued.sync.step(
+            github,
+            store,
+            (
+                &settings,
+                DisplayedProbe {
+                    numbers: &displayed,
+                    cursor,
+                },
+            ),
+        );
         let stepped = match stepped.map(unfinished) {
             Ok(Some(stepped)) => stepped,
             Ok(None) => match queued.sync.finish(store) {

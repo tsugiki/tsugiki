@@ -38,7 +38,7 @@ use super::links::placed;
 use super::trees::Trees;
 use super::{
     Hidden, ListedItem, Placeholder, PrTree, TreeEntry, Unpin, WorkbenchItem, WorkbenchRow,
-    candidates, candidates_of,
+    candidates, candidates_of, open_pr_numbers_in,
 };
 use crate::conventions::Conventions;
 use crate::error::Error;
@@ -144,6 +144,11 @@ pub struct InboxAsk<'a> {
 }
 
 impl Inbox {
+    /// Open PR numbers listed in this page, in display order, deduplicated (#1213).
+    pub(crate) fn open_pr_numbers(&self) -> Vec<u32> {
+        open_pr_numbers_in(&self.items)
+    }
+
     /// Reads `page` of `repository`'s Inbox, the first page reaching two days back from the clock's now,
     /// with the forms the cache matches in `search` (#464).
     pub(crate) fn read_now(

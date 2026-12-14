@@ -120,6 +120,7 @@ export const workbenchRow = (
   is_draft: false,
   target_branch: "main",
   ci: "SUCCESS",
+  merge_conflicts: false,
   updated_at: "2026-11-04T10:00:00Z",
   reasons: [],
   your_review: { kind: "unreviewed" },

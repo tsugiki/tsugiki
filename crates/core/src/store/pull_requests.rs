@@ -12,11 +12,15 @@ use super::{Connection, TitledItem, TitledKind};
 use crate::facts::CommitSha;
 use crate::facts::activity::{ItemActivity, ItemKey};
 use crate::facts::labels::Label;
-use crate::facts::pull_requests::{LatestReview, OffDefault, PrState, PullRequestFacts};
+use crate::facts::pull_requests::{
+    LatestReview, MergeObservation, Mergeability, Mergeable, MergeableState, OffDefault, PrState,
+    PullRequestFacts,
+};
+use crate::github::refresh::PrProbe;
 use crate::login::Login;
 use crate::repository::RepositoryName;
 
-use super::columns::{Items, UnixTime};
+use super::columns::{Items, Numbers, UnixTime};
 use super::{activity, pr_links};
 
 pub(super) const SCHEMA: &str = "
@@ -121,6 +125,23 @@ pub(super) const BACKPORT_FACTS: &str = "
     ) WITHOUT ROWID;
 ";
 
+/// The last confirmed `PullRequest.mergeable` result for a `(head, base)` commit pair and the `updatedAt`
+/// of the read that tracked it (#1213). A PR stored before this starts unknown.
+pub(super) const MERGEABILITY: &str = "
+    ALTER TABLE pull_requests ADD COLUMN mergeable TEXT;
+    ALTER TABLE pull_requests ADD COLUMN mergeable_head TEXT;
+    ALTER TABLE pull_requests ADD COLUMN mergeable_base TEXT;
+    ALTER TABLE pull_requests ADD COLUMN mergeable_at INTEGER;
+";
+
+/// Results of saving a batch of probed PRs (#1213).
+pub(super) struct ProbedSaved {
+    /// PR numbers whose stored facts changed (CI, reviews, review requests, base, or mergeability).
+    pub(super) touched: Vec<u32>,
+    /// PR numbers whose CI, reviews, or review requests changed, which owe a Conversation read-ahead.
+    pub(super) read_ahead: Vec<u32>,
+}
+
 /// What a PR the store doesn't hold yet says as a save stores it (#823).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum FirstSave {
@@ -141,8 +162,12 @@ pub(super) fn save(
     events: &[ItemActivity],
 ) -> rusqlite::Result<()> {
     let transaction = connection.transaction()?;
-    let saving = (pull_requests, FirstSave::Loaded);
-    save_in(&transaction, repository, saving, events)?;
+    save_in(
+        &transaction,
+        repository,
+        (pull_requests, FirstSave::Loaded),
+        events,
+    )?;
     transaction.commit()
 }
 
@@ -176,23 +201,37 @@ fn replace(
     (facts, first): (&PullRequestFacts, FirstSave),
 ) -> rusqlite::Result<()> {
     let number = facts.number;
-    let held: Option<PrState> = connection
+    let held: Option<(PrState, OffsetDateTime)> = connection
         .query_row(
-            "SELECT state FROM pull_requests WHERE repository = :repository AND number = :number",
+            "SELECT state, updated_at FROM pull_requests
+             WHERE repository = :repository AND number = :number",
             named_params! { ":repository": repository, ":number": number },
-            |row| row.get("state"),
+            |row| {
+                let UnixTime(updated_at) = row.get("updated_at")?;
+                Ok((row.get("state")?, updated_at))
+            },
         )
         .optional()?;
     if !save_pull_request(connection, repository, facts)? {
         return Ok(());
     }
     let is_open = |state: PrState| Some(state == PrState::Open);
-    let moved = StateMove::of(held.and_then(is_open), is_open(facts.state));
+    let moved = StateMove::of(
+        held.and_then(|(state, _)| is_open(state)),
+        is_open(facts.state),
+    );
     let key = ItemKey::PullRequest { number };
     activity::follow_state(connection, repository, key, moved)?;
     if let Some(head) = &facts.head {
         keep_head(connection, repository, number, (head, facts.updated_at))?;
     }
+    let merge = observation_of(facts);
+    let update = MergeUpdate {
+        observed_at: Some(facts.updated_at),
+        merge: &merge,
+        previous_updated_at: held.map(|(_, at)| at),
+    };
+    let _ = keep_mergeability(connection, repository, number, update)?;
     forget_review_requests(connection, repository, number)?;
     forget_latest_reviews(connection, repository, number)?;
     forget_assignees(connection, repository, number)?;
@@ -261,7 +300,12 @@ fn save_pull_request(
                  updated_at = excluded.updated_at,
                  off_default_description = excluded.off_default_description,
                  merge_commit = excluded.merge_commit,
-                 base = excluded.base
+                 base = CASE
+                     WHEN excluded.updated_at > MAX(
+                         pull_requests.updated_at,
+                         COALESCE(pull_requests.mergeable_at, pull_requests.updated_at)
+                     ) THEN excluded.base
+                     ELSE pull_requests.base END
              WHERE excluded.updated_at >= pull_requests.updated_at",
         named_params! {
             ":repository": repository,
@@ -313,6 +357,295 @@ pub(super) fn keep_head(
         )
     });
     dated.map(drop)
+}
+
+/// The mergeability observation carried by `facts`.
+fn observation_of(facts: &PullRequestFacts) -> MergeObservation {
+    let mergeable = facts.mergeability.as_ref().and_then(|mergeability| {
+        let same_pair = Some(&mergeability.head) == facts.head.as_ref()
+            && Some(&mergeability.base) == facts.base.as_ref();
+        same_pair.then_some(match mergeability.state {
+            Mergeable::Mergeable => MergeableState::Mergeable,
+            Mergeable::Conflicting => MergeableState::Conflicting,
+        })
+    });
+    MergeObservation {
+        head: facts.head.clone(),
+        base: facts.base.clone(),
+        mergeable,
+    }
+}
+
+/// Stored mergeability and commit-pair columns read from `pull_requests`.
+struct StoredMerge {
+    updated_at: OffsetDateTime,
+    head: Option<CommitSha>,
+    base: Option<CommitSha>,
+    state: Option<Mergeable>,
+    tracked_head: Option<CommitSha>,
+    tracked_base: Option<CommitSha>,
+    tracked_at: Option<OffsetDateTime>,
+}
+
+fn read_stored_merge(
+    connection: &Connection,
+    repository: &RepositoryName,
+    number: u32,
+) -> rusqlite::Result<Option<StoredMerge>> {
+    connection
+        .query_row(
+            "SELECT updated_at, head, base, mergeable, mergeable_head, mergeable_base, mergeable_at
+             FROM pull_requests WHERE repository = :repository AND number = :number",
+            named_params! { ":repository": repository, ":number": number },
+            |row| {
+                let UnixTime(updated_at) = row.get("updated_at")?;
+                let tracked_at: Option<UnixTime> = row.get("mergeable_at")?;
+                Ok(StoredMerge {
+                    updated_at,
+                    head: row.get("head")?,
+                    base: row.get("base")?,
+                    state: row.get("mergeable")?,
+                    tracked_head: row.get("mergeable_head")?,
+                    tracked_base: row.get("mergeable_base")?,
+                    tracked_at: tracked_at.map(|UnixTime(at)| at),
+                })
+            },
+        )
+        .optional()
+}
+
+fn keep_same_pair(
+    connection: &Connection,
+    (repository, number): (&RepositoryName, u32),
+    (stored, (obs_head, obs_base)): (&StoredMerge, (&CommitSha, &CommitSha)),
+    (confirmed, next_at): (Option<Mergeable>, OffsetDateTime),
+) -> rusqlite::Result<bool> {
+    let next_state = confirmed.or(stored.state);
+    let pair_untracked = stored.tracked_head.as_ref() != Some(obs_head)
+        || stored.tracked_base.as_ref() != Some(obs_base);
+    let facts_changed = next_state != stored.state || (next_state.is_some() && pair_untracked);
+    let needs_write = facts_changed || pair_untracked || stored.tracked_at != Some(next_at);
+    if needs_write {
+        let sql = "UPDATE pull_requests
+                   SET mergeable = :state, mergeable_head = :head, mergeable_base = :base,
+                       mergeable_at = :at, base = :base
+                   WHERE repository = :repository AND number = :number";
+        let asked = named_params! {
+            ":repository": repository,
+            ":number": number,
+            ":state": next_state,
+            ":head": obs_head,
+            ":base": obs_base,
+            ":at": next_at.unix_timestamp(),
+        };
+        let _ = connection.execute(sql, asked)?;
+    }
+    Ok(facts_changed)
+}
+
+/// Updates mergeability state for a read with a newer `updatedAt` that omitted `head` or `base`: clears the
+/// cached warning if the known commit moved, or advances freshness while keeping the cached warning if the
+/// known commit matched.
+fn handle_newer_partial(
+    connection: &Connection,
+    (repository, number): (&RepositoryName, u32),
+    (stored, merge): (&StoredMerge, &MergeObservation),
+    next_at: OffsetDateTime,
+) -> rusqlite::Result<bool> {
+    let current_head = stored.tracked_head.as_ref().or(stored.head.as_ref());
+    let current_base = stored.tracked_base.as_ref().or(stored.base.as_ref());
+    let head_moved = merge
+        .head
+        .as_ref()
+        .is_some_and(|head| current_head != Some(head));
+    let base_moved = merge
+        .base
+        .as_ref()
+        .is_some_and(|base| current_base != Some(base));
+    if !head_moved && !base_moved {
+        if merge.head.is_some() || merge.base.is_some() {
+            let sql = "UPDATE pull_requests SET mergeable_at = :at
+                       WHERE repository = :repository AND number = :number";
+            let asked = named_params! {
+                ":repository": repository,
+                ":number": number,
+                ":at": next_at.unix_timestamp(),
+            };
+            let _ = connection.execute(sql, asked)?;
+        }
+        return Ok(false);
+    }
+    let sql = "UPDATE pull_requests
+               SET mergeable = NULL, mergeable_head = :head, mergeable_base = :base,
+                   mergeable_at = :at, base = COALESCE(:base, base)
+               WHERE repository = :repository AND number = :number";
+    let asked = named_params! {
+        ":repository": repository,
+        ":number": number,
+        ":head": merge.head,
+        ":base": merge.base,
+        ":at": next_at.unix_timestamp(),
+    };
+    let _ = connection.execute(sql, asked)?;
+    let base_changed = merge.base.is_some() && stored.base != merge.base;
+    Ok(stored.state.is_some() || base_changed)
+}
+
+/// Inputs to [`keep_mergeability`] for one PR read.
+pub(super) struct MergeUpdate<'a> {
+    pub(super) observed_at: Option<OffsetDateTime>,
+    pub(super) merge: &'a MergeObservation,
+    pub(super) previous_updated_at: Option<OffsetDateTime>,
+}
+
+/// Keeps a `(head, base)` commit pair and confirmed `mergeable` observation for PR `number` (#1213).
+///
+/// - Reads with an older `updatedAt` than the tracked observation are ignored.
+/// - Missing `head` or `base` caches no new result; at a newer `updatedAt`, a changed commit clears any
+///   cached warning and a matching commit advances freshness while keeping the cached warning.
+/// - `UNKNOWN` for the same pair keeps a confirmed result.
+/// - At equal or newer `updatedAt`, a different complete `(head, base)` pair replaces the stored pair and
+///   clears any confirmed result until a result for the new pair arrives, matching how CI and reviews update
+///   while `updatedAt` stays fixed so lagging replicas self-heal on the next refresh instead of locking out
+///   a commit.
+///
+/// Returns whether the stored `PullRequestFacts` changed (its `base` or confirmed `mergeability`).
+pub(super) fn keep_mergeability(
+    connection: &Connection,
+    repository: &RepositoryName,
+    number: u32,
+    MergeUpdate {
+        observed_at,
+        merge,
+        previous_updated_at,
+    }: MergeUpdate<'_>,
+) -> rusqlite::Result<bool> {
+    let Some(stored) = read_stored_merge(connection, repository, number)? else {
+        return Ok(false);
+    };
+    let current_at = stored
+        .tracked_at
+        .or(previous_updated_at)
+        .unwrap_or(stored.updated_at);
+    if observed_at.is_some_and(|at| at < current_at) {
+        return Ok(false);
+    }
+    let strictly_newer = observed_at.is_some_and(|at| at > current_at);
+    let next_at = observed_at.map_or(current_at, |at| at.max(current_at));
+    let (Some(obs_head), Some(obs_base)) = (&merge.head, &merge.base) else {
+        if strictly_newer {
+            return handle_newer_partial(
+                connection,
+                (repository, number),
+                (&stored, merge),
+                next_at,
+            );
+        }
+        return Ok(false);
+    };
+    let current_head = stored.tracked_head.as_ref().or(stored.head.as_ref());
+    let current_base = stored.tracked_base.as_ref().or(stored.base.as_ref());
+    let pair = (obs_head, obs_base);
+    let pair_moved = current_head != Some(obs_head) || current_base != Some(obs_base);
+    let confirmed = merge.mergeable.and_then(MergeableState::confirmed);
+    if !pair_moved {
+        return keep_same_pair(
+            connection,
+            (repository, number),
+            (&stored, pair),
+            (confirmed, next_at),
+        );
+    }
+    let sql = "UPDATE pull_requests
+               SET mergeable = :state, mergeable_head = :head, mergeable_base = :base,
+                   mergeable_at = :at, base = :obs_base
+               WHERE repository = :repository AND number = :number";
+    let asked = named_params! {
+        ":repository": repository,
+        ":number": number,
+        ":state": confirmed,
+        ":head": obs_head,
+        ":base": obs_base,
+        ":at": next_at.unix_timestamp(),
+        ":obs_base": obs_base,
+    };
+    let _ = connection.execute(sql, asked)?;
+    let base_changed = stored.base.as_ref() != Some(obs_base);
+    let merge_changed = stored.state.is_some() || confirmed.is_some();
+    Ok(base_changed || merge_changed)
+}
+
+/// Applies probed PR updates and activity in one transaction, returning the numbers that changed and those
+/// that owe a Conversation read-ahead (#1213).
+pub(super) fn save_probed_in(
+    transaction: &Connection,
+    repository: &RepositoryName,
+    probes: &[PrProbe],
+    events: &[ItemActivity],
+) -> rusqlite::Result<ProbedSaved> {
+    activity::save(transaction, repository, events)?;
+    if probes.is_empty() {
+        return Ok(ProbedSaved {
+            touched: Vec::new(),
+            read_ahead: Vec::new(),
+        });
+    }
+    let asked = Numbers::of(probes.iter().map(|probe| probe.number));
+    let held: BTreeMap<u32, PullRequestFacts> =
+        read(transaction, repository, Items::Numbered(&asked))?
+            .into_iter()
+            .map(|pr| (pr.number, pr))
+            .collect();
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    let mut touched = Vec::new();
+    let mut read_ahead = Vec::new();
+    for probe in probes {
+        let Some(stored) = held.get(&probe.number) else {
+            continue;
+        };
+        if probe.updated_at.is_some_and(|at| at < stored.updated_at) {
+            continue;
+        }
+        let after_core = probe.applied_to(stored);
+        let core_changed = after_core != *stored;
+        if core_changed {
+            let sql = "UPDATE pull_requests
+                       SET ci = :ci,
+                           ci_finished_at = CASE
+                               WHEN :ci IS NOT ci AND :ci IN ('SUCCESS', 'FAILURE', 'ERROR')
+                               THEN :now ELSE ci_finished_at END
+                       WHERE repository = :repository AND number = :number";
+            let asked = named_params! {
+                ":repository": repository,
+                ":number": probe.number,
+                ":ci": probe.ci,
+                ":now": now,
+            };
+            let _ = transaction.execute(sql, asked)?;
+            forget_review_requests(transaction, repository, probe.number)?;
+            forget_latest_reviews(transaction, repository, probe.number)?;
+            for login in &probe.review_requests {
+                save_review_request(transaction, repository, probe.number, login)?;
+            }
+            for review in &probe.latest_reviews {
+                save_latest_review(transaction, repository, probe.number, review)?;
+            }
+            read_ahead.push(probe.number);
+        }
+        let update = MergeUpdate {
+            observed_at: probe.updated_at,
+            merge: &probe.merge,
+            previous_updated_at: Some(stored.updated_at),
+        };
+        let merge_changed = keep_mergeability(transaction, repository, probe.number, update)?;
+        if core_changed || merge_changed {
+            touched.push(probe.number);
+        }
+    }
+    Ok(ProbedSaved {
+        touched,
+        read_ahead,
+    })
 }
 
 fn forget_review_requests(
@@ -653,6 +986,9 @@ struct PullRequestColumns {
     merge_commit: usize,
     base: usize,
     head: usize,
+    mergeable: usize,
+    mergeable_head: usize,
+    mergeable_base: usize,
 }
 
 impl PullRequestColumns {
@@ -670,6 +1006,9 @@ impl PullRequestColumns {
             merge_commit: statement.column_index("merge_commit")?,
             base: statement.column_index("base")?,
             head: statement.column_index("head")?,
+            mergeable: statement.column_index("mergeable")?,
+            mergeable_head: statement.column_index("mergeable_head")?,
+            mergeable_base: statement.column_index("mergeable_base")?,
         })
     }
 }
@@ -729,7 +1068,8 @@ pub(super) fn read(
     // sort, when the listed numbers would each find their PR by its key.
     let query = format!(
         "SELECT number, title, state, is_draft, author, target_branch, ci, updated_at,
-                off_default_description, merge_commit, base, head
+                off_default_description, merge_commit, base, head,
+                mergeable, mergeable_head, mergeable_base
          FROM pull_requests
          WHERE repository = :repository {condition}
          ORDER BY +updated_at DESC, number DESC"
@@ -743,6 +1083,13 @@ pub(super) fn read(
         let number: u32 = row.get(column.number)?;
         let UnixTime(updated_at) = row.get(column.updated_at)?;
         let description: Option<String> = row.get(column.off_default_description)?;
+        let mergeable_state: Option<Mergeable> = row.get(column.mergeable)?;
+        let mergeable_head: Option<CommitSha> = row.get(column.mergeable_head)?;
+        let mergeable_base: Option<CommitSha> = row.get(column.mergeable_base)?;
+        let mergeability = match (mergeable_state, mergeable_head, mergeable_base) {
+            (Some(state), Some(head), Some(base)) => Some(Mergeability { state, head, base }),
+            _ => None,
+        };
         found.push(PullRequestFacts {
             number,
             title: row.get(column.title)?,
@@ -760,6 +1107,7 @@ pub(super) fn read(
             merge_commit: row.get(column.merge_commit)?,
             base: row.get(column.base)?,
             head: row.get(column.head)?,
+            mergeability,
             off_default: description.map(|description| OffDefault {
                 description,
                 cherry_picked_from: picks.remove(&number).unwrap_or_default(),

@@ -1800,7 +1800,7 @@ fn post_accepted_comments(
         world
             .db
             .store
-            .save_accepted_comment((&cpython(), number), comment, sent_at)
+            .save_accepted_comment((&cpython(), number), comment, (None, sent_at))
             .unwrap();
     }
 }

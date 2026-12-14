@@ -64,7 +64,7 @@ fn an_accepted_comment_joins_the_conversation_once() {
         .unwrap();
     for _ in 0..2 {
         db.store
-            .save_accepted_comment((&cpython(), 1), added.clone(), sent_at)
+            .save_accepted_comment((&cpython(), 1), added.clone(), (None, sent_at))
             .unwrap();
     }
 
@@ -89,7 +89,11 @@ fn an_accepted_comment_joins_the_conversation_once() {
         )
         .unwrap();
     db.store
-        .save_accepted_comment((&cpython(), 1), comment(Some(3), "<p>Late</p>"), sent_at)
+        .save_accepted_comment(
+            (&cpython(), 1),
+            comment(Some(3), "<p>Late</p>"),
+            (None, sent_at),
+        )
         .unwrap();
     let after = db.reader.work_facts(&cpython()).unwrap().activity;
     assert_eq!(after.last_seen.get(&1), Some(&later));

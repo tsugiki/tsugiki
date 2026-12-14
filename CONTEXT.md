@@ -241,6 +241,12 @@ The user's unsubmitted GitHub review on a PR, holding their draft comments. It i
 submitted.
 _Avoid_: Draft review, local draft
 
+**Unsent text**:
+Text the user typed in a composer that Tsugiki has not yet sent to GitHub. Kept in Tsugiki's database per
+**Repository** and composer place so it survives navigation, reload and restart until GitHub accepts it or the
+user clears it. A draft is a comment in GitHub's **Pending review**, not Unsent text.
+_Avoid_: Draft, local draft
+
 **Local mark**:
 A **Review** the user records only inside Tsugiki, without leaving a trace on GitHub.
 _Avoid_: Bookmark, seen flag

@@ -17,6 +17,7 @@ use crate::error::{Error, ErrorKind};
 use crate::facts::issue_content::IssueContent;
 use crate::facts::pull_request_content::PullRequestContent;
 use crate::facts::pull_requests::MergeObservation;
+use crate::facts::unsent::{PendingCommentCheck, UnsentKey, UnsentPlace, UnsentRevision};
 use crate::fetching::{
     DisplayedSurface, Fetched, Fetching, Headless, InboxSearchAsk, Item, ItemFetch, ItemUnfetched,
     NoHead, PLACEHOLDER_BATCH, ScreenMove, WriteAction, WriteAsk, WriteWait,
@@ -694,12 +695,14 @@ fn until_connected(
 struct PendingWrite {
     item: Item,
     sent_at: OffsetDateTime,
-    wait: WriteWait,
+    /// Present for a send started in this run; absent for a persisted check recovered after restart (#394).
+    wait: Option<WriteWait>,
     read_back: ReadBack,
 }
 
 enum ReadBack {
     Comment {
+        revision: UnsentRevision,
         subject: crate::facts::pull_requests::NodeId,
         since: OffsetDateTime,
         body: String,
@@ -724,14 +727,24 @@ impl PendingWrite {
         let item = &self.item;
         match &self.read_back {
             ReadBack::Comment {
+                revision,
                 subject,
                 since,
                 body,
             } => {
                 let found = github.find_posted_comment(subject, body, *since)?;
                 Ok(match found {
-                    Some(comment) => keep_comment(board, store, item, (comment, self.sent_at)),
-                    None => Err(Error::new(ErrorKind::WriteRefused, "Not sent")),
+                    Some(comment) => {
+                        keep_comment(board, store, item, (comment, *revision, self.sent_at))
+                    }
+                    None => {
+                        let key = UnsentKey::conversation(item.repository.clone(), item.number);
+                        if let Err(problem) = store.finish_unmatched_comment_check(key, *revision) {
+                            board.problem(problem);
+                        }
+                        board.changed(&written_item(item));
+                        Err(Error::new(ErrorKind::WriteRefused, "Not sent"))
+                    }
                 })
             }
             ReadBack::Close { subject, close } => {
@@ -762,8 +775,16 @@ impl PendingWrite {
     }
 
     fn checking(&mut self) {
-        if let Some(tell) = self.wait.checking.0.take() {
+        if let Some(wait) = &mut self.wait
+            && let Some(tell) = wait.checking.0.take()
+        {
             tell();
+        }
+    }
+
+    fn finish(self, result: Result<(), Error>) {
+        if let Some(wait) = self.wait {
+            answer(&wait.reply, result);
         }
     }
 }
@@ -775,6 +796,37 @@ struct ReadBackQueue {
 }
 
 impl ReadBackQueue {
+    /// Restores any uncertain comment checks saved before a restart so they resume ahead of syncs and new
+    /// writes once reads are possible (#394).
+    fn load_persisted(store: &Store, board: &mut StatusBoard) -> Self {
+        let mut queue = Self::default();
+        match store.pending_comment_checks() {
+            Ok(checks) => {
+                for check in checks {
+                    let UnsentPlace::Conversation { number } = check.key.place else {
+                        continue;
+                    };
+                    queue.writes.push_back(PendingWrite {
+                        item: Item {
+                            repository: check.key.repository,
+                            number,
+                        },
+                        sent_at: check.since,
+                        wait: None,
+                        read_back: ReadBack::Comment {
+                            revision: check.revision,
+                            subject: check.subject,
+                            since: check.since,
+                            body: check.body,
+                        },
+                    });
+                }
+            }
+            Err(problem) => board.problem(problem),
+        }
+        queue
+    }
+
     fn write(
         &mut self,
         parts: ThreadParts<'_>,
@@ -827,7 +879,7 @@ impl ReadBackQueue {
             &context,
         ) {
             Ok(result) => {
-                answer(&check.wait.reply, result);
+                check.finish(result);
                 board.hour_points(github.hour_points());
                 board.points_back(github.points_back());
                 self.retry_at = None;
@@ -868,9 +920,13 @@ fn keep_comment(
     board: &mut StatusBoard,
     store: &Store,
     item: &Item,
-    (comment, seen_at): (crate::facts::issue_content::IssueComment, OffsetDateTime),
+    (comment, revision, seen_at): (
+        crate::facts::issue_content::IssueComment,
+        UnsentRevision,
+        OffsetDateTime,
+    ),
 ) -> Result<(), Error> {
-    write::save_comment(store, item, comment, seen_at)?;
+    write::save_comment(store, item, comment, (Some(revision), seen_at))?;
     board.changed(&written_item(item));
     Ok(())
 }
@@ -953,15 +1009,29 @@ fn send_write(
     ) = request;
     let settings = &context.refreshes.settings;
     let result = match action {
-        WriteAction::Comment { body } => {
+        WriteAction::Comment { body, revision } => {
             let github_sent_at = github.clock().at(sent_at);
             match write::post_comment(github, settings, reader, (&item, &body)) {
-                Ok(comment) => keep_comment(board, store, &item, (comment, sent_at)).map(|()| None),
+                Ok(comment) => {
+                    keep_comment(board, store, &item, (comment, revision, sent_at)).map(|()| None)
+                }
                 Err(write::SendFailure::Unconfirmed { subject, began }) => {
                     // GitHub reports creation times at whole-second precision.
                     let began = began.max(github_sent_at);
                     let since = began.replace_nanosecond(0).unwrap_or(began);
+                    let pending = PendingCommentCheck {
+                        key: UnsentKey::conversation(item.repository.clone(), item.number),
+                        revision,
+                        subject: subject.clone(),
+                        since,
+                        body: body.clone(),
+                    };
+                    if let Err(problem) = store.save_pending_comment_check(&pending) {
+                        board.problem(problem);
+                    }
+                    board.changed(&written_item(&item));
                     Ok(Some(ReadBack::Comment {
+                        revision,
                         subject,
                         since,
                         body,
@@ -989,7 +1059,7 @@ fn send_write(
             return Some(PendingWrite {
                 item,
                 sent_at,
-                wait,
+                wait: Some(wait),
                 read_back,
             });
         }
@@ -1025,7 +1095,7 @@ pub(super) fn watch(
     let mut writes = WriteJudge::new(intervals.status);
     let mut due = Due::starting_at(Instant::now(), intervals);
     let mut schedule = RefreshTracker::for_open(store, &syncs, intervals.repository);
-    let mut pending = ReadBackQueue::default();
+    let mut pending = ReadBackQueue::load_persisted(store, board);
     schedule.publish(
         ThreadParts {
             board,
@@ -1087,6 +1157,7 @@ pub(super) fn watch(
                 if offline {
                     syncs.put_open_first();
                 } else {
+                    pending.retry_at = None;
                     syncs.refresh_now();
                 }
                 due.repository = RefreshWindow::starting_now(intervals.repository);

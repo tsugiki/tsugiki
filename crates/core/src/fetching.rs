@@ -21,6 +21,7 @@ use crate::error::{Error, ErrorKind};
 use crate::facts::activity::{ItemKey, PutAway, ShowMuted, UndoAction};
 use crate::facts::patch_ids::PatchesOf;
 use crate::facts::pull_requests::{HeadInMirror, PrHead, ReviewedCommit};
+use crate::facts::unsent::UnsentRevision;
 use crate::filters::FilterQuery;
 use crate::login::Login;
 use crate::mirror::{CloneRefusal, LookupAt, MirrorRequests};
@@ -98,7 +99,10 @@ pub enum CloseAction {
 
 #[derive(Debug)]
 pub(crate) enum WriteAction {
-    Comment { body: String },
+    Comment {
+        body: String,
+        revision: UnsentRevision,
+    },
     Close(CloseAction),
 }
 
@@ -798,7 +802,7 @@ impl Fetching {
     ) -> Result<(), Error> {
         self.send_comment(
             (repository, number),
-            (body, OffsetDateTime::now_utc()),
+            (body, UnsentRevision::new(1), OffsetDateTime::now_utc()),
             None,
         )
     }
@@ -806,10 +810,14 @@ impl Fetching {
     pub(crate) fn send_comment(
         &self,
         item: (RepositoryName, u32),
-        (body, sent_at): (String, OffsetDateTime),
+        (body, revision, sent_at): (String, UnsentRevision, OffsetDateTime),
         checking: Option<Box<dyn FnOnce() + Send>>,
     ) -> Result<(), Error> {
-        self.write_item(item, (WriteAction::Comment { body }, sent_at), checking)
+        self.write_item(
+            item,
+            (WriteAction::Comment { body, revision }, sent_at),
+            checking,
+        )
     }
 
     pub(crate) fn write_item(

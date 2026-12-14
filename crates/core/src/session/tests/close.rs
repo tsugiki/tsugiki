@@ -355,7 +355,15 @@ fn close_updates_last_seen_only_when_confirmed_and_comment_and_close_handles_ret
     let fetching = session.fetching();
 
     fetching
-        .send_comment((gcmon(), 7), ("Closing".to_owned(), comment_at), None)
+        .send_comment(
+            (gcmon(), 7),
+            (
+                "Closing".to_owned(),
+                crate::facts::unsent::UnsentRevision::new(1),
+                comment_at,
+            ),
+            None,
+        )
         .unwrap();
     let close_err = fetching
         .write_item(

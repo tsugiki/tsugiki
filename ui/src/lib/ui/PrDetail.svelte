@@ -317,6 +317,8 @@
                 kind="pull_request"
                 open={view.state === "OPEN"}
                 {repositoryState}
+                unsent={view.unsent}
+                onunsent={(saved) => pr.noteUnsent(saved)}
               />
             {/key}
           {:else}

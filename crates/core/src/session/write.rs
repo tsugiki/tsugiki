@@ -11,6 +11,7 @@ use crate::error::{Error, ErrorKind};
 use crate::facts::issue_content::IssueComment;
 use crate::facts::issues::IssueState;
 use crate::facts::pull_requests::{NodeId, PrState};
+use crate::facts::unsent::UnsentRevision;
 use crate::fetching::{CloseAction, Item};
 use crate::github::close::{Close, CloseAnswer, CloseFacts};
 use crate::github::in_flight::Asking;
@@ -262,10 +263,14 @@ pub(super) fn save_comment(
     store: &Store,
     item: &Item,
     comment: IssueComment,
-    seen_at: OffsetDateTime,
+    (revision, seen_at): (Option<UnsentRevision>, OffsetDateTime),
 ) -> Result<(), Error> {
     store
-        .save_accepted_comment((&item.repository, item.number), comment, seen_at)
+        .save_accepted_comment(
+            (&item.repository, item.number),
+            comment,
+            (revision, seen_at),
+        )
         .map_err(|problem| {
             Error::new(
                 ErrorKind::WriteOutcomeUnknown,
@@ -323,7 +328,9 @@ pub fn record_fixture_comment(github: &GitHub, path: &std::path::Path) -> Result
                 (&item, "Conversation write fixture."),
             )
             .map_err(SendFailure::problem)
-            .and_then(|comment| save_comment(&store, &item, comment, OffsetDateTime::now_utc()))
+            .and_then(|comment| {
+                save_comment(&store, &item, comment, (None, OffsetDateTime::now_utc()))
+            })
         });
     open.close();
     store.close();

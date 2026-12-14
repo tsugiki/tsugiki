@@ -23,6 +23,7 @@ mod read_only;
 #[cfg(test)]
 mod schema;
 mod sync_state;
+mod unsent;
 
 pub use activity::{
     Archiving, AuthorMuting, Flagging, HideUndo, Judged, Muting, Opened, PinId, PinTree, Seeing,
@@ -58,6 +59,9 @@ use crate::facts::patch_ids::{CommitPatches, Findings, LastCheck, ReviewFacts, U
 use crate::facts::pull_request_content::PullRequestContent;
 use crate::facts::pull_requests::{
     MergeObservation, NodeId, PrLinks, PrState, PullRequestFacts, ReviewedCommit,
+};
+use crate::facts::unsent::{
+    PendingCommentCheck, SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision,
 };
 use crate::facts::{CommitSha, WorkFacts};
 use crate::filters::FilterQuery;
@@ -128,7 +132,7 @@ fn save_close_result_in(
 
 /// The open database.
 pub struct Store {
-    jobs: Sender<Job>,
+    jobs: Arc<Sender<Job>>,
     thread: JoinHandle<()>,
 }
 
@@ -602,13 +606,14 @@ impl Store {
         saved.map_err(saying(CANT_WRITE))
     }
 
-    /// Keeps a comment GitHub accepted on an Issue or PR and advances Last seen to `seen_at`, clearing
-    /// Marked unseen, in one transaction (#395).
+    /// Keeps a comment GitHub accepted on an Issue or PR, clears the matching Unsent text revision and
+    /// pending read-back (#394), and advances Last seen to `seen_at` while clearing Marked unseen (#395) in
+    /// one transaction.
     pub(crate) fn save_accepted_comment(
         &self,
         (repository, number): (&RepositoryName, u32),
         comment: IssueComment,
-        seen_at: OffsetDateTime,
+        (revision, seen_at): (Option<UnsentRevision>, OffsetDateTime),
     ) -> Result<(), Error> {
         let repository = repository.clone();
         let save = move |connection: &mut Connection| {
@@ -616,7 +621,7 @@ impl Store {
                 connection,
                 (&repository, number),
                 &comment,
-                seen_at,
+                (revision, seen_at),
             )
         };
         self.call(save)?.map_err(saying(CANT_WRITE))
@@ -635,6 +640,45 @@ impl Store {
             save_close_result_in(connection, &repository, &item, seen_at)
         };
         self.call(save)?.map_err(saying(CANT_WRITE))
+    }
+
+    /// Saves or clears a composer's Unsent text at `revision` (#394).
+    pub fn save_unsent_text(
+        &self,
+        key: UnsentKey,
+        body: Option<String>,
+        revision: UnsentRevision,
+    ) -> Result<(), Error> {
+        let saved =
+            self.call(move |connection| unsent::save(connection, &key, body.as_deref(), revision))?;
+        saved.map_err(saying(CANT_WRITE))
+    }
+
+    /// Persists a comment read-back check whose send outcome was uncertain (#394).
+    pub(crate) fn save_pending_comment_check(
+        &self,
+        check: &PendingCommentCheck,
+    ) -> Result<(), Error> {
+        let check = check.clone();
+        let saved = self.call(move |connection| unsent::save_pending_check(connection, &check))?;
+        saved.map_err(saying(CANT_WRITE))
+    }
+
+    /// Persisted pending comment read-back checks, oldest first (#394).
+    pub(crate) fn pending_comment_checks(&self) -> Result<Vec<PendingCommentCheck>, Error> {
+        let read = self.call(|connection| unsent::pending_checks(connection))?;
+        read.map_err(saying(CANT_READ))
+    }
+
+    /// Completes a pending comment check that found no matching comment on GitHub (#394).
+    pub(crate) fn finish_unmatched_comment_check(
+        &self,
+        key: UnsentKey,
+        revision: UnsentRevision,
+    ) -> Result<(), Error> {
+        let saved = self
+            .call(move |connection| unsent::finish_unmatched_check(connection, &key, revision))?;
+        saved.map_err(saying(CANT_WRITE))
     }
 
     /// Replaces what's kept of what Issue `number` says.
@@ -1139,7 +1183,7 @@ impl Store {
     ) -> (Self, std::sync::mpsc::Receiver<usize>) {
         let (jobs, calls) = std::sync::mpsc::channel::<Job>();
         let (seen, heard) = std::sync::mpsc::channel();
-        let database = self.jobs.clone();
+        let database = Arc::clone(&self.jobs);
         let thread = std::thread::spawn(move || {
             for (call, job) in calls.iter().enumerate() {
                 seen.send(call).expect("the test holds the receiver");
@@ -1152,7 +1196,13 @@ impl Store {
                 }
             }
         });
-        (Self { jobs, thread }, heard)
+        (
+            Self {
+                jobs: Arc::new(jobs),
+                thread,
+            },
+            heard,
+        )
     }
 
     /// A store whose thread has gone, as it would be after a panic there.
@@ -1160,7 +1210,7 @@ impl Store {
     pub(crate) fn stopped() -> Self {
         let (jobs, _) = std::sync::mpsc::channel();
         Self {
-            jobs,
+            jobs: Arc::new(jobs),
             thread: std::thread::spawn(|| {}),
         }
     }
@@ -1451,6 +1501,11 @@ impl Snapshot<'_> {
         let (transaction, repository) = (&self.transaction, &self.repository);
         pull_request_content::read(transaction, repository, number).map_err(saying(CANT_READ))
     }
+
+    /// Saved Unsent text or active uncertain check for `place` in this Repository (#394).
+    pub fn unsent_text(&self, place: &UnsentPlace) -> Result<Option<SavedUnsent>, Error> {
+        unsent::read(&self.transaction, &self.repository, place).map_err(saying(CANT_READ))
+    }
 }
 
 /// Asks the read-only connection, from any thread. A question asked before the database opens waits for it.
@@ -1556,6 +1611,69 @@ impl StoreReader {
     }
 }
 
+/// Sends Unsent text saves straight to the Store thread without routing through the session thread (#394).
+/// Holds only a weak handle so `Store::close` can end the thread without waiting on callers.
+#[derive(Clone, Debug)]
+pub(crate) struct UnsentWriter {
+    jobs: Weak<Sender<Job>>,
+}
+
+impl UnsentWriter {
+    /// Saves or clears a composer's Unsent text at `revision` straight on the Store thread.
+    pub fn save_unsent_text(
+        &self,
+        key: UnsentKey,
+        body: Option<String>,
+        revision: UnsentRevision,
+    ) -> Result<(), Error> {
+        let saved =
+            self.call(move |connection| unsent::save(connection, &key, body.as_deref(), revision))?;
+        saved.map_err(saying(CANT_WRITE))
+    }
+
+    fn call<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut Connection) -> T + Send + 'static,
+    ) -> Result<T, Error> {
+        let (reply, answer) = mpsc::channel();
+        let job = Box::new(move |connection: &mut Connection| {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "this fails only if the caller has gone, and it waits for this answer"
+            )]
+            let _ = reply.send(work(connection));
+        });
+        // Drop the upgraded Arc before waiting on the reply so `Store::close` doesn't block on this caller.
+        let sent = self.jobs.upgrade().and_then(|jobs| jobs.send(job).ok());
+        sent.and_then(|()| answer.recv().ok())
+            .ok_or_else(|| Error::new(ErrorKind::Internal, STOPPED))
+    }
+}
+
+/// The writing connection's queue before `Store` opens. Dropping this answers anything waiting.
+#[must_use = "dropping this tells every writer that the database stopped"]
+pub(crate) struct WriterToOpen {
+    jobs: Arc<Sender<Job>>,
+    queue: Receiver<Job>,
+}
+
+/// A way to send Unsent text saves straight to the Store thread once the database opens (#394).
+pub(crate) fn writer() -> (WriterToOpen, UnsentWriter) {
+    let (jobs, queue) = mpsc::channel::<Job>();
+    let jobs = Arc::new(jobs);
+    let writer = UnsentWriter {
+        jobs: Arc::downgrade(&jobs),
+    };
+    (WriterToOpen { jobs, queue }, writer)
+}
+
+impl WriterToOpen {
+    /// Opens the database at `path` and serves this queue on its Store thread.
+    pub fn open(self, path: &Path) -> Result<Store, Error> {
+        open_with_queue(path, MIGRATIONS, self.jobs, self.queue)
+    }
+}
+
 /// The read-only connection before the database is ready for it. Dropping this answers what's waiting.
 #[must_use = "dropping this tells every reader that the database stopped"]
 pub(crate) struct ReaderToOpen {
@@ -1632,6 +1750,16 @@ fn ask<T: Send + 'static>(
 }
 
 fn open_with(path: &Path, migrations: &[Migration]) -> Result<Store, Error> {
+    let (jobs, queue) = mpsc::channel::<Job>();
+    open_with_queue(path, migrations, Arc::new(jobs), queue)
+}
+
+fn open_with_queue(
+    path: &Path,
+    migrations: &[Migration],
+    jobs: Arc<Sender<Job>>,
+    queue: Receiver<Job>,
+) -> Result<Store, Error> {
     fs::create_dir_all(path.with_file_name("")).map_err(saying(CANT_OPEN))?;
     let lock = lock(path)?;
     file::check(path, migrate::latest(migrations))?;
@@ -1662,7 +1790,6 @@ fn open_with(path: &Path, migrations: &[Migration]) -> Result<Store, Error> {
         .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
         .map_err(saying(CANT_UPDATE))?;
 
-    let (jobs, queue) = mpsc::channel::<Job>();
     let thread = thread::spawn(move || {
         for job in queue {
             job(&mut connection);

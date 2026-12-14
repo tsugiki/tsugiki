@@ -138,6 +138,7 @@ test("the HUD times an Issue whose text comes from GitHub", async ({ page }) => 
     labels: [],
     content: null,
     needs_attention: [],
+    unsent: null,
   };
   await mockCore(page, {
     ...core,

@@ -10,25 +10,28 @@ use crate::conventions::Conventions;
 use crate::error::Error;
 use crate::facts::WorkFacts;
 use crate::facts::pull_requests::PrLinks;
+use crate::facts::unsent::{SavedUnsent, UnsentPlace};
 use crate::login::Login;
 use crate::repository_settings::RepositorySettings;
 use crate::store::{Snapshot, StoreReader};
 
 /// What the view of one Issue or PR reads in one snapshot: the facts of what its trees hold, the links read
-/// of their PRs, and what else the view shows of the item, such as what it says.
+/// of their PRs, its Conversation's Unsent text, and what else the view shows of the item, such as what it
+/// says.
 pub(super) struct ItemRead<M> {
     pub(super) facts: WorkFacts,
     pub(super) links: BTreeMap<u32, PrLinks>,
+    pub(super) unsent: Option<SavedUnsent>,
     pub(super) more: M,
 }
 
 impl<M: Send + 'static> ItemRead<M> {
     /// Reads, in one snapshot of `repository`, the Issues and PRs that `trees_of` reads the trees of and
-    /// names, then what `more` reads. Nothing before anyone signs in, when no view shows anything. This
-    /// waits on the database and never on GitHub (ADR 0018).
+    /// names, the Conversation's Unsent text for `number`, and what `more` reads. Nothing before anyone
+    /// signs in, when no view shows anything. This waits on the database and never on GitHub (ADR 0018).
     pub(super) fn read(
         reader: &StoreReader,
-        repository: &RepositorySettings,
+        (repository, number): (&RepositorySettings, u32),
         trees_of: impl FnOnce(&mut Trees<'_, '_>) -> Result<Named, Error> + Send + 'static,
         more: impl FnOnce(&Snapshot<'_>) -> Result<M, Error> + Send + 'static,
     ) -> Result<Option<Self>, Error> {
@@ -40,9 +43,11 @@ impl<M: Send + 'static> ItemRead<M> {
             let mut trees = Trees::new(snapshot, conventions);
             let named = trees_of(&mut trees)?;
             let facts = trees.facts(viewer, &named.issues, &named.prs)?;
+            let unsent = snapshot.unsent_text(&UnsentPlace::Conversation { number })?;
             Ok(Some(Self {
                 facts,
                 links: trees.into_links(),
+                unsent,
                 more: more(snapshot)?,
             }))
         })

@@ -10,6 +10,7 @@ mod filters;
 mod issues;
 mod loading;
 mod origins;
+mod pace;
 mod queue;
 mod refresh;
 mod searches;
@@ -19,6 +20,7 @@ pub use queue::{InboxDisplay, OpenRefresh, Progress, Syncs};
 pub use searches::WORK_SEARCHES;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
@@ -34,7 +36,7 @@ use crate::links::{possible_numbers, possible_origin};
 use crate::login::Login;
 use crate::repository::{RepositoryName, WINDOW_DAYS};
 use crate::repository_settings::RepositorySettings;
-use crate::status::{LastSync, LoadProgress, SyncPart};
+use crate::status::{ActiveElapsed, LastSync, LoadProgress, PhaseEstimate, SyncPart};
 use crate::store::{ChangeCheck, FirstSyncPlace, Judged, Opened, PinId, Store, SyncState};
 use crate::work::{archived_by_closing, opened_on};
 use batches::fetch;
@@ -42,6 +44,7 @@ use filters::{FilterWalk, walk_filters};
 use issues::{fetch_issues, fetch_named_issues};
 use loading::{Loading, load};
 use origins::fetch_origin;
+use pace::{StepRecord, SyncPace, UnitProgress};
 use refresh::{Changed, Poll, Probing};
 use searches::search;
 use trees::read_cross_references;
@@ -50,6 +53,13 @@ use trees::read_cross_references;
 pub const SEARCH_PAGE: usize = 50;
 /// The number of PRs one fetch asks for: fewer than a search's, because CI rollups are slow (ADR 0015).
 pub const FETCH_BATCH: usize = 25;
+
+/// Services and monotonic clock passed into a single sync step.
+pub(super) struct StepDeps<'a, F> {
+    pub(super) github: &'a GitHub,
+    pub(super) store: &'a Store,
+    pub(super) now: &'a mut F,
+}
 
 /// Open PR numbers displayed on screens of the open Repository, paired with the rotation cursor that shares
 /// the per-refresh probe budget across large lists (#1213).
@@ -90,6 +100,8 @@ struct UserWorkSync {
     /// A step that worked and whose place couldn't be saved, which the next try reports once it can, or the
     /// queue when it gives up on the sync (#1046).
     unsaved: Option<Step>,
+    /// Active elapsed timer and per-phase pace samples for this sync (#1215).
+    pace: SyncPace,
 }
 
 enum Phase {
@@ -370,6 +382,7 @@ impl UserWorkSync {
             check: ChangeCheck::Skipped,
             kind: Kind::Refresh,
             unsaved: None,
+            pace: SyncPace::default(),
         }
     }
 
@@ -409,24 +422,73 @@ impl UserWorkSync {
         !matches!(self.phase, Phase::Starting)
     }
 
+    /// Starts the sync's active timer on first work or resumes it after a pause (#1215).
+    fn start_or_resume(&mut self, now: Instant) {
+        self.pace.start_or_resume(now);
+    }
+
+    /// Freezes the sync's active timer while paused (#1215).
+    fn pause(&mut self, now: Instant) {
+        self.pace.pause(now);
+    }
+
+    /// Active elapsed timer while running, or nothing while queued or paused (#1215).
+    fn active_elapsed(&self) -> Option<ActiveElapsed> {
+        self.pace.active_elapsed()
+    }
+
+    /// Remaining-time estimate for the current phase while running with enough samples (#1215).
+    fn phase_estimate(&self) -> Option<PhaseEstimate> {
+        self.pace.estimate()
+    }
+
+    /// Recent Issues read so far in `Loading`, or 0 outside it.
+    fn window_issues_read(&self) -> u32 {
+        match &self.phase {
+            Phase::Resumable(Resumable::Loading(loading)) => loading.window_issues_read(),
+            Phase::Starting
+            | Phase::CheckingList(_)
+            | Phase::Polling(_)
+            | Phase::FetchingChanged(_)
+            | Phase::Probing(_)
+            | Phase::Resumable(_)
+            | Phase::FetchingLackingIssues(_)
+            | Phase::ReadingAhead(_) => 0,
+        }
+    }
+
+    /// Stable work-unit progress for the current phase, if any (#1215).
+    fn unit_progress(&self) -> Option<UnitProgress> {
+        match &self.phase {
+            Phase::Resumable(Resumable::Loading(loading)) => loading.recent_issues_unit(),
+            Phase::Starting
+            | Phase::CheckingList(_)
+            | Phase::Polling(_)
+            | Phase::FetchingChanged(_)
+            | Phase::Probing(_)
+            | Phase::Resumable(_)
+            | Phase::FetchingLackingIssues(_)
+            | Phase::ReadingAhead(_) => None,
+        }
+    }
+
     /// Runs one step, then saves a first sync's place, so quitting, a crash or going offline comes back to
     /// the next page. A save that fails keeps the step, whose news still counts, for the next try to report.
     /// `settings` are the Repository's as they are now, which say which PRs a refresh reads ahead.
     /// `displayed` names the open PRs shown on screen for this Repository and the rotation cursor across
     /// refreshes.
-    fn step(
+    fn step<F: FnMut() -> Instant>(
         &mut self,
-        github: &GitHub,
-        store: &Store,
+        deps: &mut StepDeps<'_, F>,
         (settings, displayed): (&RepositorySettings, DisplayedProbe<'_>),
     ) -> Result<Step, Error> {
         let step = match self.unsaved.take() {
             Some(step) => step,
-            None => self.advance(github, store, (settings, displayed))?,
+            None => self.advance(deps, (settings, displayed))?,
         };
         // The window must hear of what the step saved, and the closings wait for the next step that saves.
         if matches!(step, Step::Saved { .. })
-            && let Err(problem) = archive_closings(store, (&self.repository, settings))
+            && let Err(problem) = archive_closings(deps.store, (&self.repository, settings))
         {
             log::warn!(
                 "Tsugiki couldn't archive what closed in {}: {}",
@@ -434,14 +496,15 @@ impl UserWorkSync {
                 problem.message
             );
         }
-        if let Err(problem) = bring_back_opened_on(store, (&self.repository, settings), &step) {
+        if let Err(problem) = bring_back_opened_on(deps.store, (&self.repository, settings), &step)
+        {
             log::warn!(
                 "Tsugiki couldn't bring back the Issues a PR opened on in {}: {}",
                 self.repository,
                 problem.message
             );
         }
-        match self.save_place(store) {
+        match self.save_place(deps.store) {
             Ok(()) => Ok(step),
             Err(problem) => {
                 self.unsaved = Some(step);
@@ -527,6 +590,7 @@ impl UserWorkSync {
     fn open_issue(&mut self, number: u32) -> bool {
         if let Phase::Resumable(Resumable::Loading(loading)) = &mut self.phase {
             loading.open_issue(number);
+            self.pace.sync_part(self.part());
             true
         } else {
             false
@@ -545,26 +609,41 @@ impl UserWorkSync {
 
     /// Makes one request, or moves on to the next phase, as `advance_phase` says, telling GitHub's client
     /// what the request asks.
-    fn advance(
+    fn advance<F: FnMut() -> Instant>(
         &mut self,
-        github: &GitHub,
-        store: &Store,
+        deps: &mut StepDeps<'_, F>,
         context: (&RepositorySettings, DisplayedProbe<'_>),
     ) -> Result<Step, Error> {
-        github.asking(self.asked(), || self.advance_phase(github, store, context))
+        if matches!(self.phase, Phase::Starting) {
+            return self.advance_phase(deps, context);
+        }
+        let start_active = self.pace.elapsed_at((deps.now)());
+        let step_part = self.part();
+        let before_completed = self.window_issues_read();
+        let step = deps
+            .github
+            .asking(self.asked(), || self.advance_phase(deps, context))?;
+        self.pace.record_step(StepRecord {
+            now: (deps.now)(),
+            start_active,
+            before_completed,
+            step_part,
+            after_part: self.part(),
+            unit: self.unit_progress(),
+        });
+        Ok(step)
     }
 
     /// Makes one request, or moves on to the next phase. A failure leaves the place it had, so the same step
     /// can run again.
-    fn advance_phase(
+    fn advance_phase<F: FnMut() -> Instant>(
         &mut self,
-        github: &GitHub,
-        store: &Store,
+        deps: &mut StepDeps<'_, F>,
         (settings, mut displayed): (&RepositorySettings, DisplayedProbe<'_>),
     ) -> Result<Step, Error> {
         let link = Link {
-            github,
-            store,
+            github: deps.github,
+            store: deps.store,
             repository: &self.repository,
             filters: &self.filters,
             keep_filters: filter_queries(settings),
@@ -576,12 +655,13 @@ impl UserWorkSync {
         let (step, next) = match &mut self.phase {
             // Asking the store is no request to GitHub, so this goes straight on to the first one.
             Phase::Starting => {
-                self.started_at = github.clock().now();
+                self.started_at = deps.github.clock().now();
                 match refresh::first_phase(&link, &mut self.check)? {
                     Some(phase) => self.phase = phase,
-                    None => self.start_first_sync(store)?,
+                    None => self.start_first_sync(deps.store)?,
                 }
-                return self.advance(github, store, (settings, displayed));
+                self.pace.sync_part(self.part());
+                return self.advance(deps, (settings, displayed));
             }
             Phase::CheckingList(poll) => refresh::check_list(&link, poll, &self.check)?,
             Phase::Polling(poll) => refresh::poll(&link, poll, &mut self.check)?,
@@ -634,7 +714,7 @@ impl UserWorkSync {
             };
             if let Some(next) = next {
                 self.phase = next;
-                return self.advance(github, store, (settings, displayed));
+                return self.advance(deps, (settings, displayed));
             }
         }
         if let (Kind::First(first_sync), Step::Searched | Step::Saved { .. } | Step::Recounted) =

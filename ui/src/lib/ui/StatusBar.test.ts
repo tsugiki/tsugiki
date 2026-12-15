@@ -485,7 +485,7 @@ describe("StatusBar's sync under way", () => {
     pages = 12,
     load: Load | null = null,
   ) => ({
-    open: { repository, part, pages, load },
+    open: { repository, part, pages, load, elapsed: null, estimate: null },
     paused_until: null,
     elsewhere: [] as string[],
   });
@@ -896,25 +896,38 @@ describe("StatusBar's automatic refresh countdown", () => {
     expect(button().textContent).toBe("Synced 3 min ago · Refresh queued");
     expect(button().getAttribute("title")).toBe(`Last synced ${stampOf(syncedAt)} · Refresh queued`);
 
-    // Active refresh shows sync status in place of the ring.
+    // Active refresh shows sync status and elapsed time in place of the ring.
+    const startedAt = performance.now();
     await rerender({
       status: online,
       lastSync,
-      refreshSchedule: { repository, state: { kind: "running" } },
+      refreshSchedule: {
+        repository,
+        state: { kind: "running", elapsed: { priorMs: 0, sinceAt: startedAt } },
+      },
     });
     expect(ring()).toBeNull();
-    expect(button().textContent).toBe("Synced 3 min ago · Refreshing");
-    expect(button().getAttribute("title")).toBe(`Last synced ${stampOf(syncedAt)} · Refreshing`);
+    expect(button().textContent).toBe("Synced 3 min ago · Refreshing · 0 s elapsed");
+    expect(button().getAttribute("title")).toBe(
+      `Last synced ${stampOf(syncedAt)} · Refreshing · 0 s elapsed`,
+    );
 
-    // After finishing, draws from the scheduler's next window starting empty again.
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(button().textContent).toBe("Synced 3 min ago · Refreshing · 8 s elapsed");
+    expect(button().getAttribute("title")).toBe(
+      `Last synced ${stampOf(syncedAt)} · Refreshing · 8 s elapsed`,
+    );
+
+    // After finishing, clears the active timer and draws from the scheduler's next window starting empty.
     await rerender({
       status: online,
-      lastSync: { repository, at: "2026-11-05T12:03:00Z" },
+      lastSync: { repository, at: "2026-11-05T12:03:08Z" },
       refreshSchedule: scheduled(),
     });
+    expect(button().textContent).not.toContain("elapsed");
     expect(Number(ringFill()?.getAttribute("stroke-dashoffset"))).toBeCloseTo(RING_CIRCUMFERENCE);
     expect(button().getAttribute("title")).toBe(
-      `Last synced ${stampOf("2026-11-05T12:03:00Z")} · Next automatic refresh in about 3 min`,
+      `Last synced ${stampOf("2026-11-05T12:03:08Z")} · Next automatic refresh in about 3 min`,
     );
   });
 
@@ -953,7 +966,7 @@ describe("StatusBar's automatic refresh countdown", () => {
   it("keeps the last sync time and scheduled or queued refresh visible during an Issue tree fetch", async () => {
     vi.useFakeTimers({ now: new Date("2026-11-05T12:02:00Z") });
     const treeActivity = {
-      open: { repository, part: "trees" as const, pages: 0, load: null },
+      open: { repository, part: "trees" as const, pages: 0, load: null, elapsed: null, estimate: null },
       paused_until: null,
       elsewhere: [],
     };
@@ -1059,7 +1072,7 @@ describe("StatusBar's automatic refresh countdown", () => {
       status: online,
       lastSync: { repository, at: null },
       syncActivity: {
-        open: { repository, part: "trees", pages: 12, load: null },
+        open: { repository, part: "trees", pages: 12, load: null, elapsed: null, estimate: null },
         paused_until: null,
         elsewhere: [],
       },
@@ -1068,5 +1081,156 @@ describe("StatusBar's automatic refresh countdown", () => {
     expect(ring()).toBeNull();
     expect(screen.getByRole("button").textContent).toBe("Syncing Issue trees · 12 pages");
     expect(screen.getByRole("button").getAttribute("title")).toBeNull();
+  });
+
+  it("clears a running refresh timer on failure or pause and resumes with prior elapsed time", async () => {
+    vi.useFakeTimers({ now: new Date("2026-11-05T12:02:00Z") });
+    const t0 = performance.now();
+    const { rerender } = render(StatusBar, {
+      status: online,
+      lastSync,
+      refreshSchedule: { repository, state: { kind: "queued" } },
+    });
+    // Queued refresh has no elapsed timer.
+    expect(screen.getByRole("button").textContent).toBe("Synced 2 min ago · Refresh queued");
+
+    // Active refresh ticks from start alongside background notices and the slow-request indicator.
+    await rerender({
+      status: online,
+      lastSync,
+      refreshSchedule: {
+        repository,
+        state: { kind: "running", elapsed: { priorMs: 0, sinceAt: t0 } },
+      },
+      syncActivity: { open: null, paused_until: null, elsewhere: ["python/peps"] },
+      inFlight: {
+        asked: { kind: "refresh", repository },
+        since: "2026-11-05T12:02:00Z",
+      },
+    });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(screen.getByRole("button").textContent).toBe(
+      "Synced 2 min ago · Refreshing · 5 s elapsed · python/peps syncing",
+    );
+    expect(screen.getByText("Waiting for GitHub: refresh of python/cpython")).toBeTruthy();
+    expect(screen.getByText(", 5 s")).toBeTruthy();
+
+    // Going Offline clears the active refresh timer and keeps the Offline status.
+    await rerender({
+      status: statusOf({ state: "offline" }),
+      lastSync,
+      refreshSchedule: null,
+      syncActivity: { open: null, paused_until: null, elsewhere: ["python/peps"] },
+      inFlight: null,
+    });
+    expect(screen.getByRole("button").textContent).toBe("Synced 2 min ago · python/peps syncing");
+    expect(bar().textContent).toContain("Offline");
+
+    // Resuming the same sync picks up from the 5 s accumulated before the pause.
+    const resumedAt = performance.now();
+    await rerender({
+      status: online,
+      lastSync,
+      refreshSchedule: {
+        repository,
+        state: { kind: "running", elapsed: { priorMs: 5_000, sinceAt: resumedAt } },
+      },
+      syncActivity: null,
+      inFlight: null,
+    });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(screen.getByRole("button").textContent).toBe("Synced 2 min ago · Refreshing · 8 s elapsed");
+  });
+
+  it("shows first-sync elapsed time and phase estimate in the tooltip, hiding both while paused", async () => {
+    vi.useFakeTimers({ now: new Date("2026-11-05T12:00:00Z") });
+    const t0 = performance.now();
+    const load = { issues_read: 150, issues_total: 500, prs_fetched: 20, prs_known: 40 };
+    const { rerender } = render(StatusBar, {
+      status: online,
+      lastSync: { repository, at: null },
+      syncActivity: {
+        open: {
+          repository,
+          part: "window",
+          pages: 3,
+          load,
+          elapsed: { priorMs: 0, sinceAt: t0 },
+          estimate: null,
+        },
+        paused_until: null,
+        elsewhere: ["python/peps"],
+      },
+    });
+    const button = () => screen.getByRole("button");
+
+    // Bar keeps phase, counts, and background Repository notice; tooltip shows ticking elapsed time.
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(button().textContent).toBe(
+      "Syncing recent items · Issues 150 of 500 · PRs 20 of 40 so far · python/peps syncing",
+    );
+    expect(button().getAttribute("title")).toBe("12 s elapsed");
+
+    // Once enough samples arrive, the tooltip names the Recent Issues scope and coarse remaining time.
+    await rerender({
+      status: online,
+      lastSync: { repository, at: null },
+      syncActivity: {
+        open: {
+          repository,
+          part: "window",
+          pages: 4,
+          load,
+          elapsed: { priorMs: 0, sinceAt: t0 },
+          estimate: { scope: "recent_issues", remaining_ms: 70_000 },
+        },
+        paused_until: null,
+        elsewhere: ["python/peps"],
+      },
+    });
+    expect(button().textContent).toBe(
+      "Syncing recent items · Issues 150 of 500 · PRs 20 of 40 so far · python/peps syncing",
+    );
+    expect(button().getAttribute("title")).toBe("12 s elapsed · Recent Issues · about 1 min left");
+
+    // Rate-limit pause suppresses the estimate and elapsed tooltip while keeping the paused message.
+    await rerender({
+      status: online,
+      lastSync: { repository, at: null },
+      syncActivity: {
+        open: {
+          repository,
+          part: "window",
+          pages: 4,
+          load,
+          elapsed: { priorMs: 0, sinceAt: t0 },
+          estimate: { scope: "recent_issues", remaining_ms: 70_000 },
+        },
+        paused_until: "2026-11-05T14:30:00Z",
+        elsewhere: [],
+      },
+    });
+    expect(bar().textContent).toContain("Sync paused until");
+    expect(button().getAttribute("title")).toBeNull();
+
+    // Offline also suppresses the estimate and elapsed tooltip.
+    await rerender({
+      status: statusOf({ state: "offline" }),
+      lastSync: { repository, at: null },
+      syncActivity: {
+        open: {
+          repository,
+          part: "window",
+          pages: 4,
+          load,
+          elapsed: { priorMs: 0, sinceAt: t0 },
+          estimate: { scope: "recent_issues", remaining_ms: 70_000 },
+        },
+        paused_until: null,
+        elsewhere: [],
+      },
+    });
+    expect(bar().textContent).toContain("Offline");
+    expect(button().getAttribute("title")).toBeNull();
   });
 });

@@ -11,6 +11,7 @@ use time::OffsetDateTime;
 
 use super::issues::save_issue_batch;
 use super::origins::save_origin;
+use super::pace::UnitProgress;
 use super::{FETCH_BATCH, Leads, Link, Moved, SEARCH_PAGE, Step};
 use crate::error::Error;
 use crate::facts::issues::ListedPr;
@@ -20,7 +21,7 @@ use crate::github::refresh::ListPlace;
 use crate::github::window::{ListRequest, Span};
 use crate::links::{possible_numbers, possible_origin};
 use crate::repository::RepositorySize;
-use crate::status::LoadProgress;
+use crate::status::{EstimateScope, LoadProgress};
 
 /// GitHub's largest page. The list of PRs asks for little, so it can use it.
 const PR_LIST_PAGE: usize = 100;
@@ -92,6 +93,11 @@ pub(super) struct Loading {
     /// The count of Issues the lists bring, while the sync knows it.
     issues_total: Option<u32>,
     issues_read: u32,
+    /// Recent Issues read from the window's Issue list, and GitHub's total for that list (#1215).
+    #[serde(default)]
+    window_issues_read: u32,
+    #[serde(default)]
+    window_issues_total: Option<u32>,
     /// The Issues this sync has read or asked for, so a PR's Issue is asked for once.
     issues_seen: BTreeSet<u32>,
     /// The PRs of `urgent_issues`, which go before `queue`.
@@ -146,6 +152,8 @@ impl Loading {
             lists: None,
             issues_total: None,
             issues_read: 0,
+            window_issues_read: 0,
+            window_issues_total: None,
             urgent: VecDeque::new(),
             queue: VecDeque::new(),
             queued: BTreeSet::new(),
@@ -166,6 +174,28 @@ impl Loading {
     /// True while the user's own or opened trees are still loading.
     pub(super) fn trees_come_first(&self) -> bool {
         self.next_urgent().is_some()
+    }
+
+    /// Recent Issues read so far from the window's Issue list (#1215).
+    pub(super) fn window_issues_read(&self) -> u32 {
+        self.window_issues_read
+    }
+
+    /// Progress of the recent Issue list while GitHub has given its total and pages remain (#1215).
+    pub(super) fn recent_issues_unit(&self) -> Option<UnitProgress> {
+        if self.trees_come_first()
+            || !self
+                .walks()
+                .any(|walk| walk.list == List::Issues(Span::Window))
+        {
+            return None;
+        }
+        let total = self.window_issues_total?;
+        (total > self.window_issues_read).then_some(UnitProgress {
+            scope: EstimateScope::RecentIssues,
+            completed: self.window_issues_read,
+            total,
+        })
     }
 
     pub(super) fn progress(&self, fetched: &BTreeSet<u32>) -> LoadProgress {
@@ -263,10 +293,13 @@ impl Loading {
 
     /// Counts a page of Issues. GitHub gives the window's total, but can't count the older open Issues, so
     /// while those are left there's no total until the last Issue list ends.
-    fn count_issues(&mut self, read: usize, window_total: Option<u32>) {
-        self.issues_read = self
-            .issues_read
-            .saturating_add(read.try_into().unwrap_or(u32::MAX));
+    fn count_issues(&mut self, span: Span, read: usize, window_total: Option<u32>) {
+        let read = read.try_into().unwrap_or(u32::MAX);
+        self.issues_read = self.issues_read.saturating_add(read);
+        if span == Span::Window {
+            self.window_issues_read = self.window_issues_read.saturating_add(read);
+            self.window_issues_total = window_total;
+        }
         let older_left = self
             .walks()
             .any(|walk| walk.list == List::Issues(Span::OlderOpen));
@@ -487,7 +520,7 @@ fn read_issue_page(
     loading.join_window_references(page.references, &held(fetched, &frozen));
     loading.issues_seen.extend(numbers.iter().copied());
     loading.move_list_on(page.next);
-    loading.count_issues(numbers.len(), page.total);
+    loading.count_issues(span, numbers.len(), page.total);
     Ok(Step::saved_if_any(numbers))
 }
 

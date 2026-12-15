@@ -1277,6 +1277,8 @@ pub(super) fn watch(
                 syncs.wait_until(due.status);
             }
             Turn::SyncStep => {
+                syncs.begin_step(Instant::now());
+                board.sync_activity(syncs.activity());
                 schedule.starting_step(
                     ThreadParts {
                         board,
@@ -1299,6 +1301,7 @@ pub(super) fn watch(
                 }
             }
         }
+        pause_if_blocked(board, &github, &mut syncs);
         board.sync_activity(syncs.activity());
         // Whichever turn asked GitHub, a sync, a read of what's on screen or the status, counts.
         board.hour_points(github.hour_points());
@@ -1312,6 +1315,16 @@ pub(super) fn watch(
             &syncs,
             due.repository,
         );
+    }
+}
+
+/// Freezes queued sync timers while GitHub is Offline, rate-limited, or otherwise unable to sync (#1215).
+fn pause_if_blocked(board: &StatusBoard, github: &GitHub, syncs: &mut Syncs) {
+    if !can_schedule_refresh(&board.status().account)
+        || github.points_back().is_some()
+        || syncs.is_paused()
+    {
+        syncs.pause_all(Instant::now());
     }
 }
 
@@ -1370,10 +1383,11 @@ impl RefreshTracker {
         if self.can_publish(parts.board, parts.github, syncs)
             && syncs.will_step_open_refresh()
             && let Some(repository) = syncs.open_repository()
+            && let Some(elapsed) = syncs.open_elapsed()
         {
             parts.board.refresh_schedule(Some(RefreshSchedule {
                 repository: repository.clone(),
-                state: RefreshState::Running,
+                state: RefreshState::Running(elapsed),
             }));
         }
     }
@@ -1385,7 +1399,7 @@ impl RefreshTracker {
                 let repository = syncs.open_repository()?.clone();
                 let state = match syncs.open_refresh() {
                     Some(OpenRefresh::Queued) => RefreshState::Queued,
-                    Some(OpenRefresh::Running) => RefreshState::Running,
+                    Some(OpenRefresh::Running(elapsed)) => RefreshState::Running(elapsed),
                     None => RefreshState::Scheduled {
                         started: window.started,
                         due: window.due,

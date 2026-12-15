@@ -989,11 +989,16 @@ fn a_first_sync_taken_up_again_keeps_when_it_started() {
     let settings = plain(cpython());
     let mut first = UserWorkSync::new(&settings);
     let mut cursor = 0;
+    let mut now = std::time::Instant::now;
+    let mut deps = crate::sync::StepDeps {
+        github: &harness.github,
+        store: &harness.db.store,
+        now: &mut now,
+    };
     drop(
         first
             .step(
-                &harness.github,
-                &harness.db.store,
+                &mut deps,
                 (
                     &settings,
                     crate::sync::DisplayedProbe {
@@ -1010,8 +1015,7 @@ fn a_first_sync_taken_up_again_keeps_when_it_started() {
     drop(
         taken_up
             .step(
-                &harness.github,
-                &harness.db.store,
+                &mut deps,
                 (
                     &settings,
                     crate::sync::DisplayedProbe {
@@ -1106,6 +1110,7 @@ fn a_step_whose_place_cant_be_saved_keeps_its_news_for_the_next_try() {
     let settings = plain(cpython());
     let mut sync = UserWorkSync::new(&settings);
     let mut cursor = 0;
+    let mut now = std::time::Instant::now;
     // Four searches and the moves between them leave the page to read.
     while !matches!(
         sync.phase,
@@ -1115,20 +1120,24 @@ fn a_step_whose_place_cant_be_saved_keeps_its_news_for_the_next_try() {
             numbers: &[],
             cursor: &mut cursor,
         };
-        drop(
-            sync.step(&harness.github, &harness.db.store, (&settings, probe))
-                .unwrap(),
-        );
+        let mut deps = crate::sync::StepDeps {
+            github: &harness.github,
+            store: &harness.db.store,
+            now: &mut now,
+        };
+        drop(sync.step(&mut deps, (&settings, probe)).unwrap());
     }
     // The count goes before the page.
     let probe = crate::sync::DisplayedProbe {
         numbers: &[],
         cursor: &mut cursor,
     };
-    drop(
-        sync.step(&harness.github, &harness.db.store, (&settings, probe))
-            .unwrap(),
-    );
+    let mut deps = crate::sync::StepDeps {
+        github: &harness.github,
+        store: &harness.db.store,
+        now: &mut now,
+    };
+    drop(sync.step(&mut deps, (&settings, probe)).unwrap());
     // Reading the frozen PRs, this page's save and the reads of what closed and opened land, but saving its
     // place doesn't.
     let (saves_once, _calls) = harness.db.store.failing_at_call(Some(4));
@@ -1137,14 +1146,17 @@ fn a_step_whose_place_cant_be_saved_keeps_its_news_for_the_next_try() {
         numbers: &[],
         cursor: &mut cursor,
     };
-    let failed = sync.step(&harness.github, &saves_once, (&settings, probe));
+    let mut flaky = crate::sync::StepDeps {
+        github: &harness.github,
+        store: &saves_once,
+        now: &mut now,
+    };
+    let failed = sync.step(&mut flaky, (&settings, probe));
     let probe = crate::sync::DisplayedProbe {
         numbers: &[],
         cursor: &mut cursor,
     };
-    let again = sync
-        .step(&harness.github, &saves_once, (&settings, probe))
-        .unwrap();
+    let again = sync.step(&mut flaky, (&settings, probe)).unwrap();
 
     saves_once.close();
     assert!(failed.is_err());
@@ -1335,4 +1347,140 @@ fn a_small_repositorys_first_sync_recovers_from_a_failure_at_each_point() {
             .iter()
             .any(|name| name == "OlderOpenPullRequests")
     );
+}
+
+fn window_page_with_total(
+    number: u32,
+    at: &str,
+    cursor: Option<&str>,
+    total: u32,
+) -> Result<crate::github::Reply, crate::github::Unreachable> {
+    let mut page = window_page(
+        &[window_issue_referencing(number, at, &[])],
+        cursor,
+        RATE_LIMIT,
+    );
+    if let Ok(reply) = &mut page {
+        reply.body = reply
+            .body
+            .replace(r#""totalCount":1"#, &format!(r#""totalCount":{total}"#));
+    }
+    page
+}
+
+fn step_until_window_issue(syncs: &mut Syncs, harness: &Harness, clock: &mut std::time::Instant) {
+    loop {
+        let before = harness.operations().len();
+        // Advance 10 s between start and completion of each step so pace is exact and deterministic.
+        let mut calls = 0u32;
+        let mut read_now = || {
+            calls += 1;
+            if calls >= 4 {
+                *clock += std::time::Duration::from_secs(10);
+            }
+            *clock
+        };
+        drop(
+            syncs
+                .step_with_clock(&harness.github, &harness.db.store, &mut read_now)
+                .unwrap(),
+        );
+        if harness.operations()[before..]
+            .iter()
+            .any(|op| op == "WindowIssues")
+        {
+            return;
+        }
+    }
+}
+
+#[test]
+fn first_sync_estimates_recent_issues_after_three_pages_and_handles_pause_and_completion() {
+    use std::time::{Duration, Instant};
+
+    use crate::status::{EstimateScope, PhaseEstimate};
+
+    let at = hours_ago_text(1);
+    let mut replies = up_to_the_queue();
+    replies.push(window_page_with_total(10, &at, Some("c1"), 10));
+    replies.push(window_page_with_total(11, &at, Some("c2"), 10));
+    replies.push(window_page_with_total(12, &at, Some("c3"), 10));
+    replies.push(window_page_with_total(13, &at, None, 10));
+    replies.push(empty_window_page());
+    let harness = Harness::with_window("queue-pace-estimate", replies);
+    let mut syncs = syncing();
+
+    // Queued sync has no active elapsed timer or estimate before work begins.
+    let queued = syncs.activity().unwrap().open.unwrap();
+    assert_eq!(queued.elapsed, None);
+    assert_eq!(queued.estimate, None);
+
+    let mut now = Instant::now();
+    syncs.begin_step(now);
+
+    // Pages 1 and 2 have too few samples for an estimate.
+    step_until_window_issue(&mut syncs, &harness, &mut now);
+    let page_1 = syncs.activity().unwrap().open.unwrap();
+    assert!(page_1.elapsed.is_some());
+    assert_eq!(page_1.estimate, None);
+
+    step_until_window_issue(&mut syncs, &harness, &mut now);
+    assert_eq!(syncs.activity().unwrap().open.unwrap().estimate, None);
+
+    // Page 3 reaches 3 completed units (10 s each, 30 s for 3 issues) with 7 remaining -> 70 s.
+    step_until_window_issue(&mut syncs, &harness, &mut now);
+    assert_eq!(
+        syncs.activity().unwrap().open.unwrap().estimate,
+        Some(PhaseEstimate {
+            scope: EstimateScope::RecentIssues,
+            remaining_ms: 70_000,
+        })
+    );
+
+    // Pausing hides both elapsed timer and estimate; resuming excludes the 5-minute pause.
+    let paused_at = now;
+    syncs.pause_all(paused_at);
+    let paused = syncs.activity().unwrap().open.unwrap();
+    assert_eq!(paused.elapsed, None);
+    assert_eq!(paused.estimate, None);
+
+    now = paused_at + Duration::from_secs(300);
+    syncs.begin_step(now);
+    let resumed = syncs.activity().unwrap().open.unwrap();
+    assert!(resumed.elapsed.unwrap().prior >= Duration::from_secs(30));
+    assert_eq!(
+        resumed.estimate,
+        Some(PhaseEstimate {
+            scope: EstimateScope::RecentIssues,
+            remaining_ms: 70_000,
+        })
+    );
+
+    // Finishing the recent Issue list clears the estimate while PR loading still has work.
+    step_until_window_issue(&mut syncs, &harness, &mut now);
+    assert_eq!(syncs.activity().unwrap().open.unwrap().estimate, None);
+    harness.finish();
+}
+
+#[test]
+fn opening_an_issue_mid_window_switches_phase_and_discards_old_samples() {
+    let at = hours_ago_text(1);
+    let mut replies = up_to_the_queue();
+    replies.push(window_page_with_total(20, &at, Some("c1"), 10));
+    replies.push(window_page_with_total(21, &at, Some("c2"), 10));
+    replies.push(window_page_with_total(22, &at, Some("c3"), 10));
+    let harness = Harness::with_window("queue-pace-phase-change", replies);
+    let mut syncs = syncing();
+    let mut now = std::time::Instant::now();
+    syncs.begin_step(now);
+    for _ in 0..3 {
+        step_until_window_issue(&mut syncs, &harness, &mut now);
+    }
+    assert!(syncs.activity().unwrap().open.unwrap().estimate.is_some());
+
+    syncs.open_issue(&cpython(), 99);
+    let switched = syncs.activity().unwrap().open.unwrap();
+    assert_eq!(switched.part, SyncPart::Trees);
+    assert_eq!(switched.estimate, None);
+    harness.finish();
 }

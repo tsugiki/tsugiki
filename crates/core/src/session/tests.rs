@@ -5706,9 +5706,17 @@ fn refresh_schedule_tracks_open_manual_refresh_and_switch_while_ignoring_account
     wait_for(&asked, "Viewer");
     assert_eq!(schedules.try_recv(), Err(TryRecvError::Empty));
 
-    // A manual Refresh runs and publishes a newer scheduling window.
+    // A manual Refresh publishes a running elapsed timer before settling on a newer scheduling window.
     session.fetching().refresh();
     wait_for(&asked, "RefreshRepository");
+    let running = wait_for_schedule(&schedules, |schedule| match schedule {
+        Some(RefreshSchedule {
+            repository,
+            state: RefreshState::Running(elapsed),
+        }) if repository == gcmon() => Some(elapsed),
+        _ => None,
+    });
+    assert_eq!(running.prior, Duration::ZERO);
     let after_manual = wait_for_schedule(&schedules, |schedule| match schedule {
         Some(RefreshSchedule {
             repository,

@@ -56,12 +56,18 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
     small decorative ring beside the sync time fills across the interval until the next refresh, and the
     tooltip adds the coarse time remaining ("Next automatic refresh in about 1 min", or "in under 1 min"
     below a minute), which is also exposed to assistive technology while keeping the item keyboard-usable
-    for Refresh. At the deadline, or while the refresh waits its turn, "Refresh queued" replaces the ring;
-    while the refresh runs, "Refreshing" replaces it; and when it finishes, the ring draws from the
-    scheduler's next window. The ring hides on Home, when no automatic Workbench refresh is scheduled, and
-    while Offline, rate-limited, or waiting for a token, leaving the existing reason in place. The
-    background work follows ("· python/peps syncing", "· Cloning python/cpython 42%", "· Cloning
-    python/cpython starts once GitHub answers"). It shows once a Repository is open.
+    for Refresh. At the deadline, or while the refresh waits its turn, "Refresh queued" replaces the ring
+    with no elapsed timer; once the refresh starts, "Refreshing · 8 s elapsed" replaces it and counts up
+    from when work began; and finishing, failing, or pausing clears the active timer before the ring draws
+    from the scheduler's next window. During a first sync, the bar keeps the phase and existing counts, and
+    the tooltip shows elapsed time plus a coarse remaining-time estimate for phases with a stable total and
+    enough samples, naming its scope ("Recent Issues · about 1 min left") while PR loading still has work.
+    Phases with growing counts or fewer than three completed units show progress and elapsed time without an
+    estimate. The ring, estimate, and active elapsed display hide while Offline or paused at the rate limit,
+    leaving the existing reason in place, and resume when the same sync continues; a new sync starts a new
+    timer. The ring also hides on Home, when no automatic Workbench refresh is scheduled, and while waiting
+    for a token. The background work follows ("· python/peps syncing", "· Cloning python/cpython 42%",
+    "· Cloning python/cpython starts once GitHub answers"). It shows once a Repository is open.
   - Unsent **Pending reviews** in any Repository, which a click opens on the PR.
   - The hour's GitHub points ("1,240 points left · resets 14:32"). The part shows from GitHub's first answer
     of the run, since until then Tsugiki doesn't know them, and goes at the reset, by GitHub's clock, until

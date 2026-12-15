@@ -3252,3 +3252,17 @@ fn refresh_schedule_command_and_event_follow_the_open_repository() {
     assert_eq!(due_ms - started_ms, 180_000);
     drop(wired.stop());
 }
+
+#[test]
+fn sync_activity_command_snapshots_active_sync_state() {
+    let (folders, _root) = temp_folders("wired-sync-activity-snapshot");
+    let wired = Wired::start(Ok(folders), no_network());
+
+    // Offline keeps the added Repository's sync queued so `sync_activity` snapshots a live `Some`.
+    wired.call("add_repository", add_cpython());
+    let active = heard_until(&wired.activities, |value| {
+        (value["open"]["repository"] == CPYTHON).then(|| value.clone())
+    });
+    assert_eq!(wired.ask("sync_activity", json!({})), Ok(active));
+    drop(wired.stop());
+}

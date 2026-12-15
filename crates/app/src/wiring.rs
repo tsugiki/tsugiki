@@ -145,7 +145,9 @@ fn status_board<R: Runtime>(app: &AppHandle<R>, following: MirrorRequests) -> St
         log_if_unsent(event.emit(&repository_syncs_handle));
     }))
     .with_sync_activity(Box::new(move |activity| {
-        activity_state.set(activity.cloned(), SyncActivityChanged);
+        activity_state.set(activity.cloned(), |current| {
+            SyncActivityChanged(current.map(|next| next.snapshot(started)))
+        });
     }))
     .with_refresh_schedule(Box::new(move |schedule| {
         schedule_state.set(schedule.cloned(), |current| {

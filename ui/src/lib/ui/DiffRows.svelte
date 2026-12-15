@@ -17,7 +17,7 @@
      first, as a thread's does (#445). -->
 <script lang="ts">
   import { untrack } from "svelte";
-  import type { Column, Pick, PickedLine } from "$lib/state/pick";
+  import type { Column, Pick, Picked, PickedLine } from "$lib/state/pick";
   import {
     EXPAND,
     type DiffFile,
@@ -268,11 +268,11 @@
 <!-- A line of code after its marker, highlighted once its spans come, with search matches, the picked word
      and other symbol occurrences marked (#178, #186, #437, #839). -->
 <!-- prettier-ignore -->
-{#snippet code(marker: string, text: string, spans: Span[], found: Match[], where: PickedLine, column: Column, old?: number)}<span class="text" data-row={where.kind === "row" ? where.row : undefined} data-file={where.kind === "line" ? where.file : undefined} data-line={where.kind === "line" ? where.line : undefined} data-column={column ?? undefined}>{marker}<CodePieces {text} {spans} {found} picked={diff.pickedIn(where, column)} occurrences={diff.occurrencesIn(where, column, old)} /></span>{/snippet}
+{#snippet code(marker: string, text: string, spans: Span[], found: Match[], where: PickedLine, column: Column, picked: Picked | undefined, old?: number)}<span class="text" data-row={where.kind === "row" ? where.row : undefined} data-file={where.kind === "line" ? where.file : undefined} data-line={where.kind === "line" ? where.line : undefined} data-column={column ?? undefined}>{marker}<CodePieces {text} {spans} {found} {picked} occurrences={diff.occurrencesIn(where, column, old)} /></span>{/snippet}
 
 <!-- One side of a row side by side: a line's number and its code. -->
 <!-- prettier-ignore -->
-{#snippet side(kind: string, number: number, marker: string, text: string, spans: Span[], found: Match[], where: PickedLine, column: Column, old?: number)}<span class={`side ${kind}`}><span class="number">{number}</span><span class="clip">{@render code(marker, text, spans, found, where, column, old)}</span></span>{/snippet}
+{#snippet side(kind: string, number: number, marker: string, text: string, spans: Span[], found: Match[], where: PickedLine, column: Column, old?: number)}{@const picked = diff.pickedIn(where, column)}<span class={["side", kind, picked && "picked-line"]}><span class="number">{number}</span><span class="clip">{@render code(marker, text, spans, found, where, column, picked, old)}</span></span>{/snippet}
 
 <!-- A side with nothing on it, as the right side of a removed row has, or one whose row hasn't come. -->
 {#snippet blank(kind: string)}<span class={`side ${kind}`}></span>{/snippet}
@@ -457,14 +457,17 @@
         </div>
       {:else if at.kind === "line"}
         {@const line = diff.line(at.file, at.new)}
-        <div class="row context expanded" style:top={`${String(place * ROW)}px`}>
+        {@const where: PickedLine = { kind: "line", file: at.file, line: at.new }}
+        {@const picked = diff.pickedIn(where, null)}
+        <div class={["row context expanded", picked && "picked-line"]} style:top={`${String(place * ROW)}px`}>
           <span class="number">{at.old}</span><span class="number">{at.new}</span>{@render code(
             " ",
             line.text,
             line.spans,
             [],
-            { kind: "line", file: at.file, line: at.new },
+            where,
             null,
+            picked,
             at.old,
           )}
         </div>
@@ -509,7 +512,15 @@
             )}
           </div>
         {:else}
-          <div class={`row ${row?.kind ?? "waiting"}`} style:top={`${String(place * ROW)}px`}>
+          {@const where: PickedLine = { kind: "row", row: index }}
+          {@const picked =
+            row?.kind === "context" || row?.kind === "added" || row?.kind === "removed"
+              ? diff.pickedIn(where, null)
+              : undefined}
+          <div
+            class={["row", row?.kind ?? "waiting", picked && "picked-line"]}
+            style:top={`${String(place * ROW)}px`}
+          >
             {#if row?.kind === "file"}
               {@const file = fileOfHeader(index)}
               {#if file === undefined}
@@ -548,8 +559,9 @@
                 row.text,
                 diff.spans(index) ?? [],
                 diff.foundIn(index),
-                { kind: "row", row: index },
+                where,
                 null,
+                picked,
               )}
             {:else if row?.kind === "added"}
               <span class="number"></span><span class="number">{row.new}</span>{@render code(
@@ -557,8 +569,9 @@
                 row.text,
                 diff.spans(index) ?? [],
                 diff.foundIn(index),
-                { kind: "row", row: index },
+                where,
                 null,
+                picked,
               )}
             {:else if row?.kind === "removed"}
               <span class="number">{row.old}</span><span class="number"></span>{@render code(
@@ -566,8 +579,9 @@
                 row.text,
                 diff.spans(index) ?? [],
                 diff.foundIn(index),
-                { kind: "row", row: index },
+                where,
                 null,
+                picked,
               )}
             {/if}
           </div>

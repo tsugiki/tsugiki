@@ -93,7 +93,7 @@ const pickableCode = (ongo?: () => void) => {
   return code;
 };
 
-it("puts the caret on the word a click lands on, highlighted or not, and drops it on a line's number", async () => {
+it("puts the caret on the word a click lands on, highlights its line, and drops both on a line's number", async () => {
   const code = pickableCode();
   const area = await codeOf(3);
   await vi.waitFor(() => {
@@ -106,14 +106,31 @@ it("puts the caret on the word a click lands on, highlighted or not, and drops i
     area.querySelector(".picked")?.classList.contains("hl-function"),
     area.querySelectorAll(".caret").length,
     area.textContent,
+    area.closest(".line")?.matches(".code-lines .line.landed.picked-line"),
+    [...document.querySelectorAll(".picked-line")].map((line) => line.textContent),
   ];
   await clickAt(await codeOf(1), 6);
-  const plain = [picked(), code.pick];
+  const plain = [
+    picked(),
+    code.pick,
+    [...document.querySelectorAll(".picked-line")].map((line) => line.textContent),
+    [...document.querySelectorAll(".landed")].map((line) => line.textContent),
+  ];
   await clickAt(document.querySelector('[data-code-line="1"]')?.previousElementSibling as Element, 0);
 
-  expect(highlighted).toEqual([["area"], true, 1, "def area(self):"]);
-  expect(plain).toEqual([["width"], { line: 1, word: "width", start: 4, end: 9, caret: 6 }]);
-  expect([picked(), code.pick]).toEqual([[], undefined]);
+  expect(highlighted).toEqual([["area"], true, 1, "def area(self):", true, ["3def area(self):"]]);
+  expect(plain).toEqual([
+    ["width"],
+    { line: 1, word: "width", start: 4, end: 9, caret: 6 },
+    ["1x = width"],
+    ["3def area(self):"],
+  ]);
+  expect([
+    picked(),
+    code.pick,
+    document.querySelectorAll(".picked-line").length,
+    [...document.querySelectorAll(".landed")].map((line) => line.textContent),
+  ]).toEqual([[], undefined, 0, ["3def area(self):"]]);
 });
 
 it("keeps the pick through a drag, which selects text to copy", async () => {

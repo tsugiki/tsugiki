@@ -398,6 +398,18 @@ fn a_conversation_write_goes_to_the_session_and_back_with_its_error() {
         "post_comment",
         json!({ "input": {"repository": CPYTHON, "number": 12, "body": "  ", "revision": 1}, "checking": "__CHANNEL__:8" }),
     );
+    let oversized = wired.ask(
+        "post_comment",
+        json!({
+            "input": {
+                "repository": CPYTHON,
+                "number": 12,
+                "body": "a".repeat(262_145),
+                "revision": 1
+            },
+            "checking": "__CHANNEL__:11"
+        }),
+    );
     let bad_comment_rev = wired.ask(
         "post_comment",
         json!({ "input": {"repository": CPYTHON, "number": 12, "body": "Thanks", "revision": 0}, "checking": "__CHANNEL__:10" }),
@@ -435,6 +447,12 @@ fn a_conversation_write_goes_to_the_session_and_back_with_its_error() {
 
     assert_eq!(answer.unwrap_err()["kind"], "conflict");
     assert_eq!(empty.unwrap_err()["kind"], "query_refused");
+    let oversized = oversized.unwrap_err();
+    assert_eq!(oversized["kind"], "query_refused");
+    assert_eq!(
+        oversized["message"],
+        "Comment is 262145 bytes, over GitHub's 262,144-byte limit."
+    );
     assert_eq!(bad_comment_rev.unwrap_err()["kind"], "query_refused");
     assert!(saved.is_ok());
     assert_eq!(bad_rev.unwrap_err()["kind"], "query_refused");

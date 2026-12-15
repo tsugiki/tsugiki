@@ -10,6 +10,9 @@ use crate::facts::pull_requests::NodeId;
 use crate::login::Login;
 use crate::repository::RepositoryName;
 
+/// GitHub's UTF-8 byte limit on a comment or review body (#428, live try 14 of #373).
+pub const COMMENT_BODY_MAX_BYTES: usize = 262_144;
+
 /// The close actions the Detail pane can send to GitHub.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]

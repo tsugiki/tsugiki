@@ -22,6 +22,7 @@
   import { onDestroy, untrack } from "svelte";
   import { pointsBackIn } from "$lib/state/answer";
   import { copyText, openOnGitHub } from "$lib/state/browser";
+  import { commentSize } from "$lib/state/comment-size";
   import {
     postComment,
     saveUnsentText,
@@ -54,6 +55,8 @@
   } = $props();
 
   const item = untrack(() => `${repository.toLowerCase()}#${String(number)}`);
+  const id = $props.id();
+  const counterId = `${id}-size`;
   const initialLive = activeSends.get(item);
   const initialUnsent = untrack(() => unsent);
   let revision = $state(Math.max(initialUnsent?.revision ?? 0, initialLive?.revision ?? 0));
@@ -101,7 +104,9 @@
   const locked = $derived(
     status.kind === "sending" || status.kind === "checking" || status.kind === "uncertain",
   );
-  const cannotSend = $derived(locked || readOnly || offline || body.trim() === "");
+  const size = $derived(commentSize(body));
+  const tooLong = $derived(size.kind === "over");
+  const cannotSend = $derived(locked || readOnly || offline || tooLong || body.trim() === "");
   const showComposer = $derived(!readOnly || body !== "");
   const showReadOnlyFallback = $derived(readOnly && status.kind !== "sending" && status.kind !== "checking");
 
@@ -275,6 +280,8 @@
         value={body}
         rows="4"
         readonly={locked || readOnly}
+        aria-invalid={tooLong}
+        aria-describedby={size.kind === "under" ? undefined : counterId}
         oninput={(event) => {
           if (locked || readOnly) {
             event.currentTarget.value = body;
@@ -308,6 +315,11 @@
           {#if !readOnly && offline}
             <span role="status">Offline · send it once the connection is back</span>
           {/if}
+        {/if}
+        {#if size.kind === "over"}
+          <span id={counterId} class="size-error" role="alert">{size.message}</span>
+        {:else if size.kind === "near"}
+          <span id={counterId} class="size-count">{size.counter}</span>
         {/if}
       </div>
       {#if showReadOnlyFallback}
@@ -348,6 +360,20 @@
     font: inherit;
     padding: 6px 8px;
     resize: vertical;
+  }
+
+  textarea[aria-invalid="true"] {
+    outline: 1px solid var(--danger);
+  }
+
+  .size-count {
+    color: var(--fg-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .size-error {
+    color: var(--danger);
+    font-variant-numeric: tabular-nums;
   }
 
   .actions {

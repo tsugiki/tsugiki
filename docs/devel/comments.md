@@ -42,6 +42,14 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   while Send and Comment and close stay disabled with “Offline · send it once the connection is back”. Going
   back online sends nothing until the user acts. The core still checks Read-only and connection state before
   sending in case state changed after the UI rendered.
+- Conversation comments share GitHub's 262,144-byte UTF-8 limit on the body sent to GitHub (later review
+  composers and the Submit summary follow the same rule). No counter appears through 252,143 bytes. From
+  252,144 through 262,144 bytes, the composer shows the UTF-8 byte count and limit (for example, “254,310 of
+  262,144 bytes”) while allowing submission. Above 262,144 bytes, the count switches to an error style with
+  readable error text, the full text stays editable and saves as Unsent text, and Send and Comment and close
+  stay disabled (including form submission and the core guard); standalone Close remains available under its
+  existing rules. Shortening the text back to 262,144 bytes or less removes the size block and applies the
+  existing empty-text, sending, Offline and Read-only rules.
 - An accepted Conversation comment or Close, whether confirmed on the write or through read-back, advances
   **Last seen** on that item alone to the original local submission time captured when the action was
   accepted, clears **Marked unseen** in the same Store commit, and publishes one change. A refusal or

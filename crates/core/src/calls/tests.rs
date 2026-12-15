@@ -921,6 +921,101 @@ fn saving_unsent_text_goes_straight_to_the_store_without_using_the_session_threa
 }
 
 #[test]
+fn post_comment_enforces_the_utf8_byte_limit_while_unsent_text_keeps_oversized_drafts() {
+    use crate::facts::unsent::{
+        COMMENT_BODY_MAX_BYTES, CloseAction, SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision,
+        UnsentState,
+    };
+
+    let root = temp_path("calls-comment-byte-limit");
+    fs::create_dir_all(&root).unwrap();
+    let folders = one_folder(&root);
+    let settings = SettingsOwner::start(Ok(SettingsFiles::load(folders.clone())));
+    let (fetching, session, _heard, _headless) = handle_with_headless();
+    let db = OpenStore::new("calls-comment-byte-limit-store");
+    let (_status, copy) = shown(Account::Offline);
+    let parts = CallParts {
+        folders: Ok(folders),
+        settings,
+        definitions: no_servers(),
+    };
+    let calls = Calls::launched(
+        fetching,
+        (db.reader.clone(), db.unsent_writer.clone()),
+        copy,
+        parts,
+    );
+
+    // 4-byte UTF-8 text 1 byte over the 262,144-byte limit is rejected for Send and Comment and close.
+    let mut over_multibyte = "😀".repeat(COMMENT_BODY_MAX_BYTES / 4);
+    over_multibyte.push('a');
+    assert_eq!(over_multibyte.len(), COMMENT_BODY_MAX_BYTES + 1);
+
+    for close in [None, Some(CloseAction::Completed)] {
+        let error = calls
+            .post_comment(
+                (cpython(), 42),
+                (
+                    over_multibyte.clone(),
+                    UnsentRevision::new(1),
+                    SubmittedAt::now(),
+                    close,
+                ),
+                None,
+            )
+            .unwrap_err();
+        assert_eq!(error.kind, ErrorKind::QueryRefused);
+        assert!(error.message.contains("262,144"));
+    }
+    assert!(session.try_recv().is_err());
+
+    // Saving oversized Unsent text still succeeds so the user keeps their full draft while editing.
+    let key = UnsentKey::conversation(cpython(), 42);
+    calls
+        .save_unsent_text(key, Some(over_multibyte.clone()), UnsentRevision::new(1))
+        .unwrap();
+    let saved = db
+        .reader
+        .read_snapshot(&cpython(), |snapshot| {
+            snapshot.unsent_text(&UnsentPlace::Conversation { number: 42 })
+        })
+        .unwrap();
+    assert_eq!(
+        saved,
+        Some(SavedUnsent {
+            revision: UnsentRevision::new(1),
+            state: UnsentState::Draft {
+                body: over_multibyte,
+                not_sent: false,
+            },
+        })
+    );
+
+    // A 262,144-byte UTF-8 body (2-byte characters) passes the size guard and reaches the session channel.
+    let at_limit = "é".repeat(COMMENT_BODY_MAX_BYTES / 2);
+    assert_eq!(at_limit.len(), COMMENT_BODY_MAX_BYTES);
+    let handle = std::thread::spawn(move || {
+        let SessionMessage::Write(ask) = session.recv().unwrap() else {
+            panic!("expected Write message");
+        };
+        let crate::fetching::WriteAction::Comment { body, .. } = ask.action else {
+            panic!("expected Comment write action");
+        };
+        assert_eq!(body.len(), COMMENT_BODY_MAX_BYTES);
+        ask.wait.reply.send(Ok(())).unwrap();
+    });
+    calls
+        .post_comment(
+            (cpython(), 42),
+            (at_limit, UnsentRevision::new(2), SubmittedAt::now(), None),
+            None,
+        )
+        .unwrap();
+    handle.join().unwrap();
+    db.close();
+}
+
+#[test]
 fn workbench_inbox_and_issue_reads_report_displayed_open_prs() {
     use crate::facts::pull_requests::PrState;
     use crate::fetching::DisplayedSurface;

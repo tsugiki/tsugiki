@@ -711,3 +711,117 @@ it("allows editing Offline in a writable Repository, disables both comment send 
   await waitFor(() => expect(post).toHaveBeenCalledOnce());
   expect(post).toHaveBeenCalledWith("owner/project", 75, "Written offline", 1, expect.any(Function));
 });
+
+it("shows the byte counter at 252,144 bytes, allows 262,144 bytes, and blocks at 262,145 bytes", async () => {
+  const props = { ...issue, number: 76 };
+  render(ConversationComposer, props);
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
+
+  // 252,143 bytes: no counter, sending allowed.
+  await fireEvent.input(box, { target: { value: "a".repeat(252_143) } });
+  expect(screen.queryByText(/of 262,144 bytes/)).toBeNull();
+  expect(box.getAttribute("aria-describedby")).toBeNull();
+  expect(box.getAttribute("aria-invalid")).toBe("false");
+  expect(button("Send").disabled).toBe(false);
+  expect(button("Comment and close").disabled).toBe(false);
+
+  // 252,144 bytes: counter appears without error styling, sending still allowed.
+  await fireEvent.input(box, { target: { value: "a".repeat(252_144) } });
+  const near = screen.getByText("252,144 of 262,144 bytes");
+  expect(near.classList.contains("size-count")).toBe(true);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(box.getAttribute("aria-describedby")).toBe(near.id);
+  expect(box.getAttribute("aria-invalid")).toBe("false");
+  expect(button("Send").disabled).toBe(false);
+  expect(button("Comment and close").disabled).toBe(false);
+
+  // 262,145 bytes: styled as an error, text stays editable, both comment actions disabled.
+  await fireEvent.input(box, { target: { value: "a".repeat(262_145) } });
+  const over = screen.getByRole("alert");
+  expect(over.classList.contains("size-error")).toBe(true);
+  expect(over.textContent).toBe("262,145 of 262,144 bytes · 1 byte over GitHub's limit");
+  expect(box.getAttribute("aria-describedby")).toBe(over.id);
+  expect(box.getAttribute("aria-invalid")).toBe("true");
+  expect(box.readOnly).toBe(false);
+  expect(button("Send").disabled).toBe(true);
+  expect(button("Comment and close").disabled).toBe(true);
+
+  // 262,144 bytes: error clears and submission succeeds at the exact limit.
+  const atLimit = "a".repeat(262_144);
+  await fireEvent.input(box, { target: { value: atLimit } });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByText("262,144 of 262,144 bytes").classList.contains("size-count")).toBe(true);
+  expect(box.getAttribute("aria-invalid")).toBe("false");
+  expect(button("Send").disabled).toBe(false);
+  expect(button("Comment and close").disabled).toBe(false);
+
+  post.mockResolvedValueOnce(posted);
+  await fireEvent.click(button("Send"));
+  await waitFor(() => expect(post).toHaveBeenCalledOnce());
+  expect(post).toHaveBeenCalledWith("owner/project", 76, atLimit, 4, expect.any(Function));
+});
+
+it("counts multibyte UTF-8 bytes, blocks oversized form and Comment and close submits, and leaves standalone Close usable", async () => {
+  const props = { ...issue, number: 77 };
+  const { rerender } = render(ConversationComposer, props);
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
+
+  // Open Comment and close while valid so its expanded submit form is tested against an oversized edit.
+  await fireEvent.input(box, { target: { value: "Ready" } });
+  await fireEvent.click(button("Comment and close"));
+
+  // 4-byte emoji: 65,536 * 4 + 1 = 262,145 UTF-8 bytes (only 131,073 JS UTF-16 code units).
+  const overMultibyte = `${"😀".repeat(65_536)}a`;
+  await fireEvent.input(box, { target: { value: overMultibyte } });
+  expect(box.readOnly).toBe(false);
+  expect(box.value).toBe(overMultibyte);
+  expect(screen.getByRole("alert").textContent).toBe("262,145 of 262,144 bytes · 1 byte over GitHub's limit");
+  expect(button("Send").disabled).toBe(true);
+  expect(button("Comment and close").disabled).toBe(true);
+
+  // Direct form submission on Send or Comment and close reaches neither mutation.
+  await fireEvent.submit(button("Send").form!);
+  await fireEvent.submit(button("Comment and close").form!);
+  expect(post).not.toHaveBeenCalled();
+  expect(close).not.toHaveBeenCalled();
+
+  // Standalone Close remains usable under its existing rules.
+  close.mockResolvedValueOnce(done);
+  const standalone = render(CloseItem, props);
+  expect(button("Close issue").disabled).toBe(false);
+  await fireEvent.click(button("Close issue"));
+  await fireEvent.click(button("Close issue"));
+  expect(close).toHaveBeenCalledExactlyOnceWith(
+    { repository: "owner/project", number: 77, action: { kind: "completed" } },
+    expect.any(Function),
+  );
+  expect(post).not.toHaveBeenCalled();
+  standalone.unmount();
+
+  // Shortening by 1 byte re-enables actions when other guards allow sending.
+  await fireEvent.input(box, { target: { value: "😀".repeat(65_536) } });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByText("262,144 of 262,144 bytes")).toBeTruthy();
+  expect(button("Send").disabled).toBe(false);
+  expect(button("Comment and close").disabled).toBe(false);
+
+  // Within-limit whitespace still obeys the empty-text guard.
+  await fireEvent.input(box, { target: { value: " ".repeat(252_144) } });
+  expect(screen.getByText("252,144 of 262,144 bytes")).toBeTruthy();
+  expect(button("Send").disabled).toBe(true);
+  expect(button("Comment and close").disabled).toBe(true);
+
+  // Shortening while Offline removes the size error while Offline still blocks submission.
+  await rerender({ repositoryState: { read_only: [], connection: "offline" } });
+  await fireEvent.input(box, { target: { value: `${"é".repeat(131_072)}a` } });
+  expect(screen.getByRole("alert").textContent).toBe("262,145 of 262,144 bytes · 1 byte over GitHub's limit");
+  await fireEvent.input(box, { target: { value: "é".repeat(131_072) } });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByText("262,144 of 262,144 bytes")).toBeTruthy();
+  expect(button("Send").disabled).toBe(true);
+  expect(button("Comment and close").disabled).toBe(true);
+
+  await rerender({ repositoryState: { read_only: [], connection: "online" } });
+  expect(button("Send").disabled).toBe(false);
+  expect(button("Comment and close").disabled).toBe(false);
+});

@@ -194,15 +194,66 @@ fn a_graphql_error_without_a_type_passes_on_githubs_words() {
 
 #[test]
 fn a_graphql_forbidden_error_passes_on_githubs_words() {
-    let error = error_of(answered(
-        200,
-        r#"{"errors":[{"type":"FORBIDDEN","message":"Resource not accessible by integration"}]}"#,
-    ));
-    assert_eq!(error.kind, ErrorKind::QueryRefused);
-    assert_eq!(
-        error.message,
-        "GitHub said: Resource not accessible by integration"
-    );
+    for (kind, message) in [
+        ("FORBIDDEN", "Resource not accessible by integration"),
+        (
+            "INSUFFICIENT_SCOPES",
+            "Your token has not been granted the required scopes.",
+        ),
+    ] {
+        let body = format!(r#"{{"errors":[{{"type":"{kind}","message":"{message}"}}]}}"#);
+        let error = error_of(answered(200, &body));
+        assert_eq!(error.kind, ErrorKind::QueryRefused);
+        assert_eq!(error.message, format!("GitHub said: {message}"));
+    }
+}
+
+#[test]
+fn a_write_classifies_graphql_permission_refusals_apart_from_other_errors() {
+    for (kind, message) in [
+        (
+            "FORBIDDEN",
+            "Resource not accessible by personal access token",
+        ),
+        (
+            "INSUFFICIENT_SCOPES",
+            "Your token has not been granted the required scopes.",
+        ),
+    ] {
+        let body = format!(
+            r#"{{"data":{{"addComment":null}},"errors":[{{"type":"{kind}","path":["addComment"],"message":"{message}"}}]}}"#
+        );
+        let written = github(answered(200, &body)).write::<Value>(writable(), thanks(), COMMENT_ID);
+        let Err(WriteError::PermissionRefused(error)) = written else {
+            panic!("expected permission refusal for {kind}");
+        };
+        assert_eq!(error.kind, ErrorKind::WriteRefused);
+        assert_eq!(error.message, format!("GitHub said: {message}"));
+    }
+
+    for (status, body, expected) in [
+        (
+            200,
+            r#"{"errors":[{"type":"UNPROCESSABLE","message":"Body is too long"}]}"#,
+            ErrorKind::QueryRefused,
+        ),
+        (
+            200,
+            r#"{"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded"}]}"#,
+            ErrorKind::RateLimited { resets_at: None },
+        ),
+        (502, "Bad Gateway", ErrorKind::WriteOutcomeUnknown),
+    ] {
+        let written =
+            github(answered(status, body)).write::<Value>(writable(), thanks(), COMMENT_ID);
+        let Err(WriteError::Other(error)) = written else {
+            panic!("expected non-permission write error for status {status}");
+        };
+        assert_eq!(
+            std::mem::discriminant(&error.kind),
+            std::mem::discriminant(&expected)
+        );
+    }
 }
 
 #[test]
@@ -657,10 +708,16 @@ impl Transport for Panicking {
     }
 }
 
+fn write_error(error: WriteError) -> crate::error::Error {
+    match error {
+        WriteError::PermissionRefused(problem) | WriteError::Other(problem) => problem,
+    }
+}
+
 #[test]
 fn a_transport_that_only_reads_counts_a_write_as_unreachable() {
     let written = github(Panicking).write::<Value>(writable(), thanks(), COMMENT_ID);
-    assert_eq!(written.unwrap_err().kind, ErrorKind::Offline);
+    assert_eq!(write_error(written.unwrap_err()).kind, ErrorKind::Offline);
 }
 
 #[test]
@@ -723,9 +780,11 @@ fn a_write_while_github_refuses_requests_asks_nothing_and_says_when_it_can() {
     drop(github.viewer());
     asked.try_iter().for_each(drop);
 
-    let error = github
-        .write::<Value>(writable(), thanks(), COMMENT_ID)
-        .unwrap_err();
+    let error = write_error(
+        github
+            .write::<Value>(writable(), thanks(), COMMENT_ID)
+            .unwrap_err(),
+    );
 
     assert_eq!(error.kind, limited_until(Some(reset)));
     assert_eq!(error.message, RATE_LIMITED);
@@ -759,9 +818,11 @@ fn a_write_while_github_refuses_requests_asks_nothing_though_the_floor_holds_lon
     assert_eq!(held.message, HELD, "the floor holds past the refusal");
     asked.try_iter().for_each(drop);
 
-    let error = github
-        .write::<Value>(writable(), thanks(), COMMENT_ID)
-        .unwrap_err();
+    let error = write_error(
+        github
+            .write::<Value>(writable(), thanks(), COMMENT_ID)
+            .unwrap_err(),
+    );
 
     assert_eq!(error.kind, limited_until(Some(reset)));
     assert_eq!(error.message, RATE_LIMITED);

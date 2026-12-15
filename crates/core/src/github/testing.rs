@@ -385,11 +385,23 @@ fn signed_in_gh() -> std::io::Result<GhOutput> {
     gh_prints("gho_example")
 }
 
+/// gh, signed in with a fine-grained token.
+fn fine_grained_gh() -> std::io::Result<GhOutput> {
+    gh_prints("github_pat_example")
+}
+
 /// A machine with no `GH_TOKEN` and gh signed in.
 pub const SIGNED_IN: TokenFrom = gh_alone(signed_in_gh);
 
+/// A machine with no `GH_TOKEN` and a fine-grained token.
+pub const FINE_GRAINED: TokenFrom = gh_alone(fine_grained_gh);
+
 pub fn token() -> Token {
     crate::token::read_token(SIGNED_IN).unwrap()
+}
+
+pub fn fine_grained_token() -> Token {
+    crate::token::read_token(FINE_GRAINED).unwrap()
 }
 
 /// Hears of the requests in flight, and passes on what each asks as it goes, and nothing as it ends.

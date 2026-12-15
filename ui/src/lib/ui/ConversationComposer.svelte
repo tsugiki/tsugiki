@@ -21,6 +21,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
   import { pointsBackIn } from "$lib/state/answer";
+  import { copyText, openOnGitHub } from "$lib/state/browser";
   import {
     postComment,
     saveUnsentText,
@@ -28,7 +29,7 @@
     type SavedCommentClose,
     type SavedUnsent,
   } from "$lib/state/item-write";
-  import type { RepositoryState } from "$lib/state/repository-state.svelte";
+  import { readOnlyWords, type RepositoryState } from "$lib/state/repository-state.svelte";
   import CloseItem from "./CloseItem.svelte";
   import WriteRefusal from "./WriteRefusal.svelte";
 
@@ -70,6 +71,8 @@
   let dirty = false;
   let pendingTimer: ReturnType<typeof setTimeout> | undefined;
   let inFlightSave: Promise<void> = Promise.resolve();
+  let copying = $state(false);
+  let fallbackProblem = $state<string>();
 
   const live = $derived.by(() => {
     const entry = activeSends.get(item);
@@ -92,10 +95,15 @@
     return { kind: "ready" };
   });
 
+  const readOnlyReason = $derived(readOnlyWords(repositoryState, repository));
+  const readOnly = $derived(readOnlyReason !== null);
+  const offline = $derived(repositoryState?.connection === "offline");
   const locked = $derived(
     status.kind === "sending" || status.kind === "checking" || status.kind === "uncertain",
   );
-  const cannotSend = $derived(locked || body.trim() === "");
+  const cannotSend = $derived(locked || readOnly || offline || body.trim() === "");
+  const showComposer = $derived(!readOnly || body !== "");
+  const showReadOnlyFallback = $derived(readOnly && status.kind !== "sending" && status.kind !== "checking");
 
   $effect(() => {
     const entry = activeSends.get(item);
@@ -176,6 +184,36 @@
     void post();
   }
 
+  function clearDraft(): Promise<void> {
+    clearTimer();
+    fallbackProblem = undefined;
+    activeSends.delete(item);
+    revision += 1;
+    body = "";
+    dirty = true;
+    onunsent?.({ revision, state: { kind: "empty" } });
+    return flushSave();
+  }
+
+  async function copyAndOpen() {
+    copying = true;
+    fallbackProblem = undefined;
+    const copyError = await copyText(body);
+    if (copyError !== undefined) {
+      fallbackProblem = copyError;
+      copying = false;
+      return;
+    }
+    const openError = await openOnGitHub(repository, { kind, number });
+    if (openError !== undefined) {
+      fallbackProblem = openError;
+      copying = false;
+      return;
+    }
+    copying = false;
+    await clearDraft();
+  }
+
   async function post(close?: CloseAction): Promise<string | null> {
     if (cannotSend) return null;
     const submittedBody = body;
@@ -229,39 +267,62 @@
   onbeforeunload={() => void flushSave()}
 />
 
-<form onsubmit={send}>
-  <label>
-    Comment
-    <textarea
-      value={body}
-      rows="4"
-      readonly={locked}
-      oninput={(event) => {
-        if (locked) {
-          event.currentTarget.value = body;
-          return;
-        }
-        body = event.currentTarget.value;
-        edited();
-      }}
-      onblur={() => void flushSave()}></textarea>
-  </label>
-  <div class="actions">
-    {#if status.kind === "sending"}
-      <span role="status">Sending…</span>
-    {:else if status.kind === "checking"}
-      <span role="status">May have been sent · checking when the connection is back</span>
-    {:else if status.kind === "refused" || status.kind === "uncertain"}
-      <span role="alert">
-        <WriteRefusal
-          message={status.message}
-          resetsAt={status.kind === "refused" ? status.resetsAt : null}
-        />
-      </span>
-    {/if}
-    <button type="submit" disabled={cannotSend}>Send</button>
-  </div>
-</form>
+{#if showComposer}
+  <form onsubmit={send}>
+    <label>
+      Comment
+      <textarea
+        value={body}
+        rows="4"
+        readonly={locked || readOnly}
+        oninput={(event) => {
+          if (locked || readOnly) {
+            event.currentTarget.value = body;
+            return;
+          }
+          body = event.currentTarget.value;
+          edited();
+        }}
+        onblur={() => void flushSave()}></textarea>
+    </label>
+    <div class="actions">
+      <div class="notes">
+        {#if status.kind === "sending"}
+          <span role="status">Sending…</span>
+        {:else if status.kind === "checking"}
+          <span role="status">May have been sent · checking when the connection is back</span>
+        {:else}
+          {#if readOnly}
+            <span>{readOnlyReason}</span>
+          {/if}
+          {#if readOnly && fallbackProblem !== undefined}
+            <span role="alert">{fallbackProblem}</span>
+          {:else if status.kind === "refused" || status.kind === "uncertain"}
+            <span role="alert">
+              <WriteRefusal
+                message={status.message}
+                resetsAt={status.kind === "refused" ? status.resetsAt : null}
+              />
+            </span>
+          {/if}
+          {#if !readOnly && offline}
+            <span role="status">Offline · send it once the connection is back</span>
+          {/if}
+        {/if}
+      </div>
+      {#if showReadOnlyFallback}
+        <div class="buttons">
+          <button type="button" disabled={copying} onclick={() => void copyAndOpen()}>
+            Copy and open on GitHub
+          </button>
+          <button type="button" disabled={copying} onclick={() => void clearDraft()}>Discard</button>
+        </div>
+      {:else if !readOnly}
+        <button type="submit" disabled={cannotSend}>Send</button>
+      {/if}
+    </div>
+  </form>
+{/if}
 
 <CloseItem
   {repository}
@@ -296,11 +357,24 @@
     margin-top: 8px;
   }
 
+  .notes {
+    display: grid;
+    gap: 4px;
+    flex: 1;
+    min-width: 0;
+  }
+
   .actions span {
     overflow-wrap: anywhere;
   }
 
-  button {
+  .buttons {
+    display: flex;
+    gap: 8px;
+    margin-inline-start: auto;
+  }
+
+  .actions > button {
     margin-inline-start: auto;
   }
 </style>

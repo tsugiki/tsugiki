@@ -1,10 +1,16 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { tick, type ComponentProps } from "svelte";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { copyText, openOnGitHub } from "$lib/state/browser";
 import { closeItem, postComment, saveUnsentText, type SavedUnsent } from "$lib/state/item-write";
 import { done } from "$lib/testing/fixtures";
 import CloseItem from "./CloseItem.svelte";
 import ConversationComposer from "./ConversationComposer.svelte";
+
+vi.mock("$lib/state/browser", () => ({
+  copyText: vi.fn(),
+  openOnGitHub: vi.fn(),
+}));
 
 vi.mock("$lib/state/item-write", () => ({
   saveUnsentText: vi.fn(),
@@ -12,6 +18,8 @@ vi.mock("$lib/state/item-write", () => ({
   closeItem: vi.fn(),
 }));
 
+const copy = vi.mocked(copyText);
+const openGitHub = vi.mocked(openOnGitHub);
 const save = vi.mocked(saveUnsentText);
 const post = vi.mocked(postComment);
 const close = vi.mocked(closeItem);
@@ -21,6 +29,10 @@ const posted = { status: "ok", data: SUBMITTED_AT } as const;
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
 
 beforeEach(() => {
+  copy.mockReset();
+  copy.mockResolvedValue(undefined);
+  openGitHub.mockReset();
+  openGitHub.mockResolvedValue(undefined);
   save.mockReset();
   save.mockResolvedValue(done);
   post.mockReset();
@@ -517,4 +529,185 @@ it("restores persisted Comment and close states across restart and retries only 
   await rerender({ open: false, pendingClose: null });
   expect(screen.getByText("Comment posted. Issue closed.")).toBeTruthy();
   unmount();
+});
+
+it("hides the empty composer in a Read-only Repository and opens restored Unsent text with Copy and Discard", async () => {
+  const onunsent = vi.fn();
+  const tokenReadOnly = { read_only: ["token" as const], connection: "online" as const };
+  const { rerender } = render(ConversationComposer, {
+    ...issue,
+    number: 71,
+    repositoryState: tokenReadOnly,
+    onunsent,
+  });
+
+  expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Comment and close" })).toBeNull();
+
+  // Existing Unsent text restored after restart opens with Read-only reason, Copy and open, and Discard.
+  await rerender({
+    unsent: { revision: 3, state: { kind: "draft", body: "  Restored text\n", not_sent: false } },
+  });
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
+  expect(box.value).toBe("  Restored text\n");
+  expect(box.readOnly).toBe(true);
+  expect(screen.getByText("Read-only: your token can't write to owner/project")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Comment and close" })).toBeNull();
+
+  // Input on the readonly fallback is ignored and saves nothing.
+  await fireEvent.input(box, { target: { value: "Edited" } });
+  expect(box.value).toBe("  Restored text\n");
+  expect(save).not.toHaveBeenCalled();
+
+  // Discard clears Unsent text and hides the composer while Read-only holds.
+  await fireEvent.click(button("Discard"));
+  expect(save).toHaveBeenCalledExactlyOnceWith(
+    { repository: "owner/project", kind: "conversation", number: 71 },
+    null,
+    4,
+  );
+  expect(onunsent).toHaveBeenLastCalledWith({ revision: 4, state: { kind: "empty" } });
+  expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull();
+});
+
+it("keeps refused text on Read-only, preserves it when Copy or Open fails, and hides once Copy and open succeeds", async () => {
+  const props = { ...issue, number: 72, kind: "pull_request" as const };
+  const { box, send, rerender } = await compose(props);
+  post.mockResolvedValueOnce({
+    status: "error",
+    error: {
+      kind: "write_refused",
+      message: "GitHub said: Resource not accessible by personal access token",
+    },
+  });
+
+  await fireEvent.click(send);
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Resource not accessible by personal access token",
+    ),
+  );
+  await rerender({ repositoryState: { read_only: ["token"], connection: "offline" } });
+
+  expect(box.value).toBe("  Thanks\n");
+  expect(box.readOnly).toBe(true);
+  expect(screen.getByText("Read-only: your token can't write to owner/project")).toBeTruthy();
+  expect(screen.queryByText(/Offline/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Comment and close" })).toBeNull();
+
+  // Failed clipboard copy leaves the text available and does not open GitHub or clear.
+  copy.mockResolvedValueOnce("Tsugiki couldn't copy the comment to the clipboard.");
+  await fireEvent.click(button("Copy and open on GitHub"));
+  expect(copy).toHaveBeenCalledExactlyOnceWith("  Thanks\n");
+  expect(openGitHub).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert").textContent).toBe("Tsugiki couldn't copy the comment to the clipboard.");
+  expect(box.value).toBe("  Thanks\n");
+  expect(save).toHaveBeenCalledTimes(1);
+
+  // Failed browser open leaves the text available without clearing.
+  openGitHub.mockResolvedValueOnce("Tsugiki couldn't open the system browser.");
+  await fireEvent.click(button("Copy and open on GitHub"));
+  expect(openGitHub).toHaveBeenCalledExactlyOnceWith("owner/project", { kind: "pull_request", number: 72 });
+  expect(screen.getByRole("alert").textContent).toBe("Tsugiki couldn't open the system browser.");
+  expect(box.value).toBe("  Thanks\n");
+  expect(save).toHaveBeenCalledTimes(1);
+
+  // Successful copy and open clears Unsent text and hides the box.
+  await fireEvent.click(button("Copy and open on GitHub"));
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull());
+  expect(save).toHaveBeenLastCalledWith(
+    { repository: "owner/project", kind: "conversation", number: 72 },
+    null,
+    2,
+  );
+  expect(openGitHub).toHaveBeenLastCalledWith("owner/project", { kind: "pull_request", number: 72 });
+});
+
+it("keeps the close failure without restoring the posted comment when Close is refused as Read-only", async () => {
+  const props = { ...issue, number: 73 };
+  post.mockResolvedValueOnce(posted);
+  close.mockResolvedValueOnce({
+    status: "error",
+    error: {
+      kind: "write_refused",
+      message: "GitHub said: Resource not accessible by personal access token",
+    },
+  });
+  const { rerender } = await compose(props);
+
+  await fireEvent.click(button("Comment and close"));
+  await fireEvent.click(button("Comment and close"));
+  await waitFor(() => expect(close).toHaveBeenCalledOnce());
+  await rerender({ repositoryState: { read_only: ["token"], connection: "online" } });
+
+  expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Copy and open on GitHub" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Discard" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Retry close" })).toBeNull();
+  expect(screen.getByRole("alert").textContent).toContain("Comment posted. Close failed.");
+  expect(screen.getByRole("alert").textContent).toContain("Resource not accessible by personal access token");
+});
+
+it("keeps a persisted read-back check locked in a Read-only Repository until recovery finishes", async () => {
+  const { rerender } = render(ConversationComposer, {
+    ...issue,
+    number: 74,
+    repositoryState: { read_only: ["chosen"], connection: "online" },
+    unsent: { revision: 2, state: { kind: "checking", body: "In flight before settings change" } },
+  });
+
+  expect(screen.getByRole("status").textContent).toBe(
+    "May have been sent · checking when the connection is back",
+  );
+  expect(screen.queryByRole("button", { name: "Copy and open on GitHub" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Discard" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+
+  await rerender({
+    unsent: {
+      revision: 2,
+      state: { kind: "draft", body: "In flight before settings change", not_sent: true },
+    },
+  });
+  expect(screen.getByText("Read-only: you chose it in this Repository's settings")).toBeTruthy();
+  expect(screen.getByRole("alert").textContent?.trim()).toBe("Not sent");
+  expect(button("Copy and open on GitHub")).toBeTruthy();
+  expect(button("Discard")).toBeTruthy();
+});
+
+it("allows editing Offline in a writable Repository, disables both comment send actions, and waits on reconnect", async () => {
+  const props = {
+    ...issue,
+    number: 75,
+    repositoryState: { read_only: [], connection: "offline" as const },
+  };
+  const { rerender } = render(ConversationComposer, props);
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
+
+  expect(box.readOnly).toBe(false);
+  expect(screen.getByRole("status").textContent).toBe("Offline · send it once the connection is back");
+
+  await fireEvent.input(box, { target: { value: "Written offline" } });
+  expect(box.value).toBe("Written offline");
+  expect(button("Send").disabled).toBe(true);
+  expect(button("Comment and close").disabled).toBe(true);
+  await fireEvent.submit(button("Send").form!);
+  expect(post).not.toHaveBeenCalled();
+
+  // Reconnecting re-enables both actions without sending.
+  await rerender({ repositoryState: { read_only: [], connection: "online" } });
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(button("Send").disabled).toBe(false);
+  expect(button("Comment and close").disabled).toBe(false);
+  expect(post).not.toHaveBeenCalled();
+  expect(close).not.toHaveBeenCalled();
+
+  // Pressing Send after reconnecting sends the saved text.
+  post.mockResolvedValueOnce(posted);
+  await fireEvent.click(button("Send"));
+  await waitFor(() => expect(post).toHaveBeenCalledOnce());
+  expect(post).toHaveBeenCalledWith("owner/project", 75, "Written offline", 1, expect.any(Function));
 });

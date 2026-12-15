@@ -49,11 +49,14 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   ([sync.md](sync.md)). GitHub names a classic token's scopes in a header of each answer, reads included: a
   token without `repo` or `public_repo` can't write anywhere, and one with `public_repo` alone can't write
   to a private Repository, which Tsugiki asks GitHub once a run. Only an OAuth or a classic token's scopes
-  count: a fine-grained token sends none, and the scopes of another kind don't limit it. The database keeps
-  each Repository's mark with the token's kind and expiry, never the token, so the mark outlasts a restart
-  and goes as soon as Tsugiki sees another token. The Issue and PR views of a Read-only Repository say
-  "Read-only: your token can't write to python/cpython" atop, and the status bar says "Read-only" on the
-  left, after who is signed in.
+  count: a fine-grained token sends none, and the scopes of another kind don't limit it. For a fine-grained
+  token, the shared write path marks a Repository Read-only when a write (Send, Close or Comment and close)
+  receives a GraphQL `FORBIDDEN` or `INSUFFICIENT_SCOPES` refusal, and announces the change so open views
+  and the status bar redraw. Reads, validation failures, rate limits and uncertain outcomes leave the mark
+  alone, and other Repositories stay writable. The database keeps each Repository's mark with the token's
+  kind and expiry, never the token, so the mark outlasts a restart and goes as soon as Tsugiki sees another
+  token. The Issue and PR views of a Read-only Repository say "Read-only: your token can't write to
+  python/cpython" atop, and the status bar says "Read-only" on the left, after who is signed in.
 - A Repository is **Read-only** also when the user chose it, in Add repository or on its page in Settings,
   which `settings.toml` keeps ([settings.md](settings.md)).
   Tsugiki sends no write to a Read-only Repository, whichever the reason. As a write is about to go, the
@@ -64,6 +67,4 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   read, which the database keeps for that number in that Repository; before Tsugiki has read the item, the
   write fails unsent and asks the user to open it again.
 - Later tickets build on the mark. Settings › Account lists the Read-only Repositories, and the status bar's
-  Read-only opens it (#434). The composer stays usable: it offers "Copy and open on GitHub" instead of
-  sending, and Submit review is disabled with the reason. With a fine-grained token Tsugiki finds out on the
-  first refused write, keeping the text that was being sent (#733).
+  Read-only opens it (#434). In the review screens, Submit review is disabled with the reason (#422).

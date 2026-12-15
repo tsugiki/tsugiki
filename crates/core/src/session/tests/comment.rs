@@ -931,3 +931,333 @@ fn comment_read_back_uses_original_submission_time_and_refusal_keeps_marks() {
     assert_eq!(gcmon_activity(&session).last_seen.get(&7), Some(&later));
     session.stop(PLENTY);
 }
+
+fn fine_grained_access(transport: impl Transport + 'static) -> GitHubAccess {
+    GitHubAccess {
+        transport: Box::new(transport),
+        token_from: crate::github::testing::FINE_GRAINED,
+    }
+}
+
+fn fine_grained_reply(
+    reply: Result<Reply, Unreachable>,
+    expires: Option<OffsetDateTime>,
+) -> Result<Reply, Unreachable> {
+    reply.map(|reply| Reply {
+        grant: crate::github::Grant {
+            scopes: None,
+            expires,
+        },
+        ..reply
+    })
+}
+
+fn graphql_refusal(
+    field: &str,
+    kind: &str,
+    message: &str,
+    expires: Option<OffsetDateTime>,
+) -> Result<Reply, Unreachable> {
+    let body = json!({
+        "data": { field: null },
+        "errors": [{
+            "type": kind,
+            "path": [field],
+            "message": message,
+        }],
+    })
+    .to_string();
+    fine_grained_reply(reply_ok(&body), expires)
+}
+
+fn read_conversation_unsent(session: &Session, number: u32) -> Option<SavedUnsent> {
+    session
+        .reader()
+        .read_snapshot(&gcmon(), move |snapshot| {
+            snapshot.unsent_text(&UnsentPlace::Conversation { number })
+        })
+        .unwrap()
+}
+
+fn assert_mark_survives_same_token_and_clears_on_replacement(
+    folders: Folders,
+    expires: Option<OffsetDateTime>,
+) {
+    // Restarting with the same fine-grained token preserves the mark.
+    let (same_script, same_asked) = Scripted::new(vec![fine_grained_reply(signed_in(), expires)]);
+    let same = Session::start(
+        quiet_board(),
+        Ok(folders.clone()),
+        reaching(fine_grained_access(same_script)),
+        HOURLY,
+    );
+    assert_eq!(same_asked.recv_timeout(WAIT).unwrap().0, "Viewer");
+    let still_blocked = same
+        .fetching()
+        .post_comment(gcmon(), 7, "Blocked after restart".to_owned())
+        .unwrap_err();
+    assert_eq!(still_blocked.kind, ErrorKind::WriteRefused);
+    assert!(same_asked.try_recv().is_err());
+    same.stop(PLENTY);
+
+    // Replacing the token with another kind clears the mark.
+    let (other_script, other_asked) = Scripted::new(vec![signed_in(), accepted("52")]);
+    let (other_board, other_changed) = changes_board();
+    let replaced = Session::start(
+        other_board,
+        Ok(folders),
+        reaching(access(other_script)),
+        HOURLY,
+    );
+    assert_eq!(other_asked.recv_timeout(WAIT).unwrap().0, "Viewer");
+    assert_eq!(
+        other_changed.recv_timeout(WAIT).unwrap(),
+        Change {
+            repository: gcmon(),
+            items: vec![],
+        }
+    );
+    assert!(!replaced.reader().token_cant_write(&gcmon()).unwrap());
+    replaced
+        .fetching()
+        .post_comment(gcmon(), 7, "Writable again".to_owned())
+        .unwrap();
+    replaced.stop(PLENTY);
+}
+
+fn seed_cpython_issue(folders: &Folders) {
+    let db = Store::open(&folders.database()).unwrap();
+    db.save_issue_content(
+        &cpython(),
+        7,
+        IssueContent {
+            id: Some(crate::facts::pull_requests::NodeId::new(
+                "I_CP_7".to_owned(),
+            )),
+            ..empty_conversation()
+        },
+    )
+    .unwrap();
+    db.close();
+}
+
+fn assert_gcmon_blocked_and_cpython_writable(session: &Session, asked: &Receiver<(String, Value)>) {
+    assert_eq!(
+        read_conversation_unsent(session, 7),
+        Some(SavedUnsent {
+            revision: UnsentRevision::new(1),
+            state: UnsentState::Draft {
+                body: "Unsent comment".to_owned(),
+                not_sent: false,
+            },
+        })
+    );
+    assert!(session.reader().token_cant_write(&gcmon()).unwrap());
+    assert!(!session.reader().token_cant_write(&cpython()).unwrap());
+
+    let blocked = session
+        .fetching()
+        .write_item(
+            (gcmon(), 7),
+            (
+                WriteAction::Close(CloseAction::Completed),
+                OffsetDateTime::now_utc(),
+            ),
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(blocked.kind, ErrorKind::WriteRefused);
+    assert!(asked.try_recv().is_err());
+
+    session
+        .fetching()
+        .post_comment(cpython(), 7, "Still writable".to_owned())
+        .unwrap();
+    assert_eq!(asked.recv_timeout(WAIT).unwrap().0, "AddComment");
+}
+
+fn assert_fine_grained_comment_refusal(name: &str, kind: &str) {
+    let expires = OffsetDateTime::from_unix_timestamp(2_100_000_000).ok();
+    let (folders, _folder) = seeded_for_writes(name);
+    seed_cpython_issue(&folders);
+
+    let (script, asked) = Scripted::new(vec![
+        fine_grained_reply(signed_in(), expires),
+        // A read returning FORBIDDEN/INSUFFICIENT_SCOPES must not mark Read-only.
+        graphql_refusal("repository", kind, "Cannot read field", expires),
+        graphql_refusal("addComment", kind, "Token lacks write access", expires),
+        fine_grained_reply(accepted("51"), expires),
+    ]);
+    let (board, changed) = changes_board();
+    let session = Session::start(
+        board,
+        Ok(folders.clone()),
+        reaching(fine_grained_access(script)),
+        HOURLY,
+    );
+    assert_eq!(asked.recv_timeout(WAIT).unwrap().0, "Viewer");
+
+    // Trigger a read refusal first and verify no Read-only mark is created.
+    session.fetching().fetch_issue(gcmon(), 7);
+    assert_eq!(asked.recv_timeout(WAIT).unwrap().0, "FetchIssueContent");
+    assert!(!session.reader().token_cant_write(&gcmon()).unwrap());
+
+    // Save Unsent text and send a comment that receives the permission refusal.
+    let key = UnsentKey::conversation(gcmon(), 7);
+    session
+        .unsent_writer()
+        .save_unsent_text(
+            key,
+            Some("Unsent comment".to_owned()),
+            UnsentRevision::new(1),
+        )
+        .unwrap();
+    let refused = session
+        .fetching()
+        .send_comment(
+            (gcmon(), 7),
+            (
+                "Unsent comment".to_owned(),
+                UnsentRevision::new(1),
+                OffsetDateTime::now_utc(),
+                None,
+            ),
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::WriteRefused);
+    assert_eq!(refused.message, "GitHub said: Token lacks write access");
+    assert_eq!(asked.recv_timeout(WAIT).unwrap().0, "AddComment");
+    assert_eq!(
+        changed.recv_timeout(WAIT).unwrap(),
+        Change {
+            repository: gcmon(),
+            items: vec![],
+        }
+    );
+
+    assert_gcmon_blocked_and_cpython_writable(&session, &asked);
+    session.stop(PLENTY);
+
+    assert_mark_survives_same_token_and_clears_on_replacement(folders, expires);
+}
+
+#[test]
+fn fine_grained_comment_refusal_marks_read_only_clears_sending_and_follows_token_replacement() {
+    for (name, kind) in [
+        ("comment-fg-forbidden", "FORBIDDEN"),
+        ("comment-fg-insufficient", "INSUFFICIENT_SCOPES"),
+    ] {
+        assert_fine_grained_comment_refusal(name, kind);
+    }
+}
+
+fn assert_failed_close_state(session: &Session, expected_message: &str) {
+    let content = session
+        .reader()
+        .issue_content(&gcmon(), 7)
+        .unwrap()
+        .unwrap();
+    assert_eq!(content.comments.len(), 1);
+    assert_eq!(
+        read_conversation_unsent(session, 7),
+        Some(SavedUnsent {
+            revision: UnsentRevision::new(2),
+            state: UnsentState::Empty,
+        })
+    );
+    let pending_close = session
+        .reader()
+        .read_snapshot(&gcmon(), |snapshot| snapshot.pending_comment_close(7))
+        .unwrap();
+    assert!(matches!(
+        pending_close,
+        Some(crate::facts::unsent::SavedCommentClose::Failed { ref message, .. })
+            if message == expected_message
+    ));
+    assert!(session.reader().token_cant_write(&gcmon()).unwrap());
+}
+
+#[test]
+fn fine_grained_close_refusal_after_posted_comment_marks_read_only_without_restoring_text() {
+    let expires = OffsetDateTime::from_unix_timestamp(2_100_000_000).ok();
+    let (folders, _folder) = seeded_for_writes("comment-close-fg-refused");
+    let (script, asked) = Scripted::new(vec![
+        fine_grained_reply(signed_in(), expires),
+        fine_grained_reply(accepted("61"), expires),
+        graphql_refusal("closeIssue", "FORBIDDEN", "Cannot close issue", expires),
+    ]);
+    let (board, changed) = changes_board();
+    let session = Session::start(
+        board,
+        Ok(folders),
+        reaching(fine_grained_access(script)),
+        HOURLY,
+    );
+    assert_eq!(asked.recv_timeout(WAIT).unwrap().0, "Viewer");
+
+    let key = UnsentKey::conversation(gcmon(), 7);
+    let now = OffsetDateTime::now_utc();
+    session
+        .unsent_writer()
+        .save_unsent_text(key, Some("Closing note".to_owned()), UnsentRevision::new(1))
+        .unwrap();
+
+    // Comment succeeds and clears Unsent text, recording the follow-up close.
+    session
+        .fetching()
+        .send_comment(
+            (gcmon(), 7),
+            (
+                "Closing note".to_owned(),
+                UnsentRevision::new(1),
+                now,
+                Some(CloseAction::Completed),
+            ),
+            None,
+        )
+        .unwrap();
+    assert_eq!(asked.recv_timeout(WAIT).unwrap().0, "AddComment");
+    assert_eq!(changed.recv_timeout(WAIT).unwrap().items, vec![7]);
+
+    // Follow-up close receives FORBIDDEN -> marks Read-only, saves Failed close, keeps Unsent empty.
+    let close_err = session
+        .fetching()
+        .write_item(
+            (gcmon(), 7),
+            (WriteAction::Close(CloseAction::Completed), now),
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(close_err.kind, ErrorKind::WriteRefused);
+    assert_eq!(close_err.message, "GitHub said: Cannot close issue");
+    assert_eq!(asked.recv_timeout(WAIT).unwrap().0, "CloseIssue");
+
+    let events = [
+        changed.recv_timeout(WAIT).unwrap(),
+        changed.recv_timeout(WAIT).unwrap(),
+    ];
+    assert!(events.contains(&Change {
+        repository: gcmon(),
+        items: vec![7],
+    }));
+    assert!(events.contains(&Change {
+        repository: gcmon(),
+        items: vec![],
+    }));
+
+    assert_failed_close_state(&session, "GitHub said: Cannot close issue");
+
+    // Subsequent close attempt is blocked before transport.
+    let blocked = session
+        .fetching()
+        .write_item(
+            (gcmon(), 7),
+            (WriteAction::Close(CloseAction::Completed), now),
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(blocked.kind, ErrorKind::WriteRefused);
+    assert!(asked.try_recv().is_err());
+    session.stop(PLENTY);
+}

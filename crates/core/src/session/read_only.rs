@@ -128,9 +128,7 @@ impl WriteJudge {
             } else {
                 store.clear_read_only(repository)
             };
-            let changed =
-                saved.map(|changed| changed.then(|| repository.clone()).into_iter().collect());
-            tell(board, changed);
+            tell_one(board, repository, saved);
             self.judged.push(repository.clone());
         }
     }
@@ -185,6 +183,31 @@ impl WriteJudge {
 /// Whether `one` and `other` name the same Repositories in the same order, whatever their case.
 fn same_repositories(one: &[RepositoryName], other: &[RepositoryName]) -> bool {
     one.len() == other.len() && one.iter().zip(other).all(|(one, other)| one.is_same(other))
+}
+
+/// Marks `repository` Read-only for a fine-grained token whose write GitHub refused for lack of permission
+/// (#733), keeping the mark with the token's kind and expiry and announcing the change when the mark is new.
+/// Other token kinds stay governed by their scopes.
+pub(super) fn mark_token_read_only(parts: ThreadParts<'_>, repository: &RepositoryName) {
+    let ThreadParts {
+        board,
+        store,
+        github,
+    } = parts;
+    if github.token_kind() != TokenKind::FineGrained {
+        return;
+    }
+    let token = TokenSeen {
+        kind: TokenKind::FineGrained,
+        expires: github.grant().and_then(|grant| grant.expires),
+    };
+    tell_one(board, repository, store.mark_read_only(token, repository));
+}
+
+/// Tells the window of `repository` when `saved` changed its mark.
+fn tell_one(board: &mut StatusBoard, repository: &RepositoryName, saved: Result<bool, Error>) {
+    let changed = saved.map(|changed| changed.then(|| repository.clone()).into_iter().collect());
+    tell(board, changed);
 }
 
 /// Tells the window of each Repository whose mark `saved` changed, with a change that names no item, so its

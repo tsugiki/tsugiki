@@ -6,10 +6,14 @@ use super::*;
 use crate::facts::issue_content::IssueContent;
 use crate::facts::pull_requests::NodeId;
 use crate::github::testing::{
-    COMMENT_ID, RATE_LIMIT, Scripted, answer, github, pr_content, pull_request_answer, thanks,
+    COMMENT_ID, RATE_LIMIT, Scripted, answer, fine_grained_token, github, pr_content,
+    pull_request_answer, replied, reply_ok, thanks,
 };
+use crate::github::{Grant, Reply, Unreachable};
 use crate::latest;
 use crate::read_only::TokenSeen;
+use crate::status::Change;
+use crate::status::testing::{changes_board, quiet_board};
 use crate::store::testing::OpenStore;
 use crate::testing::{cpython, empty_conversation, gcmon, listed, listing};
 use crate::token::TokenKind;
@@ -63,6 +67,23 @@ fn chosen_read_only(repository: RepositoryName) -> RepositorySettings {
     }
 }
 
+fn send_quiet<D: DeserializeOwned>(
+    github: &GitHub,
+    settings: &LatestReader<SettingsView>,
+    db: &OpenStore,
+    item_write: ItemWrite<'_>,
+) -> Result<Sent<D>, SendFailure> {
+    let mut board = quiet_board();
+    let mut env = WriteEnv {
+        github,
+        settings,
+        store: &db.store,
+        reader: &db.reader,
+        board: &mut board,
+    };
+    send(&mut env, item_write)
+}
+
 #[test]
 fn a_write_to_a_repository_the_user_chose_read_only_for_since_the_control_showed_says_why_and_sends_nothing()
  {
@@ -71,7 +92,7 @@ fn a_write_to_a_repository_the_user_chose_read_only_for_since_the_control_showed
     let (mut settings, view) = latest::channel(listing(vec![RepositorySettings::new(cpython())]));
     settings.set(&listing(vec![chosen_read_only(cpython())]));
 
-    let sent = send::<Value>(&github, &view, &db.reader, thanks_to(cpython(), 7));
+    let sent = send_quiet::<Value>(&github, &view, &db, thanks_to(cpython(), 7));
 
     let problem = sent.unwrap_err().problem();
     assert_eq!(problem.kind, ErrorKind::WriteRefused);
@@ -93,12 +114,7 @@ fn a_write_to_a_repository_the_store_marks_read_only_for_the_token_says_why_and_
     assert!(db.store.mark_read_only(token, &cpython()).unwrap());
     let (github, asked) = answering_once();
 
-    let sent = send::<Value>(
-        &github,
-        &listed(vec![]),
-        &db.reader,
-        thanks_to(cpython(), 7),
-    );
+    let sent = send_quiet::<Value>(&github, &listed(vec![]), &db, thanks_to(cpython(), 7));
 
     let problem = sent.unwrap_err().problem();
     assert_eq!(problem.kind, ErrorKind::WriteRefused);
@@ -116,7 +132,7 @@ fn a_write_to_a_writable_repository_names_the_item_by_the_id_its_last_read_gave_
     let (github, asked) = answering_once();
     let settings = listed(vec![chosen_read_only(cpython())]);
 
-    let answered: Value = send(&github, &settings, &db.reader, thanks_to(gcmon(), 7))
+    let answered: Value = send_quiet(&github, &settings, &db, thanks_to(gcmon(), 7))
         .unwrap()
         .answer;
 
@@ -162,12 +178,7 @@ fn a_write_to_an_item_the_store_has_no_id_for_says_to_open_it_again_and_sends_no
 
     for number in [8, 9] {
         let (github, asked) = answering_once();
-        let sent = send::<Value>(
-            &github,
-            &listed(vec![]),
-            &db.reader,
-            thanks_to(cpython(), number),
-        );
+        let sent = send_quiet::<Value>(&github, &listed(vec![]), &db, thanks_to(cpython(), number));
 
         let problem = sent.unwrap_err().problem();
         assert_eq!(problem.kind, ErrorKind::Conflict);
@@ -193,4 +204,154 @@ fn the_fixture_recorder_reports_an_unconfirmed_write() {
     ]);
     let result = record_fixture_comment(&github(transport), &folder.join("store.db"));
     assert_eq!(result.unwrap_err().kind, ErrorKind::WriteOutcomeUnknown);
+}
+
+fn permission_refusal(kind: &str, expires: Option<OffsetDateTime>) -> Result<Reply, Unreachable> {
+    let body = json!({
+        "data": { "addComment": null },
+        "errors": [{
+            "type": kind,
+            "path": ["addComment"],
+            "message": format!("Refused with {kind}"),
+        }],
+    })
+    .to_string();
+    reply_ok(&body).map(|reply| Reply {
+        grant: Grant {
+            scopes: None,
+            expires,
+        },
+        ..reply
+    })
+}
+
+fn assert_fine_grained_refusal_marks_only_affected_repository(name: &str, kind: &str) {
+    let expires = OffsetDateTime::from_unix_timestamp(2_100_000_000).ok();
+    let db = has_read_both(name);
+    let (mut board, changes) = changes_board();
+    let (transport, asked) = Scripted::new(vec![
+        permission_refusal(kind, expires),
+        answer(comment_made(), RATE_LIMIT),
+    ]);
+    let client = GitHub::new(Box::new(transport), fine_grained_token());
+    let settings = listed(vec![]);
+    let mut env = WriteEnv {
+        github: &client,
+        settings: &settings,
+        store: &db.store,
+        reader: &db.reader,
+        board: &mut board,
+    };
+
+    // First write to cpython receives the GraphQL permission refusal and marks cpython Read-only.
+    let refused = send::<Value>(&mut env, thanks_to(cpython(), 7))
+        .unwrap_err()
+        .problem();
+    assert_eq!(refused.kind, ErrorKind::WriteRefused);
+    assert_eq!(refused.message, format!("GitHub said: Refused with {kind}"));
+    assert_eq!(db.read_only_marks(), (true, false));
+    assert_eq!(
+        changes.try_iter().collect::<Vec<_>>(),
+        [Change {
+            repository: cpython(),
+            items: vec![],
+        }]
+    );
+    assert_eq!(asked.try_iter().count(), 1);
+
+    // Next write to cpython is blocked before transport.
+    let blocked = send::<Value>(&mut env, thanks_to(cpython(), 7))
+        .unwrap_err()
+        .problem();
+    assert_eq!(blocked.kind, ErrorKind::WriteRefused);
+    assert_eq!(
+        blocked.message,
+        "Tsugiki sent nothing, as your token can't write to python/cpython."
+    );
+    assert_eq!(asked.try_iter().count(), 0);
+
+    // A second Repository remains writable and reaches transport.
+    let second: Value = send(&mut env, thanks_to(gcmon(), 7)).unwrap().answer;
+    assert_eq!(second["addComment"], comment_made()["addComment"]);
+    assert_eq!(db.read_only_marks(), (true, false));
+    assert_eq!(asked.try_iter().count(), 1);
+    db.close();
+}
+
+#[test]
+fn fine_grained_permission_refusals_mark_only_the_affected_repository_and_block_before_transport() {
+    for (name, kind) in [
+        ("write-fine-grained-forbidden", "FORBIDDEN"),
+        (
+            "write-fine-grained-insufficient-scopes",
+            "INSUFFICIENT_SCOPES",
+        ),
+    ] {
+        assert_fine_grained_refusal_marks_only_affected_repository(name, kind);
+    }
+}
+
+#[test]
+fn non_permission_write_failures_and_non_fine_grained_tokens_create_no_read_only_mark() {
+    let db = has_read_both("write-no-spurious-mark");
+    let (mut board, changes) = changes_board();
+    let (transport, _) = Scripted::new(vec![
+        reply_ok(r#"{"errors":[{"type":"UNPROCESSABLE","message":"Validation failed"}]}"#),
+        replied(502, "Bad Gateway"),
+        reply_ok(r#"{"errors":[{"type":"RATE_LIMITED","message":"Rate limit"}]}"#),
+    ]);
+    let client = GitHub::new(Box::new(transport), fine_grained_token());
+    let settings = listed(vec![]);
+    let mut env = WriteEnv {
+        github: &client,
+        settings: &settings,
+        store: &db.store,
+        reader: &db.reader,
+        board: &mut board,
+    };
+
+    assert_eq!(
+        send::<Value>(&mut env, thanks_to(cpython(), 7))
+            .unwrap_err()
+            .problem()
+            .kind,
+        ErrorKind::QueryRefused
+    );
+    assert_eq!(
+        send::<Value>(&mut env, thanks_to(cpython(), 7))
+            .unwrap_err()
+            .problem()
+            .kind,
+        ErrorKind::WriteOutcomeUnknown
+    );
+    assert!(matches!(
+        send::<Value>(&mut env, thanks_to(cpython(), 7))
+            .unwrap_err()
+            .problem()
+            .kind,
+        ErrorKind::RateLimited { .. }
+    ));
+    assert_eq!(db.read_only_marks(), (false, false));
+    assert_eq!(changes.try_iter().count(), 0);
+
+    // OAuth tokens stay governed by their scopes.
+    let (oauth_transport, _) = Scripted::new(vec![permission_refusal("FORBIDDEN", None)]);
+    let oauth_client = github(oauth_transport);
+    let mut oauth_env = WriteEnv {
+        github: &oauth_client,
+        settings: &settings,
+        store: &db.store,
+        reader: &db.reader,
+        board: &mut board,
+    };
+    assert_eq!(
+        send::<Value>(&mut oauth_env, thanks_to(cpython(), 7))
+            .unwrap_err()
+            .problem()
+            .kind,
+        ErrorKind::WriteRefused
+    );
+    assert_eq!(db.read_only_marks(), (false, false));
+    assert_eq!(changes.try_iter().count(), 0);
+    db.close();
 }

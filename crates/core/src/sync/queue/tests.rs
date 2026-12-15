@@ -1277,6 +1277,7 @@ fn facts_of_issue(number: u32) -> Vec<IssueFacts> {
         author: None,
         assignees: Vec::new(),
         labels: Vec::new(),
+        created_at: None,
         updated_at: OffsetDateTime::now_utc(),
         state: Some(IssueState::Open),
     }]
@@ -1441,6 +1442,7 @@ fn a_fill_that_fails_for_all_of_github_waits_and_tries_again() {
         author: None,
         assignees: vec![],
         labels: vec![],
+        created_at: None,
         updated_at: OffsetDateTime::UNIX_EPOCH,
         state: None,
     };

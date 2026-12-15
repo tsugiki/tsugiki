@@ -77,6 +77,8 @@ function saying(why: Why): string {
       return "You were mentioned";
     case "backport_failed":
       return `Bot backport to ${why.target} failed`;
+    case "new_issue":
+      return "New Issue";
     case "marked_unseen":
       return "Marked unseen";
   }

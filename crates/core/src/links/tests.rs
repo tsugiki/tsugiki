@@ -8,6 +8,7 @@ fn gcmon() -> RepositorySettings {
         conventions: Conventions::Github,
         filters: Vec::new(),
         read_only: false,
+        maintained: false,
     }
 }
 

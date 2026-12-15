@@ -1560,3 +1560,50 @@ describe("Settings › a Repository's Read-only switch", () => {
     expect(page("python/cpython")).toBeTruthy();
   });
 });
+
+describe("Settings › a Repository's Maintained switch", () => {
+  const files = settingsWith((settings) => {
+    const cpython = settings.repositories[1];
+    if (cpython) cpython.maintained = true;
+  });
+  const page = (name: string) => screen.getByRole("region", { name });
+  const box = (name: string) =>
+    within(page(name)).getByRole<HTMLInputElement>("checkbox", { name: "I maintain this repository" });
+  const read = async (onclose = () => {}) => {
+    core.rereadSettings.mockResolvedValue(ok(loaded(files)));
+    await opened(onclose);
+  };
+
+  it("puts changes back on Cancel without saving", async () => {
+    const onclose = vi.fn();
+    await read(onclose);
+    await go("some-maintainer/gcmon");
+    expect(box("some-maintainer/gcmon").checked).toBe(false);
+    await fireEvent.click(box("some-maintainer/gcmon"));
+    await fireEvent.click(button("Cancel"));
+    expect(onclose).toHaveBeenCalledOnce();
+    expect(core.applySettings).not.toHaveBeenCalled();
+    expect(state.settings).toEqual(files);
+  });
+
+  it("shows the saved Maintained state and saves changes on Apply", async () => {
+    const onclose = vi.fn();
+    await read(onclose);
+    await go("python/cpython");
+    expect(box("python/cpython").checked).toBe(true);
+    await fireEvent.click(box("python/cpython"));
+    await go("some-maintainer/gcmon");
+    await fireEvent.click(box("some-maintainer/gcmon"));
+    await fireEvent.click(button("Apply"));
+
+    expect(core.applySettings).toHaveBeenCalledWith({
+      maintained: [
+        { repository: "some-maintainer/gcmon", maintained: true },
+        { repository: "python/cpython", maintained: false },
+      ],
+    });
+    await vi.waitFor(() => {
+      expect(onclose).toHaveBeenCalledOnce();
+    });
+  });
+});

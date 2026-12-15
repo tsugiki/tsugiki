@@ -416,7 +416,7 @@ impl Workbench {
         repository: &RepositorySettings,
         view: &WorkbenchView,
     ) -> Self {
-        let causes = Causes::of(&facts, repository.conventions);
+        let causes = Causes::of(&facts, repository);
         let own_right = in_own_right(&facts, repository, &causes);
         let unpinned = unpinned_in_own_right(&facts, repository, &causes);
         let held_closings = std::mem::take(&mut facts.activity.held_closings);

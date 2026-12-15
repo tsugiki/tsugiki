@@ -72,7 +72,11 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   saves it with the page's other rows, and Cancel puts it back. Nothing else shows the switch until Apply
   has saved it. Then the window hears of it, whether it opened the Repository since launch or not: the
   Repository's Issue and PR views and the status bar follow, and so does its header on a dialog Apply keeps
-  open. The switch waits for the files and is off while Apply saves. The page's groups follow in this order:
+  open. The switch waits for the files and is off while Apply saves. Below it is the "I maintain this
+  repository" switch (`maintained` in `settings.toml`, off when missing or false, including for existing and
+  added Repositories; [#1242](https://github.com/tsugiki/tsugiki/issues/1242)). Apply saves it and recomputes
+  that Repository's attention from its cached Issues offline; Cancel puts it back. Read-only still governs
+  writes. The page's groups follow in this order:
   Conventions, First sync, Filters, Muted authors, On this machine, then Reset cache and Remove repository.
   Only Filters is built so far.
 - A Repository's Filters group lists each Filter on a line of its own, in the order `settings.toml` gives
@@ -152,6 +156,11 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   in place at `false`. The Issue and PR views say
   "Read-only: you chose it in this Repository's settings" atop, where "this Repository's settings" opens
   its page, and the status bar says "Read-only" as for the token ([status-bar.md](status-bar.md)).
+- `maintained = true` in a `[[repositories]]` table of `settings.toml` marks the Repository as a **Maintained
+  repository** for triage ([#1242](https://github.com/tsugiki/tsugiki/issues/1242)). Missing or false means
+  off, and Tsugiki writes the key only when it is true, keeping a commented key in place at `false`. Apply
+  writes it in the first table that names the Repository, recomputes attention from the cached Issues before
+  the next sync, and leaves write authorization to Read-only and GitHub permissions.
 - Settings are kept in two TOML files, which Tsugiki reads when it starts and when the Settings dialog opens,
   so a hand edit takes effect at the next of those ([ADR
   0014](../adr/0014-settings-in-toml-files-user-state-in-the-database-and-a-portable-mode.md)).
@@ -159,9 +168,9 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   waits a moment for a save under way. A save through a symbolic link changes the file it points to and keeps
   the link, and refuses, naming that file, while it isn't there. A save puts a new file in place, so a hard
   link stops sharing the file at the first save: link a file into a dotfiles repository with a symbolic link.
-  `settings.toml` travels: settings, remapped keybindings, and each Repository with its Conventions,
-  Filters and choice of Read-only; the user syncs it by pointing `settings_path` at a dotfiles repository or
-  a synced folder.
+  `settings.toml` travels: settings, remapped keybindings, and each Repository with its Conventions, Filters,
+  and choices of Read-only and Maintained; the user syncs it by pointing `settings_path` at a dotfiles
+  repository or a synced folder.
   `machine.toml` stays: the token source, the editor command, paths, the clone each Repository borrows objects
   from, window places and zoom. A personal access token goes to the OS keychain. Pinned issues, Muted
   authors, Muted and Archived items, Local marks, Last seen times, and text typed into a composer but not yet

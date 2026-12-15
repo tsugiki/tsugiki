@@ -142,6 +142,7 @@ pub fn issue_facts(number: u32) -> IssueFacts {
         author: None,
         assignees: vec![],
         labels: vec![],
+        created_at: None,
         updated_at: OffsetDateTime::UNIX_EPOCH,
         state: Some(IssueState::Open),
     }

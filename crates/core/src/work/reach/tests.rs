@@ -67,7 +67,7 @@ fn a_review_request_the_user_marked_seen_leaves_the_workbench_and_stays_in_reach
     facts.activity.acknowledged.extend([(5, later)]);
     let settings = cpython_settings();
 
-    let causes = Causes::of(&facts, settings.conventions);
+    let causes = Causes::of(&facts, &settings);
 
     assert_eq!(in_own_right(&facts, &settings, &causes), BTreeSet::new());
     assert_eq!(reach(&facts, &settings), BTreeSet::from([5]));
@@ -647,7 +647,7 @@ fn a_pinned_issue_no_filter_reaches_is_on_the_workbench_with_its_whole_tree_in_r
     ];
     let facts = pinning(facts(pull_requests, vec![closed(1), issue(2)]), &[1]);
     let settings = cpython_settings();
-    let causes = Causes::of(&facts, settings.conventions);
+    let causes = Causes::of(&facts, &settings);
 
     assert_eq!(
         in_own_right(&facts, &settings, &causes),

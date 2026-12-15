@@ -19,6 +19,9 @@ pub struct IssueFacts {
     /// In name order, ignoring case. Empty for an Issue stored before Tsugiki kept labels, until GitHub
     /// sends it again.
     pub labels: Vec<Label>,
+    /// The moment GitHub created the Issue. Nothing for an Issue stored before Tsugiki kept creation times,
+    /// until a sync reads it again (#1242).
+    pub created_at: Option<OffsetDateTime>,
     pub updated_at: OffsetDateTime,
     /// Nothing for an Issue stored before Tsugiki kept states, until GitHub sends it again.
     pub state: Option<IssueState>,

@@ -92,11 +92,6 @@ export const ALLOWED: readonly Allowed[] = [
     why: "`read_titled` and `read_all` read different tables into the same shape (#831).",
   },
   {
-    files: ["crates/core/src/store/issues.rs", "crates/core/src/store/pr_links.rs"],
-    tokens: [60],
-    why: "Two queries step through their rows as rusqlite does, and build different values from them.",
-  },
-  {
     files: ["crates/core/src/sync/batches/tests.rs", "crates/core/src/sync/searches/tests.rs"],
     tokens: [64, 89],
     why: "Tests run a first sync the same way, and each checks the requests of its own phase.",

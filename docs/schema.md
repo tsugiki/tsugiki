@@ -206,6 +206,7 @@ erDiagram
         TEXT author "nullable"
         INTEGER updated_at
         TEXT state "nullable"
+        INTEGER created_at "nullable"
     }
     issue_assignees {
         TEXT repository PK, FK

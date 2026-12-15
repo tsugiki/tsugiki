@@ -275,3 +275,48 @@ fn a_number_only_another_conventions_reads_in_a_title_isnt_lacking() {
     assert_eq!(under_github, BTreeSet::from([7]));
     assert_eq!(under_cpython, BTreeSet::from([7, 12]));
 }
+
+#[test]
+fn created_at_survives_reload_and_existing_rows_without_it_remain_readable() {
+    let created = OffsetDateTime::from_unix_timestamp(100).unwrap();
+    let updated = OffsetDateTime::from_unix_timestamp(200).unwrap();
+    let (path, _folder) = database_before(
+        "issues-created-at",
+        super::CREATED_AT,
+        "INSERT INTO issues (repository, number, title, author, updated_at, state)
+         VALUES ('python/cpython', 1, 'Issue 1', 'some-author', 7, 'OPEN')",
+    );
+
+    let store = Store::open(&path).unwrap();
+    let migrated = store.issues(&cpython()).unwrap();
+    assert_eq!(migrated, [issue(1)]);
+    assert_eq!(migrated[0].created_at, None);
+
+    let fresh = IssueFacts {
+        created_at: Some(created),
+        updated_at: updated,
+        ..issue(2)
+    };
+    let backfilled = IssueFacts {
+        created_at: Some(created),
+        updated_at: updated,
+        ..issue(1)
+    };
+    store
+        .save_issues(&cpython(), vec![backfilled.clone(), fresh.clone()])
+        .unwrap();
+    // A later save without creation time keeps the stored creation time.
+    let without_created = IssueFacts {
+        created_at: None,
+        ..fresh.clone()
+    };
+    store
+        .save_issues(&cpython(), vec![without_created])
+        .unwrap();
+    store.close();
+
+    let reopened = Store::open(&path).unwrap();
+    let reloaded = reopened.issues(&cpython()).unwrap();
+    reopened.close();
+    assert_eq!(reloaded, [backfilled, fresh]);
+}

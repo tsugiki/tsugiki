@@ -11,13 +11,13 @@ use time::OffsetDateTime;
 use super::reasons::{WorkReason, reasons};
 use super::review_state::{SharedReviews, YourReview, can_wait_on, kept_finding, your_reviews};
 use crate::activity::{NewActivity, News, WhatHappened, has_failed};
-use crate::conventions::Conventions;
 use crate::facts::WorkFacts;
 use crate::facts::activity::{Activity, ActivityFacts, ActivityKind, Archive, ItemKey};
 use crate::facts::issues::{IssueFacts, IssueState};
 use crate::facts::patch_ids::{StaleFinding, StaleFound};
 use crate::facts::pull_requests::{CiState, LatestReview, PrState, PullRequestFacts, ReviewState};
 use crate::login::Login;
+use crate::repository_settings::RepositorySettings;
 
 /// One reason an item Needs attention.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
@@ -55,6 +55,8 @@ pub enum Why {
     BackportFailed {
         target: String,
     },
+    /// An open Issue created after first sync by the user or in a Maintained repository (#1242).
+    NewIssue,
     /// The user marked the item unseen.
     MarkedUnseen,
 }
@@ -137,10 +139,11 @@ struct Ask {
 
 impl Causes {
     /// No viewer means nobody has signed in yet, so nothing waits on anyone.
-    pub(crate) fn of(facts: &WorkFacts, conventions: Conventions) -> Self {
+    pub(crate) fn of(facts: &WorkFacts, repository: &RepositorySettings) -> Self {
         let Some(viewer) = facts.viewer.as_ref() else {
             return Self::default();
         };
+        let conventions = repository.conventions;
         let shared = SharedReviews::of(&facts.pull_requests, conventions);
         let reviews = your_reviews(facts, viewer, &shared);
         let stale_reviews = stale_reviews(facts, viewer, &reviews, &shared);
@@ -149,21 +152,29 @@ impl Causes {
             news: News::new(&facts.activity, &facts.pull_requests, viewer, conventions),
             facts: &facts.activity,
             viewer,
+            maintained: repository.maintained,
             stale_reviews: &stale_reviews,
             stale_found: &stale_found,
         };
         let on_pull_requests = facts.pull_requests.iter().map(|pr| {
             let news = judge.news.on_pull_request(pr);
-            (pr.number, judge.on_pull_request(pr, &news), news)
+            (
+                pr.number,
+                judge.on_pull_request(pr, &news),
+                !news.is_empty(),
+            )
         });
         let on_issues = facts.issues.iter().map(|issue| {
             let news = judge.news.on_issue(issue.number);
-            (issue.number, judge.on_issue(issue, &news), news)
+            let causes = judge.on_issue(issue, &news);
+            let has_news =
+                !news.is_empty() || causes.iter().any(|cause| cause.why == Why::NewIssue);
+            (issue.number, causes, has_news)
         });
         let mut with_news = BTreeSet::new();
         let mut by_number = BTreeMap::new();
-        for (number, causes, news) in on_pull_requests.chain(on_issues) {
-            with_news.extend((!news.is_empty()).then_some(number));
+        for (number, causes, has_news) in on_pull_requests.chain(on_issues) {
+            with_news.extend(has_news.then_some(number));
             if !causes.is_empty() {
                 by_number.extend([(number, causes)]);
             }
@@ -428,6 +439,10 @@ fn known_until(facts: &WorkFacts) -> BTreeMap<u32, OffsetDateTime> {
                 .iter()
                 .map(|issue| (issue.number, issue.updated_at)),
         );
+    let created = facts
+        .issues
+        .iter()
+        .filter_map(|issue| issue.created_at.map(|at| (issue.number, at)));
     let activity = &facts.activity;
     let events = activity
         .events
@@ -438,7 +453,7 @@ fn known_until(facts: &WorkFacts) -> BTreeMap<u32, OffsetDateTime> {
         .iter()
         .map(|(number, at)| (*number, *at));
     let mut newest = BTreeMap::new();
-    for (number, at) in updated.chain(events).chain(ci) {
+    for (number, at) in updated.chain(created).chain(events).chain(ci) {
         let known = newest.entry(number).or_insert(at);
         *known = (*known).max(at);
     }
@@ -487,6 +502,7 @@ struct Judge<'a> {
     news: News<'a>,
     facts: &'a ActivityFacts,
     viewer: &'a Login,
+    maintained: bool,
     stale_reviews: &'a BTreeSet<u32>,
     stale_found: &'a BTreeMap<u32, StaleFound>,
 }
@@ -632,6 +648,22 @@ impl Judge<'_> {
         causes
     }
 
+    /// An open Issue created after first sync and Last seen by the signed-in user or in a Maintained
+    /// repository (#1242).
+    fn new_issue(&self, issue: &IssueFacts) -> Option<Cause> {
+        let open = issue.state == Some(IssueState::Open);
+        let authored = issue.author.as_ref() == Some(self.viewer);
+        if !open || !(authored || self.maintained) {
+            return None;
+        }
+        let created_at = issue.created_at?;
+        let since = self.news.starts(issue.number)?;
+        (created_at > since).then_some(Cause {
+            at: created_at,
+            why: Why::NewIssue,
+        })
+    }
+
     fn on_issue(&self, issue: &IssueFacts, news: &[NewActivity]) -> Vec<Cause> {
         let involvement = if issue.author.as_ref() == Some(self.viewer)
             || issue.assignees.contains(self.viewer)
@@ -646,7 +678,10 @@ impl Judge<'_> {
             at: new.at,
             why: why_of(new.what.clone(), &[], &[]),
         });
-        causes.chain(self.flag(issue.number)).collect()
+        causes
+            .chain(self.new_issue(issue))
+            .chain(self.flag(issue.number))
+            .collect()
     }
 }
 

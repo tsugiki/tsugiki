@@ -2564,6 +2564,16 @@ export type LongFrame_Serialize = {
 };
 
 /**
+ *  The choice of **Maintained repository** a Repository's page in Settings leaves, which Apply writes as
+ *  the Repository's `maintained` (#1242). The page sends it only when the user switched it, so no hand edit
+ *  to another Repository or key is lost.
+ */
+export type MaintainedChoice = {
+	repository: RepositoryName,
+	maintained: boolean,
+};
+
+/**
  *  Where a search found its text: the diff's row, and from `start` to `end` in the row's code in UTF-16
  *  code units, as the webview and a [`crate::highlight::Span`] count.
  */
@@ -3670,6 +3680,7 @@ export type RepositoryInFile_Deserialize = {
 	conventions?: Conventions | null,
 	filters?: Filter_Deserialize[] | null,
 	read_only?: boolean,
+	maintained?: boolean,
 };
 
 /**
@@ -3685,6 +3696,7 @@ export type RepositoryInFile_Serialize = {
 	conventions: Conventions | null,
 	filters: Filter_Serialize[] | null,
 	read_only: boolean,
+	maintained: boolean,
 };
 
 /**  The state of one Repository's mirror. */
@@ -3721,6 +3733,11 @@ export type RepositorySettings_Serialize = {
 	 *  the key out of the file.
 	 */
 	read_only?: boolean,
+	/**
+	 *  The user marked this Repository for triage (#1242). A Repository that isn't maintained leaves the
+	 *  key out of the file.
+	 */
+	maintained?: boolean,
 };
 
 /**  Which first sync a Repository gets (ADR 0015). */
@@ -4215,6 +4232,8 @@ export type SettingsChanges_Deserialize = {
 	filters?: RepositoryFilters_Deserialize[],
 	/**  The choice of **Read-only** of each Repository whose page changed it (#915). */
 	read_only?: ReadOnlyChoice[],
+	/**  The choice of **Maintained repository** of each Repository whose page changed it (#1242). */
+	maintained?: MaintainedChoice[],
 };
 
 /**
@@ -4232,6 +4251,8 @@ export type SettingsChanges_Serialize = {
 	filters: RepositoryFilters_Serialize[],
 	/**  The choice of **Read-only** of each Repository whose page changed it (#915). */
 	read_only: ReadOnlyChoice[],
+	/**  The choice of **Maintained repository** of each Repository whose page changed it (#1242). */
+	maintained: MaintainedChoice[],
 };
 
 /**  What `settings.toml` holds. A value the file leaves out takes its default. */
@@ -4951,6 +4972,8 @@ export type Why = { kind: "review_requested" } |
 { kind: "stale_review" } | 
 /**  Empty `checks` means Tsugiki hasn't heard which ones failed, or GitHub names none. */
 { kind: "ci_failed"; checks: string[] } | { kind: "ci_passed" } | { kind: "changes_requested"; by: Login } | { kind: "approved"; by: Login } | { kind: "reviewed"; by: Login } | { kind: "comment"; by: Login } | { kind: "commits"; by: Login } | { kind: "ready_for_review"; by: Login } | { kind: "mentioned" } | { kind: "backport_failed"; target: string } | 
+/**  An open Issue created after first sync by the user or in a Maintained repository (#1242). */
+{ kind: "new_issue" } | 
 /**  The user marked the item unseen. */
 { kind: "marked_unseen" };
 

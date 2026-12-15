@@ -247,6 +247,7 @@ pub fn issue_node(number: u32) -> Value {
         "__typename": "Issue",
         "number": number,
         "title": format!("Issue {number}"),
+        "createdAt": "2026-11-04T09:00:00Z",
         "updatedAt": "2026-11-04T10:00:00Z",
         "state": "OPEN",
         "stateReason": null,

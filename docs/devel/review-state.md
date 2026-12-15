@@ -62,3 +62,8 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   sets CI back to pending is no news.
 - On an item the user has never marked seen, only what happened since the Repository's first sync counts, so a
   first sync doesn't mark months of history as new.
+- An open Issue created after the Repository's first sync and after its **Last seen** counts as **Needs
+  attention** ("New Issue") when the signed-in user authored it or it belongs to a **Maintained repository**
+  ([#1242](https://github.com/tsugiki/tsugiki/issues/1242)). Creation time is kept separate from `updatedAt`,
+  so edits to an older Issue or a cached row without creation time stay quiet. Reading the Issue keeps the
+  reason; Mark Seen clears it, and later comments follow the usual activity rules.

@@ -112,7 +112,7 @@ fn an_unpin_leaves_a_muted_pin_muted_though_it_closed_and_nothing_else_keeps_it(
     world.has(vec![], vec![closed]);
     world.mute_issue(1, vec![1]);
     let facts = world.db.reader.work_facts(&cpython()).unwrap();
-    let causes = Causes::of(&facts, world.settings().conventions);
+    let causes = Causes::of(&facts, &world.settings());
     let unpinned = unpinned_in_own_right(&facts, &world.settings(), &causes);
     let held_closings = facts.activity.held_closings.clone();
     let items = candidates_of(facts, &world.settings(), &BTreeSet::new(), &causes);

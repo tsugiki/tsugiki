@@ -69,6 +69,11 @@ impl SettingsSave {
 }
 
 /// A Repository the user added, as `settings.toml` holds it.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Read-only governs GitHub writes while Maintained governs triage attention, so all four \
+              combinations are valid"
+)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(from = "RepositoryInFile")]
 pub struct RepositorySettings {
@@ -79,6 +84,10 @@ pub struct RepositorySettings {
     /// the key out of the file.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub read_only: bool,
+    /// The user marked this Repository for triage (#1242). A Repository that isn't maintained leaves the
+    /// key out of the file.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub maintained: bool,
 }
 
 impl RepositorySettings {
@@ -91,6 +100,7 @@ impl RepositorySettings {
             conventions,
             filters: Filter::starters(),
             read_only: false,
+            maintained: false,
         }
     }
 
@@ -106,6 +116,10 @@ impl RepositorySettings {
 ///
 /// The view of a Filter goes by its search, so of two Filters with the same search the second goes, the
 /// way a Repository written twice comes once.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Read-only and Maintained are independent per-Repository flags in settings.toml"
+)]
 #[derive(Deserialize, Type)]
 struct RepositoryInFile {
     name: RepositoryName,
@@ -113,6 +127,8 @@ struct RepositoryInFile {
     filters: Option<Vec<Filter>>,
     #[serde(default)]
     read_only: bool,
+    #[serde(default)]
+    maintained: bool,
 }
 
 impl From<RepositoryInFile> for RepositorySettings {
@@ -131,6 +147,7 @@ impl From<RepositoryInFile> for RepositorySettings {
             conventions,
             filters,
             read_only: file.read_only,
+            maintained: file.maintained,
         }
     }
 }

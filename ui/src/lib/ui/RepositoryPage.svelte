@@ -52,6 +52,8 @@
 
   /** Whether this page has Read-only on, once the dialog has read the files (#915). */
   const readOnly = $derived(dialog.readOnly(repository));
+  /** Whether this page marks the Repository as Maintained, once the dialog has read the files (#1242). */
+  const maintained = $derived(dialog.maintained(repository));
   /** The Filters of this page, once the dialog has read the files. */
   const filters = $derived(dialog.filters.page(repository));
   /** Whether the next name field to show is the one Add filter added, which takes the focus. */
@@ -88,6 +90,22 @@
   </label>
   <StoredIn where="settings" />
   <p class="help">Tsugiki sends nothing to GitHub here, such as a comment or a review.</p>
+</div>
+
+<div class="row">
+  <label>
+    <input
+      type="checkbox"
+      checked={maintained}
+      disabled={maintained === undefined || dialog.applying}
+      onchange={(e) => {
+        dialog.chooseMaintained(repository, e.currentTarget.checked);
+      }}
+    />
+    I maintain this repository
+  </label>
+  <StoredIn where="settings" />
+  <p class="help">New open Issues from any author appear in Needs attention for triage.</p>
 </div>
 
 <h3>Filters <StoredIn where="settings" /></h3>

@@ -75,7 +75,7 @@ impl PrView {
             pending_close,
             more: content,
         } = read;
-        let causes = Causes::of(&facts, conventions);
+        let causes = Causes::of(&facts, repository);
         let shares_review_of =
             SharedReviews::of(&facts.pull_requests, conventions).origin_of(number);
         let items = candidates((facts, &links), repository, &BTreeSet::new(), &causes);

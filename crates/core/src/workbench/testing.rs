@@ -304,7 +304,7 @@ pub(crate) fn grouped_whole(
     settings: &RepositorySettings,
 ) -> (Vec<WorkbenchItem>, Causes) {
     let facts = world.db.reader.work_facts(&settings.name).unwrap();
-    let causes = Causes::of(&facts, settings.conventions);
+    let causes = Causes::of(&facts, settings);
     let items = candidates_of(facts, settings, &BTreeSet::new(), &causes);
     (items, causes)
 }

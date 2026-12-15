@@ -71,6 +71,8 @@ pub struct FetchedIssues {
 pub(super) struct IssueWire {
     number: u32,
     title: String,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    created_at: Option<OffsetDateTime>,
     #[serde(with = "time::serde::rfc3339")]
     updated_at: OffsetDateTime,
     author: Option<Person>,
@@ -96,6 +98,7 @@ impl From<IssueWire> for (IssueFacts, ItemActivity) {
                 .map(|person| person.login)
                 .collect(),
             labels: label_names(wire.labels),
+            created_at: wire.created_at,
             updated_at: wire.updated_at,
             state: Some(IssueState::of(wire.state, wire.state_reason)),
         };
@@ -106,7 +109,7 @@ impl From<IssueWire> for (IssueFacts, ItemActivity) {
 /// The fields of an Issue that `IssueWire` reads. The last comments and mentions are enough to say that
 /// someone posted, and whether the post named the user. An assignment's moment says whether it started after
 /// the user muted the Issue (#492).
-pub(super) const ISSUE_FIELDS: &str = "number title updatedAt state stateReason author { login } \
+pub(super) const ISSUE_FIELDS: &str = "number title createdAt updatedAt state stateReason author { login } \
      assignees(first: 20) { nodes { login } } labels(first: 100) { nodes { name } } \
      timelineItems(last: 50, itemTypes: [ISSUE_COMMENT, MENTIONED_EVENT, ASSIGNED_EVENT]) { nodes { \
      __typename \

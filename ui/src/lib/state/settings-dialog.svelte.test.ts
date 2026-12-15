@@ -92,6 +92,51 @@ describe("SettingsDialog", () => {
     });
   });
 
+  it("defaults Maintained off, saves it on Apply, discards on Cancel, and shows the saved value on reopen", async () => {
+    core.onThisMachine.mockResolvedValue(ok([]));
+    const cpython = { name: "python/cpython", conventions: "cpython" as const, filters: [] };
+    const initial = { settings: defaultSettings({ repositories: [cpython] }), language_servers: NO_SERVERS };
+    const saved = {
+      settings: defaultSettings({ repositories: [{ ...cpython, maintained: true }] }),
+      language_servers: NO_SERVERS,
+    };
+    core.rereadSettings.mockResolvedValueOnce(ok({ ...initial, problems: [] }));
+    core.applySettings.mockResolvedValueOnce(ok({ ...saved, problems: [] }));
+    const settings = new SettingsState();
+    const theme = new ThemeState(LIGHT_SIDE);
+    const dialog = new SettingsDialog(settings, theme);
+    await dialog.open();
+    dialog.added(addedGcmon);
+
+    expect(dialog.maintained("python/gone")).toBeUndefined();
+    expect(dialog.maintained("python/cpython")).toBe(false);
+    expect(dialog.maintained("some-maintainer/gcmon")).toBe(false);
+
+    dialog.chooseMaintained("python/gone", true);
+    expect(dialog.changed).toBe(false);
+    dialog.chooseMaintained("python/cpython", true);
+    expect(dialog.changed).toBe(true);
+    expect(dialog.changes).toEqual({
+      maintained: [{ repository: "python/cpython", maintained: true }],
+    });
+    expect(dialog.cancel()).toBe(true);
+    expect(settings.settings?.repositories[0]?.maintained).toBeUndefined();
+
+    core.rereadSettings.mockResolvedValueOnce(ok({ ...initial, problems: [] }));
+    const second = new SettingsDialog(settings, theme);
+    await second.open();
+    second.chooseMaintained("python/cpython", true);
+    expect(await second.apply()).toBe(true);
+    expect(core.applySettings).toHaveBeenCalledWith({
+      maintained: [{ repository: "python/cpython", maintained: true }],
+    });
+
+    core.rereadSettings.mockResolvedValueOnce(ok({ ...saved, problems: [] }));
+    const reopened = new SettingsDialog(settings, theme);
+    await reopened.open();
+    expect(reopened.maintained("python/cpython")).toBe(true);
+  });
+
   it("takes what the newest ask measured, though an older answer comes after it", async () => {
     const older = Promise.withResolvers<unknown>();
     const measured = (mb: number) => [

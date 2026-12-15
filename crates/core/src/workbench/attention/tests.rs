@@ -12,7 +12,7 @@ use super::Attention;
 use crate::facts::CommitSha;
 use crate::facts::activity::{Activity, ActivityKind, ItemKey, PutAway};
 use crate::facts::filters::FilterResults;
-use crate::facts::issues::IssueFacts;
+use crate::facts::issues::{IssueFacts, IssueState};
 use crate::facts::patch_ids::{
     CantCheck, CommitPatches, FilePatch, PatchId, PatchesOf, UncheckedCommit,
 };
@@ -22,6 +22,7 @@ use crate::fetching::Marked;
 use crate::filters::FilterQuery;
 use crate::login::Login;
 use crate::patch_ids::ChangedFile;
+use crate::repository_settings::RepositorySettings;
 use crate::session::{keep_checks, keep_mark};
 use crate::settings::ListOrder;
 use crate::store::Flagging;
@@ -30,6 +31,7 @@ use crate::testing::{
     cpython, cpython_settings, empty_conversation, hours_ago, issue_facts, me, pr_facts, sha_of,
 };
 use crate::work::{SeenMark, Why, YourReview};
+use crate::workbench::issue_view::IssueView;
 use crate::workbench::{
     ListedItem, Seen, SeenState, TreeEntry, Workbench, WorkbenchItem, WorkbenchView,
 };
@@ -1878,5 +1880,228 @@ fn an_accepted_write_clears_earlier_news_keeps_later_news_and_preserves_standing
     );
     assert!(world.why(4).contains(&Why::StaleReview));
     assert_eq!(world.why_in(&WorkbenchView::ReviewRequests, 6), []);
+    world.finish();
+}
+
+/// Settings for `cpython` with no matching Filters, maintained or not.
+fn unmaintained_settings() -> RepositorySettings {
+    RepositorySettings {
+        filters: vec![],
+        ..cpython_settings()
+    }
+}
+
+fn maintained_settings() -> RepositorySettings {
+    RepositorySettings {
+        maintained: true,
+        ..unmaintained_settings()
+    }
+}
+
+fn workbench_under(world: &World, settings: &RepositorySettings) -> Workbench {
+    Workbench::read(
+        &world.db.reader,
+        settings,
+        &WorkbenchView::Whole,
+        ListOrder::Attention,
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_fresh_open_issue_from_the_user_needs_attention_at_creation_and_counts_on_the_workbench() {
+    let world = World::new("attention-new-own-issue");
+    let created = hours_ago(2);
+    world.has_issues(vec![IssueFacts {
+        author: Some(me()),
+        created_at: Some(created),
+        updated_at: created,
+        ..issue(10)
+    }]);
+
+    let workbench = workbench_under(&world, &unmaintained_settings());
+    let listed = listed_at(&workbench, 10);
+    let attention = listed.attention.as_ref().unwrap();
+    assert_eq!(numbers(&workbench.items), [10]);
+    assert_eq!(workbench.count, 1);
+    assert_eq!(attention.why, [Why::NewIssue]);
+    assert_eq!(attention.since, created);
+    assert_eq!(seen_of(&listed.item).unwrap().state, SeenState::NewActivity);
+    world.finish();
+}
+
+#[test]
+fn a_colleagues_fresh_open_issue_counts_only_in_a_maintained_repository() {
+    let world = World::new("attention-new-maintained-issue");
+    let created = hours_ago(3);
+    world.has_issues(vec![
+        IssueFacts {
+            author: Some(colleague()),
+            created_at: Some(created),
+            updated_at: created,
+            ..issue(11)
+        },
+        IssueFacts {
+            author: Some(me()),
+            created_at: Some(hours_ago(2)),
+            updated_at: hours_ago(2),
+            ..issue(12)
+        },
+    ]);
+
+    let off = workbench_under(&world, &unmaintained_settings());
+    assert_eq!(numbers(&off.items), [12]);
+    assert_eq!(off.count, 1);
+    assert_eq!(
+        listed_at(&off, 12).attention.as_ref().unwrap().why,
+        [Why::NewIssue]
+    );
+
+    let on = workbench_under(&world, &maintained_settings());
+    assert_eq!(numbers(&on.items), [12, 11]);
+    assert_eq!(on.count, 2);
+    let colleague_attention = listed_at(&on, 11).attention.unwrap();
+    assert_eq!(colleague_attention.why, [Why::NewIssue]);
+    assert_eq!(colleague_attention.since, created);
+    world.finish();
+}
+
+#[test]
+fn issues_before_or_at_first_sync_closed_or_without_creation_time_stay_quiet_for_creation() {
+    let world = World::new("attention-new-issue-boundaries");
+    let edited = hours_ago(1);
+    let fresh = hours_ago(2);
+    world.has_issues(vec![
+        // Created before first sync (72h ago), edited later.
+        IssueFacts {
+            author: Some(me()),
+            created_at: Some(hours_ago(73)),
+            updated_at: edited,
+            ..issue(1)
+        },
+        // Created at first sync (72h ago), edited later.
+        IssueFacts {
+            author: Some(me()),
+            created_at: Some(hours_ago(72)),
+            updated_at: edited,
+            ..issue(2)
+        },
+        // Closed fresh Issue.
+        IssueFacts {
+            author: Some(me()),
+            created_at: Some(fresh),
+            updated_at: fresh,
+            state: Some(IssueState::Closed),
+            ..issue(3)
+        },
+        // Cached row without creation time.
+        IssueFacts {
+            author: Some(me()),
+            created_at: None,
+            updated_at: edited,
+            ..issue(4)
+        },
+    ]);
+
+    let workbench = workbench_under(&world, &maintained_settings());
+    assert_eq!(numbers(&workbench.items), Vec::<u32>::new());
+    assert_eq!(workbench.count, 0);
+    world.finish();
+
+    let unsynced = World::before_its_first_sync("attention-new-issue-before-sync");
+    unsynced.has_issues(vec![IssueFacts {
+        author: Some(me()),
+        created_at: Some(fresh),
+        updated_at: fresh,
+        ..issue(5)
+    }]);
+    let before_sync = workbench_under(&unsynced, &maintained_settings());
+    assert_eq!(numbers(&before_sync.items), Vec::<u32>::new());
+    assert_eq!(before_sync.count, 0);
+    unsynced.finish();
+}
+
+#[test]
+fn reading_a_new_issue_keeps_the_reason_mark_seen_clears_it_and_later_comments_count() {
+    let world = World::new("attention-new-issue-mark-seen");
+    let created = hours_ago(4);
+    let own_issue = IssueFacts {
+        author: Some(me()),
+        created_at: Some(created),
+        updated_at: created,
+        ..issue(20)
+    };
+    world.has_issues(vec![own_issue.clone()]);
+
+    // Reading the Issue leaves New Issue in place and offers Mark Seen.
+    let view = IssueView::read(&world.db.reader, &unmaintained_settings(), 20)
+        .unwrap()
+        .unwrap();
+    assert_eq!(view.issue.seen.state, SeenState::NewActivity);
+    assert_eq!(world.why(20), [Why::NewIssue]);
+
+    // Mark Seen clears it, and a later refresh/edit does not restore it.
+    world.mark_seen(view.issue.seen);
+    world.has_issues(vec![IssueFacts {
+        title: "Edited title".to_owned(),
+        updated_at: hours_ago(2),
+        ..own_issue
+    }]);
+    assert!(!world.on_workbench(20));
+    let after_edit = IssueView::read(&world.db.reader, &unmaintained_settings(), 20)
+        .unwrap()
+        .unwrap();
+    assert_eq!(after_edit.issue.seen.state, SeenState::Seen);
+
+    // A later qualifying comment still counts under the usual rule.
+    let commented = hours_ago(1);
+    world.happened(20, vec![comment(&colleague(), commented)]);
+    assert_eq!(world.why(20), [Why::Comment { by: colleague() }]);
+    assert_eq!(world.since(20), commented);
+    world.finish();
+}
+
+#[test]
+fn archive_and_mute_apply_to_a_new_issue_in_a_maintained_repository() {
+    let world = World::new("attention-new-issue-archive-mute");
+    let created = hours_ago(2);
+    world.has_issues(vec![
+        IssueFacts {
+            author: Some(colleague()),
+            created_at: Some(created),
+            updated_at: created,
+            ..issue(30)
+        },
+        IssueFacts {
+            author: Some(reviewer()),
+            created_at: Some(created),
+            updated_at: created,
+            ..issue(31)
+        },
+    ]);
+    let settings = maintained_settings();
+    let before = workbench_under(&world, &settings);
+    assert_eq!(numbers(&before.items), [31, 30]);
+
+    let mark_30 = seen_of(&listed_at(&before, 30).item).unwrap().mark;
+    let mark_31 = seen_of(&listed_at(&before, 31).item).unwrap().mark;
+    let now = hours_ago(1);
+    world.marks(Marked::Archived {
+        repository: cpython(),
+        key: ItemKey::Issue { number: 30 },
+        mark: mark_30,
+        put_away: PutAway::Now,
+        at: now,
+    });
+    world.marks(Marked::Muted {
+        repository: cpython(),
+        key: ItemKey::Issue { number: 31 },
+        mark: mark_31,
+        at: now,
+    });
+
+    let after = workbench_under(&world, &settings);
+    assert_eq!(numbers(&after.items), Vec::<u32>::new());
+    assert_eq!(after.count, 0);
     world.finish();
 }

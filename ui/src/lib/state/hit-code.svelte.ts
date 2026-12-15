@@ -46,6 +46,11 @@ export class HitCode {
   /** The chunks asked for. Nothing draws from it, and the effect that asks shouldn't rerun on it. */
   // eslint-disable-next-line svelte/prefer-svelte-reactivity
   #asked = new Set<number>();
+  /** A caret waiting for its line's chunk to arrive, as when Go to definition lands in an unread chunk
+   * (#1236). */
+  #pendingPick: { line: number; offset: number } | undefined;
+  /** Live reader for the mounted code region's `scrollTop` (#1236). */
+  #readScroll: (() => number) | undefined;
   /** This hit's place among the lookup's hits, counted from 0. The peek shows the hit whose code it holds. */
   readonly index: number;
   readonly #repository: string;
@@ -72,6 +77,7 @@ export class HitCode {
   /** Picks the word at offset `offset` of line `line`, selected for a double-click, as the diff picks one
    * (#437), and returns the pick. With no word there, or a line not read yet, it drops the pick. */
   pickWord(line: number, offset: number, selected: boolean): CodePick | undefined {
+    this.#pendingPick = undefined;
     const text = this.line(line) ?? "";
     const word = wordAt(text, offset);
     this.pick = word && {
@@ -82,6 +88,42 @@ export class HitCode {
       caret: selected ? null : offset,
     };
     return this.pick;
+  }
+
+  /** Picks the word at `offset` on `line`, or once its chunk arrives if it hasn't been read yet (#1236). */
+  pickAt(line: number, offset: number): CodePick | undefined {
+    const picked = this.pickWord(line, offset, false);
+    if (this.line(line) === undefined) this.#pendingPick = { line, offset };
+    return picked;
+  }
+
+  /** Drops any picked word and any caret waiting on a chunk (#1236). */
+  dropPick() {
+    this.#pendingPick = undefined;
+    this.pick = undefined;
+  }
+
+  /** Restores a saved pick and cancels any caret waiting on a chunk (#1236). */
+  restorePick(pick: CodePick | undefined) {
+    this.#pendingPick = undefined;
+    this.pick = pick;
+  }
+
+  /** Registers how to read the mounted code region's live `scrollTop`, returning a cleanup that keeps the
+   * last value on unmount (#1236). */
+  attachScroll(read: () => number): () => void {
+    this.#readScroll = read;
+    return () => {
+      if (this.#readScroll === read) {
+        this.scrollTop = read();
+        this.#readScroll = undefined;
+      }
+    };
+  }
+
+  /** The code region's live `scrollTop` while mounted, or the last saved value otherwise (#1236). */
+  get currentScrollTop(): number | undefined {
+    return this.#readScroll ? this.#readScroll() : this.scrollTop;
   }
 
   /** Asks for the chunks that hold lines `first` to `last`, counted from 1, unless asked before. */
@@ -129,6 +171,11 @@ export class HitCode {
     );
     this.widest = Math.max(this.widest, widest);
     this.#chunks.set(chunk, read.data.lines);
+    const pending = this.#pendingPick;
+    if (pending !== undefined && this.line(pending.line) !== undefined) {
+      this.#pendingPick = undefined;
+      this.pickWord(pending.line, pending.offset, false);
+    }
     if (early !== undefined) return;
     const late = await spans;
     if (late !== undefined) this.#spans.set(chunk, late);

@@ -1545,12 +1545,14 @@ it("goes to the definition on a Ctrl+click, and marks the whole line it lands on
   // A plain click only picks the word.
   await clickAt(codeOf(2), 2);
   expect(core.definitions).not.toHaveBeenCalled();
+  expect(files.picked).toMatchObject({ word: "Notes", line: 1 });
   await clickAt(codeOf(2), 2, { ctrlKey: true });
   await vi.waitFor(() => {
     expect(mark()).not.toBeNull();
   });
 
-  expect(files.picked).toMatchObject({ word: "Notes", line: 1 });
+  // Landing moves the caret to the definition's word so the user can follow another from there.
+  expect(files.picked).toMatchObject({ word: "new", line: 2 });
   expect(mark()?.style.top).toBe(rowAt("2+new line")?.style.top);
   expect(mark()?.className).toMatch(/^mark\b/);
   // The diff's code takes window.css's size, and the mark its colour, which only a mark inside code takes.

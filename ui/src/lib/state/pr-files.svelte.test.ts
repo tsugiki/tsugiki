@@ -14,7 +14,7 @@ import {
   type DiffThread,
   type PrFiles,
 } from "./pr-files.svelte";
-import { FileView } from "./file-view.svelte";
+import { FileView, type DiffSpot, type HistoryMove, type HistoryPlace } from "./file-view.svelte";
 import type { HitCode } from "./hit-code.svelte";
 import { PanesState } from "./panes.svelte";
 import { PEEK_ID, PEEK_ROWS, type IndexNews, type Peek } from "./peek";
@@ -3697,7 +3697,19 @@ it("tells the history of each file view the user opens or closes, and nothing th
   files.showFileView(undefined);
 
   expect(opened).toBeDefined();
-  expect(moved.mock.calls).toEqual([[opened], [undefined]]);
+  expect(moved.mock.calls).toEqual([
+    [
+      {
+        kind: "jump",
+        from: expect.objectContaining({
+          kind: "diff",
+          spot: expect.objectContaining({ path: "a.py", line: 8, side: "base" }),
+        }),
+        to: expect.objectContaining({ kind: "file", view: opened }),
+      },
+    ],
+    [{ kind: "file", view: undefined }],
+  ]);
 });
 
 it("hands no focus to a diff still on its way when the file view closes over it", async () => {
@@ -3982,7 +3994,15 @@ it("lets a lookup from the file view go nowhere once the PR leaves the Detail pa
   answer(hitsFound(hitAt("a.py", "head", 9)));
   await going;
 
-  expect(moved.mock.calls).toEqual([[view]]);
+  expect(moved.mock.calls).toEqual([
+    [
+      {
+        kind: "jump",
+        from: expect.objectContaining({ kind: "diff" }),
+        to: expect.objectContaining({ kind: "file", view }),
+      },
+    ],
+  ]);
   expect(files.fileView).toBe(view);
   expect(core.pullRequestRow).not.toHaveBeenCalled();
   expect(core.cancelDefinitions.mock.calls).toEqual([[ticketOf(0)], [ticketOf(1)]]);
@@ -4095,4 +4115,269 @@ it("says for a moment that a match the search found in an older diff waits for t
   expect(files.notice).toBe("The search ran on an older diff of the PR, and runs again on this one.");
   expect([files.fileView, files.marked]).toEqual([undefined, undefined]);
   expect(core.pullRequestRow).not.toHaveBeenCalled();
+});
+
+it("records a single jump move for diff-to-diff, file-to-file, and file-to-diff jumps, and restores spots", async () => {
+  const moves: HistoryMove[] = [];
+  core.pullRequestRows.mockResolvedValue(ok(picking));
+  core.pullRequestFiles.mockResolvedValue(ok(ready("abc", picking.length, [diffFile("a.py", 0)])));
+  const choice = new DiffViewChoice();
+  const files = new PrFilesState("python/cpython", 11, new PanesState(), timer(), choice, "all", (move) =>
+    moves.push(move),
+  );
+  await files.load();
+  files.need(0, picking.length - 1);
+  await vi.waitFor(() => {
+    expect(files.row(4)).toBeDefined();
+  });
+
+  // Live diff scroll reader + detach + stale detach.
+  let diffTop = 80;
+  const detachFirst = files.attachDiffScroll(() => diffTop);
+  expect(files.diffScrollTop).toBe(80);
+  diffTop = 140;
+  expect(files.diffScrollTop).toBe(140);
+  let secondTop = 180;
+  const detachSecond = files.attachDiffScroll(() => secondTop);
+  detachFirst();
+  expect(files.diffScrollTop).toBe(180);
+  secondTop = 210;
+  detachSecond();
+  expect(files.diffScrollTop).toBe(210);
+  files.noteDiffScroll(120);
+
+  // Diff -> diff jump (with resolved pick).
+  files.pickWord({ kind: "row", row: 2 }, null, 6, false);
+  core.definitions.mockResolvedValueOnce(hitsFound(hitAt("a.py", "head", 9)));
+  core.pullRequestRow.mockResolvedValueOnce(inRow(4));
+  await files.goToDefinition();
+  expect(moves).toHaveLength(1);
+  const diffJump = moves[0];
+  expect(diffJump).toMatchObject({
+    kind: "jump",
+    from: { kind: "diff", spot: { path: "a.py", line: 8, scrollTop: 120 } },
+    to: { kind: "diff", spot: { path: "a.py", line: 9, at: { kind: "row", row: 4 } } },
+  });
+  expect(files.picked).toMatchObject({ word: "return", line: 9 });
+
+  // Diff -> file view -> same file view -> diff (each a single jump move).
+  core.definitions.mockResolvedValueOnce(hitsFound(hitAt("Lib/shapes.py", "base", 3)));
+  await files.goToDefinition();
+  const view = files.fileView;
+  if (view === undefined) throw new Error("expected file view");
+  view.code.pick = { line: 3, word: "area", start: 4, end: 8, caret: 5 };
+  view.code.scrollTop = 60;
+  core.definitions.mockResolvedValueOnce(hitsFound(hitAt("Lib/shapes.py", "base", 40)));
+  await files.goToDefinition();
+  expect(moves).toHaveLength(3);
+  expect(moves[2]).toMatchObject({
+    kind: "jump",
+    from: { kind: "file", view, spot: { line: 3, scrollTop: 60 } },
+    to: { kind: "file", view, spot: { line: 40, caret: { kind: "column", column: 4 } } },
+  });
+
+  // Back to diff from file view counts as one move (no intermediate closeFileView move).
+  view.code.pick = { line: 40, word: "bar", start: 0, end: 3, caret: 1 };
+  core.definitions.mockResolvedValueOnce(hitsFound(hitAt("a.py", "base", 2)));
+  core.pullRequestRow.mockResolvedValueOnce(gapHides(3));
+  core.pullRequestLines.mockImplementation(({ start, end }) => Promise.resolve(ok(headLines(start, end))));
+  await files.goToDefinition();
+  expect(moves).toHaveLength(4);
+  expect(moves[3]).toMatchObject({
+    kind: "jump",
+    from: { kind: "file", view, spot: { line: 40 } },
+    to: { kind: "diff", spot: { path: "a.py", line: 2, at: { kind: "line", file: 0, line: 3 } } },
+  });
+
+  // Restoring a file-view spot sets landing, caret, scroll and focus, and closes an open peek.
+  const fileSpot = {
+    line: 3,
+    caret: { kind: "pick" as const, pick: { line: 3, word: "area", start: 4, end: 8, caret: 5 } },
+    scrollTop: 60,
+  };
+  files.showFileView(view, fileSpot);
+  expect([files.fileView, view.landing, view.code.scrollTop, files.viewWantsFocus]).toEqual([
+    view,
+    { line: 3 },
+    60,
+    true,
+  ]);
+
+  // Snapshot updates file-view spot (including when scrollTop/pick are unset) and ignores mismatched views.
+  const pr = { number: 11, kind: "pull_request" as const, issue: undefined };
+  const filePlace: HistoryPlace = { kind: "file", line: pr, view, spot: { ...fileSpot } };
+  view.code.scrollTop = undefined;
+  view.code.dropPick();
+  files.snapshotPlace(filePlace);
+  expect(filePlace.spot).toEqual(fileSpot);
+  view.code.scrollTop = 95;
+  view.code.pick = { line: 5, word: "next", start: 0, end: 4, caret: 2 };
+  files.snapshotPlace(filePlace);
+  expect(filePlace.spot).toMatchObject({
+    line: 5,
+    scrollTop: 95,
+    caret: { kind: "pick", pick: view.code.pick },
+  });
+  const otherPlace: HistoryPlace = { kind: "file", line: pr, view: new FileView(view.place, 1, view.code) };
+  files.snapshotPlace(otherPlace);
+  files.snapshotPlace(pr);
+
+  // Restoring a diff spot (both exact scrollTop and mode-mismatch fallback, plus side-by-side column caret).
+  if (diffJump?.kind !== "jump" || diffJump.from.kind !== "diff") throw new Error("expected diff jump");
+  files.restoreDiff(diffJump.from.spot);
+  expect([files.fileView, files.jump, files.picked?.word, files.diffWantsFocus]).toEqual([
+    undefined,
+    { scrollTop: 120 },
+    "area",
+    true,
+  ]);
+  const diffPlace: HistoryPlace = { kind: "diff", line: pr, spot: { ...diffJump.from.spot } };
+  files.noteDiffScroll(240);
+  files.snapshotPlace(diffPlace);
+  expect(diffPlace.spot).toMatchObject({ scrollTop: 240, line: 8, path: "a.py" });
+  files.dropPick();
+  files.noteDiffScroll(260);
+  files.snapshotPlace(diffPlace);
+  expect(diffPlace.spot).toMatchObject({ scrollTop: 260, line: 8, path: "a.py" });
+
+  // Snapshot skips diff spot when diffKey mismatches or fileView is open.
+  const staleSpot: DiffSpot = { ...diffJump.from.spot, diff: "other..diff" };
+  const stalePlace: HistoryPlace = { kind: "diff", line: pr, spot: staleSpot };
+  files.snapshotPlace(stalePlace);
+  expect(staleSpot.scrollTop).toBe(120);
+
+  // Mode mismatch falls back to jumping to the row or expanded line, and side-by-side column caret works.
+  choice.toggle();
+  files.showMode("one");
+  files.restoreDiff({
+    ...diffJump.from.spot,
+    side: "base",
+    caret: { kind: "column", column: 11 },
+    scrollTop: 120,
+    mode: "all",
+  });
+  expect([files.jump, files.picked]).toEqual([{ row: 2 }, expect.objectContaining({ column: "left" })]);
+  files.restoreDiff({
+    ...diffJump.from.spot,
+    side: "head",
+    at: { kind: "line", file: 0, line: 3 },
+    caret: { kind: "column", column: 0 },
+    scrollTop: undefined,
+    mode: "one",
+  });
+  expect([files.jump, files.picked]).toEqual([
+    { file: 0, line: 3 },
+    expect.objectContaining({ column: "right", word: "line" }),
+  ]);
+
+  // Stale diff restore still hands focus to the diff without jumping.
+  files.jump = undefined;
+  files.diffWantsFocus = false;
+  files.restoreDiff(staleSpot);
+  expect([files.jump, files.diffWantsFocus]).toEqual([undefined, true]);
+});
+
+it("applies a pending diff caret once an unread chunk arrives, and restores diff stops asynchronously", async () => {
+  const moves: HistoryMove[] = [];
+  const bigRows: DiffRow[] = [
+    ...picking,
+    ...Array.from({ length: 2 * CHUNK + 10 }, (_, i) => ({
+      kind: "added" as const,
+      new: 10 + i,
+      text: "    return target",
+    })),
+  ];
+  core.pullRequestFiles.mockResolvedValue(ok(ready("abc", bigRows.length, [diffFile("a.py", 0)])));
+  core.pullRequestRows.mockImplementation(({ start }) =>
+    Promise.resolve(ok(bigRows.slice(start, start + CHUNK))),
+  );
+  const files = new PrFilesState("python/cpython", 11, new PanesState(), timer(), undefined, "all", (move) =>
+    moves.push(move),
+  );
+  await files.load();
+  files.need(0, 4);
+  await vi.waitFor(() => {
+    expect(files.row(2)).toBeDefined();
+  });
+
+  // Jump to a row in chunk 2 (past the prefetched chunk 1): caret waits until chunk 2 arrives.
+  files.pickWord({ kind: "row", row: 2 }, null, 6, false);
+  const farRow = 2 * CHUNK + 2;
+  core.definitions.mockResolvedValueOnce(hitsFound(hitAt("a.py", "head", 10 + farRow - picking.length)));
+  core.pullRequestRow.mockResolvedValueOnce(inRow(farRow));
+  await files.goToDefinition();
+  expect(files.picked).toBeUndefined();
+  expect(moves[0]).toMatchObject({
+    kind: "jump",
+    to: { kind: "diff", spot: { caret: { kind: "column", column: 4 } } },
+  });
+
+  // Loading chunk 2 places the pending caret.
+  files.need(farRow, farRow);
+  await vi.waitFor(() => {
+    expect(files.picked).toMatchObject({ at: { kind: "row", row: farRow }, word: "return" });
+  });
+
+  // Restoring a diff stop before the diff loads applies it once ask() returns ready.
+  const fresh = new PrFilesState("python/cpython", 11, new PanesState(), timer());
+  const hiddenSpot: DiffSpot = {
+    diff: "base..abc",
+    file: 0,
+    path: "a.py",
+    line: 2,
+    at: { kind: "line", file: 0, line: 3 },
+    side: "head",
+    caret: { kind: "column", column: 0 },
+    scrollTop: undefined,
+    mode: "all",
+  };
+  core.pullRequestLines.mockImplementation(({ start, end }) => Promise.resolve(ok(headLines(start, end))));
+  fresh.restoreDiff(hiddenSpot);
+  await fresh.load();
+  await vi.waitFor(() => {
+    expect(fresh.jump).toEqual({ file: 0, line: 3 });
+  });
+  expect(fresh.picked?.word).toBe("line");
+
+  // Restoring a hidden-line stop that gets superseded before lines arrive drops the stale restore.
+  let sendLines: (answer: unknown) => void = () => {};
+  core.pullRequestLines.mockReturnValueOnce(new Promise((resolve) => (sendLines = resolve)));
+  const otherHidden: DiffSpot = { ...hiddenSpot, at: { kind: "line", file: 0, line: 50 }, line: 50 };
+  fresh.restoreDiff(otherHidden);
+  fresh.showFileView(undefined);
+  sendLines(ok(headLines(47, 54)));
+  await nextTask();
+  expect(fresh.jump).toEqual({ file: 0, line: 3 });
+
+  // Open a diff hit from peek after dropping diff pick records no history move.
+  moves.length = 0;
+  files.pickWord({ kind: "row", row: farRow }, null, 6, false);
+  core.definitions.mockResolvedValueOnce(hitsFound(hitAt("a.py", "head", 10 + farRow - picking.length)));
+  core.pullRequestRow.mockResolvedValueOnce(inRow(farRow));
+  await files.peekDefinition();
+  files.dropPick();
+  await files.openHit();
+  expect(moves).toEqual([]);
+
+  // Open from peek after dropping diff pick still opens a file view via file history move.
+  moves.length = 0;
+  files.pickWord({ kind: "row", row: farRow }, null, 6, false);
+  core.definitions.mockResolvedValueOnce(hitsFound(hitAt("Lib/shapes.py", "base", 3)));
+  await files.peekDefinition();
+  files.dropPick();
+  await files.openHit();
+  expect(moves).toEqual([{ kind: "file", view: files.fileView }]);
+  // And from a file view with no pick (dropped while peek was open), source still captures the file view.
+  const openView = files.fileView;
+  if (openView === undefined) throw new Error("expected view");
+  openView.code.pick = { line: 3, word: "x", start: 0, end: 1, caret: 0 };
+  core.definitions.mockResolvedValueOnce(hitsFound(hitAt("Lib/other.py", "base", 9)));
+  await files.peekDefinition();
+  openView.code.dropPick();
+  await files.openHit();
+  expect(moves[1]).toMatchObject({
+    kind: "jump",
+    from: { kind: "file", view: openView, spot: { line: 3, caret: undefined } },
+    to: { kind: "file", spot: { line: 9 } },
+  });
 });

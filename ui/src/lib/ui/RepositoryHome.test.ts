@@ -24,7 +24,7 @@ import {
 } from "$lib/testing/fixtures";
 import { hitIn } from "$lib/testing/state";
 import { stampOf } from "./time";
-import { keydown, measureHeight, nextTask, pressed } from "$lib/testing/helpers";
+import { clickAt, keydown, measureHeight, nextTask, pressed } from "$lib/testing/helpers";
 import RepositoryHome from "./RepositoryHome.svelte";
 
 /** What the page asks the screen for the palette's rows, from the screen's own exports. */
@@ -73,6 +73,10 @@ const core = vi.hoisted(() => ({
   openOnGithub: vi.fn(),
   fetchItem: vi.fn(),
   pullRequestFiles: vi.fn(),
+  pullRequestRows: vi.fn(),
+  pullRequestSpans: vi.fn(),
+  pullRequestRow: vi.fn(),
+  pullRequestLines: vi.fn(),
   pullRequestFind: vi.fn(),
   definitions: vi.fn(),
   // The Definition peek's code waits for the core, which these tests leave looking.
@@ -131,6 +135,10 @@ vi.mock("$lib/data/bindings", async () => {
       openOnGithub: core.openOnGithub,
       fetchItem: core.fetchItem,
       pullRequestFiles: core.pullRequestFiles,
+      pullRequestRows: core.pullRequestRows,
+      pullRequestSpans: core.pullRequestSpans,
+      pullRequestRow: core.pullRequestRow,
+      pullRequestLines: core.pullRequestLines,
       pullRequestFind: core.pullRequestFind,
       definitions: core.definitions,
       definitionCode: core.definitionCode,
@@ -225,6 +233,10 @@ beforeEach(() => {
   core.searchInbox.mockResolvedValue(done);
   for (const move of [core.hideItem, core.showItem, core.closeItem]) move.mockResolvedValue(done);
   core.pullRequestFiles.mockResolvedValue({ status: "ok", data: { state: "fetching" } });
+  core.pullRequestRows.mockResolvedValue(ok([]));
+  core.pullRequestSpans.mockResolvedValue(ok([]));
+  core.pullRequestRow.mockResolvedValue(ok(null));
+  core.pullRequestLines.mockResolvedValue(ok([]));
   core.pullRequestFind.mockResolvedValue({ status: "ok", data: { matches: [], more: false } });
   core.definitionCode.mockReturnValue(new Promise(() => {}));
   core.definitionSpans.mockReturnValue(new Promise(() => {}));
@@ -2259,6 +2271,11 @@ const eggsView = (path = "Lib/eggs.py") => {
     line: () => "x = 1",
     spans: () => undefined,
     retry: () => {},
+    attachScroll: () => () => {},
+    pickAt: () => undefined,
+    dropPick: () => {},
+    restorePick: () => {},
+    currentScrollTop: undefined,
   } as unknown as HitCode;
   return new FileView(place, 4, code);
 };
@@ -2484,6 +2501,422 @@ it("adds a history entry for a file view F12 opens from another, and Alt+← com
   expect(backToFirst).toEqual([view, expect.stringMatching(/^Forward to Lib\/spam\.py · #160662 /)]);
   expect(screen.queryByRole("region", { name: "File view" })).toBeNull();
   expect(screen.getByRole("region", { name: "Diff" })).toBe(diff);
+});
+
+/** Opens PR #160662's Files tab with a real multi-line diff in `Lib/gc.py` (120 rows) so F12 jumps run
+ * end-to-end through `PrFilesState.#go` and `RepositoryHome`'s shared history (#1236). */
+const openJumpDiff = async () => {
+  const diffRows = [
+    {
+      kind: "file" as const,
+      path: "Lib/gc.py",
+      old_path: null,
+      change: { kind: "lines" as const, added: 118, removed: 0 },
+    },
+    { kind: "hunk" as const, text: "@@ -1,0 +1,118 @@" },
+    ...Array.from({ length: 118 }, (_, i) => ({
+      kind: "added" as const,
+      new: i + 1,
+      text: `def sym_${String(i + 1)}():`,
+    })),
+  ];
+  core.pullRequestFiles.mockResolvedValue(
+    ok(
+      readyFiles(diffRows.length, {
+        files: [diffFile("Lib/gc.py", 0, { change: { kind: "lines", added: 118, removed: 0 } })],
+      }),
+    ),
+  );
+  core.pullRequestRows.mockImplementation(({ start, end }: { start: number; end: number }) =>
+    Promise.resolve(ok(diffRows.slice(start, end))),
+  );
+  core.pullRequestSpans.mockImplementation(({ start, end }: { start: number; end: number }) =>
+    Promise.resolve(ok(Array.from({ length: Math.min(end, diffRows.length) - start }, () => []))),
+  );
+  core.definitionCode.mockImplementation(({ start, end }: { start: number; end: number }) =>
+    Promise.resolve(
+      ok({
+        count: 150,
+        lines: Array.from({ length: Math.min(end, 151) - start }, (_, i) => `def fn_${String(start + i)}():`),
+      }),
+    ),
+  );
+  core.definitionSpans.mockImplementation(({ start, end }: { start: number; end: number }) =>
+    Promise.resolve(ok(Array.from({ length: Math.min(end, 151) - start }, () => []))),
+  );
+  const { component, treeRow } = await listing();
+  await fireEvent.click(treeRow);
+  await fireEvent.click(await screen.findByRole("tab", { name: "Files" }));
+  const diff = await screen.findByRole("region", { name: "Diff" });
+  await vi.waitFor(() => {
+    expect(diff.querySelector('[data-row="2"]')).not.toBeNull();
+  });
+  return { component, diff, treeRow };
+};
+
+/** The picked word text rendered in `container`, joined across the caret split. */
+const pickedWordIn = (container: Element) =>
+  [...container.querySelectorAll(".picked")].map((piece) => piece.textContent).join("");
+
+/** The diff row number that holds the picked word, if any. */
+const pickedDiffRow = (diff: Element) =>
+  diff.querySelector(".text:has(.picked)")?.getAttribute("data-row") ?? undefined;
+
+/** The file-view line number that holds the picked word, if any. */
+const pickedFileLine = (view: Element) =>
+  view.querySelector("[data-code-line]:has(.picked)")?.getAttribute("data-code-line") ?? undefined;
+
+/** A Repository hit at `path`, `side`, `line`, `column`. */
+const repoHit = (path: string, side: "base" | "head", line: number, column = 4) => ({
+  place: { kind: "repository" as const, path, side, commit: side === "base" ? "base" : "abc" },
+  line,
+  column,
+  text: "",
+});
+
+it("navigates back and forward through definition jumps within the diff, restoring caret, scroll and focus", async () => {
+  const { component, diff, treeRow } = await openJumpDiff();
+
+  // Start at A: row 2 (line 1, `sym_1`), scrollTop 40.
+  diff.scrollTop = 40;
+  await fireEvent.scroll(diff);
+  await clickAt(diff.querySelector('[data-row="2"]') as Element, 6);
+  expect([pickedDiffRow(diff), pickedWordIn(diff)]).toEqual(["2", "sym_1"]);
+
+  // Jump A -> B (row 50, line 49, `sym_49`).
+  core.definitions.mockResolvedValueOnce(ok({ state: "found", hits: [repoHit("Lib/gc.py", "head", 49)] }));
+  core.pullRequestRow.mockResolvedValueOnce(ok({ kind: "row", row: 50 }));
+  await press("F12");
+  await vi.waitFor(() => {
+    expect(pickedDiffRow(diff)).toBe("50");
+  });
+  // Scroll B to a distinct position before jumping to C.
+  diff.scrollTop = 980;
+  await fireEvent.scroll(diff);
+
+  // Jump B -> C (row 100, line 99, `sym_99`).
+  core.definitions.mockResolvedValueOnce(ok({ state: "found", hits: [repoHit("Lib/gc.py", "head", 99)] }));
+  core.pullRequestRow.mockResolvedValueOnce(ok({ kind: "row", row: 100 }));
+  await press("F12");
+  await vi.waitFor(() => {
+    expect(pickedDiffRow(diff)).toBe("100");
+  });
+  const cScroll = diff.scrollTop;
+  expect(cScroll).toBe((100 - 3) * 20);
+  expect(core.definitions).toHaveBeenCalledTimes(2);
+  // Quick Open stays grouped by Issue or PR even after multiple diff stops in the same PR.
+  expect(component.recentItems()).toEqual([]);
+
+  // Move focus away to verify Back/Forward restores code focus.
+  treeRow.focus();
+
+  // Alt+← once -> B.
+  await press("ArrowLeft", { altKey: true });
+  await settled();
+  expect([pickedDiffRow(diff), pickedWordIn(diff), diff.scrollTop, document.activeElement]).toEqual([
+    "50",
+    "sym_49",
+    980,
+    diff,
+  ]);
+  expect(arrowTitle()).toMatch(/^Back to Lib\/gc\.py:1 · #160662 /);
+  expect(arrowTitle(1)).toMatch(/^Forward to Lib\/gc\.py:99 · #160662 /);
+
+  // Alt+← twice -> A.
+  treeRow.focus();
+  await press("ArrowLeft", { altKey: true });
+  await settled();
+  expect([pickedDiffRow(diff), pickedWordIn(diff), diff.scrollTop, document.activeElement]).toEqual([
+    "2",
+    "sym_1",
+    40,
+    diff,
+  ]);
+  expect(arrowTitle()).toBe("Back (Alt+←): nothing there");
+
+  // Alt+→ once -> B (via history arrow button to verify shared showVisit path).
+  const historyNav = within(screen.getByRole("navigation", { name: "History" }));
+  await fireEvent.click(historyNav.getByRole("button", { name: "Forward" }));
+  await settled();
+  expect([pickedDiffRow(diff), pickedWordIn(diff), diff.scrollTop, document.activeElement]).toEqual([
+    "50",
+    "sym_49",
+    980,
+    diff,
+  ]);
+
+  // Alt+→ twice -> C (via mouse forward button to verify shared showVisit path).
+  treeRow.focus();
+  await fireEvent.mouseUp(window, { button: 4 });
+  await settled();
+  expect([pickedDiffRow(diff), pickedWordIn(diff), diff.scrollTop, document.activeElement]).toEqual([
+    "100",
+    "sym_99",
+    cScroll,
+    diff,
+  ]);
+  expect(arrowTitle(1)).toBe("Forward (Alt+→): nothing there");
+  // Restoring visits ran no additional definition lookups.
+  expect(core.definitions).toHaveBeenCalledTimes(2);
+});
+
+it("navigates back and forward through definition jumps within one file view, restoring caret, scroll and focus", async () => {
+  const { diff, treeRow } = await openJumpDiff();
+
+  // Open file view `Lib/eggs.py` at A (line 10).
+  await clickAt(diff.querySelector('[data-row="2"]') as Element, 6);
+  core.definitions.mockResolvedValueOnce(ok({ state: "found", hits: [repoHit("Lib/eggs.py", "base", 10)] }));
+  await press("F12");
+  const fileView = await screen.findByRole("region", { name: "File view" });
+  const code = within(fileView).getByRole("region", { name: "Definition's code" });
+  await vi.waitFor(() => {
+    expect(pickedFileLine(fileView)).toBe("10");
+  });
+  code.scrollTop = 160;
+  await fireEvent.scroll(code);
+
+  // Jump A -> B (line 55 in the same file view).
+  core.definitions.mockResolvedValueOnce(ok({ state: "found", hits: [repoHit("Lib/eggs.py", "base", 55)] }));
+  await press("F12");
+  await vi.waitFor(() => {
+    expect(pickedFileLine(fileView)).toBe("55");
+  });
+  code.scrollTop = 1040;
+  await fireEvent.scroll(code);
+
+  // Jump B -> C (line 110 in the same file view).
+  core.definitions.mockResolvedValueOnce(ok({ state: "found", hits: [repoHit("Lib/eggs.py", "base", 110)] }));
+  await press("F12");
+  await vi.waitFor(() => {
+    expect(pickedFileLine(fileView)).toBe("110");
+  });
+  const cScroll = code.scrollTop;
+  expect(cScroll).toBe((110 - 1 - 3) * 20);
+  expect(pickedWordIn(fileView)).toBe("fn_110");
+  expect(core.definitions).toHaveBeenCalledTimes(3);
+
+  // Alt+← once -> B (same file view instance, B's line, caret, scroll and focus).
+  treeRow.focus();
+  await press("ArrowLeft", { altKey: true });
+  await settled();
+  expect(screen.getByRole("region", { name: "File view" })).toBe(fileView);
+  expect([pickedFileLine(fileView), pickedWordIn(fileView), code.scrollTop, document.activeElement]).toEqual([
+    "55",
+    "fn_55",
+    1040,
+    code,
+  ]);
+
+  // Alt+← twice -> A.
+  treeRow.focus();
+  await press("ArrowLeft", { altKey: true });
+  await settled();
+  expect([pickedFileLine(fileView), pickedWordIn(fileView), code.scrollTop, document.activeElement]).toEqual([
+    "10",
+    "fn_10",
+    160,
+    code,
+  ]);
+
+  // Alt+→ once -> B.
+  treeRow.focus();
+  await press("ArrowRight", { altKey: true });
+  await settled();
+  expect([pickedFileLine(fileView), pickedWordIn(fileView), code.scrollTop, document.activeElement]).toEqual([
+    "55",
+    "fn_55",
+    1040,
+    code,
+  ]);
+
+  // Alt+→ twice -> C.
+  treeRow.focus();
+  await press("ArrowRight", { altKey: true });
+  await settled();
+  expect([pickedFileLine(fileView), pickedWordIn(fileView), code.scrollTop, document.activeElement]).toEqual([
+    "110",
+    "fn_110",
+    cScroll,
+    code,
+  ]);
+  expect(core.definitions).toHaveBeenCalledTimes(3);
+});
+
+it("navigates back and forward across the diff and file views as single steps, restoring caret, scroll and focus", async () => {
+  const { diff, treeRow } = await openJumpDiff();
+
+  // Start at A in the diff (row 2, scrollTop 60).
+  diff.scrollTop = 60;
+  await fireEvent.scroll(diff);
+  await clickAt(diff.querySelector('[data-row="2"]') as Element, 6);
+
+  // Jump A (diff) -> B (file view `Lib/eggs.py`, line 25).
+  core.definitions.mockResolvedValueOnce(ok({ state: "found", hits: [repoHit("Lib/eggs.py", "base", 25)] }));
+  await press("F12");
+  const fileView = await screen.findByRole("region", { name: "File view" });
+  const code = within(fileView).getByRole("region", { name: "Definition's code" });
+  await vi.waitFor(() => {
+    expect(pickedFileLine(fileView)).toBe("25");
+  });
+  code.scrollTop = 440;
+  await fireEvent.scroll(code);
+
+  // Jump B (file view) -> C (back into the diff at row 75, line 74). Single step!
+  core.definitions.mockResolvedValueOnce(ok({ state: "found", hits: [repoHit("Lib/gc.py", "head", 74)] }));
+  core.pullRequestRow.mockResolvedValueOnce(ok({ kind: "row", row: 75 }));
+  await press("F12");
+  await vi.waitFor(() => {
+    expect(screen.queryByRole("region", { name: "File view" })).toBeNull();
+    expect(pickedDiffRow(diff)).toBe("75");
+  });
+  const cScroll = diff.scrollTop;
+  expect(cScroll).toBe((75 - 3) * 20);
+  expect(document.activeElement).toBe(diff);
+
+  // Alt+← once -> B (file view, not an intermediate diff stop).
+  treeRow.focus();
+  await press("ArrowLeft", { altKey: true });
+  await settled();
+  const restoredView = screen.getByRole("region", { name: "File view" });
+  const restoredCode = within(restoredView).getByRole("region", { name: "Definition's code" });
+  expect([
+    pickedFileLine(restoredView),
+    pickedWordIn(restoredView),
+    restoredCode.scrollTop,
+    document.activeElement,
+  ]).toEqual(["25", "fn_25", 440, restoredCode]);
+
+  // Alt+← twice -> A (diff).
+  treeRow.focus();
+  await press("ArrowLeft", { altKey: true });
+  await settled();
+  expect(screen.queryByRole("region", { name: "File view" })).toBeNull();
+  expect([pickedDiffRow(diff), pickedWordIn(diff), diff.scrollTop, document.activeElement]).toEqual([
+    "2",
+    "sym_1",
+    60,
+    diff,
+  ]);
+  expect(arrowTitle()).toBe("Back (Alt+←): nothing there");
+
+  // Alt+→ once -> B (file view).
+  treeRow.focus();
+  await press("ArrowRight", { altKey: true });
+  await settled();
+  const forwardView = screen.getByRole("region", { name: "File view" });
+  const forwardCode = within(forwardView).getByRole("region", { name: "Definition's code" });
+  expect([
+    pickedFileLine(forwardView),
+    pickedWordIn(forwardView),
+    forwardCode.scrollTop,
+    document.activeElement,
+  ]).toEqual(["25", "fn_25", 440, forwardCode]);
+
+  // Alt+→ twice -> C (diff).
+  treeRow.focus();
+  await press("ArrowRight", { altKey: true });
+  await settled();
+  expect(screen.queryByRole("region", { name: "File view" })).toBeNull();
+  expect([pickedDiffRow(diff), pickedWordIn(diff), diff.scrollTop, document.activeElement]).toEqual([
+    "75",
+    "sym_74",
+    cScroll,
+    diff,
+  ]);
+  expect(arrowTitle(1)).toBe("Forward (Alt+→): nothing there");
+  expect(core.definitions).toHaveBeenCalledTimes(2);
+});
+
+it("clears forward history on a new jump after Back, and leaves history alone on failed or cancelled lookups", async () => {
+  const { diff } = await openJumpDiff();
+
+  // Build history A -> B -> C in the diff.
+  await clickAt(diff.querySelector('[data-row="2"]') as Element, 6);
+  core.definitions.mockResolvedValueOnce(ok({ state: "found", hits: [repoHit("Lib/gc.py", "head", 49)] }));
+  core.pullRequestRow.mockResolvedValueOnce(ok({ kind: "row", row: 50 }));
+  await press("F12");
+  await vi.waitFor(() => {
+    expect(pickedDiffRow(diff)).toBe("50");
+  });
+
+  core.definitions.mockResolvedValueOnce(ok({ state: "found", hits: [repoHit("Lib/gc.py", "head", 99)] }));
+  core.pullRequestRow.mockResolvedValueOnce(ok({ kind: "row", row: 100 }));
+  await press("F12");
+  await vi.waitFor(() => {
+    expect(pickedDiffRow(diff)).toBe("100");
+  });
+
+  // Go Back to B: Back is A, Forward is C.
+  await press("ArrowLeft", { altKey: true });
+  await settled();
+  expect(arrowTitle()).toMatch(/^Back to Lib\/gc\.py:1 /);
+  expect(arrowTitle(1)).toMatch(/^Forward to Lib\/gc\.py:99 /);
+
+  // Failed lookup (no hits): Back and Forward stay available.
+  core.definitions.mockResolvedValueOnce(ok({ state: "found", hits: [] }));
+  await press("F12");
+  await vi.waitFor(() => {
+    expect(screen.getByRole("status").textContent).toMatch(/^No definition of sym_49/);
+  });
+  expect(arrowTitle()).toMatch(/^Back to Lib\/gc\.py:1 /);
+  expect(arrowTitle(1)).toMatch(/^Forward to Lib\/gc\.py:99 /);
+
+  // Cancelled lookup (Escape while waiting): Back and Forward stay available.
+  let resolveCancelled: (value: unknown) => void = () => {};
+  core.definitions.mockReturnValueOnce(new Promise((resolve) => (resolveCancelled = resolve)));
+  await press("F12");
+  await press("Escape");
+  resolveCancelled(ok({ state: "found", hits: [repoHit("Lib/gc.py", "head", 20)] }));
+  await nextTask();
+  expect(arrowTitle()).toMatch(/^Back to Lib\/gc\.py:1 /);
+  expect(arrowTitle(1)).toMatch(/^Forward to Lib\/gc\.py:99 /);
+
+  // New successful jump B -> D (row 30, line 29): Forward is now unavailable.
+  core.definitions.mockResolvedValueOnce(ok({ state: "found", hits: [repoHit("Lib/gc.py", "head", 29)] }));
+  core.pullRequestRow.mockResolvedValueOnce(ok({ kind: "row", row: 30 }));
+  await press("F12");
+  await vi.waitFor(() => {
+    expect(pickedDiffRow(diff)).toBe("30");
+  });
+  expect(arrowTitle()).toMatch(/^Back to Lib\/gc\.py:49 /);
+  expect(arrowTitle(1)).toBe("Forward (Alt+→): nothing there");
+});
+
+it("restores a diff jump stop after visiting another item, and toggles tabs on PR row click without adding history", async () => {
+  const { component, diff, treeRow } = await openJumpDiff();
+
+  await clickAt(diff.querySelector('[data-row="2"]') as Element, 6);
+  core.definitions.mockResolvedValueOnce(ok({ state: "found", hits: [repoHit("Lib/gc.py", "head", 49)] }));
+  core.pullRequestRow.mockResolvedValueOnce(ok({ kind: "row", row: 50 }));
+  await press("F12");
+  await vi.waitFor(() => {
+    expect(pickedDiffRow(diff)).toBe("50");
+  });
+  diff.scrollTop = 940;
+  await fireEvent.scroll(diff);
+
+  // Clicking the PR's row switches tabs without pushing a duplicate stop.
+  await fireEvent.click(treeRow);
+  expect(screen.getByRole("tab", { name: "Conversation" }).getAttribute("aria-selected")).toBe("true");
+  expect(arrowTitle()).toMatch(/^Back to Lib\/gc\.py:1 /);
+  // Picking the PR on show from quick open keeps the tab and focuses the row without pushing a stop.
+  component.openFound("pull_request", 160662);
+  await settled();
+  expect(document.activeElement).toBe(treeRow);
+  expect(arrowTitle()).toMatch(/^Back to Lib\/gc\.py:1 /);
+
+  // Open Issue #112564, then Alt+← returns to the PR's Files tab and restores the diff stop.
+  await fireEvent.click(screen.getByRole("button", { name: "#112564 GIL drop during collection" }));
+  await screen.findByRole("region", { name: "Issue view" });
+  expect(component.recentItems().map((item) => item.stop.number)).toEqual([160662]);
+
+  await press("ArrowLeft", { altKey: true });
+  const restoredDiff = await screen.findByRole("region", { name: "Diff" });
+  await vi.waitFor(() => {
+    expect(pickedDiffRow(restoredDiff)).toBe("50");
+  });
+  expect(restoredDiff.scrollTop).toBe(940);
+  expect(document.activeElement).toBe(restoredDiff);
 });
 
 it("closes the Definition peek in the file view with Escape, and the file view with the next", async () => {

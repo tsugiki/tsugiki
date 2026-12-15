@@ -68,3 +68,20 @@ it("jumps several places at once, and nowhere past either end", () => {
   expect(visits.go(5)).toBeUndefined();
   expect(visits.behind(12)).toEqual(["#2", "#1"]);
 });
+
+it("reports the current visit and replaces it without clearing forward stops", () => {
+  const empty = visited();
+  empty.replaceCurrent("#0");
+  expect(empty.current).toBeUndefined();
+
+  const visits = visited("#1", "#2", "#3");
+  visits.back();
+  expect(visits.current).toBe("#2");
+
+  visits.replaceCurrent("#2b");
+
+  expect(visits.current).toBe("#2b");
+  expect([visits.behind(12), visits.ahead(12)]).toEqual([["#1"], ["#3"]]);
+  expect(visits.forward()).toBe("#3");
+  expect(visits.back()).toBe("#2b");
+});

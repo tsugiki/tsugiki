@@ -234,3 +234,59 @@ it("reads a file it couldn't read again after a retry, and leaves one it read al
   code.show(1, 18);
   expect(core.definitionCode).toHaveBeenCalledTimes(2);
 });
+
+it("places a caret once an unread chunk arrives, unless another pick or drop supersedes it", async () => {
+  core.definitionCode.mockResolvedValue(ok({ count: 2, lines: ["x = 1", "def area(width):"] }));
+  const code = new HitCode("python/cpython", atBase, 0);
+
+  // Unread line: waits for chunk 0, then picks `area`.
+  expect(code.pickAt(2, 6)).toBeUndefined();
+  code.show(1, 2);
+  await vi.waitFor(() => {
+    expect(code.pick).toEqual({ line: 2, word: "area", start: 4, end: 8, caret: 6 });
+  });
+
+  // Already-read line: picks at once.
+  expect(code.pickAt(2, 10)).toEqual({ line: 2, word: "width", start: 9, end: 14, caret: 10 });
+
+  // A drop or restore cancels a pending caret before its chunk arrives.
+  const waiting = new HitCode("python/cpython", atBase, 0);
+  waiting.pickAt(2, 6);
+  waiting.dropPick();
+  waiting.show(1, 2);
+  await vi.waitFor(() => {
+    expect(waiting.line(2)).toBe("def area(width):");
+  });
+  expect(waiting.pick).toBeUndefined();
+
+  const restored = new HitCode("python/cpython", atBase, 0);
+  const saved = { line: 1, word: "x", start: 0, end: 1, caret: 0 };
+  restored.pickAt(2, 6);
+  restored.restorePick(saved);
+  restored.show(1, 2);
+  await vi.waitFor(() => {
+    expect(restored.line(2)).toBe("def area(width):");
+  });
+  expect(restored.pick).toEqual(saved);
+});
+
+it("reads live scrollTop while attached and keeps the last value on detach", () => {
+  const code = new HitCode("python/cpython", atBase, 0);
+  expect(code.currentScrollTop).toBeUndefined();
+
+  let top = 120;
+  const detachFirst = code.attachScroll(() => top);
+  expect(code.currentScrollTop).toBe(120);
+  top = 260;
+  expect(code.currentScrollTop).toBe(260);
+
+  let secondTop = 400;
+  const detachSecond = code.attachScroll(() => secondTop);
+  // Detaching the superseded reader leaves the newer one alone.
+  detachFirst();
+  expect(code.currentScrollTop).toBe(400);
+
+  secondTop = 520;
+  detachSecond();
+  expect([code.scrollTop, code.currentScrollTop]).toEqual([520, 520]);
+});

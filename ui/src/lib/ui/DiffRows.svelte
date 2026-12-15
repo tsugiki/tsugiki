@@ -135,7 +135,8 @@
       const region = scroller as HTMLElement;
       const news = (newsBox as HTMLElement).offsetHeight;
       if (target !== undefined)
-        region.scrollTop = target === "top" ? 0 : news + target.place * ROW + target.into;
+        region.scrollTop =
+          target === "top" ? 0 : "exact" in target ? target.exact : news + target.place * ROW + target.into;
       // A peek in the file view over the diff is the file view's to show (#457).
       if (opened && diff.peek?.at.kind !== "view") {
         diff.peekOpened = false;
@@ -143,6 +144,7 @@
       }
       // The rows to draw follow at once, as the scroll event comes after the next frame.
       scrollTop = region.scrollTop;
+      diff.noteDiffScroll(scrollTop);
       if (jump !== undefined && "page" in jump) report(true);
     });
   });
@@ -180,9 +182,10 @@
     before: PrFilesState["layout"] | undefined,
     jump: PrFilesState["jump"],
     newsMoved: boolean,
-  ): { place: number; into: number } | "top" | undefined {
+  ): { place: number; into: number } | { exact: number } | "top" | undefined {
     if (jump !== undefined) {
       diff.jump = undefined;
+      if ("scrollTop" in jump) return { exact: jump.scrollTop };
       if ("page" in jump) {
         if (jump.page.kind === "news") return "top";
         const header = layout.headerOf(jump.page);
@@ -399,17 +402,19 @@
   tabindex="0"
   data-scrolls
   bind:this={scroller}
+  {@attach (region) => diff.attachDiffScroll(() => region.scrollTop)}
   {@attach (region) => {
-    // The search hands the diff its focus back as it closes, so the keys scroll the diff again.
+    // The search hands the diff its focus back as it closes, or history restores a diff stop.
     if (!diff.diffWantsFocus) return;
     diff.diffWantsFocus = false;
-    region.focus();
+    region.focus({ preventScroll: true });
   }}
   bind:clientHeight={height}
   bind:clientWidth={width}
   onscroll={(event) => {
     scrollTop = event.currentTarget.scrollTop;
     scrollLeft = event.currentTarget.scrollLeft;
+    diff.noteDiffScroll(scrollTop);
   }}
   onclick={(event) => {
     const pick = picker.click(event);

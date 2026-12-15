@@ -15,8 +15,9 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   the PR changes as an open document. clangd sees each other file a lookup asks in as one too (see "Go to
   definition in C"). A removed line asks at the base, and every other line at the PR's head.
   A lookup never runs the PR's code. A definition in a file the PR changes is shown in the diff; elsewhere,
-  Go to definition opens that file read-only at the same commit in the Detail pane, and `Alt+←` returns to
-  the diff.
+  Go to definition opens that file read-only at the same commit in the Detail pane. A successful jump records
+  its source and destination in the Detail pane's history, so `Alt+←` and `Alt+→` step back and forward
+  through definitions.
 - The peek shows the server's answer, or "No definition of X". While clangd builds its index, a definition
   in another file lands on its declaration in a header: the peek shows it with a progress line, and the
   core asks again once the index is done if the peek is still open.
@@ -176,10 +177,11 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
 - The hits are counted once the window has applied what the core said of clangd's index before the
   answer. If the index is built while the core finds a single hit's row and names other places, the peek
   opens on those instead of going to the old hit.
-- A single hit on a line a hunk shows: the diff scrolls there, opening the file if it is collapsed, and
-  marks the line for a moment. A hit at the head lands on the line's new side, and one at the base on its
-  old side, which side by side marks only that half. The core finds the row in the diff on show, from the
-  hit's path and line at its side, the old path for a renamed file at the base.
+- A single hit on a line a hunk shows: the diff scrolls there, opening the file if it is collapsed, moves the
+  caret to the word the hit names (once its chunk has come), and marks the line for a moment. A hit at the
+  head lands on the line's new side, and one at the base on its old side, which side by side marks only that
+  half. The core finds the row in the diff on show, from the hit's path and line at its side, the old path
+  for a renamed file at the base.
 - A single hit on a line of a changed file that no hunk shows: the diff opens the lines around it as it
   does for a thread on such a line, 3 either side with buttons above and below for the rest of the gap,
   then scrolls there and marks the line as above. The core finds the line's number at the head, which a
@@ -203,25 +205,31 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   the focus stays. The diff stays drawn under it, inert, and its
   keys wait: Back returns to the Files tab scrolled where it was, with the focus in the diff, and so does
   Esc. The Issue list's cursor stays on the PR's row.
-- Each file view is a place of its own in the Detail pane's history, which belongs to its PR, so the cursor
-  stays on the PR's row. `Alt+←` returns to the Files tab scrolled where it was, with the focus on the PR's
-  row, and `Alt+→` comes back to the file view scrolled where it was, which takes the focus and tries again
-  to read a file it couldn't read before. Back and Esc are a step of their own, as Esc from a PR to its
-  Issue is, so `Alt+←` from the diff goes back to the file view they closed. A click on the PR's row is a
-  step too: it switches tabs, as it does from the diff, and the file view stays behind in the history.
+- Each file view and each successful Go to definition jump is a stop in the Detail pane's history (#456,
+  #1236), which belongs to its PR, so the cursor stays on the PR's row. A jump saves the diff or file view,
+  the file and line, the caret position and the scroll position for both its source and its destination,
+  counting a cross-view jump as a single step. `Alt+←` and `Alt+→` (and the history arrows, mouse buttons
+  and palette commands) restore those stops without adding entries or running another lookup, put focus back
+  in the code so the user can follow another definition from there, and try again to read a file view that
+  couldn't be read before. A failed or cancelled lookup leaves history alone, and a new jump after going back
+  clears the forward stops. Back and Esc from a file view are a step of their own, as Esc from a PR to its
+  Issue is, returning to the diff scrolled where it was with focus in the diff, so `Alt+←` goes back to the
+  file view they closed. A click on the PR's row while a file view shows is a step too: it switches tabs, as
+  it does from the diff, and the file view stays behind in the history.
 - The user follows symbols in the file view as in the diff (#457). A click puts the caret on a word and a
   double-click selects it, and only the picked word is highlighted. `F12` and `Ctrl+click` (`Cmd+click` on
   macOS) look it up at the view's commit and side, and the line over the diff shows in the view's header.
   The core looks up at the commits of the diff on show, so a view at a commit the PR has moved on from
   says so there for 4 seconds instead, as its lines would name other text.
-  - A single hit in the same file scrolls the view there and marks that line in place of the one marked
-    before. That makes no new place in the history, and each landing scrolls, even to the line marked. The
-    caret moves to the word the hit names, so the next `F12` asks from it, or goes, if that line hasn't
-    come yet.
+  - A single hit in the same file scrolls the view there, marks that line in place of the one marked before,
+    and records the source and destination in the history so `Alt+←` and `Alt+→` restore each location's
+    caret and scroll within the same file view. Each landing scrolls, even to the line marked, and the caret
+    moves to the word the hit names once its chunk has come, so the next `F12` asks from it.
   - A single hit in another file the PR doesn't change opens a new file view, one more place in the
     history, so `Alt+←` comes back to the view it was found from.
-  - A single hit in a file the PR changes closes the file view, as Back does, and lands on its line in the
-    diff as `F12` there does, and opens the lines around it if no hunk shows it.
+  - A single hit in a file the PR changes closes the file view and lands on its line in the diff as `F12`
+    there does, opening the lines around it if no hunk shows it, and records the jump as a single history
+    step.
   - Several hits open the peek with their list under the picked line of the file view. Open, Enter and
     `F12` there go to the hit the peek shows, as a single hit goes.
 - `Alt+F12` in the file view opens the Definition peek under the picked word's line, and the lines after it

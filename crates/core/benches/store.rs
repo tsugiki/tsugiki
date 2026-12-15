@@ -229,6 +229,7 @@ fn settings(repository: &RepositoryName) -> RepositorySettings {
             filter("Open PRs", "is:pr is:open"),
         ],
         read_only: false,
+        maintained: false,
     }
 }
 
@@ -429,6 +430,7 @@ fn issue(offset: u32) -> (IssueFacts, ItemActivity) {
             .into_iter()
             .collect(),
         labels: vec![Label::new("3.14"), Label::new("type-bug")],
+        created_at: Some(updated(offset)),
         updated_at: updated(offset),
         state: Some(IssueState::Open),
     };

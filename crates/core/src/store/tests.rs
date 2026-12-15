@@ -251,6 +251,7 @@ fn view_statements(connection: &mut Connection) -> Vec<String> {
         author: Some(Login::new("some-author")),
         assignees: vec![],
         labels: vec![],
+        created_at: None,
         updated_at: saved_at,
         state: Some(IssueState::Open),
     };

@@ -269,6 +269,7 @@ it.each<[Why, string]>([
   [{ kind: "ready_for_review", by: "some-author" }, "Ready for review, from some-author"],
   [{ kind: "mentioned" }, "You were mentioned"],
   [{ kind: "backport_failed", target: "3.13" }, "Bot backport to 3.13 failed"],
+  [{ kind: "new_issue" }, "New Issue"],
   [{ kind: "marked_unseen" }, "Marked unseen"],
 ])("a preview says %j as %s", (why, words) => {
   expect(preview({ since: "2026-11-04T10:00:00Z", why: [why] })).toBe(words);

@@ -137,9 +137,13 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   - on an Issue or a PR's conversation: someone else posted since Last seen, and the user opened it, is
     assigned, commented in it, or is mentioned in the new posts. An Issue the user only follows shows New
     activity without needing attention.
-  - in a **Maintained repository** (one the user administers on GitHub): every open PR someone else opened,
-    until the user merges, closes or reviews it. Dependabot's PRs fold into one **Dependency updates** item,
-    which needs attention only when one of them is ready to merge or its CI failed.
+  - on an open Issue: it was created on GitHub after the Repository's first sync and after its Last seen, and
+    either the user authored it or it belongs to a **Maintained repository**
+    ([#1242](https://github.com/tsugiki/tsugiki/issues/1242)). It shows "New Issue" and counts on the
+    Workbench without requiring a matching Filter.
+  - in a **Maintained repository** (one the user marked for triage in its Settings): every open PR someone
+    else opened, until the user merges, closes or reviews it. Dependabot's PRs fold into one **Dependency
+    updates** item, which needs attention only when one of them is ready to merge or its CI failed.
   - on any item, followed Issues included: the user **Marked unseen** it.
 - Opening an item leaves its Last seen alone, so it keeps its place in the list while the user reads it.
   - **Mark Seen** moves Last seen to the moment of the item's last sync that the window drew, never back,

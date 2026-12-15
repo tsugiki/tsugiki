@@ -78,6 +78,7 @@ fn opened_with(names: &[&str], conventions: Conventions, filters: Vec<Filter>) -
             conventions,
             filters,
             read_only: false,
+            maintained: false,
         },
         opened_at: None,
         others: (names[1..].iter())
@@ -2615,6 +2616,82 @@ fn apply_of_read_only_alone_saves_over_an_appearance_value_tsugiki_cant_read() {
     );
 }
 
+fn choosing_maintained(choice: MaintainedChoice) -> SettingsChanges {
+    SettingsChanges {
+        maintained: vec![choice],
+        ..SettingsChanges::default()
+    }
+}
+
+fn maintained(name: &str) -> SettingsChanges {
+    choosing_maintained(MaintainedChoice {
+        repository: repository(name),
+        maintained: true,
+    })
+}
+
+fn unmaintained(name: &str) -> SettingsChanges {
+    choosing_maintained(MaintainedChoice {
+        repository: repository(name),
+        maintained: false,
+    })
+}
+
+#[test]
+fn maintained_defaults_off_round_trips_and_leaves_read_only_independent() {
+    let without = the_repository_in("a/b", "[[repositories]]\nname = \"a/b\"\n");
+    let chosen = the_repository_in(
+        "a/b",
+        "[[repositories]]\nname = \"a/b\"\nmaintained = true\nread_only = true\n",
+    );
+    assert!(!without.maintained);
+    assert!(!RepositorySettings::new(repository("a/b")).maintained);
+    assert!(chosen.maintained);
+    assert!(chosen.read_only);
+    assert_eq!(
+        chosen.chosen_read_only(),
+        Some(crate::read_only::ReadOnly::Chosen)
+    );
+
+    let (mut files, folders, _root) = settings_saying("maintained-switch", TWO_FILTERS);
+    files.apply(maintained("a/b")).unwrap();
+    let on_disk = fs::read_to_string(folders.settings_file()).unwrap();
+    assert_eq!(
+        on_disk,
+        TWO_FILTERS.replace("name = \"a/b\"\n", "name = \"a/b\"\nmaintained = true\n")
+    );
+    let reloaded = SettingsFiles::load(folders.clone());
+    assert!(reloaded.loaded().settings.repositories[0].maintained);
+    assert!(!reloaded.loaded().settings.repositories[0].read_only);
+
+    files.apply(unmaintained("a/b")).unwrap();
+    assert_eq!(
+        fs::read_to_string(folders.settings_file()).unwrap(),
+        TWO_FILTERS
+    );
+    assert!(!files.loaded().settings.repositories[0].maintained);
+}
+
+#[test]
+fn apply_keeps_a_commented_maintained_at_false_and_works_inline() {
+    let commented = "[[repositories]]\nname = \"a/b\"\nmaintained = true # Triage here.\n";
+    let (mut files, folders, _root) = settings_saying("maintained-comment", commented);
+    files.apply(unmaintained("a/b")).unwrap();
+    assert_eq!(
+        fs::read_to_string(folders.settings_file()).unwrap(),
+        "[[repositories]]\nname = \"a/b\"\nmaintained = false # Triage here.\n"
+    );
+
+    let inline = "repositories = [{ name = \"Python/CPython\", filters = [] }]\n";
+    let (mut inline_files, inline_folders, _inline_root) =
+        settings_saying("maintained-inline", inline);
+    inline_files.apply(maintained("python/cpython")).unwrap();
+    assert_eq!(
+        fs::read_to_string(inline_folders.settings_file()).unwrap(),
+        "repositories = [{ name = \"Python/CPython\", filters = [], maintained = true }]\n"
+    );
+}
+
 #[test]
 fn the_owner_hands_the_session_the_filters_an_apply_saves_as_a_hand_edit() {
     let (files, _folders, _root) = settings_saying("owner-filters", TWO_FILTERS);
@@ -2870,6 +2947,7 @@ fn a_repositorys_settings_come_from_the_list_whatever_the_case_of_its_name() {
         conventions: Conventions::Github,
         filters: Vec::new(),
         read_only: false,
+        maintained: false,
     };
     let settings = Settings {
         repositories: vec![chosen.clone()],

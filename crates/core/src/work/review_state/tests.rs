@@ -702,7 +702,7 @@ fn a_stale_origin_pr_with_three_bot_backports_needs_attention_once() {
     // The Backports were updated before PR 1, so a Stale review of theirs would start earlier.
     assert_eq!(attention.since, at(1));
     let facts = facts(origin_and_bot_backports(), stale_at_2());
-    let causes = Causes::of(&facts, cpython_settings().conventions);
+    let causes = Causes::of(&facts, &cpython_settings());
     let waiting: Vec<u32> = (1..=4)
         .filter(|&number| causes.needs_attention(number))
         .collect();
@@ -771,7 +771,7 @@ fn a_review_request_on_a_bot_backport_needs_attention_whatever_its_origin_prs_st
 
     for reviews in [reviewed_at_1(same(), same()), stale_at_2()] {
         let facts = facts(vec![reviewed_pr(), asked.clone()], reviews);
-        let causes = Causes::of(&facts, cpython_settings().conventions);
+        let causes = Causes::of(&facts, &cpython_settings());
 
         assert!(causes.needs_attention(2));
     }

@@ -141,6 +141,7 @@ fn a_fetched_issue_is_read_into_its_facts() {
             author: Some(Login::new("some-author")),
             assignees: vec![],
             labels: vec![],
+            created_at: Some(moment("2026-11-04T09:00:00Z")),
             updated_at: moment("2026-11-04T10:00:00Z"),
             state: Some(IssueState::Open),
         }]

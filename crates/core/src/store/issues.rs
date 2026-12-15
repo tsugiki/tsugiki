@@ -66,6 +66,10 @@ pub(super) const ISSUELESS: &str = "
     ) WITHOUT ROWID;
 ";
 
+/// The GitHub creation time of each Issue, so fresh open Issues can show in Needs attention (#1242).
+/// Existing cached rows keep `NULL` until a sync reads them again.
+pub(super) const CREATED_AT: &str = "ALTER TABLE issues ADD COLUMN created_at INTEGER;";
+
 /// Stores `issues` in one transaction, each replacing what Tsugiki knew about it (ADR 0010).
 pub(super) fn save(
     connection: &mut Connection,
@@ -176,11 +180,12 @@ fn write_issue(
 ) -> rusqlite::Result<()> {
     connection
         .execute(
-            "INSERT INTO issues (repository, number, title, author, updated_at, state)
-             VALUES (:repository, :number, :title, :author, :updated_at, :state)
+            "INSERT INTO issues (repository, number, title, author, created_at, updated_at, state)
+             VALUES (:repository, :number, :title, :author, :created_at, :updated_at, :state)
              ON CONFLICT (repository, number) DO UPDATE SET
                  title = excluded.title,
                  author = excluded.author,
+                 created_at = COALESCE(excluded.created_at, issues.created_at),
                  updated_at = excluded.updated_at,
                  state = excluded.state",
             named_params! {
@@ -188,6 +193,7 @@ fn write_issue(
                 ":number": issue.number,
                 ":title": issue.title,
                 ":author": issue.author,
+                ":created_at": issue.created_at.map(time::OffsetDateTime::unix_timestamp),
                 ":updated_at": issue.updated_at.unix_timestamp(),
                 ":state": issue.state,
             },
@@ -306,7 +312,7 @@ pub(super) fn read(
 ) -> rusqlite::Result<Vec<IssueFacts>> {
     let condition = items.condition("number");
     let query = format!(
-        "SELECT number, title, author, updated_at, state FROM issues
+        "SELECT number, title, author, created_at, updated_at, state FROM issues
          WHERE repository = :repository {condition}
          ORDER BY number"
     );
@@ -315,6 +321,9 @@ pub(super) fn read(
     let mut rows = statement.query(asked.as_slice())?;
     let mut found = Vec::new();
     while let Some(row) = rows.next()? {
+        let created_at = row
+            .get::<_, Option<UnixTime>>("created_at")?
+            .map(|UnixTime(at)| at);
         let UnixTime(updated_at) = row.get("updated_at")?;
         found.push(IssueFacts {
             number: row.get("number")?,
@@ -322,6 +331,7 @@ pub(super) fn read(
             author: row.get("author")?,
             assignees: Vec::new(),
             labels: Vec::new(),
+            created_at,
             updated_at,
             state: row.get("state")?,
         });

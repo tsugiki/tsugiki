@@ -4,6 +4,7 @@ import {
   type AppearanceChanges_Deserialize,
   type AppearanceSettings,
   commands,
+  type MaintainedChoice,
   type OnThisMachine_Serialize,
   type ReadOnlyChoice,
   type RepositorySettings_Serialize,
@@ -54,14 +55,29 @@ const appearanceChanges = (
 /** Whether the user chose Read-only for `repository`: a Repository that can write leaves `read_only` out. */
 const chosenReadOnly = (repository: RepositorySettings): boolean => repository.read_only ?? false;
 
+/** Whether the user marked `repository` as Maintained (#1242): off leaves `maintained` out. */
+const chosenMaintained = (repository: RepositorySettings): boolean => repository.maintained ?? false;
+
+/** Each Repository in `now` whose boolean flag `read` differs from `then`, mapped with `build`. */
+const flagChanges = <T>(
+  now: RepositorySettings[],
+  then: RepositorySettings[],
+  read: (repository: RepositorySettings) => boolean,
+  build: (repository: string, value: boolean) => T,
+): T[] =>
+  now.flatMap((repository) => {
+    const before = then.find((one) => one.name === repository.name);
+    const value = read(repository);
+    return before !== undefined && read(before) !== value ? [build(repository.name, value)] : [];
+  });
+
 /** The choice of Read-only of each Repository in `now` whose page changed it from `then` (#915). */
 const readOnlyChanges = (now: RepositorySettings[], then: RepositorySettings[]): ReadOnlyChoice[] =>
-  now
-    .filter((repository) => {
-      const before = then.find((one) => one.name === repository.name);
-      return before !== undefined && chosenReadOnly(before) !== chosenReadOnly(repository);
-    })
-    .map((repository) => ({ repository: repository.name, read_only: chosenReadOnly(repository) }));
+  flagChanges(now, then, chosenReadOnly, (repository, read_only) => ({ repository, read_only }));
+
+/** The choice of Maintained of each Repository in `now` whose page changed it from `then` (#1242). */
+const maintainedChanges = (now: RepositorySettings[], then: RepositorySettings[]): MaintainedChoice[] =>
+  flagChanges(now, then, chosenMaintained, (repository, maintained) => ({ repository, maintained }));
 
 export class SettingsDialog {
   readonly #settings: SettingsState;
@@ -119,6 +135,7 @@ export class SettingsDialog {
     const appearance = appearanceChanges(current.appearance, before.settings.appearance);
     const filters = this.filters.changes;
     const readOnly = readOnlyChanges(current.repositories, before.settings.repositories);
+    const maintained = maintainedChanges(current.repositories, before.settings.repositories);
     return {
       ...(differs("status_bar") && { status_bar: current.status_bar }),
       ...(differs("releases") && { releases: current.releases }),
@@ -126,6 +143,7 @@ export class SettingsDialog {
       ...(!same(servers, before.servers) && { language_servers: servers }),
       ...(filters.length > 0 && { filters }),
       ...(readOnly.length > 0 && { read_only: readOnly }),
+      ...(maintained.length > 0 && { maintained }),
     };
   }
 
@@ -141,6 +159,21 @@ export class SettingsDialog {
     this.change((settings) => {
       const listed = settings.repositories.find((one) => one.name === repository);
       if (listed !== undefined) listed.read_only = on;
+    });
+  }
+
+  /** Whether `repository`'s page has Maintained on, once the dialog has read the files (#1242). */
+  maintained(repository: string): boolean | undefined {
+    const listed = this.current?.repositories.find((one) => one.name === repository);
+    return listed === undefined ? undefined : chosenMaintained(listed);
+  }
+
+  /** Marks or unmarks `repository` as Maintained on its page, which Apply saves and Cancel puts back
+   * (#1242). */
+  chooseMaintained(repository: string, on: boolean) {
+    this.change((settings) => {
+      const listed = settings.repositories.find((one) => one.name === repository);
+      if (listed !== undefined) listed.maintained = on;
     });
   }
 

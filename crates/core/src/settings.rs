@@ -45,6 +45,7 @@ const FILTERS: &str = "filters";
 const QUERY: &str = "query";
 const ON_WORKBENCH: &str = "on_workbench";
 const READ_ONLY: &str = "read_only";
+const MAINTAINED: &str = "maintained";
 const RECENT: &str = "recent";
 /// The keys of an entry in `recent`.
 const NAME: &str = "name";
@@ -159,6 +160,8 @@ pub struct SettingsChanges {
     pub filters: Vec<RepositoryFilters>,
     /// The choice of **Read-only** of each Repository whose page changed it (#915).
     pub read_only: Vec<ReadOnlyChoice>,
+    /// The choice of **Maintained repository** of each Repository whose page changed it (#1242).
+    pub maintained: Vec<MaintainedChoice>,
 }
 
 /// The choice of **Read-only** a Repository's page in Settings leaves, which Apply writes as the
@@ -170,6 +173,15 @@ pub struct SettingsChanges {
 pub struct ReadOnlyChoice {
     pub repository: RepositoryName,
     pub read_only: bool,
+}
+
+/// The choice of **Maintained repository** a Repository's page in Settings leaves, which Apply writes as
+/// the Repository's `maintained` (#1242). The page sends it only when the user switched it, so no hand edit
+/// to another Repository or key is lost.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+pub struct MaintainedChoice {
+    pub repository: RepositoryName,
+    pub maintained: bool,
 }
 
 /// The Filters a Repository's page in Settings leaves, which Apply writes in their order (#535), and those
@@ -1098,18 +1110,16 @@ impl SettingsFiles {
     /// `settings.toml` might hold work the user hasn't finished. So does an `[appearance]` or `[diff]` value
     /// Tsugiki can't read.
     pub fn write(&mut self, settings: &Settings) -> Result<(), Error> {
-        self.save_settings(Some(settings), &[], &[])
+        self.save_settings(Some(settings), RepositoryEdits::default())
     }
 
-    /// Saves the tables of `settings` that the Settings window edits, if it is given, the Filters each of
-    /// `filters` gives its Repository, and the choice of Read-only each of `read_only` gives its Repository,
-    /// in one save, as `write` saves `settings` alone. A save of Repositories alone merges no other table,
-    /// so an `[appearance]` or `[diff]` value Tsugiki can't read doesn't refuse it.
+    /// Saves the tables of `settings` that the Settings window edits, if it is given, and the Repository
+    /// edits in `repositories`, in one save, as `write` saves `settings` alone. A save of Repositories alone
+    /// merges no other table, so an `[appearance]` or `[diff]` value Tsugiki can't read doesn't refuse it.
     fn save_settings(
         &mut self,
         settings: Option<&Settings>,
-        filters: &[RepositoryFilters],
-        read_only: &[ReadOnlyChoice],
+        repositories: RepositoryEdits<'_>,
     ) -> Result<(), Error> {
         let machine = self.machine_to_edit()?;
         let path = settings_file(&self.folders, &machine);
@@ -1125,11 +1135,22 @@ impl SettingsFiles {
                 without_hand_edits(as_document(&Settings::default())).as_table(),
             );
         }
-        for change in filters {
+        for change in repositories.filters {
             edit.put_filters(change)?;
         }
-        for choice in read_only {
-            edit.put_read_only(choice)?;
+        for choice in repositories.read_only {
+            edit.put_repository_flag(RepositoryFlag {
+                repository: &choice.repository,
+                key: READ_ONLY,
+                value: choice.read_only,
+            })?;
+        }
+        for choice in repositories.maintained {
+            edit.put_repository_flag(RepositoryFlag {
+                repository: &choice.repository,
+                key: MAINTAINED,
+                value: choice.maintained,
+            })?;
         }
         edit.save()?;
         self.reload();
@@ -1148,8 +1169,13 @@ impl SettingsFiles {
             .map(|servers| Self::language_servers_edit(&machine, servers))
             .transpose()?;
         let settings = changes.made_to(self.loaded.settings.clone())?;
-        if settings.is_some() || !changes.filters.is_empty() || !changes.read_only.is_empty() {
-            self.save_settings(settings.as_ref(), &changes.filters, &changes.read_only)?;
+        let repositories = RepositoryEdits {
+            filters: &changes.filters,
+            read_only: &changes.read_only,
+            maintained: &changes.maintained,
+        };
+        if settings.is_some() || !repositories.is_empty() {
+            self.save_settings(settings.as_ref(), repositories)?;
         }
         if let Some(edit) = servers {
             edit.save()?;
@@ -2145,23 +2171,22 @@ impl TomlEdit<'_, Settings> {
         Ok(())
     }
 
-    /// Writes the choice of Read-only `choice` gives its Repository as its `read_only`, in the first table
-    /// that names it, the one the settings read: `read_only = true`, or no key for one that can write, as
-    /// `append` writes them. A `read_only` that says so already stays as the user wrote it, and one the user
-    /// commented on stays, at `false`. In a Repository written inline the rest of its table stays as the
-    /// user wrote it too. It refuses a Repository the file doesn't hold.
-    fn put_read_only(&mut self, choice: &ReadOnlyChoice) -> Result<(), Error> {
-        let name = &choice.repository;
+    /// Writes `flag.key = true`, or removes `flag.key` when false, in the first table that names
+    /// `flag.repository`, the one the settings read. A key that says so already stays as the user wrote it,
+    /// and one the user commented on stays at `false`. In a Repository written inline the rest of its table
+    /// stays as the user wrote it too. It refuses a Repository the file doesn't hold.
+    fn put_repository_flag(&mut self, flag: RepositoryFlag<'_>) -> Result<(), Error> {
+        let name = flag.repository;
         let repositories = self.document.get_mut(REPOSITORIES);
         let inline = repositories.as_deref().is_some_and(Item::is_array);
         let repository = repositories
             .and_then(|repositories| repository_in_file(repositories, name, None))
             .ok_or_else(|| not_held(name))?;
-        let wanted = toml_edit::value(choice.read_only);
+        let wanted = toml_edit::value(flag.value);
         let closing = inline.then(|| closing_space(repository)).flatten();
         merge_value(
             repository,
-            READ_ONLY,
+            flag.key,
             &wanted,
             Some(&toml_edit::value(false)),
         );
@@ -2170,6 +2195,27 @@ impl TomlEdit<'_, Settings> {
         }
         Ok(())
     }
+}
+
+/// The per-Repository edits one save writes to `settings.toml`.
+#[derive(Default)]
+struct RepositoryEdits<'a> {
+    filters: &'a [RepositoryFilters],
+    read_only: &'a [ReadOnlyChoice],
+    maintained: &'a [MaintainedChoice],
+}
+
+impl RepositoryEdits<'_> {
+    fn is_empty(&self) -> bool {
+        self.filters.is_empty() && self.read_only.is_empty() && self.maintained.is_empty()
+    }
+}
+
+/// An optional boolean flag on a Repository's table in `settings.toml` whose default is false.
+struct RepositoryFlag<'a> {
+    repository: &'a RepositoryName,
+    key: &'static str,
+    value: bool,
 }
 
 /// The last key of the inline table `table` and the space its value keeps before the `}`, if the user wrote

@@ -998,3 +998,108 @@ fn workbench_inbox_and_issue_reads_report_displayed_open_prs() {
     assert!(reported[1].1.contains(&13));
     assert_eq!(reported[2], (DisplayedSurface::Issue(10), vec![11]));
 }
+
+#[test]
+fn applying_maintained_recomputes_workbench_offline_and_keeps_read_only_for_writes() {
+    use crate::facts::issues::IssueFacts;
+    use crate::read_only::ReadOnly;
+    use crate::settings::{MaintainedChoice, SettingsChanges};
+    use crate::store::{ChangeCheck, SyncState};
+    use crate::testing::{hours_ago, issue_facts};
+    use crate::work::Why;
+    use crate::workbench::WorkbenchView;
+
+    let root = temp_path("calls-maintained-offline");
+    fs::create_dir_all(&root).unwrap();
+    let folders = one_folder(&root);
+    fs::write(
+        folders.settings_file(),
+        "[[repositories]]\nname = \"python/cpython\"\nfilters = []\nread_only = true\n",
+    )
+    .unwrap();
+    let settings = SettingsOwner::start(Ok(SettingsFiles::load(folders.clone())));
+    let (fetching, session, _heard, _headless) = handle_with_headless();
+    let db = OpenStore::new("calls-maintained-offline-store");
+    db.store.remember_login(&Login::new("octocat")).unwrap();
+    let synced_at = hours_ago(48);
+    db.store
+        .save_sync_state(
+            &cpython(),
+            SyncState {
+                started_at: synced_at,
+                finished_at: synced_at,
+                check: ChangeCheck::Skipped,
+                refresh_under_way: false,
+            },
+        )
+        .unwrap();
+    let created = hours_ago(2);
+    db.store
+        .save_issues(
+            &cpython(),
+            vec![IssueFacts {
+                author: Some(Login::new("colleague")),
+                created_at: Some(created),
+                updated_at: created,
+                ..issue_facts(10)
+            }],
+        )
+        .unwrap();
+
+    let (_status, copy) = shown(Account::Offline);
+    let parts = CallParts {
+        folders: Ok(folders),
+        settings: settings.clone(),
+        definitions: no_servers(),
+    };
+    let calls = Calls::launched(
+        fetching,
+        (db.reader.clone(), db.unsent_writer.clone()),
+        copy,
+        parts,
+    );
+
+    let before = calls.workbench(cpython(), &WorkbenchView::Whole).unwrap();
+    assert_eq!(before.count, 0);
+    assert!(before.items.is_empty());
+
+    let applied = settings
+        .apply(SettingsChanges {
+            maintained: vec![MaintainedChoice {
+                repository: cpython(),
+                maintained: true,
+            }],
+            ..SettingsChanges::default()
+        })
+        .unwrap();
+    assert!(applied.loaded.settings.repositories[0].maintained);
+
+    // Offline, before any sync, the Workbench recomputes attention from cached Issues.
+    let after = calls.workbench(cpython(), &WorkbenchView::Whole).unwrap();
+    assert_eq!(after.count, 1);
+    assert_eq!(
+        after.items[0].attention.as_ref().unwrap().why,
+        [Why::NewIssue]
+    );
+    // Read-only still governs writes on a Maintained repository.
+    let state = calls.repository_state(&cpython()).unwrap();
+    assert_eq!(state.read_only, [ReadOnly::Chosen]);
+
+    // Turning Maintained off removes the creation reason from cached Issues too.
+    drop(
+        settings
+            .apply(SettingsChanges {
+                maintained: vec![MaintainedChoice {
+                    repository: cpython(),
+                    maintained: false,
+                }],
+                ..SettingsChanges::default()
+            })
+            .unwrap(),
+    );
+    let reverted = calls.workbench(cpython(), &WorkbenchView::Whole).unwrap();
+    assert_eq!(reverted.count, 0);
+    assert!(reverted.items.is_empty());
+    assert!(session.try_iter().next().is_some());
+    db.close();
+}

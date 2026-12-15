@@ -3043,6 +3043,7 @@ fn a_filter_switched_on_hands_the_mirror_its_heads_and_owes_a_read_of_its_unread
         author: None,
         assignees: vec![],
         labels: vec![],
+        created_at: None,
         updated_at: OffsetDateTime::UNIX_EPOCH,
         state: Some(IssueState::Open),
     };

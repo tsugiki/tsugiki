@@ -25,6 +25,7 @@ pub(crate) fn cpython() -> Home {
             conventions: Conventions::Cpython,
             filters: Filter::starters(),
             read_only: false,
+            maintained: false,
         },
         opened_at: None,
         others: Vec::new(),

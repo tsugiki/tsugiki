@@ -236,7 +236,7 @@ impl Inbox {
     ) -> Result<Self, Error> {
         let filter_query = search.filter_query();
         let facts = snapshot.work_facts()?;
-        let causes = Causes::of(&facts, repository.conventions);
+        let causes = Causes::of(&facts, repository);
         let rows = Index::of(&facts, &snapshot.brought_back()?);
         let grouped = candidates_of(facts, repository, &BTreeSet::new(), &causes);
         // An item keeps the place its whole tree gives it, before Show muted and the search drop rows.
@@ -278,7 +278,7 @@ impl Inbox {
         let show = snapshot.show_muted()?;
         let filter_query = search.filter_query();
         let facts = snapshot.work_facts()?;
-        let causes = Causes::of(&facts, repository.conventions);
+        let causes = Causes::of(&facts, repository);
         let rows = Index::of(&facts, &snapshot.brought_back()?);
         let grouped = candidates_of(facts, repository, &BTreeSet::new(), &causes);
         // An item keeps the place its whole tree gives it, before Show muted and the answer drop rows.
@@ -346,7 +346,7 @@ impl Inbox {
     /// The page `read` holds, Archived and Muted items and Pinned issues left out, and the rows Muted authors
     /// wrote as `show` says.
     fn listed(read: PageRead, repository: &RepositorySettings, show: ShowMuted) -> Self {
-        let causes = Causes::of(&read.facts, repository.conventions);
+        let causes = Causes::of(&read.facts, repository);
         let grouped = candidates(
             (read.facts, &read.links),
             repository,

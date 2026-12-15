@@ -67,7 +67,7 @@ pub(crate) fn authored_by(
         .filter(|pr| by_them(pr.author.as_ref()))
         .map(|pr| pr.number);
     let mut numbers: BTreeSet<u32> = issues.chain(pull_requests).collect();
-    let causes = Causes::of(&facts, repository.conventions);
+    let causes = Causes::of(&facts, repository);
     let items = candidates_of(facts, repository, &BTreeSet::new(), &causes);
     // Issues and PRs share their numbers, so the number of an item's head says whether they opened it.
     let theirs: Vec<WorkbenchItem> = (items.into_iter())

@@ -111,7 +111,7 @@ impl<'a> News<'a> {
     /// The moment after which something on item `number` is new: its Last seen, or the Repository's first
     /// sync when that's later, because nothing that a first sync found is news. Nothing, before a first
     /// sync finishes.
-    fn starts(&self, number: u32) -> Option<OffsetDateTime> {
+    pub(crate) fn starts(&self, number: u32) -> Option<OffsetDateTime> {
         let first_sync = self.facts.first_sync?;
         let last_seen = self.facts.last_seen.get(&number).copied();
         Some(last_seen.map_or(first_sync, |seen| seen.max(first_sync)))

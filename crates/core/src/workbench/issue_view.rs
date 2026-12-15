@@ -104,7 +104,7 @@ impl IssueView {
             .unwrap_or_default();
         // A Matched PR is one any Filter found, on the Workbench or off it, as its view lists it first.
         let matched = FilterFacts::new(repository, filters).found();
-        let causes = Causes::of(&facts, repository.conventions);
+        let causes = Causes::of(&facts, repository);
         let found = candidates((facts, &links), repository, &BTreeSet::new(), &causes)
             .into_iter()
             .find_map(|item| match item {

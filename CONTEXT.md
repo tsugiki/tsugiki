@@ -63,7 +63,9 @@ a **Maintained repository**, every open PR someone else opened also needs attent
 closes or reviews it; **Dependency updates** need it only when one is ready to merge or its CI failed.
 An Issue, or a PR's conversation, also needs attention when someone else has posted since the user's **Last
 seen** and the user is in the conversation: they opened it, it is assigned to them, they commented in it, or
-the new posts mention them. An Issue the user only follows through a **Filter** or a pin shows its New
+the new posts mention them. An open Issue also needs attention as "New Issue" when it was created after the
+Repository's first sync and the Issue's **Last seen**, if the user authored it or it belongs to a
+**Maintained repository**. An Issue the user only follows through a **Filter** or a pin shows its New
 activity but does not need attention. Any Issue or PR the user **Marked unseen** needs attention, followed
 Issues included. Mark Seen, Archive and Mute acknowledge a Review request, a Stale review and failed CI that
 stand on the item: each stops needing attention until something starts it again, a new request, a push that
@@ -71,8 +73,9 @@ makes the Review stale again, or a CI run that fails.
 _Avoid_: Pending, todo
 
 **Maintained repository**:
-A **Repository** the user administers on GitHub, such as their own projects. There the user is the one who
-lands other people's PRs, not one reviewer among many.
+A **Repository** the user has marked for triage in its Settings (`maintained = true`), such as their own
+projects. There new open Issues from any author need attention, and the user is the one who lands other
+people's PRs, not one reviewer among many.
 _Avoid_: Own repo, personal project
 
 **Dependency updates**:

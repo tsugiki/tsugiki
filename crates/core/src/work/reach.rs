@@ -184,7 +184,7 @@ struct Reach {
 
 impl Reach {
     fn of(facts: &WorkFacts, repository: &RepositorySettings) -> Self {
-        let causes = Causes::of(facts, repository.conventions);
+        let causes = Causes::of(facts, repository);
         let walk = Walk::of(facts, repository);
         let mut starts = in_own_right(facts, repository, &causes);
         // The Review requests view lists a PR the user marked seen, which has left the Workbench.

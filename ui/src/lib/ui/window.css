@@ -42,7 +42,7 @@ samp,
 /* The line Go to definition lands on, in the diff, the file view and the Definition peek (#754): a `landed`
    element inside code, which is the diff's mark over its line, and the line itself in the others. */
 .code-lines .landed {
-  background: color-mix(in srgb, var(--find-current) 50%, transparent);
+  background-color: color-mix(in srgb, var(--find-current) 50%, transparent);
 }
 
 /* A row of code: a line's number, then its text, which keeps its spaces and tabs. The diff's rows, a
@@ -67,11 +67,17 @@ samp,
 
 /* A line the diff adds or removes, in the diff and in an Outdated thread's code. */
 .code-lines .added {
-  background: color-mix(in srgb, var(--add) 18%, transparent);
+  background-color: color-mix(in srgb, var(--add) 18%, transparent);
 }
 
 .code-lines .removed {
-  background: color-mix(in srgb, var(--del) 18%, transparent);
+  background-color: color-mix(in srgb, var(--del) 18%, transparent);
+}
+
+/* The code line holding the picked word, layered quietly over its row or side background (#1239). */
+.code-lines .picked-line {
+  --picked-line: color-mix(in srgb, var(--accent) 8%, transparent);
+  background-image: linear-gradient(var(--picked-line), var(--picked-line));
 }
 
 /* Other occurrences of the picked symbol, quieter than the pick itself (#839). */

@@ -1433,7 +1433,10 @@ const picked = () =>
       code.closest(".row")?.textContent,
     ]);
 
-it("puts the caret on the word a click lands on and highlights that word alone", async () => {
+/** The elements carrying the picked-line highlight, with their text content. */
+const pickedLines = () => [...document.querySelectorAll(".picked-line")].map((line) => line.textContent);
+
+it("puts the caret on the word a click lands on and highlights that word and its unified row", async () => {
   const files = await shown(ready(rows.length));
   await vi.waitFor(() => {
     expect(lines()[4]).toBe("2+new line");
@@ -1443,12 +1446,61 @@ it("puts the caret on the word a click lands on and highlights that word alone",
   await clickAt(codeOf(4), 6);
 
   expect(picked()).toEqual([["line", "2+new line"]]);
+  expect(pickedLines()).toEqual(["2+new line"]);
+  const addedRow = document.querySelectorAll(".row")[4];
+  expect(addedRow?.matches(".code-lines .row.added.picked-line")).toBe(true);
   expect(codeOf(4).querySelectorAll(".caret")).toHaveLength(1);
   expect(lines()[4]).toBe("2+new line");
   expect(files.picked).toMatchObject({ word: "line", side: "head", line: 2 });
   await clickAt(codeOf(3), 2);
   expect(picked()).toEqual([["old", "2-old line"]]);
+  expect(pickedLines()).toEqual(["2-old line"]);
+  expect(addedRow?.classList.contains("picked-line")).toBe(false);
+  expect(document.querySelectorAll(".row")[3]?.matches(".code-lines .row.removed.picked-line")).toBe(true);
   expect(files.picked).toMatchObject({ word: "old", side: "base", line: 2 });
+});
+
+it("keeps the picked-line highlight when a picked unified row scrolls out of view and returns", async () => {
+  await shown(ready(10 * CHUNK));
+  await vi.waitFor(() => {
+    expect(lines()[4]).toBe("2+new line");
+  });
+
+  await clickAt(codeOf(4), 6);
+  expect(pickedLines()).toEqual(["2+new line"]);
+
+  const diff = screen.getByRole("region", { name: "Diff" });
+  diff.scrollTop = 4 * CHUNK * 20;
+  await fireEvent.scroll(diff);
+  expect(pickedLines()).toEqual([]);
+
+  diff.scrollTop = 0;
+  await fireEvent.scroll(diff);
+  await vi.waitFor(() => {
+    expect(lines()[4]).toBe("2+new line");
+  });
+  expect(pickedLines()).toEqual(["2+new line"]);
+  expect(document.querySelectorAll(".row")[4]?.matches(".code-lines .row.added.picked-line")).toBe(true);
+});
+
+it("highlights an expanded context row when a word is picked in unified mode", async () => {
+  setUpGapped();
+  await shown(ready(gapped.length, { files: [gappedFile] }));
+  await vi.waitFor(() => {
+    expect(lines()[2]).toBe("5050 a");
+  });
+
+  await fireEvent.click(screen.getAllByRole("button", { name: "Show 20 more lines" })[0] as HTMLElement);
+  await vi.waitFor(() => {
+    expect(lines()).toContain("109109 def f109");
+  });
+  const expanded = lines().indexOf("109109 def f109");
+  await clickAt(codeOf(expanded), 6);
+
+  expect(pickedLines()).toEqual(["109109 def f109"]);
+  expect(
+    document.querySelectorAll(".row")[expanded]?.matches(".code-lines .row.context.expanded.picked-line"),
+  ).toBe(true);
 });
 
 it("drops the pick on a click on no word, keeps it through a drag or a button, and never picks a hunk", async () => {
@@ -1457,6 +1509,7 @@ it("drops the pick on a click on no word, keeps it through a drag or a button, a
     expect(lines()[4]).toBe("2+new line");
   });
   await clickAt(codeOf(4), 2);
+  expect(pickedLines()).toEqual(["2+new line"]);
 
   const range = document.createRange();
   range.selectNodeContents(codeOf(3));
@@ -1464,26 +1517,29 @@ it("drops the pick on a click on no word, keeps it through a drag or a button, a
   getSelection()?.addRange(range);
   await fireEvent.click(codeOf(3));
   expect(files.picked?.word).toBe("new");
+  expect(pickedLines()).toEqual(["2+new line"]);
   await clickAt(secondHeader(), 0);
   expect(files.picked?.word).toBe("new");
+  expect(pickedLines()).toEqual(["2+new line"]);
 
   // Before the row's marker.
   await clickAt(codeOf(4), 0);
-  expect([files.picked, picked()]).toEqual([undefined, []]);
+  expect([files.picked, picked(), pickedLines()]).toEqual([undefined, [], []]);
   await clickAt(codeOf(4), 2);
   await clickAt(codeOf(1), 4);
-  expect(files.picked).toBeUndefined();
+  expect([files.picked, pickedLines()]).toEqual([undefined, []]);
   await clickAt(codeOf(4), 2);
   await clickAt(document.querySelectorAll(".row")[4]?.querySelector(".number") as Element, 0);
-  expect(files.picked).toBeUndefined();
+  expect([files.picked, pickedLines()]).toEqual([undefined, []]);
 
   // Past the end of a line, or on a number the user can't select, the browser leaves the caret in code.
   const row = document.querySelectorAll(".row")[4] as Element;
   for (const target of [row, row.querySelector(".number") as Element]) {
     await clickAt(codeOf(4), 9);
     expect(files.picked?.word).toBe("line");
+    expect(pickedLines()).toEqual(["2+new line"]);
     await fireEvent.click(target);
-    expect(files.picked).toBeUndefined();
+    expect([files.picked, pickedLines()]).toEqual([undefined, []]);
   }
 });
 
@@ -1565,10 +1621,13 @@ it("goes to the definition on a Ctrl+click, and marks the whole line it lands on
   expect(screen.getByRole("region", { name: "Diff" }).classList).toContain("code-lines");
   expect(mark()?.matches(".code-lines .landed")).toBe(true);
   expect(mark()?.classList).not.toContain("head");
-  // Once faded the mark goes, so the line isn't marked again when it shows again.
+  // Once faded the mark goes, so the line isn't marked again when it shows again, while the picked line
+  // stays highlighted.
+  expect(rowAt("2+new line")?.classList.contains("picked-line")).toBe(true);
   await fireEvent.animationEnd(mark() as HTMLElement);
   expect(mark()).toBeNull();
   expect(files.marked).toBeUndefined();
+  expect(rowAt("2+new line")?.classList.contains("picked-line")).toBe(true);
 });
 
 it("goes to the definition on a Cmd+click on macOS, where Ctrl+click is the system's", async () => {
@@ -1757,8 +1816,11 @@ it("picks a word in the file view, and Ctrl+click goes to its definition at the 
   const first = files.fileView;
 
   await clickAt(await viewLine(901), 2);
-  // The pieces of the word picked join up around the caret.
+  // The pieces of the word picked join up around the caret, and its line takes the picked-line tint apart
+  // from the landed line.
   const pickedThere = [...view.querySelectorAll(".picked")].map((piece) => piece.textContent).join("");
+  const pickedRowThere = [...view.querySelectorAll(".picked-line")].map((line) => line.textContent);
+  const landedRowThere = [...view.querySelectorAll(".landed")].map((line) => line.textContent);
   core.definitions.mockResolvedValueOnce(ok({ state: "found", hits: [baseHit("Objects/abstract.c", 30)] }));
   await clickAt(await viewLine(901), 2, { ctrlKey: true });
   await vi.waitFor(() => {
@@ -1766,6 +1828,8 @@ it("picks a word in the file view, and Ctrl+click goes to its definition at the 
   });
 
   expect(pickedThere).toBe("line");
+  expect(pickedRowThere).toEqual(["901line 901"]);
+  expect(landedRowThere).toEqual(["900line 900"]);
   expect(core.definitions.mock.calls[1]?.[0]).toMatchObject({
     path: "Objects/unicodeobject.c",
     side: "base",
@@ -1931,20 +1995,52 @@ it("keeps a top inside the file view's peek inside it as the peek's rows change"
   expect([grown, code.scrollTop]).toEqual([(880 + 15) * 20, (880 + 5) * 20]);
 });
 
+it("clears the picked-line highlight in the file view while keeping its destination marker", async () => {
+  const { view } = await intoFileView();
+
+  await clickAt(await viewLine(900), 2);
+  const landed = view.querySelector(".landed");
+  expect(landed?.textContent).toBe("900line 900");
+  expect(landed?.matches(".code-lines .line.landed.picked-line")).toBe(true);
+
+  await clickAt(landed?.querySelector(".number") as Element, 0);
+  expect(view.querySelectorAll(".picked-line")).toHaveLength(0);
+  expect(view.querySelector(".landed")?.textContent).toBe("900line 900");
+});
+
 it("picks a word side by side on the half it was clicked on, and on the lines a gap left out", async () => {
   setUpGapped();
-  const files = await shown(ready(gapped.length, { files: [gappedFile] }), sideBySide());
+  const paired = { ...gappedFile, pairs: [{ row: 3, removed: 1, added: 1 }] };
+  const files = await shown(ready(gapped.length, { files: [paired] }), sideBySide());
   await vi.waitFor(() => {
     expect(lines()[2]).toBe("50 a50 a");
   });
 
-  // A line of context shows on both halves, and only the one clicked on takes the pick.
+  // A line of context shows on both halves, and only the one clicked on takes the pick and line tint.
+  const sidesOf = (rowIndex: number) => [
+    ...(document.querySelectorAll(".row")[rowIndex]?.querySelectorAll(".side") ?? []),
+  ];
   await clickAt(codeOf(2, 1), 1);
   expect(files.picked).toMatchObject({ word: "a", side: "head", line: 50, column: "right" });
   expect(codeOf(2, 0).querySelector(".picked")).toBeNull();
   expect(codeOf(2, 1).querySelector(".picked")?.textContent).toBe("a");
+  expect(document.querySelectorAll(".row")[2]?.classList.contains("picked-line")).toBe(false);
+  expect(sidesOf(2).map((side) => side.classList.contains("picked-line"))).toEqual([false, true]);
+  expect(pickedLines()).toEqual(["50 a"]);
+
+  // Removed and added halves retain their diff classes and highlight only the clicked side.
   await clickAt(codeOf(3, 0), 1);
   expect(files.picked).toMatchObject({ word: "b", side: "base", line: 51 });
+  expect(sidesOf(2).map((side) => side.classList.contains("picked-line"))).toEqual([false, false]);
+  expect(sidesOf(3)[0]?.matches(".code-lines .side.removed.picked-line")).toBe(true);
+  expect(sidesOf(3)[1]?.classList.contains("picked-line")).toBe(false);
+  expect(sidesOf(3)[1]?.classList.contains("added")).toBe(true);
+
+  await clickAt(codeOf(3, 1), 1);
+  expect(files.picked).toMatchObject({ word: "B", side: "head", line: 51 });
+  expect(sidesOf(3)[0]?.classList.contains("picked-line")).toBe(false);
+  expect(sidesOf(3)[0]?.classList.contains("removed")).toBe(true);
+  expect(sidesOf(3)[1]?.matches(".code-lines .side.added.picked-line")).toBe(true);
 
   await fireEvent.click(screen.getAllByRole("button", { name: "Show 20 more lines" })[0] as HTMLElement);
   await vi.waitFor(() => {
@@ -1954,6 +2050,12 @@ it("picks a word side by side on the half it was clicked on, and on the lines a 
   await clickAt(codeOf(expanded, 0), 6);
   expect(files.picked).toMatchObject({ word: "f109", side: "head", line: 109, column: "left" });
   expect(picked()).toEqual([["f109", "109 def f109109 def f109"]]);
+  expect(sidesOf(expanded)[0]?.matches(".code-lines .side.context.expanded.picked-line")).toBe(true);
+  expect(sidesOf(expanded)[1]?.classList.contains("picked-line")).toBe(false);
+  expect(pickedLines()).toEqual(["109 def f109"]);
+
+  await clickAt(sidesOf(expanded)[0]?.querySelector(".number") as Element, 0);
+  expect([files.picked, pickedLines()]).toEqual([undefined, []]);
 });
 
 const peekBox = () => screen.queryByRole("group", { name: "Definition peek" });

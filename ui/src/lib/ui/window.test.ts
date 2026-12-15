@@ -198,3 +198,130 @@ it("draws code at one size, and the line Go to definition lands on in one colour
   expect(marks.length).toBeGreaterThan(0);
   expect(marks.filter((body) => body.includes("background"))).toEqual([]);
 });
+
+/** Extracts the percentage from `color-mix(in srgb, var(--<token>) <pct>%, transparent)` in `body`. */
+const mixPercent = (body: string, token: string) => {
+  const match = new RegExp(
+    `color-mix\\(in srgb,\\s*var\\(--${token}\\)\\s*(\\d+(?:\\.\\d+)?)%,\\s*transparent\\)`,
+  ).exec(body);
+  return match === null ? NaN : Number(match[1]);
+};
+
+type Rgb = [number, number, number];
+
+/** Parses a `#rrggbb` hex colour into sRGB channels in `[0, 255]`. */
+const hexRgb = (hex: string): Rgb => [
+  Number.parseInt(hex.slice(1, 3), 16),
+  Number.parseInt(hex.slice(3, 5), 16),
+  Number.parseInt(hex.slice(5, 7), 16),
+];
+
+/** Alpha-composites `fg` at `percent`% over opaque `bg` in sRGB. */
+const over = (bg: Rgb, fg: Rgb, percent: number): Rgb => {
+  const alpha = percent / 100;
+  return [
+    bg[0] * (1 - alpha) + fg[0] * alpha,
+    bg[1] * (1 - alpha) + fg[1] * alpha,
+    bg[2] * (1 - alpha) + fg[2] * alpha,
+  ];
+};
+
+const rgbDistance = (a: Rgb, b: Rgb) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+/** The built-in light and dark themes' relevant `[colors]` tokens, matching `docs/devel/themes.md`. */
+const BUILTIN_THEMES = [
+  {
+    name: "VS Code Light Modern",
+    kind: "light",
+    bg: "#ffffff",
+    accent: "#005fb8",
+    add: "#48a14d",
+    del: "#e51400",
+    findCurrent: "#a8ac94",
+  },
+  {
+    name: "Gruvbox Light Hard",
+    kind: "light",
+    bg: "#f9f5d7",
+    accent: "#076678",
+    add: "#79740e",
+    del: "#9d0006",
+    findCurrent: "#d5c4a1",
+  },
+  {
+    name: "VS Code Dark Modern",
+    kind: "dark",
+    bg: "#1f1f1f",
+    accent: "#4daafc",
+    add: "#2ea043",
+    del: "#f85149",
+    findCurrent: "#515c6a",
+  },
+  {
+    name: "Gruvbox Dark Hard",
+    kind: "dark",
+    bg: "#1d2021",
+    accent: "#83a598",
+    add: "#b8bb26",
+    del: "#fb4934",
+    findCurrent: "#665c54",
+  },
+] as const;
+
+// The picked line layers a quieter accent tint over added, removed, landed and context backgrounds, distinct
+// from the stronger picked-word tint and the destination marker across all built-in light and dark themes
+// (#1239).
+it("layers a quieter picked-line tint over diff and landed backgrounds, distinct in light and dark themes", () => {
+  const rule = (selector: string) => bodiesOf(windowCss, (s) => s === selector).join("");
+  const pickedLineRule = rule(".code-lines .picked-line");
+  const pickedWordRule = rule(".code-lines .text .picked");
+  const occurrenceRule = rule(".code-lines .text .occurrence");
+  const addedRule = rule(".code-lines .added");
+  const removedRule = rule(".code-lines .removed");
+  const landedRule = rule(".code-lines .landed");
+
+  expect(pickedLineRule).toContain("background-image: linear-gradient(");
+  for (const base of [addedRule, removedRule, landedRule]) {
+    expect(base).toContain("background-color:");
+    expect(base).not.toMatch(/\bbackground\s*:/);
+  }
+
+  const linePct = mixPercent(pickedLineRule, "accent");
+  const occurrencePct = mixPercent(occurrenceRule, "accent");
+  const wordPct = mixPercent(pickedWordRule, "accent");
+  const addPct = mixPercent(addedRule, "add");
+  const delPct = mixPercent(removedRule, "del");
+  const landedPct = mixPercent(landedRule, "find-current");
+
+  expect(linePct).toBeGreaterThan(0);
+  expect(linePct).toBeLessThan(occurrencePct);
+  expect(occurrencePct).toBeLessThan(wordPct);
+  expect(new Set(BUILTIN_THEMES.map((theme) => theme.kind))).toEqual(new Set(["light", "dark"]));
+
+  for (const theme of BUILTIN_THEMES) {
+    const bg = hexRgb(theme.bg);
+    const accent = hexRgb(theme.accent);
+    const add = hexRgb(theme.add);
+    const del = hexRgb(theme.del);
+    const findCurrent = hexRgb(theme.findCurrent);
+    const pickedLine = over(bg, accent, linePct);
+    const pickedWord = over(pickedLine, accent, wordPct);
+    const added = over(bg, add, addPct);
+    const addedPicked = over(added, accent, linePct);
+    const removed = over(bg, del, delPct);
+    const removedPicked = over(removed, accent, linePct);
+    const landed = over(bg, findCurrent, landedPct);
+
+    // Distinct from plain background, stronger word highlight, and landed marker.
+    expect(rgbDistance(pickedLine, bg), theme.name).toBeGreaterThan(10);
+    expect(rgbDistance(pickedWord, pickedLine), theme.name).toBeGreaterThan(25);
+    expect(rgbDistance(pickedLine, landed), theme.name).toBeGreaterThan(10);
+    // Layered over added/removed: keeps its diff colour while shifting towards the accent.
+    expect(rgbDistance(addedPicked, added), theme.name).toBeGreaterThan(10);
+    expect(rgbDistance(addedPicked, pickedLine), theme.name).toBeGreaterThan(15);
+    expect(rgbDistance(addedPicked, added), theme.name).toBeLessThan(rgbDistance(addedPicked, removed));
+    expect(rgbDistance(removedPicked, removed), theme.name).toBeGreaterThan(10);
+    expect(rgbDistance(removedPicked, pickedLine), theme.name).toBeGreaterThan(15);
+    expect(rgbDistance(removedPicked, removed), theme.name).toBeLessThan(rgbDistance(removedPicked, added));
+  }
+});

@@ -28,6 +28,8 @@ const READ_BY_RUST = new Set([
   "ui/package.json",
   // crates/app/src/first_frame/tests.rs checks that the page starts on the window's background.
   "ui/src/app.html",
+  // crates/app/tests/rules.rs checks that the UI and core agree on GitHub's comment byte limit.
+  "ui/src/lib/state/comment-size.ts",
 ]);
 
 /** Files under `crates/` that a UI job reads, so a change to one runs the UI jobs too. */

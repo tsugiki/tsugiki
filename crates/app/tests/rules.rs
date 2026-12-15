@@ -275,3 +275,38 @@ fn each_test_module_lives_in_a_file_of_its_own() {
         "move each of these into a file, so a reviewer reads code and tests apart: {inline:#?}"
     );
 }
+
+/// Parses the integer literal assigned to `name` in `source` (ignoring numeric underscores).
+#[expect(
+    clippy::expect_used,
+    reason = "a test fails by panicking, and this helper sits outside any #[test] function"
+)]
+fn constant_usize(source: &str, name: &str) -> usize {
+    let (_, rhs) = source
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .find(|(lhs, _)| {
+            lhs.split_whitespace()
+                .any(|word| word.trim_end_matches(':') == name)
+        })
+        .expect("find constant declaration");
+    rhs.trim()
+        .trim_end_matches(';')
+        .replace('_', "")
+        .parse()
+        .expect("parse constant as usize")
+}
+
+#[test]
+fn comment_byte_limit_matches_between_core_and_ui() {
+    let core = constant_usize(
+        &read("crates/core/src/facts/unsent.rs"),
+        "COMMENT_BODY_MAX_BYTES",
+    );
+    let ui = constant_usize(
+        &read("ui/src/lib/state/comment-size.ts"),
+        "COMMENT_MAX_BYTES",
+    );
+    assert_eq!(core, 262_144);
+    assert_eq!(core, ui);
+}

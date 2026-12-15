@@ -21,7 +21,7 @@ use crate::error::{Error, ErrorKind};
 use crate::facts::CommitSha;
 use crate::facts::activity::{ActionHistory, ActionHistoryPage, ItemKey, ShowMuted};
 use crate::facts::pull_requests::HeadInMirror;
-use crate::facts::unsent::{UnsentKey, UnsentRevision};
+use crate::facts::unsent::{COMMENT_BODY_MAX_BYTES, UnsentKey, UnsentRevision};
 pub use crate::fetching::{
     CloseAction, ItemFetch, ItemUnfetched, Queued, SubmittedAt, UndoOutcome,
 };
@@ -514,6 +514,15 @@ impl Calls {
             return Err(Error::new(
                 ErrorKind::QueryRefused,
                 "Write a comment before sending.",
+            ));
+        }
+        if body.len() > COMMENT_BODY_MAX_BYTES {
+            return Err(Error::new(
+                ErrorKind::QueryRefused,
+                &format!(
+                    "Comment is {} bytes, over GitHub's 262,144-byte limit.",
+                    body.len()
+                ),
             ));
         }
         if revision.get() <= 0 {

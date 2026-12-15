@@ -7,6 +7,50 @@ release's body, and fails without it
 
 ## WIP
 
+## Version 0.3.9 (2026-12-16)
+
+The PR diff gains a keyboard caret, and Go to definition adds stops to Detail history. The status bar shows
+when the next refresh is due and how far the current sync has got. Conversation drafts survive restarts,
+including an interrupted send.
+
+### Added
+
+- Focus the PR diff and use the arrow keys to move the caret through displayed code. The diff highlights the
+  picked word and its line, and a running language server highlights other occurrences of the same symbol in
+  scope.
+- Go to definition puts the caret on the destination word. Back and Forward restore the source and destination
+  positions, including jumps between the diff and the read-only file view.
+- Open PRs with merge conflicts show a warning in the PR header, list rows and PR trees.
+- The status bar shows a ring and countdown until the next automatic refresh and elapsed time during a
+  refresh. During a first sync, the tooltip gives elapsed time and estimates time left for phases with
+  a stable total and enough completed work.
+- The Conversation box shows a byte count near GitHub's comment size limit and blocks Send and Comment and
+  close if the text exceeds the limit.
+- Needs attention includes new open Issues filed by the signed-in user after the Repository's first sync.
+  Turn on "I maintain this repository" in its Settings to see new Issues from other authors too.
+
+### Changed
+
+- Tsugiki saves Conversation drafts as they change and restores them when the item opens again.
+- A confirmed Conversation comment or Close advances the item's Last seen to the original submission time
+  and clears Marked unseen.
+- Read-only Repositories hide empty Conversation boxes and offer Copy and open on GitHub for an existing
+  draft. A permissions refusal from GitHub on a fine-grained token can mark the Repository Read-only. While
+  Offline, the box still accepts edits and keeps Send and Comment and close disabled.
+
+### Fixed
+
+- After a quit or crash during a send, Tsugiki restores the Unsent text and checks GitHub for the comment
+  before allowing another send. For Comment and close, it also restores the pending close and offers
+  Retry close if the comment landed but the close failed.
+
+### Database
+
+0.3.9 upgrades the database and keeps a backup as `tsugiki.db.v47.bak` when upgrading from 0.3.8, or
+`tsugiki.db.v<N>.bak` for an earlier release's starting schema number. Older versions can't open the upgraded
+file. To go back, close Tsugiki and put the backup in place of `tsugiki.db`. The existing cache stays in place
+and needs no full resync.
+
 ## Version 0.3.8 (2026-12-06)
 
 Post Conversation comments and close Issues and PRs from the Detail pane, including Comment and close. Issue

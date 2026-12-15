@@ -68,3 +68,28 @@ it("draws no caret in a selected word", () => {
     [{ text: "xyz", highlight: null, found: "current", picked: true }],
   );
 });
+
+it("marks other symbol occurrences without overriding the picked word, and clamps invalid ranges", () => {
+  expect(
+    pieces("i = i + 1", [{ start: 8, end: 9, highlight: "constant" }], [], { start: 0, end: 1, caret: 0 }, [
+      { start: 0, end: 1 },
+      { start: 4, end: 5 },
+      // Empty and past-the-end ranges are ignored or clamped cleanly.
+      { start: 2, end: 2 },
+      { start: 20, end: 25 },
+    ]),
+  ).toEqual([
+    { text: "i", highlight: null, found: null, picked: true, caret: true },
+    { text: " = ", highlight: null, found: null },
+    { text: "i", highlight: null, found: null, occurrence: true },
+    { text: " + ", highlight: null, found: null },
+    { text: "1", highlight: "constant", found: null },
+  ]);
+
+  expect(
+    pieces("bar + bar", [], [{ start: 6, end: 9, current: false }], undefined, [{ start: 6, end: 9 }]),
+  ).toEqual([
+    { text: "bar + ", highlight: null, found: null },
+    { text: "bar", highlight: null, found: "match", occurrence: true },
+  ]);
+});

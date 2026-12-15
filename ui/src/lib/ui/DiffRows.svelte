@@ -28,12 +28,13 @@
     type Span,
   } from "$lib/state/pr-files.svelte";
   import { PEEK_ID, ROW } from "$lib/state/peek";
+  import CodePieces from "./CodePieces.svelte";
   import NewsEntries from "./NewsEntries.svelte";
   import { currentOs, goesToDefinition } from "./keys";
   import PeekBox from "./PeekBox.svelte";
   import { wordPicker } from "./picking";
   import ReviewThread from "./ReviewThread.svelte";
-  import { pieces, type Match } from "./spans";
+  import type { Match } from "./spans";
 
   let {
     diff,
@@ -264,14 +265,14 @@
   };
 </script>
 
-<!-- A line of code after its marker, highlighted once its spans come, with the search's matches in it
-     marked. Each piece sits on one line, as the row keeps its text's spaces. -->
+<!-- A line of code after its marker, highlighted once its spans come, with search matches, the picked word
+     and other symbol occurrences marked (#178, #186, #437, #839). -->
 <!-- prettier-ignore -->
-{#snippet code(marker: string, text: string, spans: Span[], found: Match[], where: PickedLine, column: Column)}<span class="text" data-row={where.kind === "row" ? where.row : undefined} data-file={where.kind === "line" ? where.file : undefined} data-line={where.kind === "line" ? where.line : undefined} data-column={column ?? undefined}>{marker}{#each pieces(text, spans, found, diff.pickedIn(where, column)) as piece, at (at)}{#if piece.caret}<span class="caret"></span>{/if}{#if piece.highlight || piece.found || piece.picked}<span class={[piece.highlight && `hl-${piece.highlight}`, piece.found, piece.picked && "picked"]}>{piece.text}</span>{:else}{piece.text}{/if}{/each}</span>{/snippet}
+{#snippet code(marker: string, text: string, spans: Span[], found: Match[], where: PickedLine, column: Column, old?: number)}<span class="text" data-row={where.kind === "row" ? where.row : undefined} data-file={where.kind === "line" ? where.file : undefined} data-line={where.kind === "line" ? where.line : undefined} data-column={column ?? undefined}>{marker}<CodePieces {text} {spans} {found} picked={diff.pickedIn(where, column)} occurrences={diff.occurrencesIn(where, column, old)} /></span>{/snippet}
 
 <!-- One side of a row side by side: a line's number and its code. -->
 <!-- prettier-ignore -->
-{#snippet side(kind: string, number: number, marker: string, text: string, spans: Span[], found: Match[], where: PickedLine, column: Column)}<span class={`side ${kind}`}><span class="number">{number}</span><span class="clip">{@render code(marker, text, spans, found, where, column)}</span></span>{/snippet}
+{#snippet side(kind: string, number: number, marker: string, text: string, spans: Span[], found: Match[], where: PickedLine, column: Column, old?: number)}<span class={`side ${kind}`}><span class="number">{number}</span><span class="clip">{@render code(marker, text, spans, found, where, column, old)}</span></span>{/snippet}
 
 <!-- A side with nothing on it, as the right side of a removed row has, or one whose row hasn't come. -->
 {#snippet blank(kind: string)}<span class={`side ${kind}`}></span>{/snippet}
@@ -287,7 +288,7 @@
   found: Match[],
   where: PickedLine,
 )}
-  {@render side(kind, old, " ", text, spans, found, where, "left")}{@render side(
+  {@render side(kind, old, " ", text, spans, found, where, "left", old)}{@render side(
     kind,
     line,
     " ",
@@ -296,6 +297,7 @@
     found,
     where,
     "right",
+    old,
   )}
 {/snippet}
 
@@ -463,6 +465,7 @@
             [],
             { kind: "line", file: at.file, line: at.new },
             null,
+            at.old,
           )}
         </div>
       {:else if at.kind === "pair"}

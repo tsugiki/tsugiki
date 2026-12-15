@@ -18,7 +18,7 @@ use tauri::ipc::Channel;
 use tsugiki_core::calls::{
     Calls, CloseAction, ItemFetch, OnThisMachine, PrFiles, SubmittedAt, UndoOutcome,
 };
-use tsugiki_core::definitions::{Answer, Index, ServerName, Waiting};
+use tsugiki_core::definitions::{Answer, Index, ServerName, SymbolOccurrence, Waiting};
 use tsugiki_core::diff::{DiffRow, HeadLine};
 use tsugiki_core::error::{Error, ErrorKind};
 use tsugiki_core::facts::activity::{ActionHistory, ActionHistoryPage, ShowMuted};
@@ -664,6 +664,17 @@ pub(crate) fn definitions(
         let _ = index.send(news);
     });
     crate::look_up_definition(lookup, &calls, (heard, indexed))
+}
+
+/// Other occurrences of the picked symbol in the same file, from a running language server (#839). Returns
+/// nothing while the server is stopped, unsupported or switching revisions for a definition lookup.
+#[tauri::command(async)]
+#[specta::specta]
+pub(crate) fn document_highlights(
+    lookup: crate::DefinitionLookup,
+    calls: State<'_, Calls>,
+) -> Result<Vec<SymbolOccurrence>, Error> {
+    crate::look_up_highlights(lookup, &calls)
 }
 
 /// Some lines of the file a hit is in, which the Definition peek shows (#439): a file of the Repository at

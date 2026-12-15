@@ -72,6 +72,7 @@ import {
   type ViewLine,
 } from "./file-view.svelte";
 import { HitCode, type CodePick } from "./hit-code.svelte";
+import { HighlightState } from "./highlights.svelte";
 import { type Answer as CommandAnswer, ask } from "./answer";
 import { hud, type Jump, type JumpTimer } from "./hud.svelte";
 import type { PanesState } from "./panes.svelte";
@@ -84,7 +85,15 @@ import {
   type Peek,
   type PeekLayout,
 } from "./peek";
-import { wordAt, type Column, type Pick, type Picked, type PickedLine, type Side } from "./pick";
+import {
+  wordAt,
+  type Column,
+  type Occurrence,
+  type Pick,
+  type Picked,
+  type PickedLine,
+  type Side,
+} from "./pick";
 import { waitForSpans } from "./spans-wait";
 
 export type PrFiles = PrFiles_Serialize;
@@ -405,6 +414,8 @@ export class PrFilesState {
   #lastSearch = 0;
   /** The word the user picked in the diff `view` shows. */
   #pick = $state.raw<Pick>();
+  /** Other occurrences of the word picked in the diff, from the language server (#839). */
+  #highlights = new HighlightState<{ file: number; side: Side }>();
   /** The Definition peek, while it shows. */
   #peek = $state.raw<Peek>();
   /** The place `[diff] peek` names now, which each new peek asks for (#459). */
@@ -570,6 +581,8 @@ export class PrFilesState {
    * answer opens or closes no file view the history would record for a PR not on show (#457). */
   stop() {
     this.#stopped = true;
+    this.#highlights.clear();
+    this.#fileView?.code.clearHighlights();
     this.#dropPeek();
     clearTimeout(this.#noticeTimer);
     for (const stop of this.#stopListening) stop();
@@ -607,9 +620,11 @@ export class PrFilesState {
       this.#found = undefined;
       this.#at = undefined;
       this.#matchRow = undefined;
-      // So do the pick, the peek under its line and the line Go to definition marked.
+      // So do the pick, its occurrences, the peek under its line and the line Go to definition marked.
       this.#pick = undefined;
       this.#pendingPick = undefined;
+      this.#highlights.clear();
+      this.#fileView?.code.clearHighlights();
       this.#diffScrollTop = 0;
       this.#dropPeek();
       this.marked = undefined;
@@ -1169,6 +1184,7 @@ export class PrFilesState {
    * returns the pick. With no word there, or no line the core has sent, it drops the pick. */
   pickWord(at: PickedLine, column: Column, offset: number, selected: boolean): Pick | undefined {
     this.#pendingPick = undefined;
+    const before = this.#pick;
     const view = this.view;
     const line = view?.state === "ready" ? this.#pickable(view, at) : undefined;
     const word = line && wordAt(line.text, offset);
@@ -1186,12 +1202,96 @@ export class PrFilesState {
             end: word.end,
             caret: selected ? null : offset,
           };
+    if (!(selected && samePickedWord(before, this.#pick))) this.#refreshHighlights();
     return this.#pick;
   }
 
   dropPick() {
     this.#pendingPick = undefined;
     this.#pick = undefined;
+    this.#highlights.clear();
+  }
+
+  /** Requests symbol occurrence highlights for the diff's current pick (#839). */
+  #refreshHighlights() {
+    const pick = this.#pick;
+    const view = this.view;
+    const file = pick !== undefined && view?.state === "ready" ? view.files[pick.file] : undefined;
+    if (pick === undefined || view?.state !== "ready" || file === undefined) {
+      this.#highlights.clear();
+      return;
+    }
+    const key = diffKey(view);
+    void this.#highlights.ask(
+      {
+        repository: this.#repository,
+        base: view.base,
+        head: view.head,
+        path: pathOf(file, pick.side),
+        side: pick.side,
+        line: pick.line,
+        column: pick.start,
+      },
+      { file: pick.file, side: pick.side },
+      () => !this.#stopped && this.#diff(this.view) === key && samePickedWord(this.#pick, pick),
+    );
+  }
+
+  /** Other occurrences of the picked symbol on the diff line `at` in `column`, with `old` as the base line
+   * number of an expanded gap line (#839). */
+  occurrencesIn(at: PickedLine, column: Column, old?: number): readonly Occurrence[] {
+    const current = this.#highlights.current;
+    const view = this.view;
+    if (current === undefined || view?.state !== "ready") return [];
+    const { file, side } = current.meta;
+    const line = this.#occurrenceLine(view, at, column, side, file, old);
+    return line === undefined ? [] : (current.byLine.get(line) ?? []);
+  }
+
+  /** The 1-based line number in `side` that diff line `at` in `column` maps to, if it belongs to `file`. */
+  #occurrenceLine(
+    view: Ready,
+    at: PickedLine,
+    column: Column,
+    side: Side,
+    file: number,
+    old: number | undefined,
+  ): number | undefined {
+    if (at.kind === "line") {
+      if (at.file !== file) return undefined;
+      return side === "base"
+        ? column === "right"
+          ? undefined
+          : old
+        : column === "left"
+          ? undefined
+          : at.line;
+    }
+    if (fileOf(view.files, at.row) !== file) return undefined;
+    const row = this.row(at.row);
+    if (row?.kind === "removed") return side === "base" ? row.old : undefined;
+    if (row?.kind === "added") return side === "head" ? row.new : undefined;
+    if (row?.kind === "context") {
+      return side === "base"
+        ? column === "right"
+          ? undefined
+          : row.old
+        : column === "left"
+          ? undefined
+          : row.new;
+    }
+    return undefined;
+  }
+
+  /** The commits the diff on show runs between, for `HitCode` highlight checks (#839). */
+  #ends(): DiffEnds | undefined {
+    const view = this.view;
+    return view?.state === "ready" ? { base: view.base, head: view.head } : undefined;
+  }
+
+  /** Builds `HitCode` tied to the PR's current diff ends so file views and peeks can highlight symbols. */
+  #hitCode(hit: Hit, index: number): HitCode {
+    return new HitCode(this.#repository, hit, index, () => this.#ends());
   }
 
   /** Picks the word at `offset` on `at`, or once its row's chunk arrives if it hasn't been read yet
@@ -1342,7 +1442,7 @@ export class PrFilesState {
       return;
     }
     const hit: RepositoryHit = { place, line, column: 0, text: "" };
-    const goal = await this.#goal(hit, view, new HitCode(this.#repository, hit, 0), undefined);
+    const goal = await this.#goal(hit, view, this.#hitCode(hit, 0), undefined);
     if (this.#diff(this.view) !== this.#diff(view)) return;
     if (goal === undefined) {
       this.#say(`No line of the diff shows ${path}:${String(line)}.`, NOTICE_MS);
@@ -1366,6 +1466,7 @@ export class PrFilesState {
     this.#peek = undefined;
     let to: CodeLocation;
     if (goal.kind === "file") {
+      this.#fileView?.code.clearHighlights();
       goal.view.code.pickAt(goal.line, goal.column);
       this.#fileView = goal.view;
       to = { kind: "file", view: goal.view, spot: this.#fileSpot(goal.view, goal.line, goal.column) };
@@ -1374,6 +1475,7 @@ export class PrFilesState {
       this.viewWantsFocus = true;
       to = { kind: "file", view: goal.view, spot: this.#fileSpot(goal.view, goal.line, goal.column) };
     } else {
+      this.#fileView?.code.clearHighlights();
       this.#fileView = undefined;
       this.#land(goal.landing, view, goal.column);
       this.diffWantsFocus = true;
@@ -1472,6 +1574,7 @@ export class PrFilesState {
    * as it shows on what the view covers or on another view. */
   openFileView(view: FileView) {
     this.#dropPeek();
+    this.#fileView?.code.clearHighlights();
     this.#historyMoved({ kind: "file", view });
     this.#fileView = view;
   }
@@ -1481,6 +1584,7 @@ export class PrFilesState {
    * comes, as the user may have moved on by then. A peek in the view closes with it (#457). */
   closeFileView() {
     this.#dropPeek();
+    this.#fileView?.code.clearHighlights();
     this.#historyMoved({ kind: "file", view: undefined });
     this.#fileView = undefined;
     this.diffWantsFocus = this.view?.state === "ready";
@@ -1495,6 +1599,7 @@ export class PrFilesState {
     this.#restoreSeq += 1;
     view?.code.retry();
     if (view !== this.#fileView || spot !== undefined) this.#dropPeek();
+    if (this.#fileView !== view) this.#fileView?.code.clearHighlights();
     this.#fileView = view;
     if (view !== undefined && spot !== undefined) {
       view.restore(spot);
@@ -1506,6 +1611,7 @@ export class PrFilesState {
    * lookup (#1236). Waits for the diff to load if the PR reopened. */
   restoreDiff(spot: DiffSpot) {
     this.#dropPeek();
+    this.#fileView?.code.clearHighlights();
     this.#fileView = undefined;
     this.#pendingPick = undefined;
     const seq = ++this.#restoreSeq;
@@ -1532,8 +1638,12 @@ export class PrFilesState {
 
   #applyDiffSpot(spot: DiffSpot) {
     this.#openFile(spot.file);
-    if (spot.caret.kind === "pick") this.#pick = spot.caret.pick;
-    else this.#pickAt(spot.at, this.#columnFor(spot.side), spot.caret.column);
+    if (spot.caret.kind === "pick") {
+      this.#pick = spot.caret.pick;
+      this.#refreshHighlights();
+    } else {
+      this.#pickAt(spot.at, this.#columnFor(spot.side), spot.caret.column);
+    }
     if (spot.scrollTop !== undefined && spot.mode === this.mode) {
       this.jump = { scrollTop: spot.scrollTop };
     } else if (spot.at.kind === "row") {
@@ -1711,7 +1821,7 @@ export class PrFilesState {
     const answered: Peek = {
       ...peek,
       lookup: { state: "answered", answer: answer.data },
-      ...(hit && { code: new HitCode(this.#repository, hit, 0) }),
+      ...(hit && { code: this.#hitCode(hit, 0) }),
     };
     return { peek: answered, lookup, view };
   }
@@ -1759,7 +1869,7 @@ export class PrFilesState {
     delete shown.code;
     const kept = peek.code && was && same && sameHit(was, same) ? peek.code : undefined;
     const hit = news.hits[0];
-    const code = kept ?? (hit && new HitCode(this.#repository, hit, 0));
+    const code = kept ?? (hit && this.#hitCode(hit, 0));
     const found: Answer = { state: "found", hits: news.hits };
     return { ...shown, lookup: { state: "answered", answer: found }, ...(code && { code }) };
   }
@@ -1772,7 +1882,8 @@ export class PrFilesState {
     const hit = hitsOf(peek)?.[index];
     const shown = peek?.code?.index === index && peek.code.problem === undefined;
     if (peek === undefined || hit === undefined || shown) return;
-    this.#peek = { ...peek, code: new HitCode(this.#repository, hit, index) };
+    peek.code?.clearHighlights();
+    this.#peek = { ...peek, code: this.#hitCode(hit, index) };
   }
 
   /** Looks up the word the user picked in the code of the hit the peek shows (#447), at that hit's commit,
@@ -1800,6 +1911,7 @@ export class PrFilesState {
       code: shown.code,
     };
     const asked = askedIn(peek.at, hit.place, pick, [...(peek.trail ?? []), crumb], peek.column);
+    shown.code.clearHighlights();
     const looked = await this.#lookUp(
       (looking) => {
         this.#peek = looking;
@@ -1822,9 +1934,11 @@ export class PrFilesState {
     const trail = peek?.trail ?? [];
     const crumb = trail[index];
     if (crumb === undefined) return;
+    this.#peek?.code?.clearHighlights();
     this.#unwatch(this.#lookups);
     this.#lookups = nextTicket();
     this.#stopGoing();
+    crumb.code.refreshHighlights();
     this.#peek = { ...crumb, trail: trail.slice(0, index) };
     this.peekFocus = "take";
   }
@@ -1841,6 +1955,7 @@ export class PrFilesState {
    * ty stops working on it, and so is one that has answered: the core may watch clangd's index for it, and
    * ask clangd again once the index is built (#680). */
   #dropPeek() {
+    this.#peek?.code?.clearHighlights();
     if (this.going || this.#peek !== undefined) void commands.cancelDefinitions(this.#lookups);
     this.#peek = undefined;
     this.#news = undefined;
@@ -2100,6 +2215,19 @@ function cycle(items: readonly number[], from: number, step: 1 | -1): number | u
   return step === 1
     ? (items.find((at) => at > from) ?? items[0])
     : (items.findLast((at) => at < from) ?? items.at(-1));
+}
+
+/** Whether two diff picks name the exact same symbol position. */
+function samePickedWord(one: Pick | undefined, other: Pick | undefined): boolean {
+  return (
+    one !== undefined &&
+    other !== undefined &&
+    one.file === other.file &&
+    one.side === other.side &&
+    one.line === other.line &&
+    one.start === other.start &&
+    one.end === other.end
+  );
 }
 
 /** The path of `file` on `side`: its old path at the base for a rename, and its path otherwise. */

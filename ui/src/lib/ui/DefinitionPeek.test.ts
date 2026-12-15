@@ -13,6 +13,8 @@ vi.mock("$lib/data/bindings", () => ({
   commands: {
     definitionCode: () => new Promise(() => {}),
     definitionSpans: () => new Promise(() => {}),
+    documentHighlights: () => Promise.resolve({ status: "ok", data: [] }),
+    cancelHighlights: () => Promise.resolve(),
   },
 }));
 

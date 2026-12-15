@@ -22,7 +22,7 @@ use tsugiki_core::build::Build;
 use tsugiki_core::calls::{Calls, ItemFetch, PrFiles, UndoOutcome};
 use tsugiki_core::definitions::{
     Answer, Code, DiffEnd, HitFile, HitLines, Lookup, OnIndex, OnWaiting, ServerName, ServerRow,
-    Ticket,
+    SymbolOccurrence, Ticket,
 };
 use tsugiki_core::diff::{DiffOf, DiffRow, Found, HeadLine, PrAt};
 use tsugiki_core::error::{Error, ErrorKind};
@@ -935,6 +935,14 @@ fn cancel_definitions(ticket: Ticket, calls: State<'_, Calls>) {
     calls.cancel_definitions(ticket);
 }
 
+/// Cancels the highlight request with `ticket`, as when the user picks another word or clears the pick
+/// (#839).
+#[tauri::command]
+#[specta::specta]
+fn cancel_highlights(ticket: Ticket, calls: State<'_, Calls>) {
+    calls.cancel_highlights(ticket);
+}
+
 /// What became of a query the window asked the text search for (#686).
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -991,6 +999,24 @@ fn text_search_cancel(id: SearchId, search: State<'_, TextSearch>) {
     search.cancel(id);
 }
 
+impl DefinitionLookup {
+    fn parse(self) -> Result<(Lookup, Ticket), Error> {
+        let at = LookupAt {
+            base: commit(&self.base)?,
+            head: commit(&self.head)?,
+        };
+        let lookup = Lookup {
+            repository: RepositoryName::parse(&self.repository)?,
+            at,
+            path: self.path,
+            side: self.side,
+            line: self.line,
+            column: self.column,
+        };
+        Ok((lookup, self.ticket))
+    }
+}
+
 /// Where `lookup`'s word is defined. `hearing` holds the listeners to what the lookup waits for, as the
 /// peek says (#440), and to how the index of a server that answers while it builds it goes (#680).
 fn look_up_definition(
@@ -998,20 +1024,17 @@ fn look_up_definition(
     calls: &Calls,
     hearing: (OnWaiting, OnIndex),
 ) -> Result<Answer, Error> {
-    let at = LookupAt {
-        base: commit(&lookup.base)?,
-        head: commit(&lookup.head)?,
-    };
-    let ticket = lookup.ticket;
-    let lookup = Lookup {
-        repository: RepositoryName::parse(&lookup.repository)?,
-        at,
-        path: lookup.path,
-        side: lookup.side,
-        line: lookup.line,
-        column: lookup.column,
-    };
+    let (lookup, ticket) = lookup.parse()?;
     calls.look_up(lookup, ticket, hearing)
+}
+
+/// Other occurrences of `lookup`'s symbol in the same file, from a running language server (#839).
+fn look_up_highlights(
+    lookup: DefinitionLookup,
+    calls: &Calls,
+) -> Result<Vec<SymbolOccurrence>, Error> {
+    let (lookup, ticket) = lookup.parse()?;
+    Ok(calls.document_highlights(lookup, ticket))
 }
 
 /// The file a hit is in, as the window names it to read its code (#439).
@@ -1278,6 +1301,8 @@ pub fn specta_builder<R: tauri::Runtime>() -> Builder<R> {
             slow_commands::close_on_github,
             slow_commands::definitions,
             cancel_definitions,
+            slow_commands::document_highlights,
+            cancel_highlights,
             language_servers,
             slow_commands::open_server_log,
             slow_commands::definition_code,

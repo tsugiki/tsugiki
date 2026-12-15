@@ -21,6 +21,7 @@ pub use client::{
 };
 pub use process::{Launch, set_up, version_of, windowless};
 pub use types::{
-    Definitions, Diagnostic, Diagnostics, Language, Location, LocationLink, Position, Progress,
-    ProgressToken, Range, ServerInfo, Severity, Status, Uri, WorkDone,
+    Definitions, Diagnostic, Diagnostics, DocumentHighlight, HighlightKind, Language, Location,
+    LocationLink, Position, Progress, ProgressToken, Range, ServerInfo, Severity, Status, Uri,
+    WorkDone,
 };

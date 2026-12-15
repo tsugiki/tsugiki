@@ -159,6 +159,35 @@ impl From<DefinitionReply> for Definitions {
     }
 }
 
+/// One occurrence of a symbol in the same document, as `textDocument/documentHighlight` answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub struct DocumentHighlight {
+    pub range: Range,
+    pub kind: Option<HighlightKind>,
+}
+
+/// How an occurrence uses the symbol, when the server says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "u8")]
+pub enum HighlightKind {
+    Text,
+    Read,
+    Write,
+}
+
+impl TryFrom<u8> for HighlightKind {
+    type Error = String;
+
+    fn try_from(number: u8) -> Result<Self, String> {
+        match number {
+            1 => Ok(Self::Text),
+            2 => Ok(Self::Read),
+            3 => Ok(Self::Write),
+            other => Err(format!("{other} isn't a document highlight's kind")),
+        }
+    }
+}
+
 /// The server's name and version, from its answer to `initialize`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct ServerInfo {
@@ -171,6 +200,17 @@ pub struct ServerInfo {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct InitializeResult {
     pub(crate) server_info: Option<ServerInfo>,
+    #[serde(default)]
+    pub(crate) capabilities: Value,
+}
+
+/// Whether a server's `capabilities` say it answers `textDocument/documentHighlight`: `true`, or a
+/// `DocumentHighlightOptions` object. `false`, `null`, missing, or any other shape means it doesn't.
+pub(crate) fn supports_document_highlight(capabilities: &Value) -> bool {
+    matches!(
+        capabilities.get("documentHighlightProvider"),
+        Some(Value::Bool(true) | Value::Object(_))
+    )
 }
 
 /// Whether a server's answer to `initialize` says it hears `workspace/didChangeWorkspaceFolders`. Only

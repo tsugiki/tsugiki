@@ -3,10 +3,22 @@
 Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.md](../../CONTEXT.md).
 
 - A click on a word in the Files tab's diff puts the caret on it, and a double-click selects it. The picked
-  word is highlighted, but its other matches in the diff aren't. A word is a run of letters, digits and
-  underscores. Any line of code from the **Mirror** takes a pick: added, removed, unchanged or expanded, in
-  either view. A thread's snippet on the Conversation tab doesn't. A click on no word drops the pick, and a
-  drag still selects text to copy.
+  word is highlighted, and when a language server for the file's language is running on the PR's **Lookup
+  checkout** and advertises `documentHighlightProvider`, Tsugiki asks it for `textDocument/documentHighlight`
+  and marks the same symbol's other occurrences in that file (#839). Two variables with the same name in
+  different scopes stay distinct. A word is a run of letters, digits and underscores. Any line of code from
+  the **Mirror** takes a pick: added, removed, unchanged or expanded, in either view. A removed line asks at
+  the base, and an added, unchanged or expanded line asks at the head; unified diffs map unchanged rows to
+  whichever revision was asked, while side-by-side diffs paint base ranges on the left half and head ranges
+  on the right. A range in a collapsed gap appears once its row expands, leaving gaps collapsed. A pick while
+  the server is stopped, starting, unsupported or unavailable highlights the picked word alone, as do an
+  empty or failed reply and peek code outside the Repository. Picking another word or clearing the pick drops
+  the old occurrences, cancels any in-flight highlight request and ignores late replies. Highlight requests
+  run apart from `F12` and `Alt+F12`: a click never cancels a pending definition lookup and leaves only the
+  picked word highlighted when it would switch open documents to the other revision while a definition
+  lookup waits on that server; an explicit definition lookup cancels a pending highlight request before
+  switching revisions. A thread's snippet on the Conversation tab takes no pick. A click on no word drops the
+  pick, and a drag still selects text to copy.
 
 - **Go to definition** (`F12`) and **Definition peek** (`Alt+F12`) ask a language server where the picked
   word is defined: ty for Python, clangd for C and rust-analyzer for Rust
@@ -217,8 +229,10 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   file view they closed. A click on the PR's row while a file view shows is a step too: it switches tabs, as
   it does from the diff, and the file view stays behind in the history.
 - The user follows symbols in the file view as in the diff (#457). A click puts the caret on a word and a
-  double-click selects it, and only the picked word is highlighted. `F12` and `Ctrl+click` (`Cmd+click` on
-  macOS) look it up at the view's commit and side, and the line over the diff shows in the view's header.
+  double-click selects it; the picked word is highlighted, and a running server highlights its other
+  occurrences in the file at the view's commit and side (#839), as in the diff and the Definition peek. `F12`
+  and `Ctrl+click` (`Cmd+click` on macOS) look it up at the view's commit and side, and the line over the
+  diff shows in the view's header.
   The core looks up at the commits of the diff on show, so a view at a commit the PR has moved on from
   says so there for 4 seconds instead, as its lines would name other text.
   - A single hit in the same file scrolls the view there, marks that line in place of the one marked before,

@@ -122,7 +122,10 @@ Decided in [#374](https://github.com/tsugiki/tsugiki/issues/374), with the proto
   does, and so does anything with the `mono` class. The diff and the code of the file view and the
   Definition peek take 12 px from the `code-lines` class, so a file shows at one size wherever it is drawn.
   A thread or a peek under one of their lines takes it too, and a peek split below them doesn't. The line Go
-  to definition lands on takes the `landed` class in all three. Text in the UI font inside code, such as a
+  to definition lands on takes the `landed` class in all three. The picked word takes the `picked` class (a
+  25% tint of `accent`), and other occurrences of the same symbol take the `occurrence` class (a quieter 14%
+  tint of `accent`, the same for reads and writes in light and dark themes, #839). Text in the UI font inside
+  code, such as a
   review thread in the diff, takes the `sans` class. Descriptions, comments and other long text take the
   `reading` class, a line height of 1.5. A key in `<kbd>` keeps the UI font. No component names a font
   family of its own, and a test fails on one that does.
@@ -166,7 +169,7 @@ A core test fails when this table and the built-in Themes disagree.
 | `selection_active` | The Issue list's row under the cursor while the list holds the focus | `#e8e8e8` | `#ebdbb2` | `#04395e` | `#504945` |
 | `selection_inactive` | That row while the focus is elsewhere | `#e4e6f1` | `#f2e5bc` | `#37373d` | `#3c3836` |
 | `focus_border` | The line along the top of the pane that holds the focus | `#005fb8` | `#076678` | `#0078d4` | `#458588` |
-| `accent` | The bar and the title of an item that Needs attention, focus borders, PR numbers, links and a Review request in the Detail pane, the open tab's line, and as a tint, hunk headers and the diff's Show more rows | `#005fb8` | `#076678` | `#4daafc` | `#83a598` |
+| `accent` | The bar and the title of an item that Needs attention, focus borders, PR numbers, links and a Review request in the Detail pane, the open tab's line, and as a tint, hunk headers, the diff's Show more rows, the picked word and its other symbol occurrences | `#005fb8` | `#076678` | `#4daafc` | `#83a598` |
 | `add` | Added lines, as a tint | `#48a14d` | `#79740e` | `#2ea043` | `#b8bb26` |
 | `del` | Removed lines, as a tint | `#e51400` | `#9d0006` | `#f85149` | `#fb4934` |
 | `find` | The search's matches in the diff, as a tint | `#f8c94a` | `#d79921` | `#9e6a03` | `#d79921` |

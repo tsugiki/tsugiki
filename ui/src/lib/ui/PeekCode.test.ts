@@ -3,16 +3,23 @@ import { tick } from "svelte";
 import { expect, it, vi } from "vitest";
 import { HitCode } from "$lib/state/hit-code.svelte";
 import { ok } from "$lib/testing/fixtures";
-import { clickAt } from "$lib/testing/helpers";
+import { clickAt, pickedWords as picked } from "$lib/testing/helpers";
 import PeekCode from "./PeekCode.svelte";
 
 const core = vi.hoisted(() => ({
   definitionCode: vi.fn(() => new Promise(() => {})),
   definitionSpans: vi.fn(() => new Promise(() => {})),
+  documentHighlights: vi.fn<() => Promise<unknown>>(() => Promise.resolve(ok([]))),
+  cancelHighlights: vi.fn(() => Promise.resolve()),
 }));
 
 vi.mock("$lib/data/bindings", () => ({
-  commands: { definitionCode: core.definitionCode, definitionSpans: core.definitionSpans },
+  commands: {
+    definitionCode: core.definitionCode,
+    definitionSpans: core.definitionSpans,
+    documentHighlights: core.documentHighlights,
+    cancelHighlights: core.cancelHighlights,
+  },
 }));
 
 const hit = {
@@ -71,12 +78,6 @@ const codeOf = async (line: number) =>
     expect(code?.textContent).not.toBe("");
     return code as Element;
   });
-
-/** The pieces of the word picked on each line, joined up around the caret. */
-const picked = () =>
-  [...document.querySelectorAll(".text")]
-    .filter((code) => code.querySelector(".picked") !== null)
-    .map((code) => [...code.querySelectorAll(".picked")].map((piece) => piece.textContent).join(""));
 
 /** A peek's code of `hit`'s file, which reads `x = width` and `def area(self):`, with its keyword and its
  * function's name highlighted. `ongo` hears a Ctrl+click on a word, as in the file view. */
@@ -225,4 +226,35 @@ it("keeps the focus on the code when its file turns out unreadable, so the keys 
   expect(screen.getByRole("alert").textContent).toBe("Tsugiki couldn't read Lib/a.py");
   expect(region.isConnected).toBe(true);
   expect(document.activeElement).toBe(region);
+});
+
+it("highlights other occurrences of the picked symbol and keeps double-click selection on the picked word alone", async () => {
+  core.definitionCode.mockResolvedValueOnce(ok({ count: 3, lines: ["i = 1", "return i + i", "other = 2"] }));
+  core.definitionSpans.mockResolvedValueOnce(ok([[], [], []]));
+  core.documentHighlights.mockResolvedValueOnce(
+    ok([
+      { line: 1, start: 0, end: 1 },
+      { line: 2, start: 7, end: 8 },
+      { line: 2, start: 11, end: 12 },
+    ]),
+  );
+  const code = new HitCode("python/cpython", hit, 0, () => ({ base: "base", head: "abc" }));
+  render(PeekCode, { code, mark: { line: 1 } });
+
+  const line1 = await codeOf(1);
+  await clickAt(line1, 0);
+  await vi.waitFor(() => {
+    expect([...document.querySelectorAll(".occurrence")].map((el) => el.textContent)).toEqual(["i", "i"]);
+  });
+  // The picked word keeps `.picked` alone (no `.occurrence`), and double-click selects only it.
+  expect(picked()).toEqual(["i"]);
+  expect(line1.querySelectorAll(".occurrence")).toHaveLength(0);
+  await fireEvent.dblClick(line1, { detail: 2 });
+  await tick();
+  expect(getSelection()?.toString()).toBe("i");
+
+  // Dropping the pick clears every occurrence.
+  code.dropPick();
+  await tick();
+  expect(document.querySelectorAll(".occurrence")).toHaveLength(0);
 });

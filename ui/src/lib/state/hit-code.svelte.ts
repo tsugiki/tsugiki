@@ -5,9 +5,18 @@
 // until the core has parsed the file, and the spans paint them when they come.
 
 import { SvelteMap } from "svelte/reactivity";
-import { commands, type CodeFile, type DefinitionCode, type Hit, type Span } from "$lib/data/bindings";
+import {
+  commands,
+  type CodeFile,
+  type DefinitionCode,
+  type Hit,
+  type Place,
+  type Span,
+} from "$lib/data/bindings";
 import { ask } from "./answer";
-import { wordAt, type Picked } from "./pick";
+import { diffKey, type DiffEnds } from "./diff-ends";
+import { HighlightState } from "./highlights.svelte";
+import { wordAt, type Occurrence, type Picked } from "./pick";
 import { waitForSpans } from "./spans-wait";
 
 /** How many lines the window asks the core for at a time. */
@@ -54,12 +63,62 @@ export class HitCode {
   /** This hit's place among the lookup's hits, counted from 0. The peek shows the hit whose code it holds. */
   readonly index: number;
   readonly #repository: string;
+  readonly #place: Place;
   readonly #file: CodeFile;
+  readonly #diffEnds: (() => DiffEnds | undefined) | undefined;
+  #highlights = new HighlightState<null>();
 
-  constructor(repository: string, hit: Hit, index: number) {
+  constructor(repository: string, hit: Hit, index: number, diffEnds?: () => DiffEnds | undefined) {
     this.index = index;
     this.#repository = repository;
+    this.#place = hit.place;
     this.#file = codeFile(hit);
+    this.#diffEnds = diffEnds;
+  }
+
+  /** Other occurrences of the picked symbol on line `line`, counted from 1 (#839). */
+  occurrencesOn(line: number): readonly Occurrence[] {
+    return this.#highlights.current?.byLine.get(line) ?? [];
+  }
+
+  /** Clears symbol occurrence highlights and cancels any in-flight highlight request (#839). */
+  clearHighlights() {
+    this.#highlights.clear();
+  }
+
+  /** Requests symbol occurrence highlights for the current pick against the current diff (#839). */
+  refreshHighlights() {
+    const pick = this.pick;
+    const ends = this.#diffEnds?.();
+    if (pick === undefined || this.#place.kind !== "repository" || ends === undefined) {
+      this.#highlights.clear();
+      return;
+    }
+    const expected = this.#place.side === "base" ? ends.base : ends.head;
+    if (this.#place.commit !== expected) {
+      this.#highlights.clear();
+      return;
+    }
+    const { line, start } = pick;
+    const key = diffKey(ends);
+    void this.#highlights.ask(
+      {
+        repository: this.#repository,
+        base: ends.base,
+        head: ends.head,
+        path: this.#place.path,
+        side: this.#place.side,
+        line,
+        column: start,
+      },
+      null,
+      () => {
+        const now = this.#diffEnds?.();
+        return (
+          now !== undefined && diffKey(now) === key && this.pick?.line === line && this.pick.start === start
+        );
+      },
+    );
   }
 
   /** Line `line`'s text, counted from 1, once its chunk has come. */
@@ -78,6 +137,7 @@ export class HitCode {
    * (#437), and returns the pick. With no word there, or a line not read yet, it drops the pick. */
   pickWord(line: number, offset: number, selected: boolean): CodePick | undefined {
     this.#pendingPick = undefined;
+    const before = this.pick;
     const text = this.line(line) ?? "";
     const word = wordAt(text, offset);
     this.pick = word && {
@@ -87,6 +147,14 @@ export class HitCode {
       end: word.end,
       caret: selected ? null : offset,
     };
+    const sameSelected =
+      selected &&
+      before !== undefined &&
+      this.pick !== undefined &&
+      before.line === this.pick.line &&
+      before.start === this.pick.start &&
+      before.end === this.pick.end;
+    if (!sameSelected) this.refreshHighlights();
     return this.pick;
   }
 
@@ -101,12 +169,14 @@ export class HitCode {
   dropPick() {
     this.#pendingPick = undefined;
     this.pick = undefined;
+    this.#highlights.clear();
   }
 
   /** Restores a saved pick and cancels any caret waiting on a chunk (#1236). */
   restorePick(pick: CodePick | undefined) {
     this.#pendingPick = undefined;
     this.pick = pick;
+    this.refreshHighlights();
   }
 
   /** Registers how to read the mounted code region's live `scrollTop`, returning a cleanup that keeps the

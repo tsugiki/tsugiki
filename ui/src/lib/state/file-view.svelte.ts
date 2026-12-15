@@ -36,12 +36,14 @@ export class FileView {
     this.landing = { line };
   }
 
-  /** Lands Go to definition on line `line` at column `column`, in UTF-16 code units: the view marks the line
-   * and scrolls to it from wherever the user left it, and the caret moves to the word there, so the next
-   * `F12` looks up from it. A line not read yet takes the caret once its chunk arrives. */
-  land(line: number, column: number) {
+  /** Lands on line `line`, marking it and scrolling to it from wherever the user left it (#457, #1238).
+   * With `column`, in UTF-16 code units, the caret moves to the word there (or once its chunk arrives) so
+   * the next `F12` looks up from it. Without `column`, as for a search match, any pending pick clears and
+   * the current pick stays. */
+  land(line: number, column?: number) {
     this.code.scrollTop = undefined;
-    this.code.pickAt(line, column);
+    if (column !== undefined) this.code.pickAt(line, column);
+    else this.code.cancelPendingPick();
     this.landing = { line };
   }
 
@@ -71,7 +73,7 @@ export type DiffSpot = {
   line: number;
   at: PickedLine;
   side: DiffEnd;
-  caret: DiffCaret;
+  caret: DiffCaret | undefined;
   scrollTop: number | undefined;
   mode: FilesMode;
 };

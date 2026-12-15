@@ -147,7 +147,14 @@ it("marks the line it opened on, then each line Go to definition lands on, with 
   const pickAt = vi.fn();
   const restorePick = vi.fn();
   const dropPick = vi.fn();
-  const code = { scrollTop: 400, pickAt, restorePick, dropPick } as unknown as HitCode;
+  const cancelPendingPick = vi.fn();
+  const code = {
+    scrollTop: 400,
+    pickAt,
+    restorePick,
+    dropPick,
+    cancelPendingPick,
+  } as unknown as HitCode;
   const view = new FileView(place("Lib/eggs.py", "base"), 4, code);
   const opened = view.landing;
 
@@ -164,6 +171,14 @@ it("marks the line it opened on, then each line Go to definition lands on, with 
     [30, 6],
     [30, 6],
   ]);
+
+  // Landing without a column (as for a search match) marks the line and cancels any pending pick without
+  // picking a word.
+  code.scrollTop = 240;
+  view.land(14);
+  expect([view.landing, code.scrollTop]).toEqual([{ line: 14 }, undefined]);
+  expect(cancelPendingPick).toHaveBeenCalledOnce();
+  expect(pickAt).toHaveBeenCalledTimes(2);
 
   const savedPick = { line: 12, word: "foo", start: 4, end: 7, caret: 5 };
   view.restore({ line: 12, caret: { kind: "pick", pick: savedPick }, scrollTop: 180 });

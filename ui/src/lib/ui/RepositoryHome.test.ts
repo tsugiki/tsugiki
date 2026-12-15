@@ -2281,6 +2281,8 @@ const eggsView = (path = "Lib/eggs.py") => {
     clearHighlights: () => {},
     attachScroll: () => () => {},
     pickAt: () => undefined,
+    hasPendingPick: false,
+    cancelPendingPick: () => {},
     dropPick: () => {},
     restorePick: () => {},
     currentScrollTop: undefined,
@@ -2513,7 +2515,7 @@ it("adds a history entry for a file view F12 opens from another, and Alt+← com
 
 /** Opens PR #160662's Files tab with a real multi-line diff in `Lib/gc.py` (120 rows) so F12 jumps run
  * end-to-end through `PrFilesState.#go` and `RepositoryHome`'s shared history (#1236). */
-const openJumpDiff = async () => {
+const openJumpDiff = async (extra: Partial<Parameters<typeof diffFile>[2]> = {}) => {
   const diffRows = [
     {
       kind: "file" as const,
@@ -2531,7 +2533,7 @@ const openJumpDiff = async () => {
   core.pullRequestFiles.mockResolvedValue(
     ok(
       readyFiles(diffRows.length, {
-        files: [diffFile("Lib/gc.py", 0, { change: { kind: "lines", added: 118, removed: 0 } })],
+        files: [diffFile("Lib/gc.py", 0, { change: { kind: "lines", added: 118, removed: 0 }, ...extra })],
       }),
     ),
   );
@@ -2969,6 +2971,117 @@ it("goes to the definition with F12 and opens the peek with Alt+F12 from the fil
 
   expect(goToDefinition).toHaveBeenCalledTimes(1);
   expect(peekDefinition).toHaveBeenCalledTimes(1);
+});
+
+it("picks the destination word in a file view once its chunk loads, and keeps a user click that arrived first", async () => {
+  const { diff } = await openJumpDiff();
+  await clickAt(diff.querySelector('[data-row="2"]') as Element, 6);
+
+  // Hold back chunk 0 of the new file view; once delivered, the destination word `fn_10` gets the caret.
+  let deliverFirst: (value: unknown) => void = () => {};
+  core.definitionCode.mockReturnValueOnce(new Promise((resolve) => (deliverFirst = resolve)));
+  core.definitions.mockResolvedValueOnce(ok({ state: "found", hits: [repoHit("Lib/eggs.py", "base", 10)] }));
+  await press("F12");
+  const fileView = await screen.findByRole("region", { name: "File view" });
+  expect(pickedWordIn(fileView)).toBe("");
+
+  deliverFirst(
+    ok({
+      count: 300,
+      lines: Array.from({ length: 200 }, (_, i) => `def fn_${String(i + 1)}():`),
+    }),
+  );
+  await vi.waitFor(() => {
+    expect([pickedFileLine(fileView), pickedWordIn(fileView)]).toEqual(["10", "fn_10"]);
+  });
+  expect(fileView.querySelector(".caret")).not.toBeNull();
+
+  // Pressing F12 again uses `fn_10` without an intervening mouse click, and lands in chunk 1 (held back).
+  let deliverSecond: (value: unknown) => void = () => {};
+  core.definitionCode.mockReturnValueOnce(new Promise((resolve) => (deliverSecond = resolve)));
+  core.definitions.mockResolvedValueOnce(ok({ state: "found", hits: [repoHit("Lib/eggs.py", "base", 250)] }));
+  await press("F12");
+  await vi.waitFor(() => {
+    expect(core.definitionCode).toHaveBeenCalledTimes(2);
+  });
+  expect(core.definitions.mock.calls[1]?.[0]).toMatchObject({
+    path: "Lib/eggs.py",
+    side: "base",
+    line: 10,
+    column: 4,
+  });
+  // Before chunk 1 arrives, scroll back to chunk 0 and click another loaded word (`fn_5`).
+  const scroller = fileView.querySelector<HTMLElement>("[data-scrolls]") as HTMLElement;
+  scroller.scrollTop = 0;
+  await fireEvent.scroll(scroller);
+  await vi.waitFor(() => {
+    expect(fileView.querySelector('[data-code-line="5"]')).not.toBeNull();
+  });
+  await clickAt(fileView.querySelector('[data-code-line="5"]') as Element, 6);
+  expect([pickedFileLine(fileView), pickedWordIn(fileView)]).toEqual(["5", "fn_5"]);
+
+  // Deliver chunk 1: the user's pick stays on `fn_5` and ignores the superseded landing at line 250.
+  deliverSecond(
+    ok({
+      count: 300,
+      lines: Array.from({ length: 100 }, (_, i) => `def fn_${String(201 + i)}():`),
+    }),
+  );
+  await settled();
+  expect([pickedFileLine(fileView), pickedWordIn(fileView)]).toEqual(["5", "fn_5"]);
+});
+
+it("opens a hit from Definition peek with the caret on the right side, and marks unverified expanded base hits alone", async () => {
+  const { diff } = await openJumpDiff({ rest: { old: 119, new: 119 } });
+  await clickAt(diff.querySelector('[data-row="2"]') as Element, 6);
+
+  // Open a diff hit from Definition peek with Enter: picks the destination word so F12 follows it without a
+  // click.
+  core.definitions.mockResolvedValueOnce(
+    ok({
+      state: "found",
+      hits: [repoHit("Lib/gc.py", "head", 49), repoHit("Lib/gc.py", "head", 60)],
+    }),
+  );
+  await press("F12");
+  const hits = await screen.findByRole("listbox", { name: "Definitions" });
+  core.pullRequestRow.mockResolvedValueOnce(ok({ kind: "row", row: 50 }));
+  await fireEvent.keyDown(hits, { key: "Enter" });
+  await vi.waitFor(() => {
+    expect([pickedDiffRow(diff), pickedWordIn(diff)]).toEqual(["50", "sym_49"]);
+  });
+  expect(diff.querySelector(".caret")).not.toBeNull();
+
+  // Pressing F12 again uses `sym_49` without clicking; a base hit on an expanded head row with mismatched
+  // text marks the line alone without picking a word.
+  core.definitions.mockResolvedValueOnce(
+    ok({
+      state: "found",
+      hits: [{ ...repoHit("Lib/gc.py", "base", 120, 4), text: "def old_sym():" }],
+    }),
+  );
+  core.pullRequestRow.mockResolvedValueOnce(ok({ kind: "hidden", file: 0, head_line: 120 }));
+  core.pullRequestLines.mockResolvedValueOnce(
+    ok(
+      Array.from({ length: 7 }, (_, i) => ({
+        text: `def head_line_${String(117 + i)}():`,
+        spans: [],
+      })),
+    ),
+  );
+  await press("F12");
+  await vi.waitFor(() => {
+    expect(diff.querySelector('[data-line="120"]')).not.toBeNull();
+  });
+  expect(core.definitions.mock.calls[1]?.[0]).toMatchObject({
+    path: "Lib/gc.py",
+    side: "head",
+    line: 49,
+    column: 4,
+  });
+  expect(diff.querySelector(".mark.landed")).not.toBeNull();
+  expect(pickedWordIn(diff)).toBe("");
+  expect(diff.querySelector(".caret")).toBeNull();
 });
 
 it("closes the Definition peek with Escape before the search, and the search before the PR", async () => {

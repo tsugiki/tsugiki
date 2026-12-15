@@ -189,18 +189,24 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
 - The hits are counted once the window has applied what the core said of clangd's index before the
   answer. If the index is built while the core finds a single hit's row and names other places, the peek
   opens on those instead of going to the old hit.
-- A single hit on a line a hunk shows: the diff scrolls there, opening the file if it is collapsed, moves the
-  caret to the word the hit names (once its chunk has come), and marks the line for a moment. A hit at the
-  head lands on the line's new side, and one at the base on its old side, which side by side marks only that
-  half. The core finds the row in the diff on show, from the hit's path and line at its side, the old path
-  for a renamed file at the base.
+- A single hit on a line a hunk shows: the diff scrolls there, opening the file if it is collapsed, picks the
+  word at the hit's UTF-16 column on that side with the caret in place as a click would (so the next `F12`
+  asks from it without a click), and marks the line for a moment (#1238). A hit at the head lands on the
+  line's new side, and one at the base on its old side, which side by side marks and picks only that half. If
+  no word sits at that column, or the row doesn't show that side, the line marker shows alone. While the
+  row's chunk is still loading, the pending pick stays tied to that landing and applies once the chunk
+  arrives; navigating away, a newer landing, or an intervening click or clear drops it. The core finds the
+  row in the diff on show, from the hit's path and line at its side, the old path for a renamed file at the
+  base.
 - A single hit on a line of a changed file that no hunk shows: the diff opens the lines around it as it
   does for a thread on such a line, 3 either side with buttons above and below for the rest of the gap,
   then scrolls there and marks the line as above. The core finds the line's number at the head, which a
   hit at the base maps to through the gap or the end of the file that hides it. The lines come from
   the **Mirror** at the PR's head, as expanding a gap does, so this works offline at any commit the Mirror
-  holds. The line over the diff says it searches until they come, and Esc stops it then too. If they don't
-  come, as the read failed or the file ends before the line, it opens the peek on the hit instead, and
+  holds. A hit at the head picks the word at its column on the expanded row; a hit at the base picks a word
+  there only when the hit's line text matches the head text the row displays, and otherwise marks the line
+  alone (#1238). The line over the diff says it searches until they come, and Esc stops it then too. If they
+  don't come, as the read failed or the file ends before the line, it opens the peek on the hit instead, and
   Open there says "No line of the diff shows path:line." for 4 seconds.
 - With no hit, the line over the diff says "No definition of X at abc1234." for 4 seconds.
 - A single hit in a file the PR doesn't change opens the file view: that
@@ -208,7 +214,11 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   mode alone changes, as the diff shows none of its lines. The window tells these files from the diff's
   list of files, by the new path at the head and the old path at the base, and asks the core for no row in
   them. The header says "← Back to PR #N's diff", the path, "at abc1234 · the PR's base of PR #N" (or head),
-  and Read-only. The hit's line sits 3 rows from the top, and the view marks it.
+  and Read-only. The hit's line sits 3 rows from the top; the view marks it and picks the word at the hit's
+  UTF-16 column once its chunk arrives (#1238), so the next `F12` asks from it without a click. Navigating
+  away, a newer landing, or an intervening click or clear drops a pending pick before its chunk arrives.
+  Opening a Text search match in the diff or a file view still scrolls to and marks its line without picking
+  a word there.
 - The file view shows the peek's code: the window asks the core for 200 lines at a time near the rows that
   show, read from the **Mirror** at the hit's commit, so `Objects/unicodeobject.c` opens without waiting for
   all of it, and it works offline at any commit the Mirror holds. Its lines are highlighted, sized and

@@ -182,7 +182,7 @@ type Landing = { at: LineInDiff; side: DiffEnd };
 /** Where Go to definition goes: a line of the diff, the file view of a file the PR doesn't change, or
  * another line of the file view it went from (#457). */
 type Goal =
-  | { kind: "diff"; landing: Landing; path: string; line: number; column: number }
+  | { kind: "diff"; landing: Landing; path: string; line: number; column: number; text: string }
   | { kind: "file"; view: FileView; line: number; column: number }
   | { kind: "line"; view: FileView; line: number; column: number };
 
@@ -429,8 +429,8 @@ export class PrFilesState {
   #readDiffScroll: (() => number) | undefined;
   /** The last known `scrollTop` of the diff scroller (#1236). */
   #diffScrollTop = 0;
-  /** A diff caret waiting for its row's chunk to arrive (#1236). */
-  #pendingPick: { at: PickedLine; column: Column; offset: number } | undefined;
+  /** A diff caret waiting for its row's chunk to arrive (#1236, #1238). */
+  #pendingPick: { at: { kind: "row"; row: number }; side: DiffEnd; offset: number } | undefined;
   /** A diff history stop waiting for the diff to load before it can be restored (#1236). */
   #restoring: DiffSpot | undefined;
   /** Monotonic sequence for async diff history restores so a newer move cancels an earlier one (#1236). */
@@ -581,6 +581,7 @@ export class PrFilesState {
    * answer opens or closes no file view the history would record for a PR not on show (#457). */
   stop() {
     this.#stopped = true;
+    this.cancelPendingPick();
     this.#highlights.clear();
     this.#fileView?.code.clearHighlights();
     this.#dropPeek();
@@ -747,6 +748,7 @@ export class PrFilesState {
     this.#turnTo(page);
     this.#current = id;
     this.#threadFrom = undefined;
+    this.#pendingPick = undefined;
     this.jump = { id };
   }
 
@@ -915,6 +917,7 @@ export class PrFilesState {
     const first = this.threads.findIndex((thread) => rank(pageOf(thread, view.files)) >= rank(page));
     this.#current = undefined;
     this.#threadFrom = (first === -1 ? this.threads.length : first) - 0.5;
+    this.#pendingPick = undefined;
     this.jump = { page };
   }
 
@@ -1007,6 +1010,7 @@ export class PrFilesState {
 
   /** Scrolls to the diff's row `row`, and opens the file among `files` it is in if that is collapsed. */
   #moveTo(files: DiffFile[], row: number) {
+    this.#pendingPick = undefined;
     this.#openFile(fileOf(files, row));
     this.jump = { row };
   }
@@ -1014,6 +1018,7 @@ export class PrFilesState {
   /** Scrolls to line `line` at the head of file `file`, which a gap or the file's end shows, and opens the
    * file if it is collapsed. */
   #moveToLine(file: number, line: number) {
+    this.#pendingPick = undefined;
     this.#openFile(file);
     this.jump = { file, line };
   }
@@ -1064,6 +1069,9 @@ export class PrFilesState {
     const opening = this.collapsed(file);
     this.#chosen.set(file, !opening);
     if (opening) this.#opened(view, [file]);
+    else if (this.#pendingPick !== undefined && fileOf(view.files, this.#pendingPick.at.row) === file) {
+      this.#pendingPick = undefined;
+    }
   }
 
   /** How the file at `file` among the diff's files changed since the user's Review, by its path or its path
@@ -1212,6 +1220,23 @@ export class PrFilesState {
     this.#highlights.clear();
   }
 
+  /** Clears any destination word pick waiting on an unread chunk, as when leaving the Files tab (#1238). */
+  cancelPendingPick() {
+    this.#pendingPick = undefined;
+    this.#fileView?.code.cancelPendingPick();
+  }
+
+  /** Switches the active file view, clearing highlights and any pending pick on what is left
+   * (#839, #1238). */
+  #setFileView(next: FileView | undefined) {
+    if (this.#fileView !== next) {
+      this.#fileView?.code.clearHighlights();
+      this.#fileView?.code.cancelPendingPick();
+    }
+    if (next !== undefined) this.#pendingPick = undefined;
+    this.#fileView = next;
+  }
+
   /** Requests symbol occurrence highlights for the diff's current pick (#839). */
   #refreshHighlights() {
     const pick = this.#pick;
@@ -1294,13 +1319,23 @@ export class PrFilesState {
     return new HitCode(this.#repository, hit, index, () => this.#ends());
   }
 
-  /** Picks the word at `offset` on `at`, or once its row's chunk arrives if it hasn't been read yet
-   * (#1236). */
-  #pickAt(at: PickedLine, column: Column, offset: number) {
-    this.pickWord(at, column, offset, false);
-    if (at.kind === "row" && this.row(at.row) === undefined) {
-      this.#pendingPick = { at, column, offset };
+  /** Picks the word at `offset` on `at` for `side`, or once its row's chunk arrives if it hasn't been read
+   * yet (#1236, #1238). */
+  #pickAt(at: PickedLine, side: DiffEnd, offset: number) {
+    this.#pendingPick = undefined;
+    if (at.kind === "row") {
+      const row = this.row(at.row);
+      if (row === undefined) {
+        this.dropPick();
+        this.#pendingPick = { at, side, offset };
+        return;
+      }
+      if (!rowMatchesSide(row, side)) {
+        this.dropPick();
+        return;
+      }
     }
+    this.pickWord(at, this.#columnFor(side), offset, false);
   }
 
   /** The side-by-side column for `side`, or null in the unified view. */
@@ -1437,7 +1472,7 @@ export class PrFilesState {
     const open = this.#fileView;
     if (open?.place.path === path && open.place.commit === place.commit) {
       this.#dropPeek();
-      open.land(line, 0);
+      open.land(line);
       this.viewWantsFocus = true;
       return;
     }
@@ -1466,18 +1501,17 @@ export class PrFilesState {
     this.#peek = undefined;
     let to: CodeLocation;
     if (goal.kind === "file") {
-      this.#fileView?.code.clearHighlights();
-      goal.view.code.pickAt(goal.line, goal.column);
-      this.#fileView = goal.view;
+      goal.view.land(goal.line, goal.column);
+      this.#setFileView(goal.view);
       to = { kind: "file", view: goal.view, spot: this.#fileSpot(goal.view, goal.line, goal.column) };
     } else if (goal.kind === "line") {
+      this.#pendingPick = undefined;
       goal.view.land(goal.line, goal.column);
       this.viewWantsFocus = true;
       to = { kind: "file", view: goal.view, spot: this.#fileSpot(goal.view, goal.line, goal.column) };
     } else {
-      this.#fileView?.code.clearHighlights();
-      this.#fileView = undefined;
-      this.#land(goal.landing, view, goal.column);
+      this.#setFileView(undefined);
+      this.#land(goal.landing, view, { column: goal.column, text: goal.text });
       this.diffWantsFocus = true;
       const at = goal.landing.at;
       const file = at.kind === "row" ? fileOf(view.files, at.row) : at.file;
@@ -1485,6 +1519,11 @@ export class PrFilesState {
         at.kind === "row"
           ? { kind: "row", row: at.row }
           : { kind: "line", file: at.file, line: at.head_line };
+      const caret = this.#pick
+        ? { kind: "pick" as const, pick: this.#pick }
+        : this.#pendingPick !== undefined
+          ? { kind: "column" as const, column: goal.column }
+          : undefined;
       to = {
         kind: "diff",
         spot: {
@@ -1494,7 +1533,7 @@ export class PrFilesState {
           line: goal.line,
           at: pickedLine,
           side: goal.landing.side,
-          caret: this.#pick ? { kind: "pick", pick: this.#pick } : { kind: "column", column: goal.column },
+          caret,
           scrollTop: undefined,
           mode: this.mode,
         },
@@ -1504,12 +1543,16 @@ export class PrFilesState {
     else if (to.kind === "file") this.#historyMoved({ kind: "file", view: to.view });
   }
 
-  /** Builds a file-view stop from `view`'s current pick or the hit's column when its chunk isn't read yet. */
+  /** Builds a file-view stop from `view`'s current pick, or the hit's column while its chunk is unread. */
   #fileSpot(view: FileView, line: number, column: number): FileSpot {
     const pick = view.code.pick;
     return {
       line,
-      caret: pick ? { kind: "pick", pick } : { kind: "column", column },
+      caret: pick
+        ? { kind: "pick", pick }
+        : view.code.hasPendingPick
+          ? { kind: "column", column }
+          : undefined,
       scrollTop: undefined,
     };
   }
@@ -1548,19 +1591,26 @@ export class PrFilesState {
     };
   }
 
-  /** Shows `landing`, a line of a file the diff `view` changes, as Go to definition does: scrolls there,
-   * opening the file if it is collapsed, marks the line for a moment, and moves the caret to `column` when
-   * given (#445, #1236). A line no hunk shows is one whose lines around it `#goal` opened. */
-  #land(landing: Landing, view: Ready, column?: number) {
+  /** Shows `landing`, a line of a file the diff `view` changes, as Go to definition or search does: scrolls
+   * there, opening the file if it is collapsed, and marks the line for a moment (#445, #1236, #1238). With
+   * `destination`, moves the caret to its word on the matching side; an expanded row shows head text, so a
+   * base hit picks there only if `destination.text` matches that displayed text. */
+  #land(landing: Landing, view: Ready, destination?: { column: number; text: string }) {
     const at = landing.at;
     if (at.kind === "row") this.#moveTo(view.files, at.row);
     else this.#moveToLine(at.file, at.head_line);
-    if (column !== undefined) {
-      const line: PickedLine =
-        at.kind === "row"
-          ? { kind: "row", row: at.row }
-          : { kind: "line", file: at.file, line: at.head_line };
-      this.#pickAt(line, this.#columnFor(landing.side), column);
+    if (destination !== undefined) {
+      if (at.kind === "row") {
+        this.#pickAt({ kind: "row", row: at.row }, landing.side, destination.column);
+      } else {
+        const line: PickedLine = { kind: "line", file: at.file, line: at.head_line };
+        const held = this.#lines.get(`${String(at.file)}:${String(at.head_line)}`);
+        const verified =
+          landing.side === "head" ||
+          (destination.text !== "" && held !== undefined && held.text === destination.text);
+        if (verified) this.#pickAt(line, landing.side, destination.column);
+        else this.dropPick();
+      }
     }
     this.marked = landing;
   }
@@ -1574,9 +1624,8 @@ export class PrFilesState {
    * as it shows on what the view covers or on another view. */
   openFileView(view: FileView) {
     this.#dropPeek();
-    this.#fileView?.code.clearHighlights();
     this.#historyMoved({ kind: "file", view });
-    this.#fileView = view;
+    this.#setFileView(view);
   }
 
   /** Closes the file view, as Back and Esc do, which the history records (#456), and hands the diff under
@@ -1584,9 +1633,9 @@ export class PrFilesState {
    * comes, as the user may have moved on by then. A peek in the view closes with it (#457). */
   closeFileView() {
     this.#dropPeek();
-    this.#fileView?.code.clearHighlights();
     this.#historyMoved({ kind: "file", view: undefined });
-    this.#fileView = undefined;
+    this.#pendingPick = undefined;
+    this.#setFileView(undefined);
     this.diffWantsFocus = this.view?.state === "ready";
   }
 
@@ -1597,10 +1646,10 @@ export class PrFilesState {
   showFileView(view: FileView | undefined, spot?: FileSpot) {
     this.#restoring = undefined;
     this.#restoreSeq += 1;
+    this.#pendingPick = undefined;
     view?.code.retry();
     if (view !== this.#fileView || spot !== undefined) this.#dropPeek();
-    if (this.#fileView !== view) this.#fileView?.code.clearHighlights();
-    this.#fileView = view;
+    this.#setFileView(view);
     if (view !== undefined && spot !== undefined) {
       view.restore(spot);
       this.viewWantsFocus = true;
@@ -1611,8 +1660,7 @@ export class PrFilesState {
    * lookup (#1236). Waits for the diff to load if the PR reopened. */
   restoreDiff(spot: DiffSpot) {
     this.#dropPeek();
-    this.#fileView?.code.clearHighlights();
-    this.#fileView = undefined;
+    this.#setFileView(undefined);
     this.#pendingPick = undefined;
     const seq = ++this.#restoreSeq;
     const view = this.view;
@@ -1638,11 +1686,14 @@ export class PrFilesState {
 
   #applyDiffSpot(spot: DiffSpot) {
     this.#openFile(spot.file);
-    if (spot.caret.kind === "pick") {
+    if (spot.caret?.kind === "pick") {
+      this.#pendingPick = undefined;
       this.#pick = spot.caret.pick;
       this.#refreshHighlights();
+    } else if (spot.caret?.kind === "column") {
+      this.#pickAt(spot.at, spot.side, spot.caret.column);
     } else {
-      this.#pickAt(spot.at, this.#columnFor(spot.side), spot.caret.column);
+      this.dropPick();
     }
     if (spot.scrollTop !== undefined && spot.mode === this.mode) {
       this.jump = { scrollTop: spot.scrollTop };
@@ -1715,6 +1766,7 @@ export class PrFilesState {
       path: place.path,
       line: hit.line,
       column: hit.column,
+      text: hit.text,
     };
   }
 
@@ -2146,9 +2198,12 @@ export class PrFilesState {
     if (early !== undefined) this.#spans.set(chunk, early);
     this.#chunks.set(chunk, rows);
     const pending = this.#pendingPick;
-    if (pending?.at.kind === "row" && this.row(pending.at.row) !== undefined) {
+    if (pending !== undefined && Math.floor(pending.at.row / CHUNK) === chunk) {
       this.#pendingPick = undefined;
-      this.pickWord(pending.at, pending.column, pending.offset, false);
+      const row = this.row(pending.at.row);
+      if (row !== undefined && rowMatchesSide(row, pending.side)) {
+        this.pickWord(pending.at, this.#columnFor(pending.side), pending.offset, false);
+      }
     }
     jump?.rowsShown(early !== undefined);
     if (early !== undefined) return;
@@ -2228,6 +2283,13 @@ function samePickedWord(one: Pick | undefined, other: Pick | undefined): boolean
     one.start === other.start &&
     one.end === other.end
   );
+}
+
+/** Whether `row` shows code on `side`: a removed row is at the base, an added row at the head, and a context
+ * row on both. */
+function rowMatchesSide(row: DiffRow, side: DiffEnd): boolean {
+  if (row.kind === "context") return true;
+  return side === "base" ? row.kind === "removed" : row.kind === "added";
 }
 
 /** The path of `file` on `side`: its old path at the base for a rename, and its path otherwise. */

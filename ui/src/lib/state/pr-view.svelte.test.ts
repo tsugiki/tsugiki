@@ -298,4 +298,16 @@ describe("PrViewState", () => {
     await vi.waitFor(() => expect(asked).toHaveBeenCalledOnce());
     state.stop();
   });
+
+  it("clears pending definition picks when switching away from the Files tab", () => {
+    const state = new PrViewState("python/cpython", 11, undefined, new PanesState());
+    const cancel = vi.spyOn(state.files, "cancelPendingPick");
+
+    state.tab = "files";
+    expect(cancel).not.toHaveBeenCalled();
+
+    state.tab = "conversation";
+    expect(cancel).toHaveBeenCalledOnce();
+    state.stop();
+  });
 });

@@ -2098,6 +2098,7 @@ it("goes to a file from the rail's tree from its top, opened, and leaves the foc
     new FileView({ kind: "repository", path: "Lib/eggs.py", side: "head", commit: "abc" }, 4, {
       retry: () => {},
       clearHighlights: () => {},
+      cancelPendingPick: () => {},
     } as unknown as HitCode),
   );
 
@@ -2236,6 +2237,7 @@ it("scrolls to the header of a file it opens with all the files, and closes the 
   const view = new FileView({ kind: "repository", path: "Lib/eggs.py", side: "head", commit: "abc" }, 4, {
     retry: () => {},
     clearHighlights: () => {},
+    cancelPendingPick: () => {},
   } as unknown as HitCode);
   files.openFileView(view);
 
@@ -2251,6 +2253,7 @@ it("opens nothing for a path the diff doesn't change, which it says, nor before 
     new FileView({ kind: "repository", path: "Lib/eggs.py", side: "head", commit: "abc" }, 4, {
       retry: () => {},
       clearHighlights: () => {},
+      cancelPendingPick: () => {},
     } as unknown as HitCode),
   );
   vi.useFakeTimers();
@@ -4029,6 +4032,7 @@ it("opens a match the rail's Search found in a file the PR changes at its line a
   expect(core.pullRequestRow.mock.calls).toEqual([[lineOf("a.py", "head", 9)]]);
   expect(files.jump).toEqual({ row: 4 });
   expect(files.marked).toEqual(landed(4, "head"));
+  expect(files.picked).toBeUndefined();
   expect(files.diffWantsFocus).toBe(true);
   expect(files.fileView).toBeUndefined();
 });
@@ -4112,6 +4116,7 @@ it("lands on a match in the file view on show when it shows the match's file at 
 
   expect(files.fileView).toBe(view);
   expect(view.landing).toEqual({ line: 40 });
+  expect(view.code.hasPendingPick).toBe(false);
   expect([peeked, files.peek, files.viewWantsFocus]).toEqual([true, undefined, true]);
 });
 
@@ -4524,4 +4529,341 @@ it("highlights other occurrences at the picked row's revision across unified, sp
   const beforeUnready = core.documentHighlights.mock.calls.length;
   opened?.code.refreshHighlights();
   expect(core.documentHighlights).toHaveBeenCalledTimes(beforeUnready);
+});
+
+it("picks the destination word on the matching diff side, and skips unverified base hits on expanded rows", async () => {
+  const moves: HistoryMove[] = [];
+  const choice = new DiffViewChoice();
+  choice.toggle();
+  core.pullRequestRows.mockResolvedValue(ok(picking));
+  core.pullRequestFiles.mockResolvedValue(ok(ready("abc", picking.length, [diffFile("a.py", 0)])));
+  const files = new PrFilesState("python/cpython", 11, new PanesState(), timer(), choice, "all", (move) =>
+    moves.push(move),
+  );
+  await files.load();
+  files.need(0, picking.length - 1);
+  await vi.waitFor(() => {
+    expect(files.row(4)).toBeDefined();
+  });
+
+  // Base hit on a removed row picks on the left side at the hit's UTF-16 column, and F12 follows it.
+  files.pickWord({ kind: "row", row: 2 }, "right", 4, false);
+  core.definitions.mockResolvedValueOnce(
+    hitsFound({
+      place: { kind: "repository", path: "a.py", side: "base", commit: "base" },
+      line: 8,
+      column: 11,
+      text: "    return width * 2",
+    }),
+  );
+  core.pullRequestRow.mockResolvedValueOnce(inRow(3));
+  await files.goToDefinition();
+  expect(files.picked).toMatchObject({
+    at: { kind: "row", row: 3 },
+    column: "left",
+    side: "base",
+    line: 8,
+    word: "width",
+    caret: 11,
+  });
+  expect(files.marked).toEqual(landed(3, "base"));
+
+  // Pressing F12 again uses the landed word without an intervening click.
+  core.definitions.mockResolvedValueOnce(
+    hitsFound({
+      place: { kind: "repository", path: "a.py", side: "head", commit: "abc" },
+      line: 9,
+      column: 11,
+      text: "    return width ** 2",
+    }),
+  );
+  core.pullRequestRow.mockResolvedValueOnce(inRow(4));
+  await files.goToDefinition();
+  expect(core.definitions.mock.calls[1]?.[0]).toEqual(lookupOf("base", "a.py", 8, 11));
+  expect(files.picked).toMatchObject({
+    at: { kind: "row", row: 4 },
+    column: "right",
+    side: "head",
+    line: 9,
+    word: "width",
+    caret: 11,
+  });
+
+  // Base hit on an expanded diff row whose displayed head text differs has no verified column mapping:
+  // it drops the old pick, marks the line alone, and saves no caret in history.
+  core.definitions.mockResolvedValueOnce(
+    hitsFound({
+      place: { kind: "repository", path: "a.py", side: "base", commit: "base" },
+      line: 2,
+      column: 4,
+      text: "def old_name(width):",
+    }),
+  );
+  core.pullRequestRow.mockResolvedValueOnce(gapHides(3));
+  core.pullRequestLines.mockImplementationOnce(({ start, end }) =>
+    Promise.resolve(
+      ok(
+        Array.from({ length: end - start }, (_, at) => ({
+          text: start + at === 3 ? "def new_name(width):" : `line ${String(start + at)}`,
+          spans: [],
+        })),
+      ),
+    ),
+  );
+  await files.goToDefinition();
+  expect(files.marked).toEqual({ at: { kind: "hidden", file: 0, head_line: 3 }, side: "base" });
+  expect(files.picked).toBeUndefined();
+  const unverifiedMove = moves.at(-1);
+  expect(unverifiedMove).toMatchObject({
+    kind: "jump",
+    to: { kind: "diff", spot: { caret: undefined } },
+  });
+  // Restoring that diff stop keeps no pick instead of picking an unverified word.
+  if (unverifiedMove?.kind !== "jump" || unverifiedMove.to.kind !== "diff") {
+    throw new Error("expected diff jump");
+  }
+  files.pickWord({ kind: "row", row: 4 }, "right", 11, false);
+  files.restoreDiff(unverifiedMove.to.spot);
+  expect(files.picked).toBeUndefined();
+
+  // Base hit on an expanded diff row whose displayed head text matches picks the word on the base side.
+  files.pickWord({ kind: "row", row: 4 }, "right", 11, false);
+  core.definitions.mockResolvedValueOnce(
+    hitsFound({
+      place: { kind: "repository", path: "a.py", side: "base", commit: "base" },
+      line: 10,
+      column: 4,
+      text: "def shared_helper():",
+    }),
+  );
+  core.pullRequestRow.mockResolvedValueOnce(gapHides(12));
+  core.pullRequestLines.mockImplementationOnce(({ start, end }) =>
+    Promise.resolve(
+      ok(
+        Array.from({ length: end - start }, (_, at) => ({
+          text: start + at === 12 ? "def shared_helper():" : `line ${String(start + at)}`,
+          spans: [],
+        })),
+      ),
+    ),
+  );
+  await files.goToDefinition();
+  expect(files.picked).toMatchObject({
+    at: { kind: "line", file: 0, line: 12 },
+    column: "left",
+    word: "shared_helper",
+    caret: 4,
+  });
+
+  // A hit at a column with no word, on a context row, or on a row that doesn't show its side.
+  core.definitions.mockResolvedValueOnce(
+    hitsFound({
+      place: { kind: "repository", path: "a.py", side: "base", commit: "base" },
+      line: 7,
+      column: 4,
+      text: "def area(width):",
+    }),
+  );
+  core.pullRequestRow.mockResolvedValueOnce(inRow(2));
+  await files.goToDefinition();
+  expect(files.picked).toMatchObject({
+    at: { kind: "row", row: 2 },
+    column: "left",
+    word: "area",
+    caret: 4,
+  });
+
+  core.definitions.mockResolvedValueOnce(
+    hitsFound({
+      place: { kind: "repository", path: "a.py", side: "head", commit: "abc" },
+      line: 9,
+      column: 1,
+      text: "    return width ** 2",
+    }),
+  );
+  core.pullRequestRow.mockResolvedValueOnce(inRow(4));
+  await files.goToDefinition();
+  expect(files.marked).toEqual(landed(4, "head"));
+  expect(files.picked).toBeUndefined();
+
+  files.pickWord({ kind: "row", row: 4 }, "right", 11, false);
+  core.definitions.mockResolvedValueOnce(
+    hitsFound({
+      place: { kind: "repository", path: "a.py", side: "base", commit: "base" },
+      line: 9,
+      column: 4,
+      text: "    return width ** 2",
+    }),
+  );
+  core.pullRequestRow.mockResolvedValueOnce(inRow(4));
+  await files.goToDefinition();
+  expect(files.marked).toEqual(landed(4, "base"));
+  expect(files.picked).toBeUndefined();
+});
+
+it("clears a pending diff pick on navigation away, newer landing, search match, or user pick", async () => {
+  const bigRows: DiffRow[] = [
+    ...picking,
+    ...Array.from({ length: 2 * CHUNK + 10 }, (_, i) => ({
+      kind: "added" as const,
+      new: 10 + i,
+      text: "    return target",
+    })),
+  ];
+  const farRow = 2 * CHUNK + 2;
+  const openBig = async () => {
+    const choice = new DiffViewChoice();
+    core.pullRequestFiles.mockResolvedValue(
+      ok(ready("abc", bigRows.length, [diffFile("a.py", 0), diffFile("b.py", 2 * CHUNK + 14)])),
+    );
+    core.pullRequestRows.mockImplementation(({ start }) =>
+      Promise.resolve(ok(bigRows.slice(start, start + CHUNK))),
+    );
+    const files = new PrFilesState("python/cpython", 11, new PanesState(), timer(), choice);
+    await files.load();
+    files.need(0, 4);
+    await vi.waitFor(() => {
+      expect(files.row(CHUNK)).toBeDefined();
+    });
+    return { files, choice };
+  };
+  const jumpToFar = async (files: PrFilesState) => {
+    files.pickWord({ kind: "row", row: CHUNK }, null, 11, false);
+    core.definitions.mockResolvedValueOnce(hitsFound(hitAt("a.py", "head", 10 + farRow - picking.length)));
+    core.pullRequestRow.mockResolvedValueOnce(inRow(farRow));
+    await files.goToDefinition();
+    expect(files.picked).toBeUndefined();
+  };
+
+  // Intervening user pick on a loaded row while chunk 2 is held back wins when chunk 2 arrives.
+  const first = await openBig();
+  const deliver1 = heldRows();
+  await jumpToFar(first.files);
+  first.files.need(farRow, farRow);
+  first.files.pickWord({ kind: "row", row: CHUNK }, null, 11, false);
+  deliver1(ok(bigRows.slice(2 * CHUNK, 3 * CHUNK)));
+  await vi.waitFor(() => {
+    expect(first.files.row(farRow)).toBeDefined();
+  });
+  expect(first.files.picked).toMatchObject({ at: { kind: "row", row: CHUNK }, word: "target" });
+
+  // Opening a search match clears a pending pick without picking a word on the matched line.
+  const second = await openBig();
+  const deliver2 = heldRows();
+  await jumpToFar(second.files);
+  second.files.need(farRow, farRow);
+  core.pullRequestRow.mockResolvedValueOnce(inRow(4));
+  await second.files.openMatch("a.py", 9, MATCHED);
+  deliver2(ok(bigRows.slice(2 * CHUNK, 3 * CHUNK)));
+  await vi.waitFor(() => {
+    expect(second.files.row(farRow)).toBeDefined();
+  });
+  expect(second.files.picked).toBeUndefined();
+  expect(second.files.marked).toEqual(landed(4, "head"));
+
+  // Toggling side-by-side while chunk 2 is loading picks on the matching right half once chunk 2 arrives.
+  const third = await openBig();
+  const deliver3 = heldRows();
+  await jumpToFar(third.files);
+  third.files.need(farRow, farRow);
+  third.choice.toggle();
+  deliver3(ok(bigRows.slice(2 * CHUNK, 3 * CHUNK)));
+  await vi.waitFor(() => {
+    expect(third.files.picked).toMatchObject({
+      at: { kind: "row", row: farRow },
+      column: "right",
+      word: "return",
+    });
+  });
+
+  // Collapsing the file that holds the pending pick clears it before its chunk arrives.
+  const fourth = await openBig();
+  const deliver4 = heldRows();
+  await jumpToFar(fourth.files);
+  fourth.files.need(farRow, farRow);
+  fourth.files.toggle(0);
+  deliver4(ok(bigRows.slice(2 * CHUNK, 3 * CHUNK)));
+  await nextTask();
+  expect(fourth.files.picked).toBeUndefined();
+
+  // A pending diff pick whose arriving chunk's row doesn't show its side leaves no pick.
+  const fifth = await openBig();
+  const deliver5 = heldRows();
+  fifth.files.pickWord({ kind: "row", row: CHUNK }, null, 11, false);
+  core.definitions.mockResolvedValueOnce(hitsFound(hitAt("a.py", "base", 10 + farRow - picking.length)));
+  core.pullRequestRow.mockResolvedValueOnce(inRow(farRow));
+  await fifth.files.goToDefinition();
+  fifth.files.need(farRow, farRow);
+  deliver5(ok(bigRows.slice(2 * CHUNK, 3 * CHUNK)));
+  await vi.waitFor(() => {
+    expect(fifth.files.row(farRow)).toBeDefined();
+  });
+  expect(fifth.files.picked).toBeUndefined();
+});
+
+it("picks a file view's destination word when its chunk loads, unless superseded by a click or navigation", async () => {
+  const files = await pickable();
+  files.pickWord({ kind: "row", row: 2 }, null, 6, false);
+
+  // Jump into a new file view: pick waits on chunk 0, then picks `area`.
+  core.definitions.mockResolvedValueOnce(hitsFound(hitAt("Lib/shapes.py", "base", 3)));
+  await files.goToDefinition();
+  const view = files.fileView;
+  if (view === undefined) throw new Error("expected file view");
+  expect(view.code.hasPendingPick).toBe(true);
+  expect(view.code.pick).toBeUndefined();
+
+  // Opening a hit from Definition peek into a new file view also picks at its column once loaded.
+  files.closeFileView();
+  expect(view.code.hasPendingPick).toBe(false);
+  files.pickWord({ kind: "row", row: 2 }, null, 6, false);
+  core.definitions.mockResolvedValueOnce(
+    hitsFound(hitAt("Lib/shapes.py", "base", 3), hitAt("Lib/other.py", "base", 12)),
+  );
+  await files.goToDefinition();
+  files.showHit(1);
+  await files.openHit();
+  const fromPeek = files.fileView;
+  if (fromPeek === undefined) throw new Error("expected file view from peek");
+  expect(fromPeek.place.path).toBe("Lib/other.py");
+  expect(fromPeek.code.hasPendingPick).toBe(true);
+
+  // Cancelling pending pick (as when switching away from the Files tab) drops it.
+  files.cancelPendingPick();
+  expect(fromPeek.code.hasPendingPick).toBe(false);
+
+  // Landing in a file view on an already-loaded line with no word at the column records no caret.
+  const moves: HistoryMove[] = [];
+  core.pullRequestRows.mockResolvedValue(ok(picking));
+  core.pullRequestFiles.mockResolvedValue(ok(ready("abc", picking.length, [diffFile("a.py", 0)])));
+  const tracked = new PrFilesState("python/cpython", 11, new PanesState(), timer(), undefined, "all", (m) =>
+    moves.push(m),
+  );
+  await tracked.load();
+  tracked.need(0, picking.length - 1);
+  await vi.waitFor(() => {
+    expect(tracked.row(2)).toBeDefined();
+  });
+  tracked.pickWord({ kind: "row", row: 2 }, null, 6, false);
+  core.definitions.mockResolvedValueOnce(hitsFound(hitAt("Lib/shapes.py", "base", 1)));
+  await tracked.goToDefinition();
+  const loadedView = tracked.fileView;
+  if (loadedView === undefined) throw new Error("expected file view");
+  vi.spyOn(loadedView.code, "line").mockReturnValue("    ");
+  loadedView.code.pick = { line: 1, word: "x", start: 0, end: 1, caret: 0 };
+  core.definitions.mockResolvedValueOnce(
+    hitsFound({
+      place: { kind: "repository", path: "Lib/shapes.py", side: "base", commit: "base" },
+      line: 1,
+      column: 2,
+      text: "    ",
+    }),
+  );
+  await tracked.goToDefinition();
+  expect(loadedView.code.pick).toBeUndefined();
+  expect(loadedView.code.hasPendingPick).toBe(false);
+  expect(moves.at(-1)).toMatchObject({
+    kind: "jump",
+    to: { kind: "file", spot: { line: 1, caret: undefined } },
+  });
 });

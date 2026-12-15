@@ -80,6 +80,7 @@ export class PrViewState extends DetailState<PrView> {
   set tab(tab: PrTab) {
     this.#tab = tab;
     if (tab === "files") this.loadFiles();
+    else this.files.cancelPendingPick();
   }
 
   /** Reads the Files tab's diff, unless it has been read: the rail's Search asks for it on either tab, as

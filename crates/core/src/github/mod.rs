@@ -455,17 +455,21 @@ impl GitHub {
         https::assert_write(&write, selection);
         self.check_write_gate().map_err(WriteError::Other)?;
         let sent = (&write, selection);
-        let reply = self
-            .in_flight(|| {
-                self.last_write.set(Some(std::time::Instant::now()));
-                self.transport.write(&self.token, &writable, sent)
-            })
-            .map_err(|cause| WriteError::Other(cause.into()))?;
+        let reply = self.in_flight(|| {
+            self.last_write.set(Some(std::time::Instant::now()));
+            self.transport.write(&self.token, &writable, sent)
+        });
+        let reply = reply.map_err(|cause| WriteError::Other(cause.into()))?;
         if reply.status == 200 {
             self.set_clock(reply.date);
             self.grant.set(Some(reply.grant));
         }
-        read(&reply, |answer| self.count(answer)).map_err(|problem| match problem {
+        read(&reply, |answer| self.count(answer))
+            .map_err(|problem| self.write_reply_error(reply.status, problem))
+    }
+
+    fn write_reply_error(&self, status: u16, problem: ReplyError) -> WriteError {
+        match problem {
             ReplyError::PermissionRefused(message) => {
                 WriteError::PermissionRefused(Error::new(ErrorKind::WriteRefused, &message))
             }
@@ -481,7 +485,7 @@ impl GitHub {
                             .map(|until| clock.local(until));
                         rate_limited(until, &problem.message)
                     }
-                    ErrorKind::Internal if (400..500).contains(&reply.status) => {
+                    ErrorKind::Internal if (400..500).contains(&status) => {
                         Error::new(ErrorKind::WriteRefused, &problem.message)
                     }
                     ErrorKind::Internal => Error::write_outcome_unknown(),
@@ -496,7 +500,7 @@ impl GitHub {
                     | ErrorKind::QueryRefused => problem,
                 })
             }
-        })
+        }
     }
 
     /// What GitHub's last answer said of the token: each answer, a read too, says what its scopes let it

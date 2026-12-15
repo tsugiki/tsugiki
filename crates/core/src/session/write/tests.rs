@@ -195,7 +195,7 @@ fn a_write_to_an_item_the_store_has_no_id_for_says_to_open_it_again_and_sends_no
 }
 
 #[test]
-fn the_fixture_recorder_reports_an_unconfirmed_write() {
+fn the_fixture_recorder_reports_an_unconfirmed_or_refused_write() {
     let folder = crate::testing::temp_path("record-unconfirmed-comment");
     std::fs::create_dir_all(&folder).unwrap();
     let (transport, _) = Scripted::new(vec![
@@ -204,6 +204,13 @@ fn the_fixture_recorder_reports_an_unconfirmed_write() {
     ]);
     let result = record_fixture_comment(&github(transport), &folder.join("store.db"));
     assert_eq!(result.unwrap_err().kind, ErrorKind::WriteOutcomeUnknown);
+
+    let (refused, _) = Scripted::new(vec![
+        pull_request_answer(pr_content(&json!({})), RATE_LIMIT),
+        replied(403, "Forbidden"),
+    ]);
+    let result = record_fixture_comment(&github(refused), &folder.join("refused.db"));
+    assert_eq!(result.unwrap_err().kind, ErrorKind::WriteRefused);
 }
 
 fn permission_refusal(kind: &str, expires: Option<OffsetDateTime>) -> Result<Reply, Unreachable> {
@@ -335,17 +342,17 @@ fn non_permission_write_failures_and_non_fine_grained_tokens_create_no_read_only
     assert_eq!(changes.try_iter().count(), 0);
 
     // OAuth tokens stay governed by their scopes.
-    let (oauth_transport, _) = Scripted::new(vec![permission_refusal("FORBIDDEN", None)]);
-    let oauth_client = github(oauth_transport);
-    let mut oauth_env = WriteEnv {
-        github: &oauth_client,
+    let (scoped_transport, _) = Scripted::new(vec![permission_refusal("FORBIDDEN", None)]);
+    let scoped_client = github(scoped_transport);
+    let mut scoped_env = WriteEnv {
+        github: &scoped_client,
         settings: &settings,
         store: &db.store,
         reader: &db.reader,
         board: &mut board,
     };
     assert_eq!(
-        send::<Value>(&mut oauth_env, thanks_to(cpython(), 7))
+        send::<Value>(&mut scoped_env, thanks_to(cpython(), 7))
             .unwrap_err()
             .problem()
             .kind,

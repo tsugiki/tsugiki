@@ -408,7 +408,7 @@ pub fn record_fixture_comment(github: &GitHub, path: &std::path::Path) -> Result
     let (to_open, reader) = crate::store::reader();
     let open = to_open.open(path)?;
     let settings = crate::testing::listed(Vec::new());
-    let mut board = StatusBoard::new(Box::new(|_| {}));
+    let mut board = StatusBoard::quiet();
     let mut env = WriteEnv {
         github,
         settings: &settings,

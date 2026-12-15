@@ -23,7 +23,7 @@ pub(crate) fn failed_reads_board() -> (StatusBoard, Receiver<FailedRead>) {
 }
 
 pub(crate) fn quiet_board() -> StatusBoard {
-    StatusBoard::new(Box::new(|_| {}))
+    StatusBoard::quiet()
 }
 
 /// A board, and where it sends what it announces, so a test can also wait for a status from another

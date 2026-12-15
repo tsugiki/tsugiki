@@ -233,6 +233,22 @@ fn repository_visibility_query() -> String {
     )
 }
 
+/// A failed write to GitHub.
+#[derive(Debug)]
+pub(crate) enum WriteError {
+    /// GitHub answered the mutation with a definite GraphQL permission refusal (`FORBIDDEN` or
+    /// `INSUFFICIENT_SCOPES`).
+    PermissionRefused(Error),
+    Other(Error),
+}
+
+/// An error read from a GraphQL reply, keeping permission refusals apart so writes can act on them while
+/// reads still treat them as refused queries.
+enum ReplyError {
+    PermissionRefused(String),
+    Other(Error),
+}
+
 /// A GraphQL client that holds the token, so no caller has to.
 pub struct GitHub {
     transport: Box<dyn Transport>,
@@ -370,7 +386,7 @@ impl GitHub {
     /// Turns `reply` into its data, and counts the points it cost. A refusal for the rate limit holds the
     /// gate.
     fn answer<D: DeserializeOwned>(&self, reply: &Reply) -> Result<D, Error> {
-        read(reply, |answer| self.count(answer)).map_err(|problem| self.note_refusal(problem))
+        read(reply, |answer| self.count(answer)).map_err(|problem| self.read_error(problem))
     }
 
     /// Reads `reply` as `answer` does, leaving out each field under `repository` that `refusable` names and
@@ -381,7 +397,16 @@ impl GitHub {
         refusable: impl Fn(&str) -> bool,
     ) -> Result<(D, Vec<Refused>), Error> {
         read_with_refused(reply, |answer| self.count(answer), refusable)
-            .map_err(|problem| self.note_refusal(problem))
+            .map_err(|problem| self.read_error(problem))
+    }
+
+    /// Maps a reply error on a read into an [`Error`], keeping `FORBIDDEN` and `INSUFFICIENT_SCOPES` as
+    /// refused queries so reads leave Read-only marks alone.
+    fn read_error(&self, problem: ReplyError) -> Error {
+        match problem {
+            ReplyError::PermissionRefused(message) => Error::new(ErrorKind::QueryRefused, &message),
+            ReplyError::Other(problem) => self.note_refusal(problem),
+        }
     }
 
     /// Sends `request` if the gate lets it through, and sets GitHub's clock by the reply's `Date`.
@@ -424,44 +449,58 @@ impl GitHub {
         writable: WritableRepository,
         write: ToItem,
         selection: Selection<'_>,
-    ) -> Result<D, Error> {
+    ) -> Result<D, WriteError> {
         let write = write.on(writable.subject().clone());
         #[cfg(any(test, feature = "testing"))]
         https::assert_write(&write, selection);
-        self.check_write_gate()?;
+        self.check_write_gate().map_err(WriteError::Other)?;
         let sent = (&write, selection);
         let reply = self.in_flight(|| {
             self.last_write.set(Some(std::time::Instant::now()));
             self.transport.write(&self.token, &writable, sent)
-        })?;
+        });
+        let reply = reply.map_err(|cause| WriteError::Other(cause.into()))?;
         if reply.status == 200 {
             self.set_clock(reply.date);
             self.grant.set(Some(reply.grant));
         }
-        self.answer(&reply).map_err(|problem| match problem.kind {
-            ErrorKind::RateLimited { .. } => {
-                let clock = self.clock.get();
-                let until = self
-                    .gate
-                    .get()
-                    .refused_until(clock.now())
-                    .map(|until| clock.local(until));
-                rate_limited(until, &problem.message)
+        read(&reply, |answer| self.count(answer))
+            .map_err(|problem| self.write_reply_error(reply.status, problem))
+    }
+
+    fn write_reply_error(&self, status: u16, problem: ReplyError) -> WriteError {
+        match problem {
+            ReplyError::PermissionRefused(message) => {
+                WriteError::PermissionRefused(Error::new(ErrorKind::WriteRefused, &message))
             }
-            ErrorKind::Internal if (400..500).contains(&reply.status) => {
-                Error::new(ErrorKind::WriteRefused, &problem.message)
+            ReplyError::Other(problem) => {
+                let problem = self.note_refusal(problem);
+                WriteError::Other(match problem.kind {
+                    ErrorKind::RateLimited { .. } => {
+                        let clock = self.clock.get();
+                        let until = self
+                            .gate
+                            .get()
+                            .refused_until(clock.now())
+                            .map(|until| clock.local(until));
+                        rate_limited(until, &problem.message)
+                    }
+                    ErrorKind::Internal if (400..500).contains(&status) => {
+                        Error::new(ErrorKind::WriteRefused, &problem.message)
+                    }
+                    ErrorKind::Internal => Error::write_outcome_unknown(),
+                    ErrorKind::Offline
+                    | ErrorKind::CertificateDates
+                    | ErrorKind::NoToken
+                    | ErrorKind::Unauthorized
+                    | ErrorKind::WriteRefused
+                    | ErrorKind::WriteOutcomeUnknown
+                    | ErrorKind::NotFound
+                    | ErrorKind::Conflict
+                    | ErrorKind::QueryRefused => problem,
+                })
             }
-            ErrorKind::Internal => Error::write_outcome_unknown(),
-            ErrorKind::Offline
-            | ErrorKind::CertificateDates
-            | ErrorKind::NoToken
-            | ErrorKind::Unauthorized
-            | ErrorKind::WriteRefused
-            | ErrorKind::WriteOutcomeUnknown
-            | ErrorKind::NotFound
-            | ErrorKind::Conflict
-            | ErrorKind::QueryRefused => problem,
-        })
+        }
     }
 
     /// What GitHub's last answer said of the token: each answer, a read too, says what its scopes let it
@@ -665,7 +704,10 @@ fn rate_limited(back: Option<OffsetDateTime>, message: &str) -> Error {
 
 /// Turns an answer into its data, or into the error the UI can act on (ADR 0008). An answer whose data
 /// reports its points hands them to `count` first, even when the query failed, since GitHub charged for it.
-fn read<D: DeserializeOwned>(reply: &Reply, count: impl FnOnce(RateLimit)) -> Result<D, Error> {
+fn read<D: DeserializeOwned>(
+    reply: &Reply,
+    count: impl FnOnce(RateLimit),
+) -> Result<D, ReplyError> {
     let (data, _refused) = read_with_refused(reply, count, |_| false)?;
     Ok(data)
 }
@@ -682,7 +724,7 @@ fn read_with_refused<D: DeserializeOwned>(
     reply: &Reply,
     count: impl FnOnce(RateLimit),
     refusable: impl Fn(&str) -> bool,
-) -> Result<(D, Vec<Refused>), Error> {
+) -> Result<(D, Vec<Refused>), ReplyError> {
     #[derive(Deserialize)]
     struct Envelope {
         data: Option<Value>,
@@ -705,18 +747,23 @@ fn read_with_refused<D: DeserializeOwned>(
         NotFound,
         #[serde(rename = "FORBIDDEN")]
         Forbidden,
+        #[serde(rename = "INSUFFICIENT_SCOPES")]
+        InsufficientScopes,
         #[serde(other)]
         Other,
     }
 
-    let internal = |message: &str| Error::new(ErrorKind::Internal, message);
+    let internal = |message: &str| ReplyError::Other(Error::new(ErrorKind::Internal, message));
     // The reset is GitHub's here, which the client turns into this computer's as it holds its gate.
     // `x-ratelimit-reset` is the hour's reset, which a secondary limit doesn't wait for: GitHub asks for
     // about a minute then, which the gate holds when the refusal names no reset.
     let refused = || {
         let secondary = reply.body.contains("secondary rate limit");
         let resets_at = reply.reset.filter(|_| !secondary);
-        Error::new(ErrorKind::RateLimited { resets_at }, RATE_LIMITED)
+        ReplyError::Other(Error::new(
+            ErrorKind::RateLimited { resets_at },
+            RATE_LIMITED,
+        ))
     };
     if reply.status != 200 {
         log::warn!(
@@ -728,10 +775,10 @@ fn read_with_refused<D: DeserializeOwned>(
     match reply.status {
         200 => {}
         401 => {
-            return Err(Error::new(
+            return Err(ReplyError::Other(Error::new(
                 ErrorKind::Unauthorized,
                 "GitHub refused the token. Run `gh auth login`, and restart Tsugiki.",
-            ));
+            )));
         }
         429 => return Err(refused()),
         403 if reply.body.contains("rate limit") => return Err(refused()),
@@ -785,14 +832,17 @@ fn read_with_refused<D: DeserializeOwned>(
     if let Some(error) = envelope.errors.iter().find(failed) {
         return Err(match error.kind {
             Some(GraphqlErrorKind::RateLimited) => refused(),
-            Some(GraphqlErrorKind::NotFound) => Error::new(
+            Some(GraphqlErrorKind::NotFound) => ReplyError::Other(Error::new(
                 ErrorKind::NotFound,
                 &format!("GitHub said: {}", error.message),
-            ),
-            Some(GraphqlErrorKind::Forbidden | GraphqlErrorKind::Other) | None => Error::new(
+            )),
+            Some(GraphqlErrorKind::Forbidden | GraphqlErrorKind::InsufficientScopes) => {
+                ReplyError::PermissionRefused(format!("GitHub said: {}", error.message))
+            }
+            Some(GraphqlErrorKind::Other) | None => ReplyError::Other(Error::new(
                 ErrorKind::QueryRefused,
                 &format!("GitHub said: {}", error.message),
-            ),
+            )),
         });
     }
     if let Err(cause) = points {

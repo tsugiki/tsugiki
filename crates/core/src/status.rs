@@ -742,6 +742,12 @@ impl StatusBoard {
         });
     }
 
+    /// A board that discards status announcements, for test and fixture helpers.
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn quiet() -> Self {
+        Self::new(Box::new(|_| {}))
+    }
+
     /// Shows `status`, the account and the problem both, as a finished status check or read of the token
     /// says them.
     pub(crate) fn set(&mut self, status: Status) {

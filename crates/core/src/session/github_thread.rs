@@ -1302,11 +1302,6 @@ fn send_close_action(
     reader: &StoreReader,
     (item, action, sent_at, tracked_comment_close): (&Item, CloseAction, OffsetDateTime, bool),
 ) -> Result<Option<ReadBack>, Error> {
-    let env = write::WriteEnv {
-        github,
-        settings: &context.refreshes.settings,
-        reader,
-    };
     let record_failure = |board: &mut StatusBoard, problem: &Error| {
         if tracked_comment_close {
             let failed = PendingCommentClose {
@@ -1324,10 +1319,17 @@ fn send_close_action(
         }
     };
     github.asking(close_request(item), || {
+        let mut env = write::WriteEnv {
+            github,
+            settings: &context.refreshes.settings,
+            store,
+            reader,
+            board,
+        };
         let close = match write::resolve_close(&env, (item, action.clone())) {
             Ok(close) => close,
             Err(problem) => {
-                record_failure(board, &problem);
+                record_failure(env.board, &problem);
                 return Err(problem);
             }
         };
@@ -1352,9 +1354,9 @@ fn send_close_action(
                     store_commit_failed = true;
                 })
         };
-        match write::close_item(&env, (item, &close), before_send) {
+        match write::close_item(&mut env, (item, &close), before_send, record_failure) {
             Ok(observed) => keep_close(
-                board,
+                env.board,
                 store,
                 context,
                 (item, observed, Some(sent_at), CloseRowUpdate::Clear),
@@ -1362,7 +1364,7 @@ fn send_close_action(
             .map(|()| None),
             Err(write::SendFailure::Unconfirmed { subject, .. }) => {
                 if tracked_comment_close {
-                    board.changed(&written_item(item));
+                    env.board.changed(&written_item(item));
                 }
                 Ok(Some(ReadBack::Close {
                     subject,
@@ -1370,12 +1372,13 @@ fn send_close_action(
                     comment_close: tracked_comment_close.then(|| action.clone()),
                 }))
             }
-            Err(write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem)) => {
+            Err(write::SendFailure::BeforeSend(problem)) => {
                 if !store_commit_failed {
-                    record_failure(board, &problem);
+                    record_failure(env.board, &problem);
                 }
                 Err(problem)
             }
+            Err(write::SendFailure::Refused(problem)) => Err(problem),
         }
     })
 }
@@ -1425,19 +1428,24 @@ fn send_write(
                 };
                 store.save_pending_comment_check(&sending)
             };
-            let env = write::WriteEnv {
+            let mut env = write::WriteEnv {
                 github,
                 settings,
+                store,
                 reader,
+                board,
             };
-            match write::post_comment(&env, (&item, &body), before_send) {
+            let on_refused = |board: &mut StatusBoard, _: &Error| {
+                report_store_error(board, store.clear_sending_comment(key.clone(), revision));
+            };
+            match write::post_comment(&mut env, (&item, &body), before_send, on_refused) {
                 Ok(comment) => {
-                    keep_comment(board, store, &item, (comment, revision, sent_at, close))
+                    keep_comment(env.board, store, &item, (comment, revision, sent_at, close))
                         .map(|()| None)
                 }
                 Err(write::SendFailure::Unconfirmed { subject, began }) => {
                     let since = whole_second_since(began, github_sent_at);
-                    board.changed(&written_item(&item));
+                    env.board.changed(&written_item(&item));
                     Ok(Some(ReadBack::Comment {
                         revision,
                         subject,
@@ -1447,11 +1455,9 @@ fn send_write(
                         close,
                     }))
                 }
-                Err(write::SendFailure::BeforeSend(problem)) => Err(problem),
-                Err(write::SendFailure::Refused(problem)) => {
-                    report_store_error(board, store.clear_sending_comment(key, revision));
-                    Err(problem)
-                }
+                Err(
+                    write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem),
+                ) => Err(problem),
             }
         }
         WriteAction::Close(action) => {

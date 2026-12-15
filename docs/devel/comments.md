@@ -30,6 +30,18 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   Tsugiki checks the item's state on GitHub before offering Retry close. If the close fails after the comment
   posts, the Conversation gives the reason and offers Retry close while the item is open and writable; Retry
   close sends only the close. Standalone Close has no Unsent text.
+- In a **Read-only** Repository, an empty Conversation composer is hidden. If it holds Unsent text from a
+  refusal or an earlier edit, including text restored after restart, it shows the Read-only reason with
+  “Copy and open on GitHub” and “Discard” in place of Send and Comment and close. “Copy and open on GitHub”
+  copies the full text and opens the item's Conversation on GitHub, clearing the text only after both
+  succeed; a failed copy or open leaves the text available. Clearing the text through Copy and open or
+  Discard hides the box while Read-only holds. If Comment and close posted the comment before the close was
+  refused, the posted comment stays and the Conversation shows the close failure without restoring that
+  text.
+- While **Offline** in a writable Repository, the composer stays editable and saves Unsent text as usual,
+  while Send and Comment and close stay disabled with “Offline · send it once the connection is back”. Going
+  back online sends nothing until the user acts. The core still checks Read-only and connection state before
+  sending in case state changed after the UI rendered.
 - An accepted Conversation comment or Close, whether confirmed on the write or through read-back, advances
   **Last seen** on that item alone to the original local submission time captured when the action was
   accepted, clears **Marked unseen** in the same Store commit, and publishes one change. A refusal or

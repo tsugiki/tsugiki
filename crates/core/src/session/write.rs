@@ -16,13 +16,16 @@ use crate::fetching::Item;
 use crate::github::close::{Close, CloseAnswer, CloseFacts};
 use crate::github::in_flight::Asking;
 use crate::github::issue_content::{ADDED_COMMENT, AddedComment};
-use crate::github::{GitHub, IssueCloseReason, Selection, ToItem};
+use crate::github::{GitHub, IssueCloseReason, Selection, ToItem, WriteError};
 use crate::latest::LatestReader;
 use crate::read_only::{ReadOnly, Unwritable, WritableRepository};
 use crate::repository::RepositoryName;
 use crate::repository_settings::RepositorySettings;
 use crate::settings::SettingsView;
+use crate::status::StatusBoard;
 use crate::store::{Store, StoreReader};
+
+use super::read_only::{ThreadParts, mark_token_read_only};
 
 /// A write to item `number` of `repository`, whose payload asks for `selection`.
 pub struct ItemWrite<'a> {
@@ -69,11 +72,13 @@ impl SendFailure {
     }
 }
 
-/// The client, settings and reader a single write passes through.
+/// The client, settings, store, reader and status board a single write passes through.
 pub(super) struct WriteEnv<'a> {
     pub(super) github: &'a GitHub,
     pub(super) settings: &'a LatestReader<SettingsView>,
+    pub(super) store: &'a Store,
     pub(super) reader: &'a StoreReader,
+    pub(super) board: &'a mut StatusBoard,
 }
 
 #[derive(Clone, Copy)]
@@ -87,10 +92,15 @@ enum CloseTargetKind {
 /// from `env.reader` as it sends, so a choice or a mark made since a control showed Send counts. A Read-only
 /// Repository refuses the write before anything goes, as GitHub refuses one, so the text stays in the
 /// composer with the reason. So does an item whose ID the store doesn't hold yet.
+///
+/// On a known refusal, `on_refused` cleans up any in-flight Sending state before a fine-grained token's
+/// GraphQL permission refusal (`FORBIDDEN` or `INSUFFICIENT_SCOPES`) marks the Repository Read-only and
+/// announces the change (#733), so open views read both updates together.
 fn send_with<D: DeserializeOwned>(
-    env: &WriteEnv<'_>,
+    env: &mut WriteEnv<'_>,
     item_write: ItemWrite<'_>,
     before_send: impl FnOnce(&NodeId, OffsetDateTime) -> Result<(), Error>,
+    on_refused: impl FnOnce(&mut StatusBoard, &Error),
 ) -> Result<Sent<D>, SendFailure> {
     env.github.space_writes();
     let ItemWrite {
@@ -114,26 +124,34 @@ fn send_with<D: DeserializeOwned>(
             subject,
             began,
         }),
-        Err(problem) if problem.kind == ErrorKind::WriteOutcomeUnknown => {
+        Err(WriteError::PermissionRefused(problem)) => {
+            on_refused(env.board, &problem);
+            mark_token_read_only(
+                ThreadParts {
+                    board: env.board,
+                    store: env.store,
+                    github: env.github,
+                },
+                &repository,
+            );
+            Err(SendFailure::Refused(problem))
+        }
+        Err(WriteError::Other(problem)) if problem.kind == ErrorKind::WriteOutcomeUnknown => {
             Err(SendFailure::Unconfirmed { subject, began })
         }
-        Err(problem) => Err(SendFailure::Refused(problem)),
+        Err(WriteError::Other(problem)) => {
+            on_refused(env.board, &problem);
+            Err(SendFailure::Refused(problem))
+        }
     }
 }
 
 #[cfg(test)]
 fn send<D: DeserializeOwned>(
-    github: &GitHub,
-    settings: &LatestReader<SettingsView>,
-    reader: &StoreReader,
+    env: &mut WriteEnv<'_>,
     item_write: ItemWrite<'_>,
 ) -> Result<Sent<D>, SendFailure> {
-    let env = WriteEnv {
-        github,
-        settings,
-        reader,
-    };
-    send_with(&env, item_write, |_, _| Ok(()))
+    send_with(env, item_write, |_, _| Ok(()), |_, _| {})
 }
 
 fn reject_closed(
@@ -252,9 +270,10 @@ fn writable(
 
 /// Sends a Conversation comment after running `before_send` once local checks pass and reads GitHub's answer.
 pub(super) fn post_comment(
-    env: &WriteEnv<'_>,
+    env: &mut WriteEnv<'_>,
     (item, body): (&Item, &str),
     before_send: impl FnOnce(&NodeId, OffsetDateTime) -> Result<(), Error>,
+    mut on_refused: impl FnMut(&mut StatusBoard, &Error),
 ) -> Result<IssueComment, SendFailure> {
     let Item { repository, number } = item;
     let asked = Asking::Comment {
@@ -270,9 +289,12 @@ pub(super) fn post_comment(
         selection: ADDED_COMMENT,
     };
     let sent = env.github.asking(asked, || {
-        send_with::<AddedComment>(env, item_write, before_send)
-    });
-    sent?.answer.comment().map_err(SendFailure::Refused)
+        send_with::<AddedComment>(env, item_write, before_send, &mut on_refused)
+    })?;
+    sent.answer.comment().map_err(|problem| {
+        on_refused(env.board, &problem);
+        SendFailure::Refused(problem)
+    })
 }
 
 pub(super) fn resolve_close(
@@ -297,9 +319,10 @@ pub(super) fn resolve_close(
 }
 
 pub(super) fn close_item(
-    env: &WriteEnv<'_>,
+    env: &mut WriteEnv<'_>,
     (item, close): (&Item, &Close),
     before_send: impl FnOnce(&NodeId) -> Result<(), Error>,
+    on_refused: impl FnOnce(&mut StatusBoard, &Error),
 ) -> Result<CloseFacts, SendFailure> {
     let fragment = close.fragment();
     let item_write = ItemWrite {
@@ -308,7 +331,12 @@ pub(super) fn close_item(
         write: close.write(),
         selection: close.selection(&fragment),
     };
-    let sent = send_with::<CloseAnswer>(env, item_write, |subject, _| before_send(subject))?;
+    let sent = send_with::<CloseAnswer>(
+        env,
+        item_write,
+        |subject, _| before_send(subject),
+        on_refused,
+    )?;
     if let Some(observed) = sent.answer.facts()
         && observed.is(&item.repository, item.number)
         && close.matches(&observed)
@@ -380,24 +408,32 @@ pub fn record_fixture_comment(github: &GitHub, path: &std::path::Path) -> Result
     let (to_open, reader) = crate::store::reader();
     let open = to_open.open(path)?;
     let settings = crate::testing::listed(Vec::new());
-    let env = WriteEnv {
+    let mut board = StatusBoard::quiet();
+    let mut env = WriteEnv {
         github,
         settings: &settings,
+        store: &store,
         reader: &reader,
+        board: &mut board,
     };
     let result = store
         .save_issue_content(&item.repository, item.number, content.conversation)
         .and_then(|()| {
-            post_comment(&env, (&item, "Conversation write fixture."), |_, _| Ok(()))
-                .map_err(SendFailure::problem)
-                .and_then(|comment| {
-                    save_comment(
-                        &store,
-                        &item,
-                        comment,
-                        (None, OffsetDateTime::now_utc(), None),
-                    )
-                })
+            post_comment(
+                &mut env,
+                (&item, "Conversation write fixture."),
+                |_, _| Ok(()),
+                |_, _| {},
+            )
+            .map_err(SendFailure::problem)
+            .and_then(|comment| {
+                save_comment(
+                    &store,
+                    &item,
+                    comment,
+                    (None, OffsetDateTime::now_utc(), None),
+                )
+            })
         });
     open.close();
     store.close();

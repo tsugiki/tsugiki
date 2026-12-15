@@ -4867,3 +4867,246 @@ it("picks a file view's destination word when its chunk loads, unless superseded
     to: { kind: "file", spot: { line: 1, caret: undefined } },
   });
 });
+
+it("handles keyboard caret movement across unloaded chunks, split pairs, mode switches and history restores (#1240)", async () => {
+  // Before the diff is ready, moveCaret does nothing.
+  core.pullRequestFiles.mockResolvedValueOnce(ok({ state: "fetching", head: "abc" }));
+  const waiting = new PrFilesState("python/cpython", 11, new PanesState(), timer());
+  await waiting.load();
+  expect(waiting.moveCaret("down", { first: 0, last: 10 })).toBe("none");
+
+  // Pending horizontal and vertical caret moves wait for evicted/unloaded chunks and resume once loaded.
+  const bigRows: DiffRow[] = [
+    { kind: "file", path: "a.py", old_path: null, change: { kind: "lines", added: CHUNK + 5, removed: 0 } },
+    { kind: "hunk", text: "@@ -0,0 +1,520 @@" },
+    ...Array.from({ length: CHUNK + 5 }, (_, i) => ({
+      kind: "added" as const,
+      new: i + 1,
+      text: `val_${String(i + 1)}`,
+    })),
+  ];
+  let deliverChunk0: (value: unknown) => void = () => {};
+  let deliverChunk1: (value: unknown) => void = () => {};
+  core.pullRequestRows.mockImplementation(({ start }) => {
+    if (start === 0) return new Promise((resolve) => (deliverChunk0 = resolve));
+    return new Promise((resolve) => (deliverChunk1 = resolve));
+  });
+  core.pullRequestFiles.mockResolvedValue(ok(ready("abc", bigRows.length, [diffFile("a.py", 0)])));
+  const big = new PrFilesState("python/cpython", 11, new PanesState(), timer());
+  await big.load();
+  big.need(0, 10);
+  deliverChunk0(ok(bigRows.slice(0, CHUNK)));
+  await vi.waitFor(() => {
+    expect(big.row(2)).toBeDefined();
+  });
+
+  // Place caret on row 2, scroll far away to evict chunk 0 (by moving to chunk 2? Use 4*CHUNK for eviction).
+  expect(big.moveCaret("down", { first: 0, last: 10 })).toBe("moved");
+  expect(big.caret).toMatchObject({ at: { kind: "row", row: 2 }, offset: 0 });
+  // Move caret to last row of chunk 0 (row CHUNK - 1), then press Down into unloaded chunk 1.
+  big.pickWord({ kind: "row", row: CHUNK - 1 }, null, 2, false);
+  expect(big.moveCaret("down", { first: CHUNK - 5, last: CHUNK + 5 })).toBe("moved");
+  // Chunk 1 hasn't resolved yet; once it arrives, the pending vertical move lands on row CHUNK.
+  deliverChunk1(ok(bigRows.slice(CHUNK, 2 * CHUNK)));
+  await vi.waitFor(() => {
+    expect(big.caret).toMatchObject({ at: { kind: "row", row: CHUNK }, offset: 2, preferred: 2 });
+  });
+  expect(big.picked).toMatchObject({ word: `val_${String(CHUNK - 1)}`, line: CHUNK - 1 });
+
+  // Reaching the top or bottom code line keeps the caret in place and reveals it.
+  big.pickWord({ kind: "row", row: 2 }, null, 1, false);
+  big.jump = undefined;
+  expect(big.moveCaret("up", { first: 0, last: 10 })).toBe("moved");
+  expect(big.caret).toMatchObject({ at: { kind: "row", row: 2 }, offset: 1 });
+  expect(big.jump).toEqual({ reveal: 2 });
+
+  // Horizontal move on an evicted chunk fetches that chunk and completes once it arrives.
+  const hugeRows: DiffRow[] = [
+    { kind: "file", path: "a.py", old_path: null, change: { kind: "lines", added: 4 * CHUNK, removed: 0 } },
+    { kind: "hunk", text: "@@ -0,0 +1,2048 @@" },
+    ...Array.from({ length: 4 * CHUNK }, (_, i) => ({
+      kind: "added" as const,
+      new: i + 1,
+      text: `sym_${String(i + 1)}`,
+    })),
+  ];
+  let refetchChunk0: (value: unknown) => void = () => {};
+  let chunk0Calls = 0;
+  core.pullRequestRows.mockImplementation(({ start }) => {
+    if (start === 0) {
+      chunk0Calls += 1;
+      if (chunk0Calls === 1) return Promise.resolve(ok(hugeRows.slice(0, CHUNK)));
+      return new Promise((resolve) => (refetchChunk0 = resolve));
+    }
+    return Promise.resolve(ok(hugeRows.slice(start, start + CHUNK)));
+  });
+  core.pullRequestFiles.mockResolvedValue(ok(ready("abc", hugeRows.length, [diffFile("a.py", 0)])));
+  const huge = new PrFilesState("python/cpython", 11, new PanesState(), timer());
+  await huge.load();
+  huge.need(0, 10);
+  await vi.waitFor(() => {
+    expect(huge.row(2)).toBeDefined();
+  });
+  huge.pickWord({ kind: "row", row: 2 }, null, 1, false);
+  // Evict chunk 0 by moving need far away.
+  huge.need(3 * CHUNK, 3 * CHUNK + 10);
+  expect(huge.row(2)).toBeUndefined();
+  expect(huge.moveCaret("right", { first: 3 * CHUNK, last: 3 * CHUNK + 10 })).toBe("moved");
+  refetchChunk0(ok(hugeRows.slice(0, CHUNK)));
+  await vi.waitFor(() => {
+    expect(huge.caret).toMatchObject({ at: { kind: "row", row: 2 }, offset: 2, preferred: 2 });
+  });
+
+  // Split pairs: initial placement on removed-only, added+removed, added-note + removed, and added-note-only;
+  // plus expanded context in split mode, switching unified -> side-by-side, and restoring history spots.
+  const splitRows: DiffRow[] = [
+    { kind: "file", path: "a.py", old_path: null, change: { kind: "lines", added: 3, removed: 3 } },
+    { kind: "hunk", text: "@@ -5,3 +5,4 @@" },
+    { kind: "removed", old: 5, text: "only_removed" },
+    { kind: "removed", old: 6, text: "left_pair" },
+    { kind: "note", text: "\\ No newline at end of file" },
+    { kind: "added", new: 5, text: "right_pair" },
+    { kind: "note", text: "\\ No newline at end of file" },
+    { kind: "added", new: 6, text: "added_two" },
+    { kind: "note", text: "\\ No newline at end of file" },
+  ];
+  core.pullRequestRows.mockResolvedValue(ok(splitRows));
+  core.pullRequestLines.mockResolvedValue(ok([{ text: "expanded_split", spans: [] }]));
+  core.pullRequestFiles.mockResolvedValue(
+    ok(
+      ready("abc", splitRows.length, [
+        diffFile("a.py", 0, {
+          gaps: [{ row: 1, old: 1, new: 1, lines: 4 }],
+          pairs: [
+            { row: 2, removed: 1, added: 0 },
+            { row: 3, removed: 2, added: 2 },
+            { row: 7, removed: 0, added: 2 },
+          ],
+        }),
+      ]),
+    ),
+  );
+  const choice = new DiffViewChoice();
+  choice.toggle();
+  const split = new PrFilesState("python/cpython", 11, new PanesState(), timer(), choice);
+  await split.load();
+  split.need(0, splitRows.length - 1);
+  await vi.waitFor(() => {
+    expect(split.row(2)).toBeDefined();
+  });
+
+  // Initial placement on removed-only pair (place 2) picks left side.
+  expect(split.moveCaret("down", { first: 2, last: 2 })).toBe("moved");
+  expect(split.caret).toMatchObject({ at: { kind: "row", row: 2 }, column: "left", offset: 0 });
+  // Initial placement on pair with both removed and added (place 3) prefers right side.
+  split.dropPick();
+  expect(split.moveCaret("down", { first: 3, last: 3 })).toBe("moved");
+  expect(split.caret).toMatchObject({ at: { kind: "row", row: 5 }, column: "right", offset: 0 });
+  // Initial placement on pair with two notes (place 4) and an added-only note (place 6) both skip.
+  split.dropPick();
+  expect(split.moveCaret("down", { first: 4, last: 4 })).toBe("scroll");
+  expect(split.moveCaret("down", { first: 6, last: 6 })).toBe("scroll");
+  // Caret on right skips removed-only row 2 when moving up from place 3.
+  split.pickWord({ kind: "row", row: 5 }, "right", 1, false);
+  expect(split.moveCaret("up", { first: 0, last: 6 })).toBe("moved");
+  expect(split.caret).toMatchObject({ at: { kind: "row", row: 5 }, column: "right", offset: 1 });
+
+  // Expanded context in split mode: initial placement chooses right side; vertical move from left stays left.
+  split.expandBelow({ file: 0, old: 1, new: 1, lines: 4 });
+  await vi.waitFor(() => {
+    expect(split.layout.placeOfLine(0, 1)).toBeDefined();
+  });
+  const expandedPlace = split.layout.placeOfLine(0, 1) as number;
+  split.dropPick();
+  expect(split.moveCaret("down", { first: expandedPlace, last: expandedPlace })).toBe("moved");
+  expect(split.caret).toMatchObject({ at: { kind: "line", file: 0, line: 1 }, column: "right", offset: 0 });
+  split.pickWord({ kind: "row", row: 2 }, "left", 1, false);
+  expect(split.moveCaret("up", { first: 0, last: 6 })).toBe("moved");
+  expect(split.caret).toMatchObject({ at: { kind: "line", file: 0, line: 1 }, column: "left", offset: 1 });
+
+  // Unified pick carried into side-by-side resolves removed -> left and added -> right.
+  choice.toggle();
+  split.pickWord({ kind: "row", row: 2 }, null, 1, false);
+  choice.toggle();
+  expect(split.moveCaret("right", { first: 0, last: 6 })).toBe("moved");
+  expect(split.caret).toMatchObject({ at: { kind: "row", row: 2 }, column: "left", offset: 2 });
+  choice.toggle();
+  split.pickWord({ kind: "row", row: 5 }, null, 1, false);
+  choice.toggle();
+  expect(split.moveCaret("right", { first: 0, last: 6 })).toBe("moved");
+  expect(split.caret).toMatchObject({ at: { kind: "row", row: 5 }, column: "right", offset: 2 });
+  // Collapsing file 0 removes the caret from the layout, so arrow falls back to scroll when no code shows.
+  split.toggle(0);
+  expect(split.moveCaret("down", { first: 0, last: 6 })).toBe("scroll");
+  split.toggle(0);
+
+  // Restoring a DiffSpot with a double-click pick (caret: null) leaves caret undefined; numeric caret
+  // restores it.
+  const diffId = "base..abc";
+  split.restoreDiff({
+    diff: diffId,
+    file: 0,
+    path: "a.py",
+    line: 1,
+    at: { kind: "row", row: 5 },
+    side: "head",
+    caret: {
+      kind: "pick",
+      pick: {
+        at: { kind: "row", row: 5 },
+        column: "right",
+        file: 0,
+        side: "head",
+        line: 1,
+        word: "right_pair",
+        start: 0,
+        end: 10,
+        caret: null,
+      },
+    },
+    scrollTop: 0,
+    mode: "all",
+  });
+  expect(split.caret).toBeUndefined();
+  expect(split.picked).toMatchObject({ word: "right_pair", caret: null });
+
+  // Restoring a numeric pick whose row is unloaded uses pick.caret as preferred column.
+  split.restoreDiff({
+    diff: diffId,
+    file: 0,
+    path: "a.py",
+    line: 1,
+    at: { kind: "row", row: 999 },
+    side: "head",
+    caret: {
+      kind: "pick",
+      pick: {
+        at: { kind: "row", row: 999 },
+        column: "right",
+        file: 0,
+        side: "head",
+        line: 1,
+        word: "far",
+        start: 3,
+        end: 6,
+        caret: 4,
+      },
+    },
+    scrollTop: 0,
+    mode: "all",
+  });
+  expect(split.caret).toMatchObject({ at: { kind: "row", row: 999 }, offset: 4, preferred: 4 });
+
+  // Visible double-click pick whose chunk was evicted uses pick.start as preferred column on vertical move.
+  huge.pickWord({ kind: "row", row: 2 }, null, 1, true);
+  huge.need(3 * CHUNK, 3 * CHUNK + 10);
+  expect(huge.row(2)).toBeUndefined();
+  expect(huge.moveCaret("down", { first: 0, last: 5 })).toBe("moved");
+
+  // Off-screen pick with no caret starts from the first visible code line instead of the off-screen pick.
+  const addedPlace = split.layout.placeOfRow(7) as number;
+  split.pickWord({ kind: "row", row: 5 }, "right", 0, true);
+  expect(split.caret).toBeUndefined();
+  expect(split.moveCaret("down", { first: addedPlace, last: addedPlace })).toBe("moved");
+  expect(split.caret).toMatchObject({ at: { kind: "row", row: 7 }, column: "right", offset: 0 });
+});

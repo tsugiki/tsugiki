@@ -8,6 +8,7 @@ import {
   keyGuard,
   keyLabel,
   keyName,
+  scrollsDiffByKey,
   typesInTextBox,
   withKey,
 } from "./keys";
@@ -405,5 +406,31 @@ describe("keyGuard", () => {
       "mac",
     )(keydown({ key: "P", code: "KeyP", ctrlKey: true, shiftKey: true }));
     expect(open).not.toHaveBeenCalled();
+  });
+});
+
+describe("scrollsDiffByKey", () => {
+  it("uses Ctrl+Up/Down on Windows and Linux and Option+Up/Down on macOS", () => {
+    expect(scrollsDiffByKey(keydown({ key: "ArrowDown", ctrlKey: true }), "other")).toBe(1);
+    expect(scrollsDiffByKey(keydown({ key: "ArrowUp", ctrlKey: true }), "other")).toBe(-1);
+    expect(scrollsDiffByKey(keydown({ key: "ArrowDown", altKey: true }), "other")).toBeUndefined();
+    expect(
+      scrollsDiffByKey(keydown({ key: "ArrowDown", ctrlKey: true, altKey: true }), "other"),
+    ).toBeUndefined();
+    expect(
+      scrollsDiffByKey(keydown({ key: "ArrowDown", ctrlKey: true, shiftKey: true }), "other"),
+    ).toBeUndefined();
+    expect(scrollsDiffByKey(keydown({ key: "ArrowDown", metaKey: true }), "other")).toBeUndefined();
+    expect(scrollsDiffByKey(keydown({ key: "ArrowLeft", ctrlKey: true }), "other")).toBeUndefined();
+
+    expect(scrollsDiffByKey(keydown({ key: "ArrowDown", altKey: true }), "mac")).toBe(1);
+    expect(scrollsDiffByKey(keydown({ key: "ArrowUp", altKey: true }), "mac")).toBe(-1);
+    expect(scrollsDiffByKey(keydown({ key: "ArrowDown", ctrlKey: true }), "mac")).toBeUndefined();
+    expect(
+      scrollsDiffByKey(keydown({ key: "ArrowDown", altKey: true, ctrlKey: true }), "mac"),
+    ).toBeUndefined();
+    expect(
+      scrollsDiffByKey(keydown({ key: "ArrowDown", altKey: true, metaKey: true }), "mac"),
+    ).toBeUndefined();
   });
 });

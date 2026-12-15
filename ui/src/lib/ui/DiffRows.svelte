@@ -17,6 +17,7 @@
      first, as a thread's does (#445). -->
 <script lang="ts">
   import { untrack } from "svelte";
+  import { actionOn } from "$lib/state/keymap.svelte";
   import type { Column, Pick, Picked, PickedLine } from "$lib/state/pick";
   import {
     EXPAND,
@@ -29,8 +30,9 @@
   } from "$lib/state/pr-files.svelte";
   import { PEEK_ID, ROW } from "$lib/state/peek";
   import CodePieces from "./CodePieces.svelte";
+  import { SCROLL_STEP } from "./focus";
   import NewsEntries from "./NewsEntries.svelte";
-  import { currentOs, goesToDefinition } from "./keys";
+  import { currentOs, goesToDefinition, keyName, scrollsDiffByKey } from "./keys";
   import PeekBox from "./PeekBox.svelte";
   import { wordPicker } from "./picking";
   import ReviewThread from "./ReviewThread.svelte";
@@ -131,10 +133,10 @@
     drawn = layout;
     drawnNews = untrack(() => newsShown.length > 0);
     untrack(() => {
-      const target = scrolledTo(layout, before, jump, newsBefore !== drawnNews);
       // An effect runs once the tab is drawn, so both are bound.
       const region = scroller as HTMLElement;
       const news = (newsBox as HTMLElement).offsetHeight;
+      const target = scrolledTo(layout, before, jump, newsBefore !== drawnNews, region, news);
       if (target !== undefined)
         region.scrollTop =
           target === "top" ? 0 : "exact" in target ? target.exact : news + target.place * ROW + target.into;
@@ -183,10 +185,20 @@
     before: PrFilesState["layout"] | undefined,
     jump: PrFilesState["jump"],
     newsMoved: boolean,
+    region: HTMLElement,
+    news: number,
   ): { place: number; into: number } | { exact: number } | "top" | undefined {
     if (jump !== undefined) {
       diff.jump = undefined;
       if ("scrollTop" in jump) return { exact: jump.scrollTop };
+      if ("reveal" in jump) {
+        const top = region.scrollTop - news;
+        const rowTop = jump.reveal * ROW;
+        if (rowTop < top) return { exact: Math.max(0, news + rowTop) };
+        const room = region.clientHeight;
+        if (room > 0 && rowTop + ROW > top + room) return { exact: news + rowTop + ROW - room };
+        return undefined;
+      }
       if ("page" in jump) {
         if (jump.page.kind === "news") return "top";
         const header = layout.headerOf(jump.page);
@@ -254,6 +266,45 @@
     "button, a, input, textarea, select, summary, [role=separator], .peek",
   );
 
+  /** Layout places visible in the diff viewport, or the drawn window when unmeasured in jsdom. */
+  function visibleRange(): { first: number; last: number } {
+    const region = scroller as HTMLElement;
+    const news = (newsBox as HTMLElement).offsetHeight;
+    const top = region.scrollTop - news;
+    const room = region.clientHeight;
+    const start = Math.max(0, Math.floor(top / ROW));
+    const end = room > 0 ? Math.min(rows - 1, Math.ceil((top + room) / ROW) - 1) : last;
+    return { first: start, last: end };
+  }
+
+  const ARROWS: Readonly<Record<string, "left" | "right" | "up" | "down">> = {
+    ArrowLeft: "left",
+    ArrowRight: "right",
+    ArrowUp: "up",
+    ArrowDown: "down",
+  };
+
+  /** Moves the keyboard caret on plain arrows and scrolls the viewport on Ctrl+Up/Down (Option+Up/Down on
+   * macOS) while the diff's code region holds focus (#1240). Keys on child controls pass through. */
+  function handleKeyDown(e: KeyboardEvent) {
+    if (e.target !== e.currentTarget) return;
+    const current = currentOs();
+    const scroll = scrollsDiffByKey(e, current);
+    if (scroll !== undefined && actionOn(keyName(e, current)) === undefined) {
+      e.preventDefault();
+      e.stopPropagation();
+      (e.currentTarget as HTMLElement).scrollBy({ top: scroll * SCROLL_STEP });
+      return;
+    }
+    const direction = !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey ? ARROWS[e.key] : undefined;
+    if (direction === undefined) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (diff.moveCaret(direction, visibleRange()) === "scroll") {
+      (e.currentTarget as HTMLElement).scrollBy({ top: (direction === "down" ? 1 : -1) * SCROLL_STEP });
+    }
+  }
+
   const counted = (change: FileChange) =>
     change.kind === "binary" ? "binary" : `+${String(change.added)} −${String(change.removed)}`;
   const named = (file: { path: string; old_path: string | null }) =>
@@ -268,7 +319,7 @@
 <!-- A line of code after its marker, highlighted once its spans come, with search matches, the picked word
      and other symbol occurrences marked (#178, #186, #437, #839). -->
 <!-- prettier-ignore -->
-{#snippet code(marker: string, text: string, spans: Span[], found: Match[], where: PickedLine, column: Column, picked: Picked | undefined, old?: number)}<span class="text" data-row={where.kind === "row" ? where.row : undefined} data-file={where.kind === "line" ? where.file : undefined} data-line={where.kind === "line" ? where.line : undefined} data-column={column ?? undefined}>{marker}<CodePieces {text} {spans} {found} {picked} occurrences={diff.occurrencesIn(where, column, old)} /></span>{/snippet}
+{#snippet code(marker: string, text: string, spans: Span[], found: Match[], where: PickedLine, column: Column, picked: Picked | undefined, old?: number)}<span class="text" data-row={where.kind === "row" ? where.row : undefined} data-file={where.kind === "line" ? where.file : undefined} data-line={where.kind === "line" ? where.line : undefined} data-column={column ?? undefined}>{marker}<CodePieces {text} {spans} {found} {picked} caret={diff.caretIn(where, column)} occurrences={diff.occurrencesIn(where, column, old)} /></span>{/snippet}
 
 <!-- One side of a row side by side: a line's number and its code. -->
 <!-- prettier-ignore -->
@@ -392,17 +443,16 @@
   </span>{@render whole(hidden.file)}
 {/snippet}
 
-<!-- A region that scrolls takes focus, so the keys scroll it (axe's scrollable-region-focusable). The Detail
-     pane's scroll keys move it too while it holds them, which `data-scrolls` marks it for. A click
-     picks a word in it, which the keys can't yet: a caret the keys move waits for after v1 (scope.md). -->
-<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_click_events_have_key_events -->
-<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<!-- A region that scrolls takes focus, so keyboard navigation moves the caret in it and the Detail pane's
+     paging keys scroll it, which `data-scrolls` marks it for (#1240). `data-diff-code` lets F6 land here. -->
+<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 <div
   class="scroller mono code-lines"
   role="region"
   aria-label={sideBySide ? "Side-by-side diff" : "Diff"}
   tabindex="0"
   data-scrolls
+  data-diff-code
   bind:this={scroller}
   {@attach (region) => diff.attachDiffScroll(() => region.scrollTop)}
   {@attach (region) => {
@@ -418,6 +468,7 @@
     scrollLeft = event.currentTarget.scrollLeft;
     diff.noteDiffScroll(scrollTop);
   }}
+  onkeydown={handleKeyDown}
   onclick={(event) => {
     const pick = picker.click(event);
     if (pick !== undefined && goesToDefinition(event, os)) void diff.goToDefinition();

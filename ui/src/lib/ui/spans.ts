@@ -22,19 +22,23 @@ export type Piece = {
 };
 
 /** `text` in pieces: each span's text with its highlight, and the plain text between them, cut again where
- * the search's matches `found` start and end, where the word `picked` and its caret are, and where other
- * symbol `occurrences` sit. The spans, matches, pick and occurrences count UTF-16 code units, as JavaScript's
- * strings do, and the spans and matches each come in order without overlapping. */
+ * the search's matches `found` start and end, where the word `picked` and its caret are, where other symbol
+ * `occurrences` sit, and where a standalone `caret` sits between words (#1240). The spans, matches, pick,
+ * occurrences and caret count UTF-16 code units, as JavaScript's strings do, and the spans and matches each
+ * come in order without overlapping. */
 export function pieces(
   text: string,
   spans: Span[],
   found: Match[] = [],
   picked?: Picked,
   occurrences: readonly Occurrence[] = [],
+  caret?: number,
 ): Piece[] {
-  // Most rows hold no match, no pick and no occurrence, and the rows drawn while scrolling take this way.
-  if (found.length === 0 && picked === undefined && occurrences.length === 0) return highlighted(text, spans);
-  const caret = picked?.caret ?? undefined;
+  const caretAt = caret ?? picked?.caret ?? undefined;
+  // Most rows hold no match, no pick, no occurrence and no caret, and the rows drawn while scrolling take
+  // this way.
+  if (found.length === 0 && picked === undefined && occurrences.length === 0 && caretAt === undefined)
+    return highlighted(text, spans);
   const clamped = occurrences.flatMap((one) => {
     const start = Math.max(0, Math.min(text.length, one.start));
     const end = Math.max(0, Math.min(text.length, one.end));
@@ -43,7 +47,7 @@ export function pieces(
   const runs =
     picked === undefined ? [...spans, ...found, ...clamped] : [...spans, ...found, picked, ...clamped];
   const edges = runs.flatMap((run) => [run.start, run.end]);
-  const cuts = [...new Set([0, text.length, ...edges, ...(caret === undefined ? [] : [caret])])];
+  const cuts = [...new Set([0, text.length, ...edges, ...(caretAt === undefined ? [] : [caretAt])])];
   cuts.sort((one, other) => one - other);
   const out: Piece[] = [];
   for (const [at, start] of cuts.entries()) {
@@ -59,10 +63,10 @@ export function pieces(
     const isPicked = picked !== undefined && picked.start <= start && start < picked.end;
     if (isPicked) piece.picked = true;
     else if (clamped.some((one) => one.start <= start && start < one.end)) piece.occurrence = true;
-    if (caret === start) piece.caret = true;
+    if (caretAt === start) piece.caret = true;
     out.push(piece);
   }
-  if (caret === text.length) out.push({ text: "", highlight: null, found: null, caret: true });
+  if (caretAt === text.length) out.push({ text: "", highlight: null, found: null, caret: true });
   return out;
 }
 

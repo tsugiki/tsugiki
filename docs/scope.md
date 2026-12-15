@@ -170,6 +170,8 @@ section's file in [devel/](devel/) says how it behaves. Read the files a ticket 
 - `Ctrl+K` chords, such as `Ctrl+K T` for the theme picker and `Ctrl+K R` to reload themes.
 - `Alt+F12`, which opens the Definition peek on the picked word, in the diff, the file view or the peek, and
   Esc, which closes it.
+- A keyboard caret in the PR diff, which the arrow keys move through displayed code lines while the diff's
+  code holds focus, with `Ctrl+↑` and `Ctrl+↓` (`Option+↑` and `Option+↓` on macOS) to scroll the diff.
 - Tsugiki's keys over the webview's browser shortcuts.
 
 ## Not in Tsugiki
@@ -181,8 +183,6 @@ section's file in [devel/](devel/) says how it behaves. Read the files a ticket 
 - An interdiff showing only what changed since the user's last Review, built on `git range-diff`. It will be
   prototyped before it is built.
 - LSP-based navigation (clangd, pyright) as a second implementation of symbol lookup.
-- A keyboard caret in the diff, which the arrow keys move from word to word. In v1 a click picks the word
-  that Go to definition looks up.
 - Drafting comments offline, with an outbox that pushes them into the Pending review on reconnect.
 - Merging from Tsugiki in **Maintained repositories**, including Dependency updates in one go. Until then
   merging, labels and reviewers stay on GitHub.

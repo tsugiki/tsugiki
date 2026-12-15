@@ -8568,3 +8568,75 @@ it("shows an accessible merge-conflicts warning on standalone PRs and unfolded t
     expect(warning.textContent).toBe("Merge conflicts");
   }
 });
+
+it("reaches the diff by keyboard, moves the caret for F12, and keeps modified scroll, paging, history and list arrows (#1240)", async () => {
+  const { diff, treeRow } = await openJumpDiff();
+  const onScroll = scrollsBy(diff);
+
+  // Move focus to the Issue list, then reach the diff code region with F6 without a click.
+  treeRow.focus();
+  await press("F6");
+  await vi.waitFor(() => {
+    expect(document.activeElement).toBe(diff);
+  });
+
+  // scrollsBy starts scrollTop at 150 px (row 7 = `def sym_6():`), so the first arrow places the caret at
+  // the start of that first visible code line; 4 Rights move onto `sym_6` and F12 looks it up there.
+  await fireEvent.keyDown(diff, { key: "ArrowDown" });
+  for (let i = 0; i < 4; i++) await fireEvent.keyDown(diff, { key: "ArrowRight" });
+  expect(pickedWordIn(diff)).toBe("sym_6");
+  expect(onScroll).not.toHaveBeenCalled();
+
+  core.definitions.mockResolvedValueOnce(ok({ state: "found", hits: [repoHit("Lib/gc.py", "head", 50)] }));
+  core.pullRequestRow.mockResolvedValueOnce(ok({ kind: "row", row: 51 }));
+  await fireEvent.keyDown(diff, { key: "F12" });
+  await vi.waitFor(() => {
+    expect(core.definitions).toHaveBeenCalledWith(
+      expect.objectContaining({ path: "Lib/gc.py", side: "head", line: 6, column: 4 }),
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+  await vi.waitFor(() => {
+    expect(pickedDiffRow(diff)).toBe("51");
+  });
+
+  // Ctrl+Down / Ctrl+Up on Windows move only the viewport while leaving the caret and picked word in place.
+  onScroll.mockClear();
+  await fireEvent.keyDown(diff, { key: "ArrowDown", ctrlKey: true });
+  await fireEvent.keyDown(diff, { key: "ArrowUp", ctrlKey: true });
+  expect(onScroll.mock.calls).toEqual([[{ top: 40 }], [{ top: -40 }]]);
+  expect([pickedDiffRow(diff), pickedWordIn(diff)]).toEqual(["51", "sym_50"]);
+
+  // Option+Down / Option+Up on macOS move only the viewport while leaving the caret and picked word in place.
+  onScroll.mockClear();
+  const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  await fireEvent.keyDown(diff, { key: "ArrowDown", altKey: true });
+  await fireEvent.keyDown(diff, { key: "ArrowUp", altKey: true });
+  platform.mockRestore();
+  expect(onScroll.mock.calls).toEqual([[{ top: 40 }], [{ top: -40 }]]);
+  expect([pickedDiffRow(diff), pickedWordIn(diff)]).toEqual(["51", "sym_50"]);
+
+  // PageDown and PageUp still page the diff.
+  onScroll.mockClear();
+  await fireEvent.keyDown(diff, { key: "PageDown" });
+  await fireEvent.keyDown(diff, { key: "PageUp" });
+  expect(onScroll.mock.calls).toEqual([[{ top: 580 }], [{ top: -580 }]]);
+
+  // Alt+Left and Alt+Right still navigate Detail history across the definition jump.
+  await fireEvent.keyDown(diff, { key: "ArrowLeft", altKey: true });
+  await vi.waitFor(() => {
+    expect(pickedDiffRow(diff)).toBe("7");
+  });
+  await fireEvent.keyDown(diff, { key: "ArrowRight", altKey: true });
+  await vi.waitFor(() => {
+    expect(pickedDiffRow(diff)).toBe("51");
+  });
+
+  // Issue list keeps its own Up/Down arrow cursor navigation when focused.
+  treeRow.focus();
+  await fireEvent.keyDown(treeRow, { key: "ArrowUp" });
+  expect(rowNamed("#112564 GIL drop during collection").getAttribute("aria-current")).toBe("true");
+  await fireEvent.keyDown(rowNamed("#112564 GIL drop during collection"), { key: "ArrowDown" });
+  expect(treeRow.getAttribute("aria-current")).toBe("true");
+});

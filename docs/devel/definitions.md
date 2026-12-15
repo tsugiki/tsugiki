@@ -23,6 +23,14 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   other revision while a definition lookup waits on that server; an explicit definition lookup cancels a
   pending highlight request before switching revisions. A thread's snippet on the Conversation tab takes no
   pick. A click on no word drops the pick, and a drag still selects text to copy.
+- While the diff's code region holds focus, plain arrow keys move an editor-style caret through displayed code
+  lines (including expanded context) and reveal it when it moves off screen (#1240). Movement continues from
+  the existing caret even after scrolling it out of view; with no caret it starts from the current pick if
+  visible, and with neither the first arrow places the caret at the start of the first visible code line (on
+  the right side of a two-sided row in split view). Side by side, `↑` and `↓` stay on the current side and
+  skip rows with no code on that side. Landing on an identifier updates the word pick for `F12` and `Alt+F12`
+  while keeping the row's base or head identity; landing on punctuation, whitespace or an empty line keeps the
+  caret visible and clears the word pick. Clicking a word still places the caret for the next keypress.
 
 - **Go to definition** (`F12`) and **Definition peek** (`Alt+F12`) ask a language server where the picked
   word is defined: ty for Python, clangd for C and rust-analyzer for Rust

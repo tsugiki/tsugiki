@@ -1,5 +1,8 @@
 import type { RailTabId } from "$lib/state/rail.svelte";
 
+/** Single-step vertical scroll distance for the Detail pane and diff viewport, in pixels. */
+export const SCROLL_STEP = 40;
+
 /** For a dialog's first field, or a dialog with none, as an attachment: takes the focus, and gives it back
  * when the element goes. */
 export function takeFocus(element: HTMLElement) {

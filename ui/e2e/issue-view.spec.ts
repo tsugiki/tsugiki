@@ -61,6 +61,7 @@ const view = (bodyHtml: string, commentHtml = "<p>Which build?</p>"): IssueView 
   needs_attention: [10],
   hidden: null,
   unsent: null,
+  pending_close: null,
   seen: { mark: { numbers: [7, 10], up_to: null, findings: [] }, state: "seen" },
   pull_requests: [
     {

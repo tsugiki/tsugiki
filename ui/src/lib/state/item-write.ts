@@ -3,6 +3,7 @@ import {
   type CloseAction,
   type CloseInput_Deserialize as CloseInput,
   type Error_Serialize,
+  type SavedCommentClose_Serialize as SavedCommentClose,
   type SavedUnsent,
   type UnsentKey_Deserialize as UnsentKey,
   type UnsentRevision,
@@ -11,26 +12,28 @@ import {
 import { Channel } from "$lib/data/channel";
 import { ask } from "./answer";
 
-export type { CloseAction, SavedUnsent, UnsentKey, UnsentRevision, UnsentState };
+export type { CloseAction, SavedCommentClose, SavedUnsent, UnsentKey, UnsentRevision, UnsentState };
 
 /** Saves or clears a composer's Unsent text straight on the Store thread (#394). */
 export function saveUnsentText(key: UnsentKey, body: string | null, revision: UnsentRevision) {
   return ask(() => commands.saveUnsentText(key, body, revision));
 }
 
-/** Posts the draft to the selected Issue or PR, returning its submission timestamp once kept and keeping an
- * interrupted call's error for the composer. */
+/** Posts the draft to the selected Issue or PR, recording any Comment and close action before transport and
+ * returning its submission timestamp once kept. */
 export function postComment(
   repository: string,
   number: number,
   body: string,
   revision: UnsentRevision,
   onChecking: () => void,
+  close?: CloseAction,
 ) {
-  return withWriteCheck(
-    (checking) => commands.postComment({ repository, number, body, revision }, checking),
-    onChecking,
-  );
+  const input =
+    close === undefined
+      ? { repository, number, body, revision }
+      : { repository, number, body, revision, close };
+  return withWriteCheck((checking) => commands.postComment(input, checking), onChecking);
 }
 
 /** Closes the selected item and passes on any wait to confirm GitHub's answer. */

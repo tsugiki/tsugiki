@@ -9,7 +9,18 @@ use crate::read_only::WritableRepository;
 const WAIT: Duration = Duration::from_secs(5);
 const POSTED: &str = "2026-11-01T09:00:00Z";
 
-fn accepted(id: &str) -> Result<Reply, Unreachable> {
+pub(super) fn start_watched(
+    folders: Folders,
+    replies: Vec<Result<Reply, Unreachable>>,
+) -> (Session, Receiver<Change>, Receiver<(String, Value)>) {
+    let (script, asked) = Scripted::new(replies);
+    let (board, changed) = changes_board();
+    let session = Session::start(board, Ok(folders), reaching(access(script)), HOURLY);
+    assert_eq!(asked.recv_timeout(WAIT).unwrap().0, "Viewer");
+    (session, changed, asked)
+}
+
+pub(super) fn accepted(id: &str) -> Result<Reply, Unreachable> {
     reply_ok(
         &json!({
             "data": {"addComment": {"commentEdge": {"node": {
@@ -163,7 +174,7 @@ fn gateway_errors_read_back_without_counting_a_comment_that_predates_the_send() 
     let older = candidate(
         "20",
         "Thanks",
-        "viewer",
+        "octocat",
         OffsetDateTime::now_utc() - time::Duration::minutes(1),
     );
     let (script, asked) = Scripted::new(vec![
@@ -255,6 +266,7 @@ fn waits_for_the_rate_floor_to_lift_before_reading_back() {
                 "Thanks".to_owned(),
                 UnsentRevision::new(1),
                 OffsetDateTime::now_utc(),
+                None,
             ),
             Some(Box::new(move || checking.send(()).unwrap())),
         )
@@ -269,19 +281,19 @@ fn waits_for_the_rate_floor_to_lift_before_reading_back() {
     session.stop(PLENTY);
 }
 
-fn candidate(id: &str, body: &str, author: &str, at: OffsetDateTime) -> Value {
+pub(super) fn candidate(id: &str, body: &str, author: &str, at: OffsetDateTime) -> Value {
     json!({
         "fullDatabaseId": id,
         "author": {"login": author},
         "createdAt": at.format(&time::format_description::well_known::Rfc3339).unwrap(),
         "body": body,
         "bodyHTML": "<p>Recovered</p>",
-        "viewerDidAuthor": author == "viewer",
+        "viewerDidAuthor": author == "octocat",
         "isMinimized": false
     })
 }
 
-fn read_back(nodes: &[Value]) -> Result<Reply, Unreachable> {
+pub(super) fn read_back(nodes: &[Value]) -> Result<Reply, Unreachable> {
     read_back_page(nodes, None)
 }
 
@@ -307,13 +319,13 @@ fn recovers_a_post_after_the_connection_dropped_without_sending_again() {
         Err(Unreachable::WriteOutcomeUnknown),
         read_back_page(
             &[
-                candidate("22", "Other text", "viewer", after_send),
+                candidate("22", "Other text", "octocat", after_send),
                 Value::Null,
                 candidate("23", "Thanks", "another-reviewer", after_send),
             ],
             Some("previous"),
         ),
-        read_back(&[candidate("21", "Thanks", "viewer", after_send)]),
+        read_back(&[candidate("21", "Thanks", "octocat", after_send)]),
     ]);
     let (board, changed) = changes_board();
     let session = Session::start(board, Ok(folders), reaching(access(script)), HOURLY);
@@ -374,6 +386,7 @@ fn waits_offline_and_resumes_the_check_on_refresh() {
                 "Thanks".to_owned(),
                 UnsentRevision::new(1),
                 OffsetDateTime::now_utc(),
+                None,
             ),
             Some(Box::new(move || checking.send(()).unwrap())),
         )
@@ -405,6 +418,7 @@ fn a_read_back_error_blocks_a_second_write_of_the_same_kind() {
     let comment = || WriteAction::Comment {
         body: "Thanks".to_owned(),
         revision: UnsentRevision::new(1),
+        close: None,
     };
     for (first, second, operations) in [
         (comment(), comment(), ["AddComment", "ReadBackComment"]),
@@ -506,7 +520,7 @@ fn direct_accept_and_read_back_clear_matching_revision_and_keep_refused_and_newe
         replied(403, "Forbidden"),
         accepted("31"),
         Err(Unreachable::WriteOutcomeUnknown),
-        read_back(&[candidate("32", "Second", "viewer", after_send)]),
+        read_back(&[candidate("32", "Second", "octocat", after_send)]),
         accepted("33"),
     ]);
     let session = Session::start(quiet_board(), Ok(folders), reaching(access(script)), HOURLY);
@@ -533,7 +547,7 @@ fn direct_accept_and_read_back_clear_matching_revision_and_keep_refused_and_newe
         .fetching()
         .send_comment(
             (gcmon(), 7),
-            ("First".to_owned(), UnsentRevision::new(1), now),
+            ("First".to_owned(), UnsentRevision::new(1), now, None),
             None,
         )
         .unwrap_err();
@@ -554,7 +568,7 @@ fn direct_accept_and_read_back_clear_matching_revision_and_keep_refused_and_newe
         .fetching()
         .send_comment(
             (gcmon(), 7),
-            ("First".to_owned(), UnsentRevision::new(1), now),
+            ("First".to_owned(), UnsentRevision::new(1), now, None),
             None,
         )
         .unwrap();
@@ -579,7 +593,7 @@ fn direct_accept_and_read_back_clear_matching_revision_and_keep_refused_and_newe
         .fetching()
         .send_comment(
             (gcmon(), 7),
-            ("Second".to_owned(), UnsentRevision::new(3), now),
+            ("Second".to_owned(), UnsentRevision::new(3), now, None),
             None,
         )
         .unwrap();
@@ -600,7 +614,7 @@ fn direct_accept_and_read_back_clear_matching_revision_and_keep_refused_and_newe
         .fetching()
         .send_comment(
             (gcmon(), 7),
-            ("Older".to_owned(), UnsentRevision::new(5), now),
+            ("Older".to_owned(), UnsentRevision::new(5), now, None),
             None,
         )
         .unwrap();
@@ -630,7 +644,7 @@ fn accepted_comment_moves_last_seen_to_submission_time_only_on_the_written_item(
         .fetching()
         .send_comment(
             (gcmon(), 8),
-            ("Thanks".to_owned(), UnsentRevision::new(1), sent_at),
+            ("Thanks".to_owned(), UnsentRevision::new(1), sent_at, None),
             None,
         )
         .unwrap();
@@ -683,6 +697,7 @@ fn restart_while_uncertain_comment_waits_offline_resumes_check_and_sends_no_seco
                 "Persisted uncertain".to_owned(),
                 UnsentRevision::new(2),
                 now,
+                None,
             ),
             Some(Box::new(move || checking.send(()).unwrap())),
         )
@@ -695,15 +710,19 @@ fn restart_while_uncertain_comment_waits_offline_resumes_check_and_sends_no_seco
     );
 
     // Second session (restart): starts Offline, restores locked state, then recovers match on Refresh.
-    let (script2, asked2) = Scripted::new(vec![
-        Err(Unreachable::Offline),
-        signed_in(),
-        read_back(&[candidate("41", "Persisted uncertain", "viewer", after_send)]),
-    ]);
-    let (board2, changed2) = changes_board();
-    let session2 = Session::start(board2, Ok(folders), reaching(access(script2)), HOURLY);
-    // Wait for initial offline viewer check so watch() has loaded persisted checks.
-    assert_eq!(asked2.recv_timeout(WAIT).unwrap().0, "Viewer");
+    let (session2, changed2, asked2) = start_watched(
+        folders,
+        vec![
+            Err(Unreachable::Offline),
+            signed_in(),
+            read_back(&[candidate(
+                "41",
+                "Persisted uncertain",
+                "octocat",
+                after_send,
+            )]),
+        ],
+    );
 
     // View model reports Checking so the composer restores locked.
     let before = session2
@@ -731,6 +750,7 @@ fn restart_while_uncertain_comment_waits_offline_resumes_check_and_sends_no_seco
                 "Persisted uncertain".to_owned(),
                 UnsentRevision::new(2),
                 now,
+                None,
             ),
             None,
         )
@@ -795,7 +815,7 @@ fn restart_while_uncertain_comment_waits_on_rate_limit_marks_not_sent_when_unmat
     let send = std::thread::spawn(move || {
         fetching1.send_comment(
             (gcmon(), 7),
-            ("Lost post".to_owned(), UnsentRevision::new(3), now),
+            ("Lost post".to_owned(), UnsentRevision::new(3), now, None),
             Some(Box::new(move || checking.send(()).unwrap())),
         )
     });
@@ -808,13 +828,13 @@ fn restart_while_uncertain_comment_waits_on_rate_limit_marks_not_sent_when_unmat
 
     // Second session (restart): rate-limited for under a second, then resumes check and finds nothing.
     let reset2 = OffsetDateTime::now_utc() + time::Duration::milliseconds(800);
-    let (script2, asked2) = Scripted::new(vec![
-        rate_limit::signed_in_below_the_floor(reset2),
-        read_back(&[]),
-    ]);
-    let (board2, changed2) = changes_board();
-    let session2 = Session::start(board2, Ok(folders), reaching(access(script2)), HOURLY);
-    assert_eq!(asked2.recv_timeout(WAIT).unwrap().0, "Viewer");
+    let (session2, changed2, asked2) = start_watched(
+        folders,
+        vec![
+            rate_limit::signed_in_below_the_floor(reset2),
+            read_back(&[]),
+        ],
+    );
 
     // Once the rate-limit hold lifts, ReadBackComment runs and marks the kept draft as not_sent.
     assert_eq!(changed2.recv_timeout(WAIT).unwrap().items, vec![7]);
@@ -857,7 +877,7 @@ fn comment_read_back_uses_original_submission_time_and_refusal_keeps_marks() {
         Err(Unreachable::WriteOutcomeUnknown),
         read_back(&[]),
         Err(Unreachable::WriteOutcomeUnknown),
-        read_back(&[candidate("21", "Thanks", "viewer", after_send)]),
+        read_back(&[candidate("21", "Thanks", "octocat", after_send)]),
         accepted("22"),
     ]);
     let session = Session::start(quiet_board(), Ok(folders), reaching(access(script)), HOURLY);
@@ -868,7 +888,7 @@ fn comment_read_back_uses_original_submission_time_and_refusal_keeps_marks() {
             .fetching()
             .send_comment(
                 (gcmon(), 7),
-                ("Thanks".to_owned(), UnsentRevision::new(1), sent_at),
+                ("Thanks".to_owned(), UnsentRevision::new(1), sent_at, None),
                 None,
             )
             .unwrap_err();
@@ -882,7 +902,7 @@ fn comment_read_back_uses_original_submission_time_and_refusal_keeps_marks() {
         .fetching()
         .send_comment(
             (gcmon(), 7),
-            ("Thanks".to_owned(), UnsentRevision::new(1), sent_at),
+            ("Thanks".to_owned(), UnsentRevision::new(1), sent_at, None),
             None,
         )
         .unwrap();
@@ -904,7 +924,7 @@ fn comment_read_back_uses_original_submission_time_and_refusal_keeps_marks() {
         .fetching()
         .send_comment(
             (gcmon(), 7),
-            ("Late".to_owned(), UnsentRevision::new(1), sent_at),
+            ("Late".to_owned(), UnsentRevision::new(1), sent_at, None),
             None,
         )
         .unwrap();

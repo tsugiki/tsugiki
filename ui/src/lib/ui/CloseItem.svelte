@@ -13,7 +13,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { pointsBackIn } from "$lib/state/answer";
-  import { closeItem, type CloseAction } from "$lib/state/item-write";
+  import { closeItem, type CloseAction, type SavedCommentClose } from "$lib/state/item-write";
   import type { RepositoryState } from "$lib/state/repository-state.svelte";
   import WriteRefusal from "./WriteRefusal.svelte";
 
@@ -23,6 +23,7 @@
     kind,
     open,
     repositoryState,
+    pendingClose = null,
     comment,
   }: {
     repository: string;
@@ -30,7 +31,8 @@
     kind: "issue" | "pull_request";
     open: boolean;
     repositoryState?: RepositoryState | undefined;
-    comment?: { disabled: boolean; post: () => Promise<string | null> };
+    pendingClose?: SavedCommentClose | null | undefined;
+    comment?: { disabled: boolean; post: (close: CloseAction) => Promise<string | null> };
   } = $props();
 
   const item = untrack(() => `${repository.toLowerCase()}#${String(number)}`);
@@ -48,14 +50,34 @@
   const label = $derived(
     withComment ? "Comment and close" : kind === "issue" ? "Close issue" : "Close pull request",
   );
-  const status = $derived(attempt.status);
+  const persisted = $derived.by((): Status | undefined => {
+    if (!withComment || pendingClose == null) return undefined;
+    if (pendingClose.kind === "closing") return { kind: "sending" };
+    if (pendingClose.kind === "checking") return { kind: "checking" };
+    return {
+      kind: "refused",
+      message: pendingClose.message,
+      resetsAt: pendingClose.resets_at,
+      action: pendingClose.action,
+    };
+  });
+  const status = $derived(attempt.status.kind === "ready" ? (persisted ?? attempt.status) : attempt.status);
   const other = $derived(pending.get(otherKey)?.status);
+  const persistedOther = $derived(
+    !withComment && (pendingClose?.kind === "closing" || pendingClose?.kind === "checking"),
+  );
   const otherClosing = $derived(
-    other !== undefined && other.kind !== "refused" && !(other.kind === "closed" && other.observed),
+    persistedOther ||
+      (other !== undefined && other.kind !== "refused" && !(other.kind === "closed" && other.observed)),
   );
   const unavailable = $derived(!open || readOnly || otherClosing);
   const canChoose = $derived(status.kind === "ready" || (!withComment && status.kind === "refused"));
   $effect(() => {
+    if (attempt.status.kind === "uncertain" && (!open || persisted?.kind === "refused")) {
+      attempt.status = { kind: "ready" };
+      pending.delete(key);
+      return;
+    }
     if (status.kind !== "closed") return;
     if (withComment ? open && status.observed : !open) {
       attempt.status = { kind: "ready" };
@@ -99,7 +121,7 @@
     if (comment) {
       attempt.status = { kind: "posting" };
       pending.set(key, attempt);
-      submittedAt = await comment.post();
+      submittedAt = await comment.post(selected);
       if (submittedAt === null) {
         attempt.status = { kind: "ready" };
         pending.delete(key);

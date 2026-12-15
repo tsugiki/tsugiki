@@ -409,8 +409,22 @@ fn view_statements(connection: &mut Connection) -> Vec<String> {
             key: UnsentKey::conversation(cpython.clone(), 1),
             revision: UnsentRevision::new(1),
             subject: NodeId::new("I_1".to_owned()),
+            account: Some(viewer.clone()),
             since: saved_at,
+            sent_at: saved_at,
             body: "Unsent draft".to_owned(),
+            close: None,
+        },
+    )
+    .unwrap();
+    unsent::save_comment_close(
+        connection,
+        &crate::facts::unsent::PendingCommentClose {
+            repository: cpython.clone(),
+            number: 1,
+            action: crate::facts::unsent::CloseAction::Completed,
+            sent_at: saved_at,
+            phase: crate::facts::unsent::PendingClosePhase::Ready,
         },
     )
     .unwrap();
@@ -458,6 +472,7 @@ fn view_statements(connection: &mut Connection) -> Vec<String> {
             .unwrap()
             .is_some()
     );
+    assert!(snapshot.pending_comment_close(1).unwrap().is_some());
     assert_eq!(snapshot.filter_results().unwrap().len(), 1);
     assert_eq!(snapshot.work_facts().unwrap().pull_requests.len(), 1);
     drop(snapshot);

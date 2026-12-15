@@ -92,6 +92,7 @@ const view: PrView = {
     mark: { numbers: [11], up_to: "2026-11-04T10:00:00Z", findings: [] },
   },
   unsent: null,
+  pending_close: null,
 };
 
 const NOW = new Date("2026-11-04T11:00:00Z");

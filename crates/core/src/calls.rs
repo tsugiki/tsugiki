@@ -487,11 +487,17 @@ impl Calls {
         self.unsent_writer.save_unsent_text(key, body, revision)
     }
 
-    /// Posts a Conversation comment and waits until the Store has kept GitHub's answer.
+    /// Posts a Conversation comment (with optional follow-up close for Comment and close) and waits until
+    /// the Store has kept GitHub's answer.
     pub fn post_comment(
         &self,
         item: (RepositoryName, u32),
-        (body, revision, submitted_at): (String, UnsentRevision, SubmittedAt),
+        (body, revision, submitted_at, close): (
+            String,
+            UnsentRevision,
+            SubmittedAt,
+            Option<CloseAction>,
+        ),
         checking: Option<Box<dyn FnOnce() + Send>>,
     ) -> Result<(), Error> {
         if body.trim().is_empty() {
@@ -507,7 +513,7 @@ impl Calls {
             ));
         }
         self.fetching
-            .send_comment(item, (body, revision, submitted_at.at()), checking)
+            .send_comment(item, (body, revision, submitted_at.at(), close), checking)
     }
 
     /// Closes an Issue or PR and waits until the Store has kept GitHub's answer.

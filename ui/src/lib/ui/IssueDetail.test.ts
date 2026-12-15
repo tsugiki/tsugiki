@@ -66,6 +66,7 @@ const view: IssueView = {
   needs_attention: [],
   hidden: null,
   unsent: null,
+  pending_close: null,
   pull_requests: [
     {
       kind: "pr",
@@ -198,7 +199,13 @@ it("shows the comment and close in the Issue's Conversation after the core saves
 
   await waitFor(() =>
     expect(core.postComment).toHaveBeenCalledExactlyOnceWith(
-      { repository: "python/cpython", number: 7, body: "Issue comment", revision: 1 },
+      {
+        repository: "python/cpython",
+        number: 7,
+        body: "Issue comment",
+        revision: 1,
+        close: { kind: "completed" },
+      },
       expect.anything(),
     ),
   );

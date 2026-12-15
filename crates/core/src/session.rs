@@ -807,6 +807,7 @@ fn run(database: Database, threads: Threads, keeper: &Keeper) {
     };
     thread::scope(|scope| {
         let shared = &store;
+        let github_reader = keeper.reader.clone();
         // The `move` closure owns `refreshes`, so the queue's receiver drops when the thread stops, however
         // it stops. Each request waiting there for a reply, and each sent later, then gets the answer for a
         // stopped GitHub thread at once, in place of waiting for good (#1076). Borrowing `refreshes` from
@@ -815,7 +816,9 @@ fn run(database: Database, threads: Threads, keeper: &Keeper) {
             unused_results,
             reason = "the scope joins the GitHub thread, which catches its own panics"
         )]
-        scope.spawn(move || github_thread::run_thread(board, shared, access, &refreshes));
+        scope.spawn(move || {
+            github_thread::run_thread(board, (shared, &github_reader), access, &refreshes)
+        });
         let kept = catch_unwind(AssertUnwindSafe(|| keeper.run(&store)));
         let stop = match kept {
             Ok(()) => GitHubMessage::Stop,

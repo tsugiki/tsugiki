@@ -520,6 +520,7 @@ fn unsent_text_restores_per_conversation_and_repository_across_restart() {
         cleared["unsent"],
         json!({ "revision": 2, "state": { "kind": "empty" } })
     );
+    assert_eq!(cleared["pending_close"], json!(null));
 }
 
 #[test]

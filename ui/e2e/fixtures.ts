@@ -75,6 +75,7 @@ export const issueView: IssueView = {
   content: null,
   needs_attention: [],
   unsent: null,
+  pending_close: null,
 };
 
 /** What `pullRequest` answers for PR #10: its description says "The fix", `reviews` are its Reviews, and
@@ -99,6 +100,7 @@ export const prView = (reviews: Review[] = []): PrView => ({
     mark: issue.seen.mark,
   },
   unsent: null,
+  pending_close: null,
 });
 
 /** Runs palette command `title`, as the user picks it from the palette's commands. */

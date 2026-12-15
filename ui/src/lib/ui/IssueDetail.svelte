@@ -223,6 +223,7 @@
           kind="issue"
           open={view.state === "OPEN"}
           {repositoryState}
+          pendingClose={view.pending_close}
         />
       {/key}
 
@@ -320,6 +321,7 @@
             open={view.state === "OPEN"}
             {repositoryState}
             unsent={view.unsent}
+            pendingClose={view.pending_close}
             onunsent={(saved) => issue.noteUnsent(saved)}
           />
         {/key}

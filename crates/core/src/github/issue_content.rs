@@ -18,6 +18,7 @@ use crate::facts::issue_content::{
     IssueEventKind, Reference,
 };
 use crate::facts::pull_requests::NodeId;
+use crate::login::Login;
 use crate::repository::RepositoryName;
 
 /// Whose conversation a query reads. GitHub gives an Issue and a PR the same description and comments, and
@@ -544,13 +545,19 @@ struct ReadBackComment {
     viewer_did_author: bool,
 }
 
+/// Criteria used by #396 and #397 read-back to match a Conversation comment on GitHub.
+pub(crate) struct CommentMatch<'a> {
+    pub(crate) body: &'a str,
+    pub(crate) since: OffsetDateTime,
+    pub(crate) account: Option<&'a Login>,
+}
+
 impl GitHub {
-    /// Looks for a comment by the authenticated user with the same Markdown body.
+    /// Looks for a comment matching `expected` on `subject` (#396, #397).
     pub(crate) fn find_posted_comment(
         &self,
         subject: &NodeId,
-        body: &str,
-        since: OffsetDateTime,
+        expected: CommentMatch<'_>,
     ) -> Result<Option<IssueComment>, Error> {
         #[derive(Deserialize)]
         struct Data {
@@ -597,10 +604,18 @@ impl GitHub {
                 ));
             };
             for candidate in comments.nodes.into_iter().rev().flatten() {
-                if candidate.comment.created_at < since {
+                if candidate.comment.created_at < expected.since {
                     return Ok(None);
                 }
-                if candidate.viewer_did_author && candidate.body == body {
+                let authored = match expected.account {
+                    Some(login) => candidate
+                        .comment
+                        .author
+                        .as_ref()
+                        .is_some_and(|author| &author.login == login),
+                    None => candidate.viewer_did_author,
+                };
+                if authored && candidate.body == expected.body {
                     return Ok(Some(candidate.comment.into()));
                 }
             }

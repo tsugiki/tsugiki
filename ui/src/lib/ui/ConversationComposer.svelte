@@ -21,7 +21,13 @@
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
   import { pointsBackIn } from "$lib/state/answer";
-  import { postComment, saveUnsentText, type SavedUnsent } from "$lib/state/item-write";
+  import {
+    postComment,
+    saveUnsentText,
+    type CloseAction,
+    type SavedCommentClose,
+    type SavedUnsent,
+  } from "$lib/state/item-write";
   import type { RepositoryState } from "$lib/state/repository-state.svelte";
   import CloseItem from "./CloseItem.svelte";
   import WriteRefusal from "./WriteRefusal.svelte";
@@ -33,6 +39,7 @@
     open,
     repositoryState,
     unsent = null,
+    pendingClose = null,
     onunsent,
   }: {
     repository: string;
@@ -41,6 +48,7 @@
     open: boolean;
     repositoryState?: RepositoryState | undefined;
     unsent?: SavedUnsent | null | undefined;
+    pendingClose?: SavedCommentClose | null | undefined;
     onunsent?: (saved: SavedUnsent) => void;
   } = $props();
 
@@ -168,18 +176,21 @@
     void post();
   }
 
-  async function post(): Promise<string | null> {
+  async function post(close?: CloseAction): Promise<string | null> {
     if (cannotSend) return null;
     const submittedBody = body;
     const submittedRevision = revision;
     const sent: SendState = { kind: "sending", body: submittedBody, revision: submittedRevision };
     activeSends.set(item, sent);
     await flushSave();
-    const answer = await postComment(repository, number, submittedBody, submittedRevision, () => {
+    const onChecking = () => {
       if (activeSends.get(item) === sent) {
         activeSends.set(item, { kind: "checking", body: submittedBody, revision: submittedRevision });
       }
-    });
+    };
+    const answer = await (close === undefined
+      ? postComment(repository, number, submittedBody, submittedRevision, onChecking)
+      : postComment(repository, number, submittedBody, submittedRevision, onChecking, close));
     if (answer.status === "ok") {
       const clearedRevision = submittedRevision + 1;
       if (activeSends.get(item)?.revision !== submittedRevision) return answer.data;
@@ -252,7 +263,15 @@
   </div>
 </form>
 
-<CloseItem {repository} {number} {kind} {open} {repositoryState} comment={{ disabled: cannotSend, post }} />
+<CloseItem
+  {repository}
+  {number}
+  {kind}
+  {open}
+  {repositoryState}
+  {pendingClose}
+  comment={{ disabled: cannotSend, post }}
+/>
 
 <style>
   form {

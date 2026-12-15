@@ -16,7 +16,7 @@ use crate::facts::pull_request_content::{
     Anchor, Resolution, ReviewId, Side, Submission, ThreadCommentId,
 };
 use crate::facts::pull_requests::{CiState, Mergeable, NodeId, PrState, ReviewState};
-use crate::facts::unsent::{UnsentPlace, UnsentRevision};
+use crate::facts::unsent::{CloseAction, UnsentPlace, UnsentRevision};
 use crate::filters::FilterQuery;
 use crate::github::refresh::Etag;
 use crate::login::Login;
@@ -118,6 +118,27 @@ impl ToSql for PlaceColumn {
 }
 
 impl FromSql for PlaceColumn {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        serde_json::from_str(value.as_str()?)
+            .map(Self)
+            .map_err(Cause::from)
+            .map_err(FromSqlError::Other)
+    }
+}
+
+/// A requested close action in a column, as JSON (#397).
+pub(super) struct CloseActionColumn(pub(super) CloseAction);
+
+impl ToSql for CloseActionColumn {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        serde_json::to_string(&self.0)
+            .map(ToSqlOutput::from)
+            .map_err(Cause::from)
+            .map_err(rusqlite::Error::ToSqlConversionFailure)
+    }
+}
+
+impl FromSql for CloseActionColumn {
     fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
         serde_json::from_str(value.as_str()?)
             .map(Self)

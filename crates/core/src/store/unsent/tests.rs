@@ -239,7 +239,7 @@ fn accepted_comment_clears_matching_revision_and_keeps_newer_edit_intact() {
         .save_accepted_comment(
             (&cpython(), 1),
             comment(10, "<p>First draft</p>"),
-            (Some(rev(2)), OffsetDateTime::now_utc()),
+            (Some(rev(2)), OffsetDateTime::now_utc(), None),
         )
         .unwrap();
     let after_match = db
@@ -264,7 +264,7 @@ fn accepted_comment_clears_matching_revision_and_keeps_newer_edit_intact() {
         .save_accepted_comment(
             (&cpython(), 1),
             comment(11, "<p>Older</p>"),
-            (Some(rev(3)), OffsetDateTime::now_utc()),
+            (Some(rev(3)), OffsetDateTime::now_utc(), None),
         )
         .unwrap();
     let after_older = db
@@ -290,12 +290,16 @@ fn accepted_comment_clears_matching_revision_and_keeps_newer_edit_intact() {
 fn pending_checks_persist_and_unmatched_marks_not_sent() {
     let (path, _folder) = temp_database("unsent-pending");
     let key = UnsentKey::conversation(cpython(), 9);
+    let now = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
     let check = PendingCommentCheck {
         key: key.clone(),
         revision: rev(5),
         subject: NodeId::new("I_9".to_owned()),
-        since: OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap(),
+        account: Some(Login::new("octocat")),
+        since: now,
+        sent_at: now,
         body: "Uncertain comment".to_owned(),
+        close: None,
     };
 
     let (to_open, unsent_writer) = writer();
@@ -385,4 +389,191 @@ fn unsent_writer_reports_stopped_after_store_closes() {
         )
         .unwrap_err();
     assert_eq!(problem.kind, crate::error::ErrorKind::Internal);
+}
+
+#[test]
+fn sending_record_clears_on_refusal_and_keeps_unsent_text() {
+    let db = OpenStore::new("unsent-clear-sending");
+    let key = UnsentKey::conversation(cpython(), 12);
+    let now = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
+    let check = PendingCommentCheck {
+        key: key.clone(),
+        revision: rev(2),
+        subject: NodeId::new("I_12".to_owned()),
+        account: Some(Login::new("octocat")),
+        since: now,
+        sent_at: now - time::Duration::seconds(3),
+        body: "Keep on refusal".to_owned(),
+        close: Some(crate::facts::unsent::CloseAction::Completed),
+    };
+    db.store.save_pending_comment_check(&check).unwrap();
+    assert_eq!(db.store.pending_comment_checks().unwrap(), vec![check]);
+
+    db.store.clear_sending_comment(key, rev(2)).unwrap();
+    assert!(db.store.pending_comment_checks().unwrap().is_empty());
+    let saved = db
+        .reader
+        .read_snapshot(&cpython(), |snapshot| {
+            snapshot.unsent_text(&UnsentPlace::Conversation { number: 12 })
+        })
+        .unwrap();
+    assert_eq!(
+        saved,
+        Some(SavedUnsent {
+            revision: rev(2),
+            state: UnsentState::Draft {
+                body: "Keep on refusal".to_owned(),
+                not_sent: false,
+            },
+        })
+    );
+    db.close();
+}
+
+#[test]
+fn pending_comment_closes_round_trip_all_phases_and_migration_50_keeps_legacy_checks() {
+    use crate::facts::unsent::{
+        CloseAction, PendingClosePhase, PendingCommentClose, ResolvedClose, SavedCommentClose,
+    };
+
+    let (path, _folder) = crate::store::testing::database_before(
+        "unsent-migration-50",
+        super::SENDING_RECOVERY,
+        "INSERT INTO pending_comment_checks (repository, place, revision, subject, since, body)
+         VALUES ('python/cpython', '{\"kind\":\"conversation\",\"number\":3}', 4, 'I_3', 1700000000, 'Legacy');",
+    );
+    let store = Store::open(&path).unwrap();
+    let legacy = store.pending_comment_checks().unwrap();
+    let at = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
+    assert_eq!(
+        legacy,
+        vec![PendingCommentCheck {
+            key: UnsentKey::conversation(cpython(), 3),
+            revision: rev(4),
+            subject: NodeId::new("I_3".to_owned()),
+            account: None,
+            since: at,
+            sent_at: at,
+            body: "Legacy".to_owned(),
+            close: None,
+        }]
+    );
+
+    let duplicate = CloseAction::Duplicate {
+        repository: gcmon(),
+        number: 99,
+    };
+    let rows = [
+        (
+            1,
+            CloseAction::Completed,
+            PendingClosePhase::Ready,
+            SavedCommentClose::Closing,
+        ),
+        (
+            2,
+            CloseAction::NotPlanned,
+            PendingClosePhase::Checking {
+                subject: NodeId::new("I_2".to_owned()),
+                target: ResolvedClose::NotPlanned,
+            },
+            SavedCommentClose::Checking,
+        ),
+        (
+            3,
+            CloseAction::PullRequest,
+            PendingClosePhase::Checking {
+                subject: NodeId::new("PR_3".to_owned()),
+                target: ResolvedClose::PullRequest,
+            },
+            SavedCommentClose::Checking,
+        ),
+        (
+            4,
+            duplicate.clone(),
+            PendingClosePhase::Checking {
+                subject: NodeId::new("I_4".to_owned()),
+                target: ResolvedClose::Duplicate {
+                    canonical: NodeId::new("I_99".to_owned()),
+                },
+            },
+            SavedCommentClose::Checking,
+        ),
+        (
+            5,
+            CloseAction::Completed,
+            PendingClosePhase::Checking {
+                subject: NodeId::new("I_5".to_owned()),
+                target: ResolvedClose::Completed,
+            },
+            SavedCommentClose::Checking,
+        ),
+        (
+            6,
+            duplicate,
+            PendingClosePhase::Failed {
+                message: "Rate limited".to_owned(),
+                resets_at: Some(at + time::Duration::minutes(5)),
+            },
+            SavedCommentClose::Failed {
+                action: CloseAction::Duplicate {
+                    repository: gcmon(),
+                    number: 99,
+                },
+                message: "Rate limited".to_owned(),
+                resets_at: Some(at + time::Duration::minutes(5)),
+            },
+        ),
+    ];
+    for (number, action, phase, _) in &rows {
+        store
+            .save_pending_comment_close(&PendingCommentClose {
+                repository: cpython(),
+                number: *number,
+                action: action.clone(),
+                sent_at: at,
+                phase: phase.clone(),
+            })
+            .unwrap();
+    }
+    // `pending_comment_closes` returns all persisted follow-up close rows in insertion order.
+    let saved = store.pending_comment_closes().unwrap();
+    assert_eq!(saved.len(), 6);
+    assert_eq!(
+        saved.iter().map(|row| row.number).collect::<Vec<_>>(),
+        vec![1, 2, 3, 4, 5, 6]
+    );
+    let (to_open, reader) = reader();
+    let open = to_open.open(&path).unwrap();
+    for (number, _, _, expected) in &rows {
+        let number = *number;
+        let view = reader
+            .read_snapshot(&cpython(), move |snapshot| {
+                snapshot.pending_comment_close(number)
+            })
+            .unwrap();
+        assert_eq!(view.as_ref(), Some(expected));
+    }
+    open.close();
+    store.close();
+}
+
+#[test]
+fn corrupt_pending_comment_close_rows_fail_to_read() {
+    let db = OpenStore::new("unsent-corrupt-close");
+    db.store
+        .call(|connection| {
+            connection.execute_batch(
+                "INSERT INTO pending_comment_closes
+                     (repository, number, action, sent_at, phase, subject, canonical, error, resets_at)
+                 VALUES
+                     ('python/cpython', 1, '{\"kind\":\"completed\"}', 1700000000, 'bogus', NULL, NULL, NULL, NULL),
+                     ('python/cpython', 2, '{\"kind\":\"duplicate\",\"repository\":\"python/cpython\",\"number\":9}', 1700000000, 'checking', 'I_2', NULL, NULL, NULL);",
+            )
+        })
+        .unwrap()
+        .unwrap();
+    assert!(db.store.pending_comment_close(&cpython(), 1).is_err());
+    assert!(db.store.pending_comment_close(&cpython(), 2).is_err());
+    db.close();
 }

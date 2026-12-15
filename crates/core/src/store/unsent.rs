@@ -3,12 +3,15 @@
 //! Each place keeps its latest revision even after the text is cleared (`body` is `NULL`), so a delayed save
 //! from an older revision can neither restore cleared text nor overwrite a newer edit.
 
-use rusqlite::{OptionalExtension, Transaction, named_params};
+use rusqlite::{OptionalExtension, Row, Transaction, named_params};
+use time::OffsetDateTime;
 
 use super::Connection;
-use super::columns::{NodeColumn, PlaceColumn, UnixTime};
+use super::columns::{CloseActionColumn, NodeColumn, PlaceColumn, UnixTime};
+use crate::facts::pull_requests::NodeId;
 use crate::facts::unsent::{
-    PendingCommentCheck, SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision, UnsentState,
+    CloseAction, PendingClosePhase, PendingCommentCheck, PendingCommentClose, ResolvedClose,
+    SavedCommentClose, SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision, UnsentState,
 };
 use crate::repository::RepositoryName;
 
@@ -29,6 +32,26 @@ pub(super) const SCHEMA: &str = "
         since INTEGER NOT NULL,
         body TEXT NOT NULL,
         PRIMARY KEY (repository, place)
+    );
+";
+
+/// Migration 50: pre-transport Sending records (sending account, submission time, optional Comment and close
+/// action) and persisted follow-up close state across quit or crash (#397).
+pub(super) const SENDING_RECOVERY: &str = "
+    ALTER TABLE pending_comment_checks ADD COLUMN account TEXT;
+    ALTER TABLE pending_comment_checks ADD COLUMN sent_at INTEGER;
+    ALTER TABLE pending_comment_checks ADD COLUMN close_action TEXT;
+    CREATE TABLE pending_comment_closes (
+        repository TEXT NOT NULL COLLATE NOCASE,
+        number INTEGER NOT NULL,
+        action TEXT NOT NULL,
+        sent_at INTEGER NOT NULL,
+        phase TEXT NOT NULL,
+        subject TEXT,
+        canonical TEXT,
+        error TEXT,
+        resets_at INTEGER,
+        PRIMARY KEY (repository, number)
     );
 ";
 
@@ -135,30 +158,39 @@ pub(super) fn clear_accepted(
     Ok(())
 }
 
-/// Persists a comment read-back check whose send outcome was uncertain, so a restart restores the locked
-/// composer and resumes the check once reads are possible.
+/// Commits a comment Sending / read-back record before transport (or on uncertain outcome), so a quit or
+/// crash restores the locked composer and recovers the outcome once reads are possible (#394, #397).
 pub(super) fn save_pending_check(
     connection: &mut Connection,
     check: &PendingCommentCheck,
 ) -> rusqlite::Result<()> {
     let transaction = connection.transaction()?;
     let place = PlaceColumn(check.key.place.clone());
+    let close_action = check.close.clone().map(CloseActionColumn);
     transaction
         .execute(
-            "INSERT INTO pending_comment_checks (repository, place, revision, subject, since, body)
-             VALUES (:repository, :place, :revision, :subject, :since, :body)
+            "INSERT INTO pending_comment_checks
+                 (repository, place, revision, subject, account, since, sent_at, body, close_action)
+             VALUES
+                 (:repository, :place, :revision, :subject, :account, :since, :sent_at, :body, :close_action)
              ON CONFLICT (repository, place) DO UPDATE SET
                  revision = excluded.revision,
                  subject = excluded.subject,
+                 account = excluded.account,
                  since = excluded.since,
-                 body = excluded.body",
+                 sent_at = excluded.sent_at,
+                 body = excluded.body,
+                 close_action = excluded.close_action",
             named_params! {
                 ":repository": check.key.repository,
                 ":place": place,
                 ":revision": check.revision,
                 ":subject": NodeColumn(check.subject.clone()),
+                ":account": check.account,
                 ":since": check.since.unix_timestamp(),
+                ":sent_at": check.sent_at.unix_timestamp(),
                 ":body": check.body,
+                ":close_action": close_action,
             },
         )
         .map(drop)?;
@@ -187,11 +219,32 @@ pub(super) fn save_pending_check(
     transaction.commit()
 }
 
-const PENDING_CHECKS_SQL: &str = "SELECT repository, place, revision, subject, since, body
-    FROM pending_comment_checks
-    ORDER BY rowid";
+/// Clears a Sending record after a known refusal while keeping the Unsent text intact (#397).
+pub(super) fn clear_sending(
+    connection: &Connection,
+    key: &UnsentKey,
+    revision: UnsentRevision,
+) -> rusqlite::Result<()> {
+    let place = PlaceColumn(key.place.clone());
+    connection
+        .execute(
+            "DELETE FROM pending_comment_checks
+             WHERE repository = :repository AND place = :place AND revision = :revision",
+            named_params! {
+                ":repository": key.repository,
+                ":place": place,
+                ":revision": revision,
+            },
+        )
+        .map(drop)
+}
 
-/// Persisted pending comment read-backs in the Store, oldest first.
+const PENDING_CHECKS_SQL: &str =
+    "SELECT repository, place, revision, subject, account, since, sent_at, body, close_action
+     FROM pending_comment_checks
+     ORDER BY rowid";
+
+/// Persisted Sending and pending comment read-back records in the Store, oldest first.
 pub(super) fn pending_checks(
     connection: &Connection,
 ) -> rusqlite::Result<Vec<PendingCommentCheck>> {
@@ -200,10 +253,16 @@ pub(super) fn pending_checks(
     rows.collect()
 }
 
-fn pending_check_in(row: &rusqlite::Row<'_>) -> rusqlite::Result<PendingCommentCheck> {
+fn pending_check_in(row: &Row<'_>) -> rusqlite::Result<PendingCommentCheck> {
     let PlaceColumn(place) = row.get("place")?;
     let NodeColumn(subject) = row.get("subject")?;
     let UnixTime(since) = row.get("since")?;
+    let sent_at = row
+        .get::<_, Option<UnixTime>>("sent_at")?
+        .map_or(since, |UnixTime(at)| at);
+    let close = row
+        .get::<_, Option<CloseActionColumn>>("close_action")?
+        .map(|CloseActionColumn(action)| action);
     Ok(PendingCommentCheck {
         key: UnsentKey {
             repository: row.get("repository")?,
@@ -211,8 +270,11 @@ fn pending_check_in(row: &rusqlite::Row<'_>) -> rusqlite::Result<PendingCommentC
         },
         revision: row.get("revision")?,
         subject,
+        account: row.get("account")?,
         since,
+        sent_at,
         body: row.get("body")?,
+        close,
     })
 }
 
@@ -249,6 +311,210 @@ pub(super) fn finish_unmatched_check(
         )
         .map(drop)?;
     transaction.commit()
+}
+
+const PHASE_READY: &str = "ready";
+const PHASE_CHECKING: &str = "checking";
+const PHASE_FAILED: &str = "failed";
+
+/// Persists a confirmed Comment and close follow-up close state inside `transaction` (#397).
+pub(super) fn save_comment_close_in(
+    transaction: &Transaction<'_>,
+    close: &PendingCommentClose,
+) -> rusqlite::Result<()> {
+    let (phase, subject, canonical, error, resets_at) = match &close.phase {
+        PendingClosePhase::Ready => (PHASE_READY, None, None, None, None),
+        PendingClosePhase::Checking { subject, target } => {
+            let canonical = match target {
+                ResolvedClose::Duplicate { canonical } => Some(NodeColumn(canonical.clone())),
+                ResolvedClose::Completed
+                | ResolvedClose::NotPlanned
+                | ResolvedClose::PullRequest => None,
+            };
+            (
+                PHASE_CHECKING,
+                Some(NodeColumn(subject.clone())),
+                canonical,
+                None,
+                None,
+            )
+        }
+        PendingClosePhase::Failed { message, resets_at } => (
+            PHASE_FAILED,
+            None,
+            None,
+            Some(message.as_str()),
+            resets_at.map(OffsetDateTime::unix_timestamp),
+        ),
+    };
+    transaction
+        .execute(
+            "INSERT INTO pending_comment_closes
+                 (repository, number, action, sent_at, phase, subject, canonical, error, resets_at)
+             VALUES
+                 (:repository, :number, :action, :sent_at, :phase, :subject, :canonical, :error, :resets_at)
+             ON CONFLICT (repository, number) DO UPDATE SET
+                 action = excluded.action,
+                 sent_at = excluded.sent_at,
+                 phase = excluded.phase,
+                 subject = excluded.subject,
+                 canonical = excluded.canonical,
+                 error = excluded.error,
+                 resets_at = excluded.resets_at",
+            named_params! {
+                ":repository": close.repository,
+                ":number": close.number,
+                ":action": CloseActionColumn(close.action.clone()),
+                ":sent_at": close.sent_at.unix_timestamp(),
+                ":phase": phase,
+                ":subject": subject,
+                ":canonical": canonical,
+                ":error": error,
+                ":resets_at": resets_at,
+            },
+        )
+        .map(drop)
+}
+
+/// Persists a confirmed Comment and close follow-up close state (#397).
+pub(super) fn save_comment_close(
+    connection: &mut Connection,
+    close: &PendingCommentClose,
+) -> rusqlite::Result<()> {
+    let transaction = connection.transaction()?;
+    save_comment_close_in(&transaction, close)?;
+    transaction.commit()
+}
+
+/// Deletes any persisted follow-up close row for `number` in `repository` inside `transaction` (#397).
+pub(super) fn clear_comment_close_in(
+    transaction: &Transaction<'_>,
+    repository: &RepositoryName,
+    number: u32,
+) -> rusqlite::Result<()> {
+    transaction
+        .execute(
+            "DELETE FROM pending_comment_closes
+             WHERE repository = :repository AND number = :number",
+            named_params! { ":repository": repository, ":number": number },
+        )
+        .map(drop)
+}
+
+const COMMENT_CLOSE_COLUMNS: &str =
+    "repository, number, action, sent_at, phase, subject, canonical, error, resets_at";
+
+/// Reads the persisted follow-up close row for `number` in `repository`, if any (#397).
+pub(super) fn pending_comment_close(
+    connection: &Connection,
+    repository: &RepositoryName,
+    number: u32,
+) -> rusqlite::Result<Option<PendingCommentClose>> {
+    let sql = format!(
+        "SELECT {COMMENT_CLOSE_COLUMNS}
+         FROM pending_comment_closes
+         WHERE repository = :repository AND number = :number"
+    );
+    connection
+        .query_row(
+            &sql,
+            named_params! { ":repository": repository, ":number": number },
+            pending_comment_close_in,
+        )
+        .optional()
+}
+
+/// Reads the view-model summary of any persisted follow-up close for `number` in `repository` (#397).
+pub(super) fn read_comment_close(
+    connection: &Connection,
+    repository: &RepositoryName,
+    number: u32,
+) -> rusqlite::Result<Option<SavedCommentClose>> {
+    let Some(pending) = pending_comment_close(connection, repository, number)? else {
+        return Ok(None);
+    };
+    Ok(Some(match pending.phase {
+        PendingClosePhase::Ready => SavedCommentClose::Closing,
+        PendingClosePhase::Checking { .. } => SavedCommentClose::Checking,
+        PendingClosePhase::Failed { message, resets_at } => SavedCommentClose::Failed {
+            action: pending.action,
+            message,
+            resets_at,
+        },
+    }))
+}
+
+/// Reads all persisted follow-up close rows, oldest first, so startup recovery resumes `ready` and
+/// `checking` rows and ignores `failed` ones until the user clicks Retry close (#397).
+pub(super) fn pending_comment_closes(
+    connection: &Connection,
+) -> rusqlite::Result<Vec<PendingCommentClose>> {
+    let sql = format!(
+        "SELECT {COMMENT_CLOSE_COLUMNS}
+         FROM pending_comment_closes
+         ORDER BY rowid"
+    );
+    let mut statement = connection.prepare(&sql)?;
+    let rows = statement.query_map([], pending_comment_close_in)?;
+    rows.collect()
+}
+
+fn pending_comment_close_in(row: &Row<'_>) -> rusqlite::Result<PendingCommentClose> {
+    let CloseActionColumn(action) = row.get("action")?;
+    let UnixTime(sent_at) = row.get("sent_at")?;
+    let phase_name: String = row.get("phase")?;
+    let phase = match phase_name.as_str() {
+        PHASE_READY => PendingClosePhase::Ready,
+        PHASE_CHECKING => {
+            let NodeColumn(subject) = row.get("subject")?;
+            let canonical = row
+                .get::<_, Option<NodeColumn>>("canonical")?
+                .map(|NodeColumn(id)| id);
+            let target = resolved_close(&action, canonical)?;
+            PendingClosePhase::Checking { subject, target }
+        }
+        PHASE_FAILED => {
+            let message: String = row.get("error")?;
+            let resets_at = row
+                .get::<_, Option<UnixTime>>("resets_at")?
+                .map(|UnixTime(at)| at);
+            PendingClosePhase::Failed { message, resets_at }
+        }
+        _ => {
+            return Err(rusqlite::Error::InvalidColumnType(
+                4,
+                "phase".to_owned(),
+                rusqlite::types::Type::Text,
+            ));
+        }
+    };
+    Ok(PendingCommentClose {
+        repository: row.get("repository")?,
+        number: row.get("number")?,
+        action,
+        sent_at,
+        phase,
+    })
+}
+
+fn resolved_close(
+    action: &CloseAction,
+    canonical: Option<NodeId>,
+) -> rusqlite::Result<ResolvedClose> {
+    match action {
+        CloseAction::Completed => Ok(ResolvedClose::Completed),
+        CloseAction::NotPlanned => Ok(ResolvedClose::NotPlanned),
+        CloseAction::PullRequest => Ok(ResolvedClose::PullRequest),
+        CloseAction::Duplicate { .. } => canonical
+            .map(|canonical| ResolvedClose::Duplicate { canonical })
+            .ok_or_else(|| {
+                rusqlite::Error::InvalidColumnType(
+                    6,
+                    "canonical".to_owned(),
+                    rusqlite::types::Type::Null,
+                )
+            }),
+    }
 }
 
 #[cfg(test)]

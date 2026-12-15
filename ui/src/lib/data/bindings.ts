@@ -372,7 +372,7 @@ export const commands = {
 	 *  Posts a comment on an Issue or PR and waits for GitHub and the Store off the window's thread.
 	 *  Returns the local submission timestamp captured when the app accepted the action (#395).
 	 */
-	postComment: (input: CommentInput, checking: Channel<boolean>) => typedError<SubmittedAt_Serialize, Error_Serialize>(__TAURI_INVOKE("post_comment", { input, checking })),
+	postComment: (input: CommentInput_Deserialize, checking: Channel<boolean>) => typedError<SubmittedAt_Serialize, Error_Serialize>(__TAURI_INVOKE("post_comment", { input, checking })),
 	/**  Closes an Issue or PR and waits for GitHub and the Store off the window's thread. */
 	closeOnGithub: (input: CloseInput_Deserialize, checking: Channel<boolean>) => typedError<null, Error_Serialize>(__TAURI_INVOKE("close_on_github", { input, checking })),
 	/**
@@ -993,11 +993,22 @@ export type Comment = Comment_Serialize | Comment_Deserialize;
  */
 export type CommentId = number;
 
-export type CommentInput = {
+export type CommentInput = CommentInput_Serialize | CommentInput_Deserialize;
+
+export type CommentInput_Deserialize = {
 	repository: string,
 	number: number,
 	body: string,
 	revision: UnsentRevision,
+	close?: CloseAction | null,
+};
+
+export type CommentInput_Serialize = {
+	repository: string,
+	number: number,
+	body: string,
+	revision: UnsentRevision,
+	close: CloseAction | null,
 };
 
 /**  What a comment says and who wrote it when, on an Issue, in a PR's Conversation or in a review thread. */
@@ -2225,6 +2236,8 @@ export type IssueView_Deserialize = {
 	hidden?: Hidden | null,
 	/**  Persisted Unsent text or active uncertain check for this Issue's Conversation (#394). */
 	unsent?: SavedUnsent | null,
+	/**  Persisted follow-up close state from Comment and close after the comment was confirmed (#397). */
+	pending_close?: SavedCommentClose_Deserialize | null,
 } & IssueItem_Deserialize;
 
 /**  An Issue as the Detail pane shows it. */
@@ -2250,6 +2263,8 @@ export type IssueView_Serialize = {
 	hidden: Hidden | null,
 	/**  Persisted Unsent text or active uncertain check for this Issue's Conversation (#394). */
 	unsent: SavedUnsent | null,
+	/**  Persisted follow-up close state from Comment and close after the comment was confirmed (#397). */
+	pending_close: SavedCommentClose_Serialize | null,
 } & IssueItem_Serialize;
 
 /**  A local triage action taken on an Issue or PR (#1172). */
@@ -3331,6 +3346,8 @@ export type PrView_Deserialize = {
 	holding: Hiding_Deserialize,
 	/**  Persisted Unsent text or active uncertain check for this PR's Conversation (#394). */
 	unsent?: SavedUnsent | null,
+	/**  Persisted follow-up close state from Comment and close after the comment was confirmed (#397). */
+	pending_close?: SavedCommentClose_Deserialize | null,
 } & WorkbenchRow_Deserialize;
 
 /**  A PR as the Detail pane shows it. */
@@ -3360,6 +3377,8 @@ export type PrView_Serialize = {
 	holding: Hiding_Serialize,
 	/**  Persisted Unsent text or active uncertain check for this PR's Conversation (#394). */
 	unsent: SavedUnsent | null,
+	/**  Persisted follow-up close state from Comment and close after the comment was confirmed (#397). */
+	pending_close: SavedCommentClose_Serialize | null,
 } & WorkbenchRow_Serialize;
 
 /**  A PR's description, its recent comments, and its Reviews. */
@@ -3838,6 +3857,27 @@ export type Review_Serialize = {
 
 /**  Whether a result GitHub found is an Issue or a PR. GitHub numbers both from one sequence. */
 export type RowKind = "issue" | "pull_request";
+
+/**  Persisted follow-up close state exposed on Issue and PR view models (#397). */
+export type SavedCommentClose = SavedCommentClose_Serialize | SavedCommentClose_Deserialize;
+
+/**  Persisted follow-up close state exposed on Issue and PR view models (#397). */
+export type SavedCommentClose_Deserialize = 
+/**  Comment confirmed; the close is in progress or queued to continue after restart. */
+{ kind: "closing" } | 
+/**  Close may already have reached GitHub; waiting for #1170 read-back before offering Retry close. */
+{ kind: "checking" } | 
+/**  Close failed after the comment posted; Retry close sends only the close action. */
+{ kind: "failed"; action: CloseAction; message: string; resets_at: string | null };
+
+/**  Persisted follow-up close state exposed on Issue and PR view models (#397). */
+export type SavedCommentClose_Serialize = 
+/**  Comment confirmed; the close is in progress or queued to continue after restart. */
+{ kind: "closing" } | 
+/**  Close may already have reached GitHub; waiting for #1170 read-back before offering Retry close. */
+{ kind: "checking" } | 
+/**  Close failed after the comment posted; Retry close sends only the close action. */
+{ kind: "failed"; action: CloseAction; message: string; resets_at: string | null };
 
 /**  The persisted state of a composer's Unsent text, as a view model returns it (#394). */
 export type SavedUnsent = {

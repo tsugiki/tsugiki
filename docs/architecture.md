@@ -180,18 +180,20 @@ check through `StoreReader`.
 
 To post a Conversation comment, the window sends a command through the session to the GitHub thread.
 That thread takes writes before other queued requests and spaces them one second apart. It checks the
-Repository's current Read-only reasons and resolves the item's node ID before sending. The Store commits
-the comment GitHub returned and clears the matching **Unsent text** revision and pending check in the same
-transaction. If GitHub's answer is uncertain, the GitHub thread persists the pending read-back check in the
-Store so a restart restores the locked composer and resumes the check once reads are possible. The GitHub
-thread then announces a change and replies to the command, so the Conversation rereads the Store even if a
-sync is paused. See
+Repository's current Read-only reasons, resolves the item's node ID, and commits a Sending record to the
+Store (with any requested Comment and close action) before calling the transport. The Store commits the
+comment GitHub returned, clears the matching **Unsent text** revision and Sending record, and records any
+follow-up close in the same transaction; a known refusal clears the Sending record and keeps the text. On
+startup, any remaining Sending record restores the locked composer and runs its read-back ahead of new
+GitHub writes once reads are possible. The GitHub thread then announces a change and replies to the command,
+so the Conversation rereads the Store even if a sync is paused. See
 [ADR 0026](adr/0026-github-writes-go-first-and-are-acknowledged-after-the-store-commit.md).
 
 Closing an Issue or PR uses the same write queue. The GitHub thread resolves a duplicate's canonical Issue,
-then asks the Store to save the closed item and applies the sync's archive rules before announcing the
-change. The read-back queue checks an unconfirmed close against the item's state and, for duplicates, the
-canonical Issue's ID.
+persists a Comment and close follow-up as Checking before the close mutation goes out, then asks the Store to
+save the closed item and clear any follow-up close row, applying the sync's archive rules before announcing
+the change. The read-back queue checks an unconfirmed or interrupted close against the item's state and, for
+duplicates, the canonical Issue's ID before offering Retry close.
 
 ## Where the data lives
 

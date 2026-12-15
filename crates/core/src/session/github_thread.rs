@@ -16,8 +16,11 @@ use time::OffsetDateTime;
 use crate::error::{Error, ErrorKind};
 use crate::facts::issue_content::IssueContent;
 use crate::facts::pull_request_content::PullRequestContent;
-use crate::facts::pull_requests::MergeObservation;
-use crate::facts::unsent::{PendingCommentCheck, UnsentKey, UnsentPlace, UnsentRevision};
+use crate::facts::pull_requests::{MergeObservation, NodeId};
+use crate::facts::unsent::{
+    CloseAction, PendingClosePhase, PendingCommentCheck, PendingCommentClose, UnsentKey,
+    UnsentPlace, UnsentRevision,
+};
 use crate::fetching::{
     DisplayedSurface, Fetched, Fetching, Headless, InboxSearchAsk, Item, ItemFetch, ItemUnfetched,
     NoHead, PLACEHOLDER_BATCH, ScreenMove, WriteAction, WriteAsk, WriteWait,
@@ -25,9 +28,11 @@ use crate::fetching::{
 use crate::filters::FilterQuery;
 use crate::github::close::{Close, CloseFacts};
 use crate::github::in_flight::{self, AnnounceInFlight, Asking};
+use crate::github::issue_content::CommentMatch;
 use crate::github::item::Numbered;
 use crate::github::{GitHub, GitHubAccess};
 use crate::latest::{self, LatestReader, LatestWriter};
+use crate::login::Login;
 use crate::repository::RepositoryName;
 use crate::repository_settings::RepositoryCheck;
 use crate::settings::SettingsView;
@@ -35,7 +40,7 @@ use crate::status::{
     Account, Change, FailedRead, ItemUnread, LastSync, ReadFailure, RefreshSchedule, RefreshState,
     Status, StatusBoard,
 };
-use crate::store::{ConversationSaved, HeadKept, Store, StoreReader};
+use crate::store::{CloseRowUpdate, ConversationSaved, HeadKept, Store, StoreReader};
 use crate::sync::{OpenRefresh, Progress, Syncs};
 use crate::token::TokenReads;
 
@@ -365,6 +370,22 @@ impl Refreshes {
         self.done_copy.borrow_mut().set(&done);
     }
 
+    /// Returns whether a stop has already arrived so recovery loops exit without starting more network work
+    /// (#397). Leaves other queued messages in order.
+    fn pending_stop(&self) -> Option<Option<Error>> {
+        let mut backlog = self.backlog.borrow_mut();
+        backlog.extend(self.incoming.try_iter());
+        let index = backlog.iter().position(|message| {
+            matches!(message, GitHubMessage::Stop | GitHubMessage::Stopped(_))
+        })?;
+        let message = backlog.remove(index)?;
+        if let GitHubMessage::Stopped(problem) = message {
+            Some(Some(problem))
+        } else {
+            Some(None)
+        }
+    }
+
     /// The next message, from the backlog first, waiting up to `wait` for one.
     pub(super) fn next_message(&self, wait: Duration) -> Result<GitHubMessage, RecvTimeoutError> {
         let first = self.backlog.borrow_mut().pop_front();
@@ -654,12 +675,12 @@ pub(super) fn hour_check(github: &GitHub) -> Option<Instant> {
 /// asks GitHub nothing more (#1070).
 pub(super) fn run_thread(
     mut board: StatusBoard,
-    store: &Store,
+    (store, reader): (&Store, &StoreReader),
     access: GitHubAccess,
     refreshes: &Refreshes,
 ) {
     let ran = catch_unwind(AssertUnwindSafe(|| {
-        watch(&mut board, store, access, refreshes)
+        watch(&mut board, (store, reader), access, refreshes)
     }));
     if ran.is_err() {
         board.stopped(stopped_checking());
@@ -703,14 +724,29 @@ struct PendingWrite {
 enum ReadBack {
     Comment {
         revision: UnsentRevision,
-        subject: crate::facts::pull_requests::NodeId,
+        subject: NodeId,
+        account: Option<Login>,
         since: OffsetDateTime,
         body: String,
+        close: Option<CloseAction>,
     },
     Close {
-        subject: crate::facts::pull_requests::NodeId,
+        subject: NodeId,
         close: Close,
+        /// Present when this close belongs to a Comment and close flow (#397).
+        comment_close: Option<CloseAction>,
     },
+}
+
+struct PendingFollowUpClose {
+    item: Item,
+    action: CloseAction,
+    sent_at: OffsetDateTime,
+}
+
+struct CheckOutcome {
+    result: Result<(), Error>,
+    follow_up: Option<PendingFollowUpClose>,
 }
 
 impl PendingWrite {
@@ -718,7 +754,7 @@ impl PendingWrite {
         &self,
         parts: ThreadParts<'_>,
         context: &WriteContext<'_>,
-    ) -> Result<Result<(), Error>, Error> {
+    ) -> Result<CheckOutcome, Error> {
         let ThreadParts {
             board,
             store,
@@ -729,25 +765,57 @@ impl PendingWrite {
             ReadBack::Comment {
                 revision,
                 subject,
+                account,
                 since,
                 body,
+                close,
             } => {
-                let found = github.find_posted_comment(subject, body, *since)?;
+                let found = github.find_posted_comment(
+                    subject,
+                    CommentMatch {
+                        body,
+                        since: *since,
+                        account: account.as_ref(),
+                    },
+                )?;
                 Ok(match found {
                     Some(comment) => {
-                        keep_comment(board, store, item, (comment, *revision, self.sent_at))
+                        let result = keep_comment(
+                            board,
+                            store,
+                            item,
+                            (comment, *revision, self.sent_at, close.clone()),
+                        );
+                        let follow_up = if result.is_ok() && self.wait.is_none() {
+                            close.clone().map(|action| PendingFollowUpClose {
+                                item: item.clone(),
+                                action,
+                                sent_at: self.sent_at,
+                            })
+                        } else {
+                            None
+                        };
+                        CheckOutcome { result, follow_up }
                     }
                     None => {
                         let key = UnsentKey::conversation(item.repository.clone(), item.number);
-                        if let Err(problem) = store.finish_unmatched_comment_check(key, *revision) {
-                            board.problem(problem);
-                        }
+                        report_store_error(
+                            board,
+                            store.finish_unmatched_comment_check(key, *revision),
+                        );
                         board.changed(&written_item(item));
-                        Err(Error::new(ErrorKind::WriteRefused, "Not sent"))
+                        CheckOutcome {
+                            result: Err(Error::new(ErrorKind::WriteRefused, "Not sent")),
+                            follow_up: None,
+                        }
                     }
                 })
             }
-            ReadBack::Close { subject, close } => {
+            ReadBack::Close {
+                subject,
+                close,
+                comment_close,
+            } => {
                 let found = github.asking(close_request(item), || {
                     github.read_back_close(subject, close)
                 });
@@ -755,8 +823,24 @@ impl PendingWrite {
                 let confirmed = close.matches(&observed);
                 let open = observed.is_open();
                 let seen_at = confirmed.then_some(self.sent_at);
-                let saved = keep_close(board, store, context, (item, observed, seen_at));
-                Ok(saved.and_then(|()| {
+                let close_row = if confirmed || !open {
+                    CloseRowUpdate::Clear
+                } else if let Some(action) = comment_close {
+                    CloseRowUpdate::Save(PendingCommentClose {
+                        repository: item.repository.clone(),
+                        number: item.number,
+                        action: action.clone(),
+                        sent_at: self.sent_at,
+                        phase: PendingClosePhase::Failed {
+                            message: "GitHub reports that this item is still open.".to_owned(),
+                            resets_at: None,
+                        },
+                    })
+                } else {
+                    CloseRowUpdate::Keep
+                };
+                let saved = keep_close(board, store, context, (item, observed, seen_at, close_row));
+                let result = saved.and_then(|()| {
                     if confirmed {
                         Ok(())
                     } else {
@@ -769,7 +853,11 @@ impl PendingWrite {
                             },
                         ))
                     }
-                }))
+                });
+                Ok(CheckOutcome {
+                    result,
+                    follow_up: None,
+                })
             }
         }
     }
@@ -792,12 +880,13 @@ impl PendingWrite {
 #[derive(Default)]
 struct ReadBackQueue {
     writes: VecDeque<PendingWrite>,
+    follow_ups: VecDeque<PendingFollowUpClose>,
     retry_at: Option<Instant>,
 }
 
 impl ReadBackQueue {
-    /// Restores any uncertain comment checks saved before a restart so they resume ahead of syncs and new
-    /// writes once reads are possible (#394).
+    /// Restores any Sending or uncertain checks and unfinished Comment and close follow-ups saved before a
+    /// restart so they resume ahead of syncs and new writes once reads are possible (#394, #397).
     fn load_persisted(store: &Store, board: &mut StatusBoard) -> Self {
         let mut queue = Self::default();
         match store.pending_comment_checks() {
@@ -811,15 +900,50 @@ impl ReadBackQueue {
                             repository: check.key.repository,
                             number,
                         },
-                        sent_at: check.since,
+                        sent_at: check.sent_at,
                         wait: None,
                         read_back: ReadBack::Comment {
                             revision: check.revision,
                             subject: check.subject,
+                            account: check.account,
                             since: check.since,
                             body: check.body,
+                            close: check.close,
                         },
                     });
+                }
+            }
+            Err(problem) => board.problem(problem),
+        }
+        match store.pending_comment_closes() {
+            Ok(closes) => {
+                for close in closes {
+                    let item = Item {
+                        repository: close.repository,
+                        number: close.number,
+                    };
+                    match close.phase {
+                        PendingClosePhase::Ready => {
+                            queue.follow_ups.push_back(PendingFollowUpClose {
+                                item,
+                                action: close.action,
+                                sent_at: close.sent_at,
+                            });
+                        }
+                        PendingClosePhase::Checking { subject, target } => {
+                            queue.writes.push_back(PendingWrite {
+                                item,
+                                sent_at: close.sent_at,
+                                wait: None,
+                                read_back: ReadBack::Close {
+                                    subject,
+                                    close: Close::from_resolved(&target),
+                                    comment_close: Some(close.action),
+                                },
+                            });
+                        }
+                        PendingClosePhase::Failed { .. } => {}
+                    }
                 }
             }
             Err(problem) => board.problem(problem),
@@ -833,16 +957,46 @@ impl ReadBackQueue {
         context: WriteContext<'_>,
         (reader, ask): (&StoreReader, WriteAsk),
     ) {
-        if self.writes.iter().any(|check| {
+        let conflicts = self.writes.iter().any(|check| {
             let same_kind = matches!(
                 (&check.read_back, &ask.action),
                 (ReadBack::Comment { .. }, WriteAction::Comment { .. })
                     | (ReadBack::Close { .. }, WriteAction::Close(_))
             );
             same_kind && check.item.is(&ask.item)
-        }) {
+        }) || (matches!(&ask.action, WriteAction::Close(_))
+            && self.follow_ups.iter().any(|next| next.item.is(&ask.item)));
+        if conflicts {
             answer(&ask.wait.reply, Err(Error::write_outcome_unknown()));
-        } else if let Some(check) = send_write(parts, context, (reader, ask)) {
+            return;
+        }
+        // Give any pending recovery read-back priority ahead of new GitHub writes (#397).
+        if !self.writes.is_empty() {
+            if parts.board.is_offline() {
+                answer(
+                    &ask.wait.reply,
+                    Err(Error::new(
+                        ErrorKind::Offline,
+                        "Tsugiki can't reach GitHub.",
+                    )),
+                );
+                return;
+            }
+            self.retry_at = None;
+            while self.check_next(
+                ThreadParts {
+                    board: parts.board,
+                    store: parts.store,
+                    github: parts.github,
+                },
+                WriteContext {
+                    refreshes: context.refreshes,
+                    syncs: context.syncs,
+                    status_due: context.status_due,
+                },
+            ) {}
+        }
+        if let Some(check) = send_write(parts, context, (reader, ask)) {
             self.writes.push_back(check);
         }
     }
@@ -878,8 +1032,11 @@ impl ReadBackQueue {
             },
             &context,
         ) {
-            Ok(result) => {
-                check.finish(result);
+            Ok(outcome) => {
+                check.finish(outcome.result);
+                if let Some(follow_up) = outcome.follow_up {
+                    self.follow_ups.push_back(follow_up);
+                }
                 board.hour_points(github.hour_points());
                 board.points_back(github.points_back());
                 self.retry_at = None;
@@ -908,6 +1065,116 @@ impl ReadBackQueue {
             }
         }
     }
+
+    /// Runs the next pending read-back, or the next recovered follow-up close once no read-back waits (#397).
+    fn run_next(
+        &mut self,
+        parts: ThreadParts<'_>,
+        context: WriteContext<'_>,
+        reader: &StoreReader,
+    ) -> bool {
+        let ThreadParts {
+            board,
+            store,
+            github,
+        } = parts;
+        let WriteContext {
+            refreshes,
+            syncs,
+            status_due,
+        } = context;
+        self.check_next(
+            ThreadParts {
+                board,
+                store,
+                github,
+            },
+            WriteContext {
+                refreshes,
+                syncs,
+                status_due,
+            },
+        ) || self.continue_next_close(
+            ThreadParts {
+                board,
+                store,
+                github,
+            },
+            WriteContext {
+                refreshes,
+                syncs,
+                status_due,
+            },
+            reader,
+        )
+    }
+
+    /// Continues the oldest recovered Comment and close follow-up close once no read-back waits and writes
+    /// can run under the normal write gate (#397).
+    fn continue_next_close(
+        &mut self,
+        ThreadParts {
+            board,
+            store,
+            github,
+        }: ThreadParts<'_>,
+        context: WriteContext<'_>,
+        reader: &StoreReader,
+    ) -> bool {
+        if !self.writes.is_empty() || board.is_offline() || github.check_write_gate().is_err() {
+            return false;
+        }
+        let Some(next) = self.follow_ups.pop_front() else {
+            return false;
+        };
+        let result = send_close_action(
+            ThreadParts {
+                board,
+                store,
+                github,
+            },
+            &context,
+            reader,
+            (&next.item, next.action, next.sent_at, true),
+        );
+        match result {
+            Ok(Some(read_back)) => {
+                self.writes.push_back(PendingWrite {
+                    item: next.item,
+                    sent_at: next.sent_at,
+                    wait: None,
+                    read_back,
+                });
+            }
+            Ok(None) => {}
+            Err(problem) => {
+                if problem.kind.speaks_for_all_of_github() {
+                    context
+                        .syncs
+                        .after_fetch_failure(&problem, context.status_due);
+                    tell_problem(board, problem, store);
+                }
+            }
+        }
+        board.hour_points(github.hour_points());
+        board.points_back(github.points_back());
+        true
+    }
+
+    /// Checks for a stop while recovery work is queued, so quitting starts no more read-backs or follow-up
+    /// closes (#397). With an empty queue, `next_turn` drains messages in order.
+    fn stop_if_requested(&self, board: &mut StatusBoard, refreshes: &Refreshes) -> bool {
+        if self.writes.is_empty() && self.follow_ups.is_empty() {
+            return false;
+        }
+        let Some(stopped) = refreshes.pending_stop() else {
+            return false;
+        };
+        if let Some(problem) = stopped {
+            board.stopped(problem);
+        }
+        true
+    }
 }
 
 struct WriteContext<'a> {
@@ -916,17 +1183,48 @@ struct WriteContext<'a> {
     status_due: Instant,
 }
 
+fn report_store_error(board: &mut StatusBoard, result: Result<(), Error>) {
+    if let Err(problem) = result {
+        board.problem(problem);
+    }
+}
+
+fn sending_account(board: &StatusBoard, store: &Store) -> Option<Login> {
+    if let Account::Online { login } = &board.status().account {
+        return Some(login.clone());
+    }
+    store.last_login().ok().flatten()
+}
+
+fn whole_second_since(began: OffsetDateTime, github_sent_at: OffsetDateTime) -> OffsetDateTime {
+    // GitHub reports creation times at whole-second precision.
+    let began = began.max(github_sent_at);
+    began.replace_nanosecond(0).unwrap_or(began)
+}
+
+fn error_resets_at(problem: &Error) -> Option<OffsetDateTime> {
+    if let ErrorKind::RateLimited {
+        resets_at: Some(seconds),
+    } = problem.kind
+    {
+        OffsetDateTime::from_unix_timestamp(i64::from(seconds)).ok()
+    } else {
+        None
+    }
+}
+
 fn keep_comment(
     board: &mut StatusBoard,
     store: &Store,
     item: &Item,
-    (comment, revision, seen_at): (
+    (comment, revision, seen_at, close): (
         crate::facts::issue_content::IssueComment,
         UnsentRevision,
         OffsetDateTime,
+        Option<CloseAction>,
     ),
 ) -> Result<(), Error> {
-    write::save_comment(store, item, comment, (Some(revision), seen_at))?;
+    write::save_comment(store, item, comment, (Some(revision), seen_at, close))?;
     board.changed(&written_item(item));
     Ok(())
 }
@@ -942,7 +1240,12 @@ fn keep_close(
     board: &mut StatusBoard,
     store: &Store,
     context: &WriteContext<'_>,
-    (item, observed, seen_at): (&Item, CloseFacts, Option<OffsetDateTime>),
+    (item, observed, seen_at, close_row): (
+        &Item,
+        CloseFacts,
+        Option<OffsetDateTime>,
+        CloseRowUpdate,
+    ),
 ) -> Result<(), Error> {
     let repository = &item.repository;
     if !observed.is(repository, item.number) {
@@ -959,7 +1262,7 @@ fn keep_close(
             facts, activity, ..
         } => crate::store::ClosedItem::PullRequest(facts, activity),
     };
-    let saved = store.save_close_result(repository, closed, seen_at);
+    let saved = store.save_close_result(repository, closed, (seen_at, close_row));
     if let Err(problem) = saved {
         return Err(Error::new(
             ErrorKind::WriteOutcomeUnknown,
@@ -989,6 +1292,94 @@ fn close_request(item: &Item) -> Asking {
     }
 }
 
+fn send_close_action(
+    ThreadParts {
+        board,
+        store,
+        github,
+    }: ThreadParts<'_>,
+    context: &WriteContext<'_>,
+    reader: &StoreReader,
+    (item, action, sent_at, tracked_comment_close): (&Item, CloseAction, OffsetDateTime, bool),
+) -> Result<Option<ReadBack>, Error> {
+    let env = write::WriteEnv {
+        github,
+        settings: &context.refreshes.settings,
+        reader,
+    };
+    let record_failure = |board: &mut StatusBoard, problem: &Error| {
+        if tracked_comment_close {
+            let failed = PendingCommentClose {
+                repository: item.repository.clone(),
+                number: item.number,
+                action: action.clone(),
+                sent_at,
+                phase: PendingClosePhase::Failed {
+                    message: problem.message.clone(),
+                    resets_at: error_resets_at(problem),
+                },
+            };
+            report_store_error(board, store.save_pending_comment_close(&failed));
+            board.changed(&written_item(item));
+        }
+    };
+    github.asking(close_request(item), || {
+        let close = match write::resolve_close(&env, (item, action.clone())) {
+            Ok(close) => close,
+            Err(problem) => {
+                record_failure(board, &problem);
+                return Err(problem);
+            }
+        };
+        let mut store_commit_failed = false;
+        let before_send = |subject: &NodeId| {
+            if !tracked_comment_close {
+                return Ok(());
+            }
+            let checking = PendingCommentClose {
+                repository: item.repository.clone(),
+                number: item.number,
+                action: action.clone(),
+                sent_at,
+                phase: PendingClosePhase::Checking {
+                    subject: subject.clone(),
+                    target: close.to_resolved(),
+                },
+            };
+            store
+                .save_pending_comment_close(&checking)
+                .inspect_err(|_| {
+                    store_commit_failed = true;
+                })
+        };
+        match write::close_item(&env, (item, &close), before_send) {
+            Ok(observed) => keep_close(
+                board,
+                store,
+                context,
+                (item, observed, Some(sent_at), CloseRowUpdate::Clear),
+            )
+            .map(|()| None),
+            Err(write::SendFailure::Unconfirmed { subject, .. }) => {
+                if tracked_comment_close {
+                    board.changed(&written_item(item));
+                }
+                Ok(Some(ReadBack::Close {
+                    subject,
+                    close,
+                    comment_close: tracked_comment_close.then(|| action.clone()),
+                }))
+            }
+            Err(write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem)) => {
+                if !store_commit_failed {
+                    record_failure(board, &problem);
+                }
+                Err(problem)
+            }
+        }
+    })
+}
+
 fn send_write(
     ThreadParts {
         board,
@@ -1009,50 +1400,76 @@ fn send_write(
     ) = request;
     let settings = &context.refreshes.settings;
     let result = match action {
-        WriteAction::Comment { body, revision } => {
+        WriteAction::Comment {
+            body,
+            revision,
+            close,
+        } => {
+            let account = sending_account(board, store);
             let github_sent_at = github.clock().at(sent_at);
-            match write::post_comment(github, settings, reader, (&item, &body)) {
+            let key = UnsentKey::conversation(item.repository.clone(), item.number);
+            let before_send = |subject: &NodeId, began: OffsetDateTime| {
+                if let Some(action) = &close {
+                    write::validate_local_close(reader, &item, action)?;
+                }
+                let since = whole_second_since(began, github_sent_at);
+                let sending = PendingCommentCheck {
+                    key: key.clone(),
+                    revision,
+                    subject: subject.clone(),
+                    account: account.clone(),
+                    since,
+                    sent_at,
+                    body: body.clone(),
+                    close: close.clone(),
+                };
+                store.save_pending_comment_check(&sending)
+            };
+            let env = write::WriteEnv {
+                github,
+                settings,
+                reader,
+            };
+            match write::post_comment(&env, (&item, &body), before_send) {
                 Ok(comment) => {
-                    keep_comment(board, store, &item, (comment, revision, sent_at)).map(|()| None)
+                    keep_comment(board, store, &item, (comment, revision, sent_at, close))
+                        .map(|()| None)
                 }
                 Err(write::SendFailure::Unconfirmed { subject, began }) => {
-                    // GitHub reports creation times at whole-second precision.
-                    let began = began.max(github_sent_at);
-                    let since = began.replace_nanosecond(0).unwrap_or(began);
-                    let pending = PendingCommentCheck {
-                        key: UnsentKey::conversation(item.repository.clone(), item.number),
-                        revision,
-                        subject: subject.clone(),
-                        since,
-                        body: body.clone(),
-                    };
-                    if let Err(problem) = store.save_pending_comment_check(&pending) {
-                        board.problem(problem);
-                    }
+                    let since = whole_second_since(began, github_sent_at);
                     board.changed(&written_item(&item));
                     Ok(Some(ReadBack::Comment {
                         revision,
                         subject,
+                        account,
                         since,
                         body,
+                        close,
                     }))
                 }
-                Err(write::SendFailure::Failed(problem)) => Err(problem),
+                Err(write::SendFailure::BeforeSend(problem)) => Err(problem),
+                Err(write::SendFailure::Refused(problem)) => {
+                    report_store_error(board, store.clear_sending_comment(key, revision));
+                    Err(problem)
+                }
             }
         }
-        WriteAction::Close(action) => github.asking(close_request(&item), || {
-            let close = write::resolve_close(github, settings, reader, (&item, action))?;
-            match write::close_item(github, settings, reader, (&item, &close)) {
-                Ok(observed) => {
-                    keep_close(board, store, &context, (&item, observed, Some(sent_at)))
-                        .map(|()| None)
-                }
-                Err(write::SendFailure::Unconfirmed { subject, .. }) => {
-                    Ok(Some(ReadBack::Close { subject, close }))
-                }
-                Err(write::SendFailure::Failed(problem)) => Err(problem),
-            }
-        }),
+        WriteAction::Close(action) => {
+            let tracked_comment_close = matches!(
+                store.pending_comment_close(&item.repository, item.number),
+                Ok(Some(saved)) if saved.action == action
+            );
+            send_close_action(
+                ThreadParts {
+                    board,
+                    store,
+                    github,
+                },
+                &context,
+                reader,
+                (&item, action, sent_at, tracked_comment_close),
+            )
+        }
     };
     match result {
         Ok(Some(read_back)) => {
@@ -1081,7 +1498,7 @@ fn send_write(
 /// `board` shows why, and the thread reads it again as `until_connected` says.
 pub(super) fn watch(
     board: &mut StatusBoard,
-    store: &Store,
+    (store, reader): (&Store, &StoreReader),
     access: GitHubAccess,
     refreshes: &Refreshes,
 ) {
@@ -1106,7 +1523,10 @@ pub(super) fn watch(
         due.repository,
     );
     loop {
-        if pending.check_next(
+        if pending.stop_if_requested(board, refreshes) {
+            return;
+        }
+        if pending.run_next(
             ThreadParts {
                 board,
                 store,
@@ -1117,6 +1537,7 @@ pub(super) fn watch(
                 syncs: &mut syncs,
                 status_due: due.status,
             },
+            reader,
         ) {
             continue;
         }

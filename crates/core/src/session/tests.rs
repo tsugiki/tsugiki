@@ -69,6 +69,7 @@ mod held;
 mod in_flight;
 mod no_token;
 mod rate_limit;
+mod recovery;
 
 fn seeded_for_writes(name: &str) -> (Folders, TempPath) {
     let (folders, folder) = temp_folders(name);
@@ -1062,7 +1063,8 @@ fn watched_through(
         ..unheard_refreshes()
     };
 
-    watch(&mut board, &empty_store(), access, &refreshes);
+    let (_, reader) = store::reader();
+    watch(&mut board, (&empty_store(), &reader), access, &refreshes);
 
     announced(&seen)
 }
@@ -1632,6 +1634,7 @@ impl TwoThreads {
             keeper,
             requests,
         } = self;
+        let reader = keeper.reader.clone();
         thread::scope(|scope| {
             #[expect(
                 unused_results,
@@ -1641,7 +1644,7 @@ impl TwoThreads {
                 keeper.run(store);
                 keeper.telling.to_github(GitHubMessage::Stop);
             });
-            watch(board, store, access, &refreshes);
+            watch(board, (store, &reader), access, &refreshes);
             requests.stop_session();
         });
     }

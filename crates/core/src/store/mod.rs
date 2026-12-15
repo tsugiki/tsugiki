@@ -61,7 +61,8 @@ use crate::facts::pull_requests::{
     MergeObservation, NodeId, PrLinks, PrState, PullRequestFacts, ReviewedCommit,
 };
 use crate::facts::unsent::{
-    PendingCommentCheck, SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision,
+    CloseAction, PendingCommentCheck, PendingCommentClose, SavedCommentClose, SavedUnsent,
+    UnsentKey, UnsentPlace, UnsentRevision,
 };
 use crate::facts::{CommitSha, WorkFacts};
 use crate::filters::FilterQuery;
@@ -104,11 +105,19 @@ pub(crate) enum ClosedItem {
     PullRequest(Box<PullRequestFacts>, ItemActivity),
 }
 
+/// The update [`Store::save_close_result`] applies to `pending_comment_closes` in the same transaction
+/// (#397).
+pub(crate) enum CloseRowUpdate {
+    Keep,
+    Clear,
+    Save(PendingCommentClose),
+}
+
 fn save_close_result_in(
     connection: &mut Connection,
     repository: &RepositoryName,
     item: &ClosedItem,
-    seen_at: Option<OffsetDateTime>,
+    (seen_at, close_row): (Option<OffsetDateTime>, &CloseRowUpdate),
 ) -> rusqlite::Result<()> {
     let transaction = connection.transaction()?;
     let number = match item {
@@ -126,6 +135,11 @@ fn save_close_result_in(
     };
     if let Some(at) = seen_at {
         activity::seen_by_write_in(&transaction, repository, number, at)?;
+    }
+    match close_row {
+        CloseRowUpdate::Keep => {}
+        CloseRowUpdate::Clear => unsent::clear_comment_close_in(&transaction, repository, number)?,
+        CloseRowUpdate::Save(pending) => unsent::save_comment_close_in(&transaction, pending)?,
     }
     transaction.commit()
 }
@@ -607,13 +621,14 @@ impl Store {
     }
 
     /// Keeps a comment GitHub accepted on an Issue or PR, clears the matching Unsent text revision and
-    /// pending read-back (#394), and advances Last seen to `seen_at` while clearing Marked unseen (#395) in
-    /// one transaction.
+    /// Appends a confirmed comment, clears the matching Unsent text revision and Sending record (#394, #397),
+    /// records any follow-up close from Comment and close, and advances Last seen to `seen_at` while clearing
+    /// Marked unseen (#395) in one transaction.
     pub(crate) fn save_accepted_comment(
         &self,
         (repository, number): (&RepositoryName, u32),
         comment: IssueComment,
-        (revision, seen_at): (Option<UnsentRevision>, OffsetDateTime),
+        (revision, seen_at, close): (Option<UnsentRevision>, OffsetDateTime, Option<CloseAction>),
     ) -> Result<(), Error> {
         let repository = repository.clone();
         let save = move |connection: &mut Connection| {
@@ -621,23 +636,24 @@ impl Store {
                 connection,
                 (&repository, number),
                 &comment,
-                (revision, seen_at),
+                (revision, seen_at, close.as_ref()),
             )
         };
         self.call(save)?.map_err(saying(CANT_WRITE))
     }
 
-    /// Keeps a closed or read-back Issue or PR and, when `seen_at` is given, advances Last seen and clears
-    /// Marked unseen on that item in one transaction (#395).
+    /// Keeps a closed or read-back Issue or PR, updates any persisted Comment and close row as `close_row`
+    /// says (#397), and when `seen_at` is given advances Last seen and clears Marked unseen on that item in
+    /// one transaction (#395).
     pub(crate) fn save_close_result(
         &self,
         repository: &RepositoryName,
         item: ClosedItem,
-        seen_at: Option<OffsetDateTime>,
+        (seen_at, close_row): (Option<OffsetDateTime>, CloseRowUpdate),
     ) -> Result<(), Error> {
         let repository = repository.clone();
         let save = move |connection: &mut Connection| {
-            save_close_result_in(connection, &repository, &item, seen_at)
+            save_close_result_in(connection, &repository, &item, (seen_at, &close_row))
         };
         self.call(save)?.map_err(saying(CANT_WRITE))
     }
@@ -654,7 +670,7 @@ impl Store {
         saved.map_err(saying(CANT_WRITE))
     }
 
-    /// Persists a comment read-back check whose send outcome was uncertain (#394).
+    /// Commits a comment Sending or read-back record (#394, #397).
     pub(crate) fn save_pending_comment_check(
         &self,
         check: &PendingCommentCheck,
@@ -664,7 +680,18 @@ impl Store {
         saved.map_err(saying(CANT_WRITE))
     }
 
-    /// Persisted pending comment read-back checks, oldest first (#394).
+    /// Clears a Sending record after a known refusal while keeping the Unsent text (#397).
+    pub(crate) fn clear_sending_comment(
+        &self,
+        key: UnsentKey,
+        revision: UnsentRevision,
+    ) -> Result<(), Error> {
+        let cleared =
+            self.call(move |connection| unsent::clear_sending(connection, &key, revision))?;
+        cleared.map_err(saying(CANT_WRITE))
+    }
+
+    /// Persisted Sending and pending comment read-back records, oldest first (#394, #397).
     pub(crate) fn pending_comment_checks(&self) -> Result<Vec<PendingCommentCheck>, Error> {
         let read = self.call(|connection| unsent::pending_checks(connection))?;
         read.map_err(saying(CANT_READ))
@@ -679,6 +706,35 @@ impl Store {
         let saved = self
             .call(move |connection| unsent::finish_unmatched_check(connection, &key, revision))?;
         saved.map_err(saying(CANT_WRITE))
+    }
+
+    /// Persists the follow-up close state of Comment and close (#397).
+    pub(crate) fn save_pending_comment_close(
+        &self,
+        close: &PendingCommentClose,
+    ) -> Result<(), Error> {
+        let close = close.clone();
+        let saved = self.call(move |connection| unsent::save_comment_close(connection, &close))?;
+        saved.map_err(saying(CANT_WRITE))
+    }
+
+    /// Reads the persisted follow-up close row for `number` in `repository`, if any (#397).
+    pub(crate) fn pending_comment_close(
+        &self,
+        repository: &RepositoryName,
+        number: u32,
+    ) -> Result<Option<PendingCommentClose>, Error> {
+        let repository = repository.clone();
+        let read = move |connection: &mut Connection| {
+            unsent::pending_comment_close(connection, &repository, number)
+        };
+        self.call(read)?.map_err(saying(CANT_READ))
+    }
+
+    /// Persisted unfinished follow-up closes (`ready` or `checking`), oldest first (#397).
+    pub(crate) fn pending_comment_closes(&self) -> Result<Vec<PendingCommentClose>, Error> {
+        let read = self.call(|connection| unsent::pending_comment_closes(connection))?;
+        read.map_err(saying(CANT_READ))
     }
 
     /// Replaces what's kept of what Issue `number` says.
@@ -1505,6 +1561,12 @@ impl Snapshot<'_> {
     /// Saved Unsent text or active uncertain check for `place` in this Repository (#394).
     pub fn unsent_text(&self, place: &UnsentPlace) -> Result<Option<SavedUnsent>, Error> {
         unsent::read(&self.transaction, &self.repository, place).map_err(saying(CANT_READ))
+    }
+
+    /// Persisted follow-up close state from Comment and close for `number` in this Repository (#397).
+    pub fn pending_comment_close(&self, number: u32) -> Result<Option<SavedCommentClose>, Error> {
+        unsent::read_comment_close(&self.transaction, &self.repository, number)
+            .map_err(saying(CANT_READ))
     }
 }
 

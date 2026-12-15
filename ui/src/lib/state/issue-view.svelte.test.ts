@@ -31,6 +31,7 @@ const view = (title: string): IssueView => ({
   needs_attention: [],
   hidden: null,
   unsent: null,
+  pending_close: null,
   content: null,
   seen: { mark: { numbers: [7], up_to: null, findings: [] }, state: "seen" },
 });

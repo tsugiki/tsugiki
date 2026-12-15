@@ -37,6 +37,7 @@ const view: PrView = {
     mark: { numbers: [11], up_to: null, findings: [] },
   },
   unsent: null,
+  pending_close: null,
 };
 
 describe("PrViewState", () => {

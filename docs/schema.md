@@ -403,5 +403,19 @@ erDiagram
         TEXT subject
         INTEGER since
         TEXT body
+        TEXT account "nullable"
+        INTEGER sent_at "nullable"
+        TEXT close_action "nullable"
+    }
+    pending_comment_closes {
+        TEXT repository PK
+        INTEGER number PK
+        TEXT action
+        INTEGER sent_at
+        TEXT phase
+        TEXT subject "nullable"
+        TEXT canonical "nullable"
+        TEXT error "nullable"
+        INTEGER resets_at "nullable"
     }
 ```

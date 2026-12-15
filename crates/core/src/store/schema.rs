@@ -108,6 +108,7 @@ const TABLES: &[(&str, Diagram)] = &[
     ("read_ahead", Diagram::UserAndSync),
     ("unsent_text", Diagram::UserAndSync),
     ("pending_comment_checks", Diagram::UserAndSync),
+    ("pending_comment_closes", Diagram::UserAndSync),
 ];
 
 /// `docs/schema.md` as the migrations leave the schema: each diagram's tables under its side.

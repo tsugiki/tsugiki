@@ -382,8 +382,11 @@ fn a_missing_read_back_subject_cannot_confirm_that_no_comment_exists() {
     let (script, _) = Scripted::new(vec![answer(json!({"node": null}), RATE_LIMIT)]);
     let result = github(script).find_posted_comment(
         &NodeId::new("I_7".to_owned()),
-        "Thanks",
-        OffsetDateTime::UNIX_EPOCH,
+        CommentMatch {
+            body: "Thanks",
+            since: OffsetDateTime::UNIX_EPOCH,
+            account: None,
+        },
     );
     assert_eq!(result.unwrap_err().kind, ErrorKind::NotFound);
 }
@@ -403,9 +406,57 @@ fn a_read_back_page_without_a_usable_previous_cursor_is_an_error() {
         let (script, _) = Scripted::new(vec![page(), page()]);
         let result = github(script).find_posted_comment(
             &NodeId::new("I_7".to_owned()),
-            "Thanks",
-            OffsetDateTime::UNIX_EPOCH,
+            CommentMatch {
+                body: "Thanks",
+                since: OffsetDateTime::UNIX_EPOCH,
+                account: None,
+            },
         );
         assert_eq!(result.unwrap_err().kind, ErrorKind::QueryRefused);
     }
+}
+
+#[test]
+fn read_back_without_recorded_account_falls_back_to_viewer_did_author() {
+    let page = answer(
+        json!({"node": {"comments": {
+            "nodes": [
+                {
+                    "fullDatabaseId": "10",
+                    "author": {"login": "other-user"},
+                    "viewerDidAuthor": false,
+                    "createdAt": "2026-06-01T12:00:05Z",
+                    "body": "Legacy draft",
+                    "bodyHTML": "<p>Legacy draft</p>",
+                    "isMinimized": false,
+                    "minimizedReason": null
+                },
+                {
+                    "fullDatabaseId": "11",
+                    "author": {"login": "sender-user"},
+                    "viewerDidAuthor": true,
+                    "createdAt": "2026-06-01T12:00:06Z",
+                    "body": "Legacy draft",
+                    "bodyHTML": "<p>Legacy draft</p>",
+                    "isMinimized": false,
+                    "minimizedReason": null
+                }
+            ],
+            "pageInfo": {"hasPreviousPage": false, "startCursor": null}
+        }}}),
+        RATE_LIMIT,
+    );
+    let (script, _) = Scripted::new(vec![page]);
+    let found = github(script)
+        .find_posted_comment(
+            &NodeId::new("I_7".to_owned()),
+            CommentMatch {
+                body: "Legacy draft",
+                since: OffsetDateTime::UNIX_EPOCH,
+                account: None,
+            },
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.id, Some(CommentId::new(11)));
 }

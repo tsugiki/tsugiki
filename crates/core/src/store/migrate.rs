@@ -223,6 +223,10 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         version: 49,
         sql: super::unsent::SCHEMA,
     },
+    Migration {
+        version: 50,
+        sql: super::unsent::SENDING_RECOVERY,
+    },
 ];
 
 /// The version a file has after all of `migrations`.

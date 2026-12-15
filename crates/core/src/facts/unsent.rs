@@ -7,7 +7,21 @@ use time::OffsetDateTime;
 use crate::facts::CommitSha;
 use crate::facts::pull_request_content::{Side, ThreadId};
 use crate::facts::pull_requests::NodeId;
+use crate::login::Login;
 use crate::repository::RepositoryName;
+
+/// The close actions the Detail pane can send to GitHub.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CloseAction {
+    Completed,
+    NotPlanned,
+    Duplicate {
+        repository: RepositoryName,
+        number: u32,
+    },
+    PullRequest,
+}
 
 /// GitHub's ID of a draft comment in the user's Pending review, which identifies an edit in progress.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize, Serialize, Type)]
@@ -105,13 +119,77 @@ pub enum UnsentState {
     Checking { body: String },
 }
 
-/// A comment whose send outcome was uncertain and whose #396 read-back is persisted across restarts
-/// (#394).
+/// A comment committed as Sending before transport, or waiting for #396 read-back across restarts
+/// (#394, #397).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingCommentCheck {
     pub key: UnsentKey,
     pub revision: UnsentRevision,
     pub subject: NodeId,
+    /// The GitHub account that started the send, kept so #396 read-back matches only that account.
+    pub account: Option<Login>,
+    /// GitHub's clock at send start (whole seconds), used by #396 read-back.
     pub since: OffsetDateTime,
+    /// Original local submission time, carried into Last seen once confirmed (#395).
+    pub sent_at: OffsetDateTime,
     pub body: String,
+    /// The close action requested with Comment and close, if any (#397).
+    pub close: Option<CloseAction>,
+}
+
+/// The resolved GitHub close target persisted once a Comment and close close mutation is about to go out
+/// (#397).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResolvedClose {
+    Completed,
+    NotPlanned,
+    Duplicate { canonical: NodeId },
+    PullRequest,
+}
+
+/// The stage of a confirmed Comment and close follow-up close (#397).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PendingClosePhase {
+    /// Comment confirmed; the close mutation has not been sent yet.
+    Ready,
+    /// Close passed local checks and canonical lookup and was committed as Sending before transport (or had
+    /// an unknown outcome); read back the item's state before offering Retry close.
+    Checking {
+        subject: NodeId,
+        target: ResolvedClose,
+    },
+    /// Close failed after the comment posted (refused, or read-back found the item still open); Retry close
+    /// sends the close alone.
+    Failed {
+        message: String,
+        resets_at: Option<OffsetDateTime>,
+    },
+}
+
+/// Persisted state of the close step of Comment and close after the comment has been confirmed (#397).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingCommentClose {
+    pub repository: RepositoryName,
+    pub number: u32,
+    pub action: CloseAction,
+    pub sent_at: OffsetDateTime,
+    pub phase: PendingClosePhase,
+}
+
+/// Persisted follow-up close state exposed on Issue and PR view models (#397).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SavedCommentClose {
+    /// Comment confirmed; the close is in progress or queued to continue after restart.
+    Closing,
+    /// Close may already have reached GitHub; waiting for #1170 read-back before offering Retry close.
+    Checking,
+    /// Close failed after the comment posted; Retry close sends only the close action.
+    Failed {
+        action: CloseAction,
+        message: String,
+        #[serde(with = "time::serde::rfc3339::option")]
+        #[specta(type = Option<String>)]
+        resets_at: Option<OffsetDateTime>,
+    },
 }

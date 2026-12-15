@@ -7,18 +7,29 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   navigation, reload and restart restore what the user typed. Clearing the box clears the saved text for that
   place; delayed saves and reads do not overwrite newer edits or restore cleared text.
 - Send and Comment and close flush and submit the exact text and its saved revision. Send keeps the text
-  visible and locks the box while the request runs. Once GitHub accepts it and the Store keeps it, the
-  comment appears in the Conversation and the matching revision clears in the same Store transaction, leaving
-  any newer edit intact. A refused write leaves its text with the reason, including the reset time if
-  GitHub's rate limit holds. If GitHub's answer was lost, Tsugiki saves the pending check, keeps the text
-  and prevents another Send while it checks for the comment, across restarts as well. While the check has to
-  wait, the box says “May have been sent · checking when the connection is back” and stays locked until reads
-  resume. If the check finds the comment, the matching revision clears without sending a second comment; if
-  it finds no matching comment, the box says “Not sent” and keeps the text.
-- On an open Issue or PR, Comment and close posts the comment and waits for GitHub to confirm it before
-  sending the close. An Issue offers Completed, Not planned and Duplicate. If the close fails after the
-  comment posts, the Conversation gives the reason and offers Retry close while the item is open and
-  writable. If GitHub's close answer is lost, Tsugiki checks the item's state before offering a retry.
+  visible and locks the box while the request runs. After local checks pass and before sending to GitHub,
+  Tsugiki commits a Sending record for that revision, with the item, subject, sending account, submitted text
+  and the time information needed for read-back (and any requested close action, including a Duplicate
+  target). If that Store commit fails, Tsugiki reports the error, leaves the text editable and sends nothing.
+  Once GitHub accepts the comment and the Store keeps it, the comment appears in the Conversation and the
+  matching revision and Sending record clear in the same Store transaction, leaving any newer edit intact. A
+  known refusal clears the Sending record and leaves the text with the reason, including the reset time if
+  GitHub's rate limit holds. Quitting does not wait on a stalled network request.
+- On startup, any remaining Sending record counts as an unknown outcome, the same as a lost reply. Tsugiki
+  restores the box locked with “May have been sent · checking when the connection is back” and runs its
+  read-back ahead of new GitHub writes once reads can run. If Offline, a rate limit or another transient read
+  failure prevents a verdict, the record stays locked across restarts until a check completes. A match saves
+  the comment and clears the submitted revision without sending a second comment; a completed check with no
+  match clears the record, keeps the original text and says “Not sent”.
+- On an open Issue or PR, Comment and close records the requested close action (Completed, Not planned,
+  Duplicate with its canonical Issue, or PR close) with the comment send and waits for GitHub to confirm the
+  comment before sending the close. A refused or unconfirmed comment leaves the item open. Once the comment
+  confirms, on the write or through startup recovery, Tsugiki records the follow-up close in the same Store
+  transaction and continues it under the normal write gate. Before the close mutation goes out, Tsugiki
+  persists that the close is in flight; if quit or crash interrupts it or GitHub's close answer is lost,
+  Tsugiki checks the item's state on GitHub before offering Retry close. If the close fails after the comment
+  posts, the Conversation gives the reason and offers Retry close while the item is open and writable; Retry
+  close sends only the close. Standalone Close has no Unsent text.
 - An accepted Conversation comment or Close, whether confirmed on the write or through read-back, advances
   **Last seen** on that item alone to the original local submission time captured when the action was
   accepted, clears **Marked unseen** in the same Store commit, and publishes one change. A refusal or

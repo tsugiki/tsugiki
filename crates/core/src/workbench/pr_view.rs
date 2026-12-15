@@ -9,7 +9,7 @@ use super::trees::{ItemRead, Named, Trees};
 use super::{Hidden, WorkbenchItem, WorkbenchRow, candidates};
 use crate::error::Error;
 use crate::facts::pull_request_content::PullRequestContent;
-use crate::facts::unsent::SavedUnsent;
+use crate::facts::unsent::{SavedCommentClose, SavedUnsent};
 use crate::repository_settings::RepositorySettings;
 use crate::store::{Snapshot, StoreReader};
 use crate::work::{Causes, Hiding, SharedReviews};
@@ -36,6 +36,8 @@ pub struct PrView {
     pub holding: Hiding,
     /// Persisted Unsent text or active uncertain check for this PR's Conversation (#394).
     pub unsent: Option<SavedUnsent>,
+    /// Persisted follow-up close state from Comment and close after the comment was confirmed (#397).
+    pub pending_close: Option<SavedCommentClose>,
 }
 
 /// An Issue whose tree holds the PR on show, with whether the user pinned it (#488).
@@ -70,6 +72,7 @@ impl PrView {
             facts,
             links,
             unsent,
+            pending_close,
             more: content,
         } = read;
         let causes = Causes::of(&facts, conventions);
@@ -105,6 +108,7 @@ impl PrView {
             issues,
             holding,
             unsent,
+            pending_close,
         }))
     }
 }

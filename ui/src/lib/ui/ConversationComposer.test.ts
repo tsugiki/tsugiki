@@ -295,6 +295,7 @@ it("closes a duplicate only after GitHub confirms the comment, even after reopen
     "  Thanks\n",
     1,
     expect.any(Function),
+    { kind: "duplicate", repository: "owner/other", number: 52 },
   );
   expect(close).not.toHaveBeenCalled();
   expect(button("Send").disabled).toBe(true);
@@ -400,13 +401,25 @@ it("keeps close retry unavailable when GitHub's answer stays unconfirmed", async
     status: "error",
     error: { kind: "write_outcome_unknown", message: "Lost the close reply." },
   });
-  await compose({ ...issue, number: 55 });
+  const { rerender } = await compose({ ...issue, number: 55 });
   await fireEvent.click(button("Comment and close"));
   await fireEvent.click(button("Comment and close"));
   const alert = await screen.findByRole("alert");
   expect(alert.textContent).toContain("Comment posted. Close unconfirmed.");
   expect(alert.textContent).toContain("Lost the close reply.");
   expect(screen.queryByRole("button", { name: "Retry close" })).toBeNull();
+
+  // Once background read-back confirms the item is still open, Retry close becomes available.
+  await rerender({
+    pendingClose: {
+      kind: "failed",
+      action: { kind: "completed" },
+      message: "GitHub reports that this item is still open.",
+      resets_at: null,
+    },
+  });
+  expect(screen.getByRole("alert").textContent).toContain("Comment posted. Close failed.");
+  expect(button("Retry close").disabled).toBe(false);
 });
 
 it("requires an open writable item and a comment for Comment and close", async () => {
@@ -459,4 +472,49 @@ it("clears the composer on remount when a send finished while away, and when the
   await race.promise;
   await tick();
   expect(boxB.value).toBe("");
+});
+
+it("restores persisted Comment and close states across restart and retries only the close", async () => {
+  const props = { ...issue, number: 66 };
+  const duplicate = { kind: "duplicate", repository: "owner/other", number: 99 } as const;
+
+  const { rerender, unmount } = render(ConversationComposer, {
+    ...props,
+    pendingClose: { kind: "closing" },
+  });
+  expect(screen.getByRole("status").textContent).toBe("Comment posted. Closing…");
+  expect(screen.queryByRole("button", { name: "Comment and close" })).toBeNull();
+
+  // Standalone Close hides while a recovered follow-up close is closing or checking.
+  const standalone = render(CloseItem, { ...props, pendingClose: { kind: "closing" } });
+  expect(screen.queryByRole("button", { name: "Close issue" })).toBeNull();
+  await standalone.rerender({ pendingClose: { kind: "checking" } });
+  expect(screen.queryByRole("button", { name: "Close issue" })).toBeNull();
+  standalone.unmount();
+
+  await rerender({ pendingClose: { kind: "checking" } });
+  expect(screen.getByRole("status").textContent).toContain("Checking its state");
+  expect(screen.queryByRole("button", { name: "Retry close" })).toBeNull();
+
+  await rerender({
+    pendingClose: {
+      kind: "failed",
+      action: duplicate,
+      message: "GitHub reports that this item is still open.",
+      resets_at: null,
+    },
+  });
+  expect(screen.getByRole("alert").textContent).toContain("Comment posted. Close failed.");
+  expect(screen.getByRole("alert").textContent).toContain("GitHub reports that this item is still open.");
+
+  close.mockResolvedValueOnce(done);
+  await fireEvent.click(button("Retry close"));
+  expect(post).not.toHaveBeenCalled();
+  expect(close).toHaveBeenCalledExactlyOnceWith(
+    { repository: props.repository, number: props.number, action: duplicate },
+    expect.any(Function),
+  );
+  await rerender({ open: false, pendingClose: null });
+  expect(screen.getByText("Comment posted. Issue closed.")).toBeTruthy();
+  unmount();
 });

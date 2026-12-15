@@ -10,6 +10,7 @@ use crate::error::{Error, ErrorKind};
 use crate::facts::activity::ItemActivity;
 use crate::facts::issues::{IssueFacts, IssueState};
 use crate::facts::pull_requests::{NodeId, PrState, PullRequestFacts};
+use crate::facts::unsent::ResolvedClose;
 use crate::repository::RepositoryName;
 
 pub(crate) enum Close {
@@ -18,6 +19,27 @@ pub(crate) enum Close {
 }
 
 impl Close {
+    pub(crate) fn from_resolved(target: &ResolvedClose) -> Self {
+        match target {
+            ResolvedClose::Completed => Self::Issue(IssueCloseReason::Completed),
+            ResolvedClose::NotPlanned => Self::Issue(IssueCloseReason::NotPlanned),
+            ResolvedClose::Duplicate { canonical } => Self::Issue(IssueCloseReason::Duplicate {
+                canonical: canonical.clone(),
+            }),
+            ResolvedClose::PullRequest => Self::PullRequest,
+        }
+    }
+
+    pub(crate) fn to_resolved(&self) -> ResolvedClose {
+        match self {
+            Self::Issue(IssueCloseReason::Completed) => ResolvedClose::Completed,
+            Self::Issue(IssueCloseReason::NotPlanned) => ResolvedClose::NotPlanned,
+            Self::Issue(IssueCloseReason::Duplicate { canonical }) => ResolvedClose::Duplicate {
+                canonical: canonical.clone(),
+            },
+            Self::PullRequest => ResolvedClose::PullRequest,
+        }
+    }
     pub(crate) fn write(&self) -> ToItem {
         match self {
             Self::Issue(reason) => ToItem::CloseIssue(reason.clone()),

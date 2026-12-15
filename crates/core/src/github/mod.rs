@@ -405,6 +405,15 @@ impl GitHub {
         }
     }
 
+    /// Refuses a write ahead of committing Sending while GitHub's rate-limit refusal holds (#397).
+    pub(crate) fn check_write_gate(&self) -> Result<(), Error> {
+        let clock = self.clock.get();
+        if let Some(until) = self.gate.get().refused_until(clock.now()) {
+            return Err(rate_limited(Some(clock.local(until)), RATE_LIMITED));
+        }
+        Ok(())
+    }
+
     /// Does `write` to the item `writable` holds, its payload asked for `selection`, and reads its answer
     /// as a read's (ADR 0025). The write uses `writable` up, so the next write works out again whether it
     /// may go. The rate limit's floor, which holds a sync back, doesn't hold back a write the user sends
@@ -419,10 +428,7 @@ impl GitHub {
         let write = write.on(writable.subject().clone());
         #[cfg(any(test, feature = "testing"))]
         https::assert_write(&write, selection);
-        let clock = self.clock.get();
-        if let Some(until) = self.gate.get().refused_until(clock.now()) {
-            return Err(rate_limited(Some(clock.local(until)), RATE_LIMITED));
-        }
+        self.check_write_gate()?;
         let sent = (&write, selection);
         let reply = self.in_flight(|| {
             self.last_write.set(Some(std::time::Instant::now()));

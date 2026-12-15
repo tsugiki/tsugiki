@@ -83,6 +83,8 @@ pub(crate) struct CommentInput {
     number: u32,
     body: String,
     revision: UnsentRevision,
+    #[serde(default)]
+    close: Option<CloseAction>,
 }
 
 /// Saves or clears a composer's Unsent text straight on the Store thread, bypassing the session thread
@@ -113,12 +115,13 @@ pub(crate) async fn post_comment(
         number,
         body,
         revision,
+        close,
     } = input;
     let calls = calls.inner().clone();
     check_aside(move || {
         calls.post_comment(
             (RepositoryName::parse(&repository)?, number),
-            (body, revision, submitted_at),
+            (body, revision, submitted_at, close),
             Some(tell_checking(checking)),
         )
     })

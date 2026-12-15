@@ -55,7 +55,12 @@ fn closing_rejects_an_answer_for_another_repository_or_a_failed_save() {
             board,
             &store,
             &context,
-            (&item, observed, Some(OffsetDateTime::now_utc())),
+            (
+                &item,
+                observed,
+                Some(OffsetDateTime::now_utc()),
+                CloseRowUpdate::Clear,
+            ),
         )
         .unwrap_err();
         assert_eq!(error.kind, ErrorKind::WriteOutcomeUnknown);
@@ -159,6 +164,7 @@ fn waiting_writes_go_ahead_of_refresh_and_conversation_reads_in_order() {
             action: WriteAction::Comment {
                 body: "Thanks".to_owned(),
                 revision: UnsentRevision::new(1),
+                close: None,
             },
             sent_at: OffsetDateTime::now_utc(),
             wait: WriteWait {
@@ -295,7 +301,6 @@ fn pending_comment_checks_skip_other_places_and_report_store_errors() {
     use crate::facts::issue_content::IssueContent;
     use crate::facts::pull_requests::NodeId;
     use crate::fetching::CheckingWrite;
-    use crate::github::Unreachable;
     use crate::github::testing::reply_ok;
 
     // Non-conversation places persisted in pending_comment_checks are skipped on load.
@@ -309,8 +314,11 @@ fn pending_comment_checks_skip_other_places_and_report_store_errors() {
             },
             revision: UnsentRevision::new(1),
             subject: NodeId::new("PR_7".to_owned()),
+            account: None,
             since: now,
+            sent_at: now,
             body: "Summary".to_owned(),
+            close: None,
         })
         .unwrap();
     db.store
@@ -363,10 +371,10 @@ fn pending_comment_checks_skip_other_places_and_report_store_errors() {
         })
         .to_string(),
     );
-    let (script, _asked) =
-        Scripted::new(vec![Err(Unreachable::WriteOutcomeUnknown), empty_read_back]);
+    let (script, asked) = Scripted::new(vec![empty_read_back]);
     let github = github(script);
-    let (reply, _answer) = mpsc::channel();
+    let (reply, answer) = mpsc::channel();
+    // A failed Store commit of Sending sends zero mutations and reports the failure (#397).
     let pending = send_write(
         ThreadParts {
             board: &mut board,
@@ -388,6 +396,7 @@ fn pending_comment_checks_skip_other_places_and_report_store_errors() {
                 action: WriteAction::Comment {
                     body: "Lost".to_owned(),
                     revision: UnsentRevision::new(2),
+                    close: None,
                 },
                 sent_at: now,
                 wait: WriteWait {
@@ -396,9 +405,30 @@ fn pending_comment_checks_skip_other_places_and_report_store_errors() {
                 },
             },
         ),
-    )
-    .expect("uncertain write queues a read-back even when persisting the check fails");
+    );
+    assert!(pending.is_none());
+    assert!(asked.try_recv().is_err());
+    assert_eq!(
+        answer.recv().unwrap().unwrap_err().kind,
+        ErrorKind::Internal
+    );
 
+    let pending = PendingWrite {
+        item: Item {
+            repository: cpython(),
+            number: 7,
+        },
+        sent_at: now,
+        wait: None,
+        read_back: ReadBack::Comment {
+            revision: UnsentRevision::new(2),
+            subject: NodeId::new("I_7".to_owned()),
+            account: None,
+            since: now,
+            body: "Lost".to_owned(),
+            close: None,
+        },
+    };
     let checked = pending
         .check(
             ThreadParts {
@@ -413,6 +443,461 @@ fn pending_comment_checks_skip_other_places_and_report_store_errors() {
             },
         )
         .unwrap();
-    assert_eq!(checked.unwrap_err().message, "Not sent");
+    assert_eq!(checked.result.unwrap_err().message, "Not sent");
+    db.close();
+}
+
+#[test]
+fn resolved_close_round_trips_and_local_close_validation_checks_targets() {
+    use crate::facts::pull_requests::PrState;
+    use crate::facts::unsent::ResolvedClose;
+
+    for target in [
+        ResolvedClose::Completed,
+        ResolvedClose::NotPlanned,
+        ResolvedClose::Duplicate {
+            canonical: NodeId::new("I_99".to_owned()),
+        },
+        ResolvedClose::PullRequest,
+    ] {
+        assert_eq!(Close::from_resolved(&target).to_resolved(), target);
+    }
+
+    let db = OpenStore::new("github-thread-validate-close");
+    let mut open_pr = crate::testing::pr_facts(12);
+    open_pr.state = PrState::Open;
+    let mut closed_pr = crate::testing::pr_facts(13);
+    closed_pr.state = PrState::Closed;
+    db.store
+        .save_pull_requests(&cpython(), vec![open_pr, closed_pr])
+        .unwrap();
+
+    let pr12 = Item {
+        repository: cpython(),
+        number: 12,
+    };
+    let pr13 = Item {
+        repository: cpython(),
+        number: 13,
+    };
+    write::validate_local_close(&db.reader, &pr12, &CloseAction::PullRequest).unwrap();
+    assert_eq!(
+        write::validate_local_close(&db.reader, &pr13, &CloseAction::PullRequest)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Conflict
+    );
+    assert_eq!(
+        write::validate_local_close(
+            &db.reader,
+            &pr12,
+            &CloseAction::Duplicate {
+                repository: cpython(),
+                number: 12,
+            },
+        )
+        .unwrap_err()
+        .kind,
+        ErrorKind::Conflict
+    );
+    assert_eq!(
+        write::validate_local_close(
+            &db.reader,
+            &pr12,
+            &CloseAction::Duplicate {
+                repository: cpython(),
+                number: 0,
+            },
+        )
+        .unwrap_err()
+        .kind,
+        ErrorKind::QueryRefused
+    );
+
+    let limited = Error::new(
+        ErrorKind::RateLimited {
+            resets_at: Some(1_700_000_000),
+        },
+        "Limited",
+    );
+    assert_eq!(
+        error_resets_at(&limited),
+        Some(OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap())
+    );
+    assert_eq!(
+        error_resets_at(&Error::new(
+            ErrorKind::RateLimited { resets_at: None },
+            "Limited",
+        )),
+        None
+    );
+    db.close();
+}
+
+fn make_refreshes(rx: mpsc::Receiver<GitHubMessage>) -> Refreshes {
+    let fetching = Fetching::new(
+        mpsc::channel().0,
+        HeardRequests::new().0,
+        Headless::default(),
+    );
+    let (refreshes, _done) = Refreshes::new(
+        Intervals {
+            status: AN_HOUR,
+            repository: AN_HOUR,
+            on_screen: AN_HOUR,
+        },
+        rx,
+        fetching,
+        listed(vec![cpython_settings()]),
+    );
+    refreshes
+}
+
+#[test]
+fn pending_stop_and_offline_write_guard_work() {
+    use crate::fetching::CheckingWrite;
+    use crate::github::Unreachable;
+
+    let (tx, rx) = mpsc::channel();
+    let refreshes = make_refreshes(rx);
+    let mut board = quiet_board();
+    let now = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
+    let mut stop_queue = ReadBackQueue::default();
+    assert!(!stop_queue.stop_if_requested(&mut board, &refreshes));
+    stop_queue.follow_ups.push_back(PendingFollowUpClose {
+        item: Item {
+            repository: cpython(),
+            number: 7,
+        },
+        action: CloseAction::Completed,
+        sent_at: now,
+    });
+    assert!(!stop_queue.stop_if_requested(&mut board, &refreshes));
+    tx.send(GitHubMessage::Stop).unwrap();
+    assert!(stop_queue.stop_if_requested(&mut board, &refreshes));
+    tx.send(GitHubMessage::Stopped(Error::new(
+        ErrorKind::Internal,
+        "Store closed",
+    )))
+    .unwrap();
+    assert!(stop_queue.stop_if_requested(&mut board, &refreshes));
+
+    let db = OpenStore::new("github-thread-offline-write-guard");
+    db.store
+        .save_pending_comment_close(&PendingCommentClose {
+            repository: cpython(),
+            number: 7,
+            action: CloseAction::Completed,
+            sent_at: now,
+            phase: PendingClosePhase::Failed {
+                message: "Still open".to_owned(),
+                resets_at: None,
+            },
+        })
+        .unwrap();
+
+    let mut board = quiet_board();
+    let mut queue = ReadBackQueue::load_persisted(&db.store, &mut board);
+    assert!(queue.writes.is_empty());
+    assert!(queue.follow_ups.is_empty());
+
+    let item = Item {
+        repository: cpython(),
+        number: 7,
+    };
+    let mut syncs = Syncs::default();
+    let (script, _asked) = Scripted::new(vec![Err(Unreachable::Offline)]);
+    let github = github(script);
+
+    // A close write conflicts with an already-queued follow-up close for the same item.
+    queue.follow_ups.push_back(PendingFollowUpClose {
+        item: item.clone(),
+        action: CloseAction::Completed,
+        sent_at: now,
+    });
+    let (reply1, answer1) = mpsc::channel();
+    queue.write(
+        ThreadParts {
+            board: &mut board,
+            store: &db.store,
+            github: &github,
+        },
+        WriteContext {
+            refreshes: &refreshes,
+            syncs: &mut syncs,
+            status_due: Instant::now(),
+        },
+        (
+            &db.reader,
+            WriteAsk {
+                item: item.clone(),
+                action: WriteAction::Close(CloseAction::Completed),
+                sent_at: now,
+                wait: WriteWait {
+                    reply: reply1,
+                    checking: CheckingWrite(None),
+                },
+            },
+        ),
+    );
+    assert_eq!(
+        answer1.recv().unwrap().unwrap_err().kind,
+        ErrorKind::WriteOutcomeUnknown
+    );
+
+    // While offline with a pending read-back, a new write on another item is refused as Offline.
+    queue.writes.push_back(PendingWrite {
+        item,
+        sent_at: now,
+        wait: None,
+        read_back: ReadBack::Close {
+            subject: NodeId::new("I_7".to_owned()),
+            close: Close::PullRequest,
+            comment_close: None,
+        },
+    });
+    board.set(crate::status::Status::from(crate::status::Account::Offline));
+    let (reply2, answer2) = mpsc::channel();
+    queue.write(
+        ThreadParts {
+            board: &mut board,
+            store: &db.store,
+            github: &github,
+        },
+        WriteContext {
+            refreshes: &refreshes,
+            syncs: &mut syncs,
+            status_due: Instant::now(),
+        },
+        (
+            &db.reader,
+            WriteAsk {
+                item: Item {
+                    repository: cpython(),
+                    number: 8,
+                },
+                action: WriteAction::Close(CloseAction::Completed),
+                sent_at: now,
+                wait: WriteWait {
+                    reply: reply2,
+                    checking: CheckingWrite(None),
+                },
+            },
+        ),
+    );
+    assert_eq!(
+        answer2.recv().unwrap().unwrap_err().kind,
+        ErrorKind::Offline
+    );
+    db.close();
+}
+
+#[test]
+fn follow_up_close_queue_handles_unknown_offline_and_store_errors() {
+    use crate::github::Unreachable;
+
+    let (_tx, rx) = mpsc::channel();
+    let refreshes = make_refreshes(rx);
+    let db = OpenStore::new("github-thread-follow-up-errors");
+    let now = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
+    db.store
+        .save_issues(&cpython(), vec![crate::testing::issue_facts(7)])
+        .unwrap();
+    db.store
+        .save_issue_content(
+            &cpython(),
+            7,
+            IssueContent {
+                id: Some(NodeId::new("I_7".to_owned())),
+                body_html: String::new(),
+                comments: vec![],
+                earlier_comments: 0,
+                events: vec![],
+                earlier_events: 0,
+                opened_at: None,
+            },
+        )
+        .unwrap();
+
+    let item = Item {
+        repository: cpython(),
+        number: 7,
+    };
+    let mut board = quiet_board();
+    let mut queue = ReadBackQueue::default();
+    let mut syncs = Syncs::default();
+    let (script, _asked) = Scripted::new(vec![
+        Err(Unreachable::WriteOutcomeUnknown),
+        Err(Unreachable::Offline),
+    ]);
+    let github = github(script);
+
+    // Continuing a follow-up close that gets WriteOutcomeUnknown queues ReadBack::Close.
+    queue.follow_ups.push_back(PendingFollowUpClose {
+        item: item.clone(),
+        action: CloseAction::Completed,
+        sent_at: now,
+    });
+    assert!(queue.continue_next_close(
+        ThreadParts {
+            board: &mut board,
+            store: &db.store,
+            github: &github,
+        },
+        WriteContext {
+            refreshes: &refreshes,
+            syncs: &mut syncs,
+            status_due: Instant::now(),
+        },
+        &db.reader,
+    ));
+    assert_eq!(queue.writes.len(), 1);
+
+    // Continuing a follow-up close that hits Offline reports the global failure.
+    queue.writes.clear();
+    queue.follow_ups.push_back(PendingFollowUpClose {
+        item: item.clone(),
+        action: CloseAction::Completed,
+        sent_at: now,
+    });
+    assert!(queue.continue_next_close(
+        ThreadParts {
+            board: &mut board,
+            store: &db.store,
+            github: &github,
+        },
+        WriteContext {
+            refreshes: &refreshes,
+            syncs: &mut syncs,
+            status_due: Instant::now(),
+        },
+        &db.reader,
+    ));
+    assert!(board.is_offline());
+
+    // Refusing the Sending close commit returns Internal without calling transport or overwriting state.
+    crate::store::testing::refuse_sending_close(&db.store);
+    let err = send_close_action(
+        ThreadParts {
+            board: &mut board,
+            store: &db.store,
+            github: &github,
+        },
+        &WriteContext {
+            refreshes: &refreshes,
+            syncs: &mut syncs,
+            status_due: Instant::now(),
+        },
+        &db.reader,
+        (&item, CloseAction::Completed, now, true),
+    )
+    .err()
+    .unwrap();
+    assert_eq!(err.kind, ErrorKind::Internal);
+
+    // A resolve_close failure calls record_failure, which reports any Store error on the board.
+    let err = send_close_action(
+        ThreadParts {
+            board: &mut board,
+            store: &db.store,
+            github: &github,
+        },
+        &WriteContext {
+            refreshes: &refreshes,
+            syncs: &mut syncs,
+            status_due: Instant::now(),
+        },
+        &db.reader,
+        (
+            &item,
+            CloseAction::Duplicate {
+                repository: cpython(),
+                number: 7,
+            },
+            now,
+            true,
+        ),
+    )
+    .err()
+    .unwrap();
+    assert_eq!(err.kind, ErrorKind::Conflict);
+    db.close();
+}
+
+#[test]
+fn online_write_drains_pending_read_backs_first() {
+    use crate::fetching::CheckingWrite;
+    use crate::github::testing::reply_ok;
+    use serde_json::json;
+
+    let (_tx, rx) = mpsc::channel();
+    let refreshes = make_refreshes(rx);
+    let db = OpenStore::new("github-thread-drain-read-backs");
+    let now = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
+    let empty_read_back = reply_ok(
+        &json!({
+            "data": {"node": {"comments": {
+                "nodes": [],
+                "pageInfo": {"hasPreviousPage": false, "startCursor": null}
+            }}}
+        })
+        .to_string(),
+    );
+    let (script, asked) = Scripted::new(vec![empty_read_back]);
+    let github = github(script);
+    let mut board = quiet_board();
+    let mut syncs = Syncs::default();
+    let mut queue = ReadBackQueue::default();
+    queue.writes.push_back(PendingWrite {
+        item: Item {
+            repository: cpython(),
+            number: 7,
+        },
+        sent_at: now,
+        wait: None,
+        read_back: ReadBack::Comment {
+            revision: UnsentRevision::new(1),
+            subject: NodeId::new("I_7".to_owned()),
+            account: None,
+            since: now,
+            body: "Waiting".to_owned(),
+            close: None,
+        },
+    });
+    let (reply, answer) = mpsc::channel();
+    queue.write(
+        ThreadParts {
+            board: &mut board,
+            store: &db.store,
+            github: &github,
+        },
+        WriteContext {
+            refreshes: &refreshes,
+            syncs: &mut syncs,
+            status_due: Instant::now(),
+        },
+        (
+            &db.reader,
+            WriteAsk {
+                item: Item {
+                    repository: cpython(),
+                    number: 8,
+                },
+                action: WriteAction::Close(CloseAction::Completed),
+                sent_at: now,
+                wait: WriteWait {
+                    reply,
+                    checking: CheckingWrite(None),
+                },
+            },
+        ),
+    );
+    assert!(queue.writes.is_empty());
+    assert_eq!(asked.recv().unwrap().0, "ReadBackComment");
+    // Item 8 has no stored node ID, so the write fails locally after draining #7's read-back.
+    assert_eq!(
+        answer.recv().unwrap().unwrap_err().kind,
+        ErrorKind::Conflict
+    );
     db.close();
 }

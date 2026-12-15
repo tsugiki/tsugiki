@@ -14,7 +14,7 @@ use crate::facts::issue_content::IssueContent;
 use crate::facts::issues::IssueFacts;
 use crate::facts::labels::Label;
 use crate::facts::pull_requests::PrState;
-use crate::facts::unsent::SavedUnsent;
+use crate::facts::unsent::{SavedCommentClose, SavedUnsent};
 use crate::login::Login;
 use crate::repository_settings::RepositorySettings;
 use crate::store::{Snapshot, StoreReader};
@@ -45,6 +45,8 @@ pub struct IssueView {
     pub hidden: Option<Hidden>,
     /// Persisted Unsent text or active uncertain check for this Issue's Conversation (#394).
     pub unsent: Option<SavedUnsent>,
+    /// Persisted follow-up close state from Comment and close after the comment was confirmed (#397).
+    pub pending_close: Option<SavedCommentClose>,
 }
 
 impl IssueView {
@@ -85,6 +87,7 @@ impl IssueView {
             facts,
             links,
             unsent,
+            pending_close,
             more: (filters, content),
         } = read;
         let held = facts.issues.iter().find(|issue| issue.number == number);
@@ -133,6 +136,7 @@ impl IssueView {
                 needs_attention,
                 hidden,
                 unsent,
+                pending_close,
             }
         }))
     }

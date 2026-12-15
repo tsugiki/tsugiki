@@ -54,3 +54,15 @@ it("returns the submission timestamp for an accepted comment", async () => {
     data: "2026-11-04T10:00:00Z",
   });
 });
+
+it("passes the requested close action with Comment and close", async () => {
+  vi.mocked(commands.postComment).mockResolvedValueOnce({ status: "ok", data: "2026-11-04T10:00:00Z" });
+  const duplicate = { kind: "duplicate", repository: "owner/other", number: 99 } as const;
+
+  await postComment("owner/project", 42, "Closing", 3, vi.fn(), duplicate);
+
+  expect(commands.postComment).toHaveBeenCalledWith(
+    { repository: "owner/project", number: 42, body: "Closing", revision: 3, close: duplicate },
+    expect.anything(),
+  );
+});

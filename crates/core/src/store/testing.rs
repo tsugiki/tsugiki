@@ -231,6 +231,28 @@ pub(crate) fn refuse_archiving(store: &Store) {
     refusing.unwrap().unwrap();
 }
 
+/// Has `store` refuse to commit Sending records, simulating a write failure before transport (#397).
+#[cfg(test)]
+pub(crate) fn refuse_sending(store: &Store) {
+    let refusing = store.call(|connection| {
+        connection.execute_batch(
+            "CREATE TRIGGER refuse_sending BEFORE INSERT ON pending_comment_checks BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+        )
+    });
+    refusing.unwrap().unwrap();
+}
+
+/// Has `store` refuse to persist follow-up close Sending records (#397).
+#[cfg(test)]
+pub(crate) fn refuse_sending_close(store: &Store) {
+    let refusing = store.call(|connection| {
+        connection.execute_batch(
+            "CREATE TRIGGER refuse_sending_close BEFORE UPDATE ON pending_comment_closes BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+        )
+    });
+    refusing.unwrap().unwrap();
+}
+
 /// Each fix `store` keeps, as its Repository, its PR and the Issue the PR fixes, in that order.
 pub(crate) fn kept_fixes(store: &Store) -> Vec<(String, u32, u32)> {
     let found = store.call(|connection| -> rusqlite::Result<Vec<(String, u32, u32)>> {

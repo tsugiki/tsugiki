@@ -21,6 +21,7 @@ use crate::error::{Error, ErrorKind};
 use crate::facts::activity::{ItemKey, PutAway, ShowMuted, UndoAction};
 use crate::facts::patch_ids::PatchesOf;
 use crate::facts::pull_requests::{HeadInMirror, PrHead, ReviewedCommit};
+pub use crate::facts::unsent::CloseAction;
 use crate::facts::unsent::UnsentRevision;
 use crate::filters::FilterQuery;
 use crate::login::Login;
@@ -84,24 +85,12 @@ impl SubmittedAt {
     }
 }
 
-/// The close actions the Detail pane can send to GitHub.
-#[derive(Debug, Deserialize, Type)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum CloseAction {
-    Completed,
-    NotPlanned,
-    Duplicate {
-        repository: RepositoryName,
-        number: u32,
-    },
-    PullRequest,
-}
-
 #[derive(Debug)]
 pub(crate) enum WriteAction {
     Comment {
         body: String,
         revision: UnsentRevision,
+        close: Option<CloseAction>,
     },
     Close(CloseAction),
 }
@@ -802,7 +791,12 @@ impl Fetching {
     ) -> Result<(), Error> {
         self.send_comment(
             (repository, number),
-            (body, UnsentRevision::new(1), OffsetDateTime::now_utc()),
+            (
+                body,
+                UnsentRevision::new(1),
+                OffsetDateTime::now_utc(),
+                None,
+            ),
             None,
         )
     }
@@ -810,12 +804,24 @@ impl Fetching {
     pub(crate) fn send_comment(
         &self,
         item: (RepositoryName, u32),
-        (body, revision, sent_at): (String, UnsentRevision, OffsetDateTime),
+        (body, revision, sent_at, close): (
+            String,
+            UnsentRevision,
+            OffsetDateTime,
+            Option<CloseAction>,
+        ),
         checking: Option<Box<dyn FnOnce() + Send>>,
     ) -> Result<(), Error> {
         self.write_item(
             item,
-            (WriteAction::Comment { body, revision }, sent_at),
+            (
+                WriteAction::Comment {
+                    body,
+                    revision,
+                    close,
+                },
+                sent_at,
+            ),
             checking,
         )
     }

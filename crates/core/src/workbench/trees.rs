@@ -10,25 +10,27 @@ use crate::conventions::Conventions;
 use crate::error::Error;
 use crate::facts::WorkFacts;
 use crate::facts::pull_requests::PrLinks;
-use crate::facts::unsent::{SavedUnsent, UnsentPlace};
+use crate::facts::unsent::{SavedCommentClose, SavedUnsent, UnsentPlace};
 use crate::login::Login;
 use crate::repository_settings::RepositorySettings;
 use crate::store::{Snapshot, StoreReader};
 
 /// What the view of one Issue or PR reads in one snapshot: the facts of what its trees hold, the links read
-/// of their PRs, its Conversation's Unsent text, and what else the view shows of the item, such as what it
-/// says.
+/// of their PRs, its Conversation's Unsent text and any persisted Comment and close follow-up state, and
+/// what else the view shows of the item, such as what it says.
 pub(super) struct ItemRead<M> {
     pub(super) facts: WorkFacts,
     pub(super) links: BTreeMap<u32, PrLinks>,
     pub(super) unsent: Option<SavedUnsent>,
+    pub(super) pending_close: Option<SavedCommentClose>,
     pub(super) more: M,
 }
 
 impl<M: Send + 'static> ItemRead<M> {
     /// Reads, in one snapshot of `repository`, the Issues and PRs that `trees_of` reads the trees of and
-    /// names, the Conversation's Unsent text for `number`, and what `more` reads. Nothing before anyone
-    /// signs in, when no view shows anything. This waits on the database and never on GitHub (ADR 0018).
+    /// names, the Conversation's Unsent text and follow-up close state for `number`, and what `more` reads.
+    /// Nothing before anyone signs in, when no view shows anything. This waits on the database and never on
+    /// GitHub (ADR 0018).
     pub(super) fn read(
         reader: &StoreReader,
         (repository, number): (&RepositorySettings, u32),
@@ -44,10 +46,12 @@ impl<M: Send + 'static> ItemRead<M> {
             let named = trees_of(&mut trees)?;
             let facts = trees.facts(viewer, &named.issues, &named.prs)?;
             let unsent = snapshot.unsent_text(&UnsentPlace::Conversation { number })?;
+            let pending_close = snapshot.pending_comment_close(number)?;
             Ok(Some(Self {
                 facts,
                 links: trees.into_links(),
                 unsent,
+                pending_close,
                 more: more(snapshot)?,
             }))
         })

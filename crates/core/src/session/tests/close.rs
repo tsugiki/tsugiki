@@ -4,7 +4,7 @@ use crate::fetching::{CloseAction, WriteAction};
 
 const WAIT: Duration = Duration::from_secs(5);
 
-fn closed_issue(reason: &str, duplicate: Value) -> Value {
+pub(super) fn closed_issue(reason: &str, duplicate: Value) -> Value {
     let mut issue = issue_item(7, &gcmon());
     issue["state"] = json!("CLOSED");
     issue["stateReason"] = json!(reason);
@@ -12,11 +12,11 @@ fn closed_issue(reason: &str, duplicate: Value) -> Value {
     issue
 }
 
-fn accepted_issue(issue: Value) -> Result<Reply, Unreachable> {
+pub(super) fn accepted_issue(issue: Value) -> Result<Reply, Unreachable> {
     answer(json!({ "closeIssue": { "issue": issue } }), RATE_LIMIT)
 }
 
-fn canonical_issue(id: &str) -> Result<Reply, Unreachable> {
+pub(super) fn canonical_issue(id: &str) -> Result<Reply, Unreachable> {
     answer(
         json!({ "repository": { "issue": {
             "id": id, "number": 22, "repository": { "nameWithOwner": cpython() }
@@ -25,7 +25,7 @@ fn canonical_issue(id: &str) -> Result<Reply, Unreachable> {
     )
 }
 
-fn duplicate() -> CloseAction {
+pub(super) fn duplicate() -> CloseAction {
     CloseAction::Duplicate {
         repository: cpython(),
         number: 22,
@@ -361,6 +361,7 @@ fn close_updates_last_seen_only_when_confirmed_and_comment_and_close_handles_ret
                 "Closing".to_owned(),
                 crate::facts::unsent::UnsentRevision::new(1),
                 comment_at,
+                None,
             ),
             None,
         )

@@ -12,7 +12,9 @@ use super::unsent;
 use crate::facts::activity::{Activity, ActivityKind};
 use crate::facts::issue_content::{Comment, IssueComment, IssueContent, IssueEvent};
 use crate::facts::pull_requests::NodeId;
-use crate::facts::unsent::{UnsentPlace, UnsentRevision};
+use crate::facts::unsent::{
+    CloseAction, PendingClosePhase, PendingCommentClose, UnsentPlace, UnsentRevision,
+};
 use crate::repository::RepositoryName;
 
 pub(super) const SCHEMA: &str = "
@@ -89,13 +91,14 @@ pub(super) fn save_in(
 }
 
 /// Appends a confirmed comment if the same GitHub comment wasn't already kept, clears the matching Unsent
-/// text revision and pending check (#394), records the comment on the item's activity timeline, and advances
-/// Last seen to `seen_at` while clearing Marked unseen (#395) in one transaction.
+/// text revision and Sending record (#394, #397), records any follow-up close from Comment and close, records
+/// the comment on the item's activity timeline, and advances Last seen to `seen_at` while clearing Marked
+/// unseen (#395) in one transaction.
 pub(super) fn save_accepted_comment(
     connection: &mut Connection,
     (repository, number): (&RepositoryName, u32),
     comment: &IssueComment,
-    (revision, seen_at): (Option<UnsentRevision>, OffsetDateTime),
+    (revision, seen_at, close): (Option<UnsentRevision>, OffsetDateTime, Option<&CloseAction>),
 ) -> rusqlite::Result<()> {
     let transaction = connection.transaction()?;
     let position: Option<u32> = transaction
@@ -114,6 +117,16 @@ pub(super) fn save_accepted_comment(
     if let Some(revision) = revision {
         let place = UnsentPlace::Conversation { number };
         unsent::clear_accepted(&transaction, repository, &place, revision)?;
+    }
+    if let Some(action) = close {
+        let pending = PendingCommentClose {
+            repository: repository.clone(),
+            number,
+            action: action.clone(),
+            sent_at: seen_at,
+            phase: PendingClosePhase::Ready,
+        };
+        unsent::save_comment_close_in(&transaction, &pending)?;
     }
     if let Some(author) = &comment.comment.author {
         let event = Activity {

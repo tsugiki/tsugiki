@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use tsugiki_lsp::{
-    Definitions, Diagnostics, Document, Event, Exit, Fallback, Init, Language, Launch, Location,
-    Pending, Position, Progress, RequestError, Server, Starting, Status, Uri,
+    Definitions, Diagnostics, Document, DocumentHighlight, Event, Exit, Fallback, Init, Language,
+    Launch, Location, Pending, Position, Progress, RequestError, Server, Starting, Status, Uri,
 };
 
 use super::clangd::{Headers, Troubles};
@@ -162,6 +162,13 @@ pub(super) struct Request {
     document: Uri,
     at: Position,
     side: DiffEnd,
+}
+
+impl Request {
+    /// The side whose text the open files must have for this request.
+    pub(super) fn side(&self) -> DiffEnd {
+        self.side
+    }
 }
 
 /// The most files the PR doesn't change that stay open on a server once lookups asked in them.
@@ -424,6 +431,16 @@ impl LanguageServer {
         &self.at
     }
 
+    /// Which side's text the open files hold.
+    pub(super) fn showing(&self) -> DiffEnd {
+        self.showing
+    }
+
+    /// Whether the server advertised `documentHighlightProvider` answering `initialize`.
+    pub(super) fn supports_document_highlight(&self) -> bool {
+        self.server.supports_document_highlight()
+    }
+
     /// The moment the server started, or a lookup last asked it or got its answer.
     pub(super) fn used(&self) -> Instant {
         self.used
@@ -463,10 +480,7 @@ impl LanguageServer {
     /// Sends the server `request`, with the open files at the request's side, and returns at once with what
     /// turns its answer into hits. On clangd, a file the PR doesn't change opens first, if it isn't open.
     pub(super) fn ask(&mut self, request: &Request) -> (Pending<Definitions>, Hits) {
-        self.used = Instant::now();
-        self.events.try_iter().for_each(drop);
-        self.show(request.side);
-        self.visit(&request.document);
+        self.prepare(request);
         let pending = self.server.definition(&request.document, request.at);
         let open = (self.open.iter())
             .map(|open| {
@@ -480,6 +494,23 @@ impl LanguageServer {
             open,
         };
         (pending, hits)
+    }
+
+    /// Sends `textDocument/documentHighlight` for `request`, with the open files at the request's side. On
+    /// clangd, a file the PR doesn't change opens first, if it isn't open (#750, #839).
+    pub(super) fn ask_highlights(&mut self, request: &Request) -> Pending<Vec<DocumentHighlight>> {
+        self.prepare(request);
+        self.server
+            .document_highlight(&request.document, request.at)
+    }
+
+    /// Marks the server used, drains stale unasked events, switches the open files to `request.side`, and
+    /// opens `request.document` on a server that refuses unopened files.
+    fn prepare(&mut self, request: &Request) {
+        self.used = Instant::now();
+        self.events.try_iter().for_each(drop);
+        self.show(request.side);
+        self.visit(&request.document);
     }
 
     /// On a server that refuses a lookup in a file that isn't open, opens `document` with its text in the

@@ -75,6 +75,9 @@ export const mockCore = (page: Page, answers: CoreAnswers, unanswered: (keyof Co
       saveFilter: { status: "ok", data: null },
       // Saving composer Unsent text writes straight to the Store (#394).
       saveUnsentText: { status: "ok", data: null },
+      // Symbol occurrence highlights return empty when a test doesn't stage any (#839).
+      documentHighlights: { status: "ok", data: [] },
+      cancelHighlights: null,
       themes: {
         status: "ok",
         data: {

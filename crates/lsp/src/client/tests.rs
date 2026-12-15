@@ -11,8 +11,8 @@ use crate::testing::{
     Fake, PATIENCE, connect, connect_logged, initialize, initialized, initialized_with, range, uri,
 };
 use crate::types::{
-    Definitions, Diagnostics, Language, Location, LocationLink, Position, Progress, ProgressToken,
-    ServerInfo, Status, WorkDone,
+    Definitions, Diagnostics, DocumentHighlight, HighlightKind, Language, Location, LocationLink,
+    Position, Progress, ProgressToken, ServerInfo, Status, WorkDone,
 };
 
 fn next_event(events: &Receiver<Event>) -> Event {
@@ -80,8 +80,11 @@ fn initialize_says_what_the_client_can_do_then_sends_initialized() {
     );
     assert_eq!(capabilities["workspace"]["configuration"], true);
     assert_eq!(
-        capabilities["textDocument"]["definition"]["linkSupport"],
-        true
+        (
+            &capabilities["textDocument"]["definition"]["linkSupport"],
+            &capabilities["textDocument"]["documentHighlight"]["dynamicRegistration"],
+        ),
+        (&json!(true), &json!(false))
     );
     let (progress, experimental) = (
         &capabilities["window"]["workDoneProgress"],
@@ -779,6 +782,61 @@ fn progress_diagnostics_and_status_become_events_and_other_notifications_don_t()
             message: Some("no Cargo.toml".into())
         })
     );
+}
+
+#[test]
+fn document_highlight_sends_position_reads_ranges_and_gates_on_capability() {
+    let (plain, _events, _fake) = initialized(json!({}));
+    assert!(!plain.supports_document_highlight());
+
+    let (server, _events, mut fake) =
+        initialized_with(json!({}), None, json!({"documentHighlightProvider": true}));
+    assert!(server.supports_document_highlight());
+
+    let at = Position {
+        line: 2,
+        character: 4,
+    };
+    let pending = server.document_highlight(&uri("file:///w/a.py"), at);
+    let asked = fake.expect("textDocument/documentHighlight");
+    assert_eq!(
+        asked["params"],
+        json!({"textDocument": {"uri": "file:///w/a.py"}, "position": {"line": 2, "character": 4}})
+    );
+    fake.reply(
+        &asked,
+        json!([
+            {"range": json_range(2, 4, 7), "kind": 3},
+            {"range": json_range(5, 8, 11), "kind": 2},
+        ]),
+    );
+    assert_eq!(
+        pending.wait().unwrap(),
+        vec![
+            DocumentHighlight {
+                range: range(2, 4, 7),
+                kind: Some(HighlightKind::Write),
+            },
+            DocumentHighlight {
+                range: range(5, 8, 11),
+                kind: Some(HighlightKind::Read),
+            },
+        ]
+    );
+
+    let empty = server.document_highlight(&uri("file:///w/a.py"), at);
+    let asked = fake.expect("textDocument/documentHighlight");
+    fake.reply(&asked, Value::Null);
+    assert_eq!(empty.wait().unwrap(), Vec::new());
+
+    let cancelled = server.document_highlight(&uri("file:///w/a.py"), at);
+    let asked = fake.expect("textDocument/documentHighlight");
+    cancelled.cancel();
+    assert_eq!(
+        fake.expect("$/cancelRequest")["params"],
+        json!({"id": asked["id"]})
+    );
+    assert!(matches!(cancelled.wait(), Err(RequestError::Cancelled)));
 }
 
 #[test]

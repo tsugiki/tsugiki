@@ -389,6 +389,16 @@ export const commands = {
 	 */
 	cancelDefinitions: (ticket: Ticket) => __TAURI_INVOKE<void>("cancel_definitions", { ticket }),
 	/**
+	 *  Other occurrences of the picked symbol in the same file, from a running language server (#839). Returns
+	 *  nothing while the server is stopped, unsupported or switching revisions for a definition lookup.
+	 */
+	documentHighlights: (lookup: DefinitionLookup) => typedError<SymbolOccurrence[], Error_Serialize>(__TAURI_INVOKE("document_highlights", { lookup })),
+	/**
+	 *  Cancels the highlight request with `ticket`, as when the user picks another word or clears the pick
+	 *  (#839).
+	 */
+	cancelHighlights: (ticket: Ticket) => __TAURI_INVOKE<void>("cancel_highlights", { ticket }),
+	/**
 	 *  Each language server's row in Settings › Advanced, as the servers' thread last wrote them. The
 	 *  `language-servers-changed` event brings each change after. This never waits.
 	 */
@@ -4448,6 +4458,16 @@ export type SubmittedAt_Deserialize = string;
 
 /**  The local moment the app accepted a write action, carried across the Comment and close steps (#395). */
 export type SubmittedAt_Serialize = string;
+
+/**  One occurrence of the picked symbol in the same file, in UTF-16 code units (#839). */
+export type SymbolOccurrence = {
+	/**  Its line, from 1. */
+	line: number,
+	/**  Where the occurrence starts in the line, in UTF-16 code units. */
+	start: number,
+	/**  Where the occurrence ends in the line, in UTF-16 code units, exclusive. */
+	end: number,
+};
 
 /**  Sent when what the queue of syncs is doing changes, so the status bar can say. */
 export type SyncActivityChanged = SyncActivityChanged_Serialize | SyncActivityChanged_Deserialize;

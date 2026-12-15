@@ -22,8 +22,9 @@ use crate::rpc::{
     self, INVALID_PARAMS, Incoming, METHOD_NOT_FOUND, ReplyError, RequestId, ResponseError,
 };
 use crate::types::{
-    ConfigurationParams, Definitions, Diagnostics, InitializeResult, Language, MessageKind,
-    Position, Progress, ServerInfo, ShowMessage, Status, Uri, hears_folder_changes,
+    ConfigurationParams, Definitions, Diagnostics, DocumentHighlight, InitializeResult, Language,
+    MessageKind, Position, Progress, ServerInfo, ShowMessage, Status, Uri, hears_folder_changes,
+    supports_document_highlight,
 };
 
 #[cfg(test)]
@@ -149,6 +150,7 @@ enum Method {
     DidChange,
     DidClose,
     Definition,
+    DocumentHighlight,
     Shutdown,
     Exit,
     CancelRequest,
@@ -164,6 +166,7 @@ impl Method {
             Self::DidChange => "textDocument/didChange",
             Self::DidClose => "textDocument/didClose",
             Self::Definition => "textDocument/definition",
+            Self::DocumentHighlight => "textDocument/documentHighlight",
             Self::Shutdown => "shutdown",
             Self::Exit => "exit",
             Self::CancelRequest => "$/cancelRequest",
@@ -272,6 +275,7 @@ impl Starting {
                 "textDocument": {
                     "synchronization": {"dynamicRegistration": false},
                     "definition": {"dynamicRegistration": false, "linkSupport": true},
+                    "documentHighlight": {"dynamicRegistration": false},
                     "publishDiagnostics": {"versionSupport": true},
                 },
                 "window": {"workDoneProgress": true},
@@ -289,11 +293,16 @@ impl Starting {
             params,
             then: Some(Then::Initialized),
         };
-        let pending = self
-            .0
-            .ask(call, |result: InitializeResult| result.server_info);
+        let pending = self.0.ask(call, |result: InitializeResult| {
+            let highlight = supports_document_highlight(&result.capabilities);
+            (result.server_info, highlight)
+        });
         match pending.wait_timeout(patience) {
-            Some(Ok(info)) => Ok((self.0, info)),
+            Some(Ok((info, highlight))) => {
+                let mut server = self.0;
+                server.document_highlight = highlight;
+                Ok((server, info))
+            }
             Some(Err(error)) => Err(error),
             None => Err(RequestError::TimedOut),
         }
@@ -305,6 +314,8 @@ impl Starting {
 pub struct Server {
     inputs: ToOwner,
     next_id: AtomicI64,
+    /// Whether the server advertised `documentHighlightProvider` answering `initialize`.
+    document_highlight: bool,
 }
 
 impl Server {
@@ -362,6 +373,7 @@ impl Server {
             Starting(Self {
                 inputs,
                 next_id: AtomicI64::new(1),
+                document_highlight: false,
             }),
             given,
         )
@@ -384,6 +396,11 @@ impl Server {
         }
     }
 
+    /// Whether the server advertised `documentHighlightProvider` answering `initialize`.
+    pub fn supports_document_highlight(&self) -> bool {
+        self.document_highlight
+    }
+
     /// Asks where the name at `at` in `uri` is defined.
     pub fn definition(&self, uri: &Uri, at: Position) -> Pending<Definitions> {
         let params = json!({"textDocument": {"uri": uri}, "position": at});
@@ -394,6 +411,19 @@ impl Server {
                 then: None,
             },
             identity,
+        )
+    }
+
+    /// Asks for every occurrence of the symbol at `at` in `uri`.
+    pub fn document_highlight(&self, uri: &Uri, at: Position) -> Pending<Vec<DocumentHighlight>> {
+        let params = json!({"textDocument": {"uri": uri}, "position": at});
+        self.ask(
+            Call {
+                method: Method::DocumentHighlight,
+                params,
+                then: None,
+            },
+            Option::<Vec<DocumentHighlight>>::unwrap_or_default,
         )
     }
 

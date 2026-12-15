@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import type { DefinitionCode, Hit } from "$lib/data/bindings";
+import type { DefinitionCode, DefinitionLookup, Hit } from "$lib/data/bindings";
 import { fileLines, ok } from "$lib/testing/fixtures";
 import { nextTask } from "$lib/testing/helpers";
 import { CODE_CHUNK, HitCode } from "./hit-code.svelte";
@@ -8,10 +8,17 @@ import { SPANS_WAIT } from "./spans-wait";
 const core = vi.hoisted(() => ({
   definitionCode: vi.fn<(code: DefinitionCode) => Promise<unknown>>(),
   definitionSpans: vi.fn<(code: DefinitionCode) => Promise<unknown>>(),
+  documentHighlights: vi.fn<(lookup: DefinitionLookup) => Promise<unknown>>(),
+  cancelHighlights: vi.fn<(ticket: number) => Promise<void>>(),
 }));
 
 vi.mock("$lib/data/bindings", () => ({
-  commands: { definitionCode: core.definitionCode, definitionSpans: core.definitionSpans },
+  commands: {
+    definitionCode: core.definitionCode,
+    definitionSpans: core.definitionSpans,
+    documentHighlights: core.documentHighlights,
+    cancelHighlights: core.cancelHighlights,
+  },
 }));
 
 /** A file of `count` lines, each its own number. */
@@ -27,7 +34,11 @@ const atBase: Hit = {
 beforeEach(() => {
   core.definitionCode.mockReset();
   core.definitionSpans.mockReset();
+  core.documentHighlights.mockReset();
+  core.cancelHighlights.mockReset();
   core.definitionSpans.mockResolvedValue(ok([]));
+  core.documentHighlights.mockResolvedValue(ok([]));
+  core.cancelHighlights.mockResolvedValue();
 });
 
 const keyword = { start: 0, end: 4, highlight: "keyword" as const };
@@ -289,4 +300,94 @@ it("reads live scrollTop while attached and keeps the last value on detach", () 
   secondTop = 520;
   detachSecond();
   expect([code.scrollTop, code.currentScrollTop]).toEqual([520, 520]);
+});
+
+it("requests, renders, cancels, and clears symbol occurrences for repository files only", async () => {
+  core.definitionCode.mockResolvedValue(ok({ count: 3, lines: ["i = 1", "j = i + 2", "return j"] }));
+  let ends: { base: string; head: string } | undefined = { base: "abc", head: "def" };
+  const code = new HitCode("python/cpython", atBase, 0, () => ends);
+  code.show(1, 3);
+  await vi.waitFor(() => {
+    expect(code.line(1)).toBe("i = 1");
+  });
+
+  // Hold the first highlight reply so a newer pick cancels it and drops its late answer.
+  let resolveFirst: (value: unknown) => void = () => {};
+  core.documentHighlights.mockReturnValueOnce(new Promise((resolve) => (resolveFirst = resolve)));
+  code.pickWord(1, 0, false);
+  const firstCall = core.documentHighlights.mock.calls[0]?.[0];
+  expect(firstCall).toMatchObject({
+    repository: "python/cpython",
+    base: "abc",
+    head: "def",
+    path: "Objects/unicodeobject.c",
+    side: "base",
+    line: 1,
+    column: 0,
+  });
+
+  // Double-click selecting the exact same word keeps the in-flight request without re-asking.
+  code.pickWord(1, 0, true);
+  expect(core.documentHighlights).toHaveBeenCalledTimes(1);
+  expect(core.cancelHighlights).not.toHaveBeenCalled();
+
+  // Picking a different word cancels the first highlight and shows the second's occurrences.
+  core.documentHighlights.mockResolvedValueOnce(
+    ok([
+      { line: 2, start: 0, end: 1 },
+      { line: 3, start: 7, end: 8 },
+      // Empty range is ignored.
+      { line: 3, start: 2, end: 2 },
+    ]),
+  );
+  code.pickWord(2, 0, false);
+  expect(core.cancelHighlights).toHaveBeenCalledWith(firstCall?.ticket);
+  await vi.waitFor(() => {
+    expect(code.occurrencesOn(3)).toEqual([{ start: 7, end: 8 }]);
+  });
+  expect(code.occurrencesOn(2)).toEqual([{ start: 0, end: 1 }]);
+
+  // A reply holding only empty ranges leaves occurrences unset.
+  core.documentHighlights.mockResolvedValueOnce(ok([{ line: 1, start: 2, end: 2 }]));
+  code.pickWord(1, 0, false);
+  await nextTask();
+  expect(code.occurrencesOn(1)).toEqual([]);
+
+  // Late reply from the superseded first request is discarded.
+  resolveFirst(ok([{ line: 1, start: 0, end: 1 }]));
+  await nextTask();
+  expect(code.occurrencesOn(1)).toEqual([]);
+
+  // Dropping the pick clears occurrences.
+  code.dropPick();
+  expect(code.occurrencesOn(3)).toEqual([]);
+
+  // Failed or empty replies leave occurrences empty without throwing.
+  core.documentHighlights.mockRejectedValueOnce(new Error("boom"));
+  code.pickWord(1, 0, false);
+  await nextTask();
+  expect(code.occurrencesOn(1)).toEqual([]);
+
+  // A reply arriving after the PR's diff moved on is dropped, and picks on a stale commit ask nothing.
+  let resolveMoved: (value: unknown) => void = () => {};
+  core.documentHighlights.mockReturnValueOnce(new Promise((resolve) => (resolveMoved = resolve)));
+  code.pickWord(1, 0, false);
+  ends = { base: "new-base", head: "new-head" };
+  resolveMoved(ok([{ line: 2, start: 4, end: 5 }]));
+  await nextTask();
+  expect(code.occurrencesOn(2)).toEqual([]);
+
+  const beforeStale = core.documentHighlights.mock.calls.length;
+  code.pickWord(2, 0, false);
+  expect(core.documentHighlights).toHaveBeenCalledTimes(beforeStale);
+
+  // Peek code outside the Repository never requests highlights.
+  const outsideHit: Hit = { place: { kind: "outside", path: "/stdlib/os.py" }, line: 1, column: 0, text: "" };
+  const outside = new HitCode("python/cpython", outsideHit, 0, () => ({ base: "abc", head: "def" }));
+  outside.show(1, 3);
+  await vi.waitFor(() => {
+    expect(outside.line(1)).toBe("i = 1");
+  });
+  outside.pickWord(1, 0, false);
+  expect(core.documentHighlights).toHaveBeenCalledTimes(beforeStale);
 });

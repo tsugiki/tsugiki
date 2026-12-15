@@ -52,6 +52,12 @@ export const clickAt = async (element: Element, offset: number, init: MouseEvent
 export const headerButtons = () =>
   screen.getAllByRole("button", { name: /^(un)?(archive|mute|mark)/i }).map((button) => button.textContent);
 
+/** The pieces of the word picked on each code line in the document, joined up around the caret. */
+export const pickedWords = () =>
+  [...document.querySelectorAll(".text")]
+    .filter((code) => code.querySelector(".picked") !== null)
+    .map((code) => [...code.querySelectorAll(".picked")].map((piece) => piece.textContent).join(""));
+
 /** Each segment's `aria-pressed` in the Files tab's switch, All files then One file. */
 export const pressed = () => {
   const group = within(screen.getByRole("group", { name: "Files" }));

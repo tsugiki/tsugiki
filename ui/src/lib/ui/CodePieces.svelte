@@ -1,13 +1,25 @@
-<!-- A line of code in pieces: highlighted by its spans, with the word `picked` marked, and a caret where the
-     pick has one. Each piece sits on one line, as the row keeps its text's spaces. window.css styles the
-     caret and the pick. -->
+<!-- A line of code in pieces: highlighted by its spans, with search matches, the picked word and its caret,
+     and other occurrences of the picked symbol marked (#437, #839). Each piece sits on one line, as the row
+     keeps its text's spaces. window.css styles the caret, the pick and the occurrences. -->
 <script lang="ts">
   import type { Span } from "$lib/state/pr-files.svelte";
   import type { Picked } from "$lib/state/pick";
-  import { pieces } from "./spans";
+  import { pieces, type Match, type Occurrence } from "./spans";
 
-  let { text, spans, picked }: { text: string; spans: Span[]; picked?: Picked | undefined } = $props();
+  let {
+    text,
+    spans,
+    found = [],
+    picked,
+    occurrences = [],
+  }: {
+    text: string;
+    spans: Span[];
+    found?: Match[];
+    picked?: Picked | undefined;
+    occurrences?: readonly Occurrence[];
+  } = $props();
 </script>
 
 <!-- prettier-ignore -->
-{#each pieces(text, spans, [], picked) as piece, at (at)}{#if piece.caret}<span class="caret"></span>{/if}{#if piece.highlight || piece.picked}<span class={[piece.highlight && `hl-${piece.highlight}`, piece.picked && "picked"]}>{piece.text}</span>{:else}{piece.text}{/if}{/each}
+{#each pieces(text, spans, found, picked, occurrences) as piece, at (at)}{#if piece.caret}<span class="caret"></span>{/if}{#if piece.highlight || piece.found || piece.picked || piece.occurrence}<span class={[piece.highlight && `hl-${piece.highlight}`, piece.found, piece.picked && "picked", piece.occurrence && "occurrence"]}>{piece.text}</span>{:else}{piece.text}{/if}{/each}

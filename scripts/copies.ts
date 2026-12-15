@@ -107,8 +107,13 @@ export const ALLOWED: readonly Allowed[] = [
     why: "Tests run a sync, or two in a row, the same way, and each checks its own phase.",
   },
   {
+    files: ["ui/src/lib/state/hit-code.svelte.test.ts", "ui/src/lib/ui/PeekCode.test.ts"],
+    tokens: [51],
+    why: "Each test file mocks the commands its subject calls, which #831 keeps in the file.",
+  },
+  {
     files: ["ui/src/lib/state/pr-files.svelte.test.ts", "ui/src/lib/ui/FilesTab.test.ts"],
-    tokens: [71],
+    tokens: [83],
     why: "Each test file mocks the commands its subject calls, which #831 keeps in the file.",
   },
   {

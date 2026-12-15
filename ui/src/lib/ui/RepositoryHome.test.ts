@@ -84,6 +84,8 @@ const core = vi.hoisted(() => ({
   definitionSpans: vi.fn(),
   // A PR that leaves the Detail pane cancels the lookup it may still run.
   cancelDefinitions: vi.fn(() => Promise.resolve()),
+  documentHighlights: vi.fn(() => Promise.resolve({ status: "ok", data: [] })),
+  cancelHighlights: vi.fn(() => Promise.resolve()),
   cloning: vi.fn(),
   mirrorStates: vi.fn(),
   mirrorsHeld: vi.fn(),
@@ -144,6 +146,8 @@ vi.mock("$lib/data/bindings", async () => {
       definitionCode: core.definitionCode,
       definitionSpans: core.definitionSpans,
       cancelDefinitions: core.cancelDefinitions,
+      documentHighlights: core.documentHighlights,
+      cancelHighlights: core.cancelHighlights,
       cloning: core.cloning,
       mirrorStates: core.mirrorStates,
       mirrorsHeld: core.mirrorsHeld,
@@ -240,6 +244,8 @@ beforeEach(() => {
   core.pullRequestFind.mockResolvedValue({ status: "ok", data: { matches: [], more: false } });
   core.definitionCode.mockReturnValue(new Promise(() => {}));
   core.definitionSpans.mockReturnValue(new Promise(() => {}));
+  core.documentHighlights.mockResolvedValue(ok([]));
+  core.cancelHighlights.mockResolvedValue(undefined);
   core.cloning.mockResolvedValue(null);
   core.mirrorStates.mockResolvedValue([]);
   core.mirrorsHeld.mockResolvedValue(false);
@@ -2271,6 +2277,8 @@ const eggsView = (path = "Lib/eggs.py") => {
     line: () => "x = 1",
     spans: () => undefined,
     retry: () => {},
+    occurrencesOn: () => [],
+    clearHighlights: () => {},
     attachScroll: () => () => {},
     pickAt: () => undefined,
     dropPick: () => {},

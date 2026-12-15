@@ -216,7 +216,7 @@
       {#each drawn as at (at)}
         {@const text = code.line(at)}
         <!-- prettier-ignore -->
-        <div class={["row", "line", at === mark.line && "landed"]} style:top={`${String(topOf(at))}px`}><span class="number">{at}</span><span class="text" data-code-line={at}><CodePieces text={text ?? ""} spans={code.spans(at) ?? []} picked={code.pick?.line === at ? code.pick : undefined} /></span></div>
+        <div class={["row", "line", at === mark.line && "landed"]} style:top={`${String(topOf(at))}px`}><span class="number">{at}</span><span class="text" data-code-line={at}><CodePieces text={text ?? ""} spans={code.spans(at) ?? []} picked={code.pick?.line === at ? code.pick : undefined} occurrences={code.occurrencesOn(at)} /></span></div>
       {/each}
       {#if inset !== undefined}
         <div class="inset" data-inset={id}>{@render inset.box(under * ROW, inset.peek, extra)}</div>

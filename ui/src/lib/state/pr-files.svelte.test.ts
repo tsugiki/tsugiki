@@ -63,6 +63,8 @@ const core = vi.hoisted(() => {
     definitions:
       vi.fn<(lookup: DefinitionLookup, waiting: FakeChannel, index: IndexChannel) => Promise<unknown>>(),
     cancelDefinitions: vi.fn(() => Promise.resolve()),
+    documentHighlights: vi.fn<(lookup: DefinitionLookup) => Promise<unknown>>(),
+    cancelHighlights: vi.fn<(ticket: number) => Promise<void>>(),
     pullRequestRow: vi.fn<(line: DiffLine) => Promise<unknown>>(),
     cloning: vi.fn(),
     mirrorStates: vi.fn(),
@@ -91,6 +93,8 @@ vi.mock("$lib/data/bindings", async () => {
       pullRequestFind: core.pullRequestFind,
       definitions: core.definitions,
       cancelDefinitions: core.cancelDefinitions,
+      documentHighlights: core.documentHighlights,
+      cancelHighlights: core.cancelHighlights,
       pullRequestRow: core.pullRequestRow,
       cloning: core.cloning,
       mirrorStates: core.mirrorStates,
@@ -183,6 +187,8 @@ beforeEach(() => {
     Promise.resolve(ok([keyword(start)])),
   );
   core.pullRequestLines.mockImplementation(({ start, end }) => Promise.resolve(ok(headLines(start, end))));
+  core.documentHighlights.mockResolvedValue(ok([]));
+  core.cancelHighlights.mockResolvedValue();
 });
 
 afterEach(() => {
@@ -2091,6 +2097,7 @@ it("goes to a file from the rail's tree from its top, opened, and leaves the foc
   all.openFileView(
     new FileView({ kind: "repository", path: "Lib/eggs.py", side: "head", commit: "abc" }, 4, {
       retry: () => {},
+      clearHighlights: () => {},
     } as unknown as HitCode),
   );
 
@@ -2228,6 +2235,7 @@ it("scrolls to the header of a file it opens with all the files, and closes the 
   const files = await loaded(changed());
   const view = new FileView({ kind: "repository", path: "Lib/eggs.py", side: "head", commit: "abc" }, 4, {
     retry: () => {},
+    clearHighlights: () => {},
   } as unknown as HitCode);
   files.openFileView(view);
 
@@ -2242,6 +2250,7 @@ it("opens nothing for a path the diff doesn't change, which it says, nor before 
   waiting.openFileView(
     new FileView({ kind: "repository", path: "Lib/eggs.py", side: "head", commit: "abc" }, 4, {
       retry: () => {},
+      clearHighlights: () => {},
     } as unknown as HitCode),
   );
   vi.useFakeTimers();
@@ -4380,4 +4389,139 @@ it("applies a pending diff caret once an unread chunk arrives, and restores diff
     from: { kind: "file", view: openView, spot: { line: 3, caret: undefined } },
     to: { kind: "file", spot: { line: 9 } },
   });
+});
+
+it("highlights other occurrences at the picked row's revision across unified, split, context, and expanded lines", async () => {
+  const renamedRows: DiffRow[] = [
+    { kind: "file", path: "new.py", old_path: "old.py", change: { kind: "lines", added: 1, removed: 1 } },
+    { kind: "hunk", text: "@@ -10,3 +12,3 @@" },
+    { kind: "context", old: 10, new: 12, text: "i = 1" },
+    { kind: "removed", old: 11, text: "return i" },
+    { kind: "added", new: 13, text: "return i + 1" },
+    { kind: "file", path: "other.py", old_path: null, change: { kind: "lines", added: 1, removed: 0 } },
+    { kind: "hunk", text: "@@ -1,0 +1,1 @@" },
+    { kind: "added", new: 1, text: "i = 99" },
+  ];
+  const file0 = diffFile("new.py", 0, {
+    old_path: "old.py",
+    gaps: [{ row: 1, old: 1, new: 1, lines: 9 }],
+  });
+  const file1 = diffFile("other.py", 5);
+  core.pullRequestFiles.mockResolvedValue(ok(ready("head-1", renamedRows.length, [file0, file1], "base-1")));
+  core.pullRequestRows.mockResolvedValue(ok(renamedRows));
+  const files = new PrFilesState("python/cpython", 11, new PanesState());
+  await files.load();
+  files.need(0, 7);
+  await vi.waitFor(() => {
+    expect(files.row(4)).toBeDefined();
+  });
+
+  // Picking a removed row asks at `base` using the renamed file's old path, without cancelling definitions.
+  core.documentHighlights.mockResolvedValueOnce(
+    ok([
+      { line: 8, start: 0, end: 1 },
+      { line: 10, start: 0, end: 1 },
+      { line: 11, start: 7, end: 8 },
+    ]),
+  );
+  files.pickWord({ kind: "row", row: 3 }, "left", 7, false);
+  expect(core.cancelDefinitions).not.toHaveBeenCalled();
+  expect(core.documentHighlights).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      base: "base-1",
+      head: "head-1",
+      path: "old.py",
+      side: "base",
+      line: 11,
+      column: 7,
+    }),
+  );
+  await vi.waitFor(() => {
+    expect(files.occurrencesIn({ kind: "row", row: 2 }, null)).toEqual([{ start: 0, end: 1 }]);
+  });
+  // Unified: removed + context + expanded lines map via base line; added and other files stay plain.
+  expect(files.occurrencesIn({ kind: "row", row: 3 }, null)).toEqual([{ start: 7, end: 8 }]);
+  expect(files.occurrencesIn({ kind: "row", row: 4 }, null)).toEqual([]);
+  expect(files.occurrencesIn({ kind: "row", row: 7 }, null)).toEqual([]);
+  expect(files.occurrencesIn({ kind: "line", file: 0, line: 10 }, null, 8)).toEqual([{ start: 0, end: 1 }]);
+  expect(files.occurrencesIn({ kind: "line", file: 1, line: 10 }, null, 8)).toEqual([]);
+  // Split: base matches land on the left half only (removed, context left, expanded left).
+  expect(files.occurrencesIn({ kind: "row", row: 3 }, "left")).toEqual([{ start: 7, end: 8 }]);
+  expect(files.occurrencesIn({ kind: "row", row: 2 }, "left")).toEqual([{ start: 0, end: 1 }]);
+  expect(files.occurrencesIn({ kind: "row", row: 2 }, "right")).toEqual([]);
+  expect(files.occurrencesIn({ kind: "row", row: 4 }, "right")).toEqual([]);
+  expect(files.occurrencesIn({ kind: "line", file: 0, line: 10 }, "left", 8)).toEqual([{ start: 0, end: 1 }]);
+  expect(files.occurrencesIn({ kind: "line", file: 0, line: 10 }, "right", 8)).toEqual([]);
+
+  // Picking an added row asks at `head` with the new path; occurrences map to head rows and split right.
+  core.documentHighlights.mockResolvedValueOnce(
+    ok([
+      { line: 5, start: 2, end: 3 },
+      { line: 12, start: 0, end: 1 },
+      { line: 13, start: 7, end: 8 },
+    ]),
+  );
+  files.pickWord({ kind: "row", row: 4 }, "right", 7, false);
+  expect(core.documentHighlights).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      path: "new.py",
+      side: "head",
+      line: 13,
+      column: 7,
+    }),
+  );
+  await vi.waitFor(() => {
+    expect(files.occurrencesIn({ kind: "row", row: 2 }, null)).toEqual([{ start: 0, end: 1 }]);
+  });
+  expect(files.occurrencesIn({ kind: "row", row: 3 }, null)).toEqual([]);
+  expect(files.occurrencesIn({ kind: "row", row: 4 }, null)).toEqual([{ start: 7, end: 8 }]);
+  expect(files.occurrencesIn({ kind: "row", row: 2 }, "left")).toEqual([]);
+  expect(files.occurrencesIn({ kind: "row", row: 2 }, "right")).toEqual([{ start: 0, end: 1 }]);
+  expect(files.occurrencesIn({ kind: "line", file: 0, line: 5 }, "left", 3)).toEqual([]);
+  expect(files.occurrencesIn({ kind: "line", file: 0, line: 5 }, "right", 3)).toEqual([{ start: 2, end: 3 }]);
+  // Non-code rows and lines without matches return no occurrences.
+  expect(files.occurrencesIn({ kind: "row", row: 1 }, null)).toEqual([]);
+  expect(files.occurrencesIn({ kind: "line", file: 0, line: 99 }, null, 99)).toEqual([]);
+
+  // Double-click on the same word keeps existing highlights without re-asking.
+  const callsBeforeSelect = core.documentHighlights.mock.calls.length;
+  files.pickWord({ kind: "row", row: 4 }, "right", 7, true);
+  expect(core.documentHighlights).toHaveBeenCalledTimes(callsBeforeSelect);
+  expect(files.occurrencesIn({ kind: "row", row: 2 }, null)).toEqual([{ start: 0, end: 1 }]);
+
+  // Superseding a pending highlight cancels the old ticket and drops its late reply.
+  let resolveOld: (value: unknown) => void = () => {};
+  core.documentHighlights.mockReturnValueOnce(new Promise((resolve) => (resolveOld = resolve)));
+  files.pickWord({ kind: "row", row: 2 }, null, 0, false);
+  const oldTicket = core.documentHighlights.mock.calls.at(-1)?.[0]?.ticket;
+  expect(files.occurrencesIn({ kind: "row", row: 2 }, null)).toEqual([]);
+  files.dropPick();
+  expect(core.cancelHighlights).toHaveBeenCalledWith(oldTicket);
+  resolveOld(ok([{ line: 12, start: 0, end: 1 }]));
+  await nextTask();
+  expect(files.occurrencesIn({ kind: "row", row: 2 }, null)).toEqual([]);
+
+  // A newer diff clears diff highlights and cancels pending requests.
+  let resolveBeforeNewDiff: (value: unknown) => void = () => {};
+  core.documentHighlights.mockReturnValueOnce(new Promise((resolve) => (resolveBeforeNewDiff = resolve)));
+  files.pickWord({ kind: "row", row: 4 }, null, 7, false);
+  const beforeNewDiffTicket = core.documentHighlights.mock.calls.at(-1)?.[0]?.ticket;
+  core.pullRequestFiles.mockResolvedValueOnce(
+    ok(ready("head-2", renamedRows.length, [file0, file1], "base-1")),
+  );
+  await files.ask();
+  expect(core.cancelHighlights).toHaveBeenCalledWith(beforeNewDiffTicket);
+  resolveBeforeNewDiff(ok([{ line: 13, start: 7, end: 8 }]));
+  await nextTask();
+  expect(files.occurrencesIn({ kind: "row", row: 4 }, null)).toEqual([]);
+
+  // A file view whose diff stops being ready asks no highlights.
+  await files.openMatch("Lib/shapes.py", 3, { base: "base-1", head: "head-2" });
+  const opened = files.fileView;
+  expect(opened).toBeDefined();
+  core.pullRequestFiles.mockResolvedValueOnce(ok({ state: "fetching" }));
+  await files.ask();
+  const beforeUnready = core.documentHighlights.mock.calls.length;
+  opened?.code.refreshHighlights();
+  expect(core.documentHighlights).toHaveBeenCalledTimes(beforeUnready);
 });

@@ -2830,3 +2830,567 @@ fn a_problem_of_a_clangd_stopped_since_is_dropped() {
 
     assert_eq!(clangd_status(&owner), ServerStatus::Ready);
 }
+
+/// Asks `owner` for symbol occurrences of `lookup` with `ticket` and returns the channel its answer lands on.
+fn ask_highlights(
+    owner: &mut Owner,
+    lookup: &Lookup,
+    ticket: Ticket,
+) -> Receiver<Vec<SymbolOccurrence>> {
+    let (reply, answer) = mpsc::channel();
+    owner.handle(Message::Highlights(
+        lookup.clone(),
+        HighlightAsker { ticket, reply },
+    ));
+    answer
+}
+
+/// Drives `owner` until `asked` receives its highlight answer.
+fn highlights_of(
+    owner: &mut Owner,
+    asked: &Receiver<Vec<SymbolOccurrence>>,
+) -> Vec<SymbolOccurrence> {
+    loop {
+        if let Ok(occurrences) = asked.try_recv() {
+            return occurrences;
+        }
+        let message = owner.next().unwrap();
+        owner.handle(message);
+    }
+}
+
+/// Asks `owner` for symbol occurrences of `lookup` and waits for the answer.
+fn highlights(owner: &mut Owner, lookup: &Lookup) -> Vec<SymbolOccurrence> {
+    static NEXT: AtomicU32 = AtomicU32::new(100);
+    let ticket = Ticket(NEXT.fetch_add(1, Ordering::Relaxed));
+    let asked = ask_highlights(owner, lookup, ticket);
+    highlights_of(owner, &asked)
+}
+
+/// An owner with a direct `tsugiki_lsp::testing::Fake` installed as `server`, answering `initialize` with
+/// `capabilities` and opening `changed` files on it so tests control every RPC message and reply order.
+fn scripted_server(
+    fixture: &Fixture,
+    (server, setup, changed): (ServerName, Setup, Vec<String>),
+    capabilities: serde_json::Value,
+) -> (Owner, tsugiki_lsp::testing::Fake) {
+    let sources = sources_for(Some(fixture.checkout.clone()), server, Some(ty()));
+    let mut owner = owner_of(sources);
+    let (starting, events, mut fake) = tsugiki_lsp::testing::connect();
+    let checkout = fixture.checkout.clone();
+    let open_paths = changed.clone();
+    let key = (cpython(), server);
+    let on_news = news(&owner.own, &key);
+    let init = thread::spawn(move || {
+        LanguageServer::initialize(
+            (setup, (starting, events)),
+            (checkout, &open_paths),
+            on_news,
+        )
+        .unwrap()
+    });
+    let asked = fake.expect("initialize");
+    fake.reply(&asked, json!({"capabilities": capabilities}));
+    fake.assert_next("initialized");
+    // Drain the `didOpen` notifications for every file present at the head.
+    let mut opened = 0;
+    for path in &changed {
+        let name = crate::diff::object_name(&fixture.checkout.at.head, path);
+        if crate::diff::blobs(&fixture.checkout.folder, &[name.as_str()])[0].is_some() {
+            fake.assert_next("textDocument/didOpen");
+            opened += 1;
+        }
+    }
+    let language_server = init.join().unwrap();
+    assert!(opened > 0 || changed.is_empty());
+    owner.servers.extend([(key, language_server)]);
+    owner.prs.extend([(
+        cpython(),
+        Pr {
+            at: fixture.checkout.at.clone(),
+            changed,
+        },
+    )]);
+    owner.shown = Some(cpython());
+    (owner, fake)
+}
+
+#[test]
+fn highlight_on_removed_line_leaves_pending_head_definition_and_documents_alone() {
+    let fixture = cpython_pr("definitions-highlight-pending-def");
+    let setup = ty::setup(&fixture.checkout.folder);
+    let (mut owner, mut fake) = scripted_server(
+        &fixture,
+        (ServerName::Ty, setup, changed()),
+        json!({"documentHighlightProvider": true}),
+    );
+
+    // Start a head definition lookup and hold its response pending on the fake server.
+    let head_lookup = lookup(&fixture, DiffEnd::Head, 12, "only_head");
+    let asked_def = ask(&mut owner, &head_lookup, Ticket(1));
+    let def_request = fake.expect("textDocument/definition");
+
+    // Request highlights for a removed (base) line on the same PR and server.
+    let base_lookup = lookup(&fixture, DiffEnd::Base, 10, "old_name");
+    let asked_hl = ask_highlights(&mut owner, &base_lookup, Ticket(2));
+    // Answered empty right away without cancelling or switching documents to base.
+    assert_eq!(asked_hl.try_recv().unwrap(), Vec::new());
+
+    // Release the held head definition response; the next message on the wire is still nothing else.
+    fake.reply(&def_request, only_head_in_shop(&fixture));
+    let found = hits(answer_of(&mut owner, &asked_def));
+    assert_eq!(
+        found,
+        [hit(
+            &fixture,
+            DiffEnd::Head,
+            (SHOP, 5, 4),
+            "def only_head():"
+        )]
+    );
+
+    // Follow with a head highlight to prove the server stayed on head with no stray `didChange`,
+    // `$/cancelRequest`, or earlier `documentHighlight` sent in between.
+    let head_hl = ask_highlights(&mut owner, &head_lookup, Ticket(3));
+    let hl_request = fake.expect("textDocument/documentHighlight");
+    fake.reply(
+        &hl_request,
+        json!([
+            {"range": {"start": {"line": 4, "character": 4}, "end": {"line": 4, "character": 13}}, "kind": 3},
+            {"range": {"start": {"line": 11, "character": 15}, "end": {"line": 11, "character": 24}}, "kind": 2},
+        ]),
+    );
+    assert_eq!(
+        highlights_of(&mut owner, &head_hl),
+        vec![
+            SymbolOccurrence {
+                line: 5,
+                start: 4,
+                end: 13
+            },
+            SymbolOccurrence {
+                line: 12,
+                start: 15,
+                end: 24
+            },
+        ]
+    );
+}
+
+#[test]
+fn highlight_on_same_revision_runs_alongside_pending_definition_and_definition_cancels_switching_highlight()
+ {
+    let fixture = cpython_pr("definitions-highlight-priority");
+    let setup = ty::setup(&fixture.checkout.folder);
+    let (mut owner, mut fake) = scripted_server(
+        &fixture,
+        (ServerName::Ty, setup, changed()),
+        json!({"documentHighlightProvider": true}),
+    );
+
+    // Same-revision highlight runs without cancelling a pending definition.
+    let head_lookup = lookup(&fixture, DiffEnd::Head, 12, "only_head");
+    let asked_def = ask(&mut owner, &head_lookup, Ticket(1));
+    let def_req = fake.expect("textDocument/definition");
+    let asked_hl = ask_highlights(&mut owner, &head_lookup, Ticket(2));
+    let hl_req = fake.expect("textDocument/documentHighlight");
+    fake.reply(
+        &hl_req,
+        json!([{"range": {"start": {"line": 4, "character": 4}, "end": {"line": 4, "character": 13}}}]),
+    );
+    assert_eq!(
+        highlights_of(&mut owner, &asked_hl),
+        vec![SymbolOccurrence {
+            line: 5,
+            start: 4,
+            end: 13
+        }]
+    );
+    fake.reply(&def_req, only_head_in_shop(&fixture));
+    assert_found(answer_of(&mut owner, &asked_def));
+
+    // A base highlight switches open documents to base; a subsequent head definition lookup cancels it
+    // before switching documents back to head.
+    let base_lookup = lookup(&fixture, DiffEnd::Base, 10, "old_name");
+    let base_hl = ask_highlights(&mut owner, &base_lookup, Ticket(3));
+    fake.assert_next("textDocument/didChange");
+    let base_hl_req = fake.expect("textDocument/documentHighlight");
+
+    let next_def = ask(&mut owner, &head_lookup, Ticket(4));
+    let cancel = fake.expect("$/cancelRequest");
+    assert_eq!(cancel["params"]["id"], base_hl_req["id"]);
+    assert_eq!(base_hl.recv_timeout(PATIENCE).unwrap(), Vec::new());
+    fake.assert_next("textDocument/didChange");
+    let next_def_req = fake.expect("textDocument/definition");
+    fake.reply(&next_def_req, only_head_in_shop(&fixture));
+    assert_found(answer_of(&mut owner, &next_def));
+}
+
+#[test]
+fn highlight_gating_leaves_stopped_unsupported_and_mismatched_servers_alone() {
+    let fixture = cpython_pr("definitions-highlight-gating");
+    // Stopped server: leaves server stopped and returns empty.
+    let mut stopped_owner = owner_of(sources(Some(fixture.checkout.clone()), Some(ty())));
+    let head_lookup = lookup(&fixture, DiffEnd::Head, 12, "only_head");
+    assert_eq!(highlights(&mut stopped_owner, &head_lookup), Vec::new());
+    assert!(stopped_owner.servers.is_empty());
+
+    // Unsupported language returns empty.
+    let mut unknown = head_lookup.clone();
+    unknown.path = "README.md".to_owned();
+    assert_eq!(highlights(&mut stopped_owner, &unknown), Vec::new());
+
+    // Server that doesn't advertise `documentHighlightProvider` gets no request.
+    let (mut unsupported, mut fake_no_cap) = scripted_server(
+        &fixture,
+        (
+            ServerName::Ty,
+            ty::setup(&fixture.checkout.folder),
+            changed(),
+        ),
+        json!({}),
+    );
+    assert_eq!(highlights(&mut unsupported, &head_lookup), Vec::new());
+    // Mismatched checkout commits return empty too.
+    let mut other_commits = head_lookup;
+    other_commits.at.head = CommitSha::parse(&"0".repeat(40)).unwrap();
+    assert_eq!(highlights(&mut unsupported, &other_commits), Vec::new());
+    // Stopping the server sends `shutdown` right away, proving no `documentHighlight` went out.
+    let key = (cpython(), ServerName::Ty);
+    unsupported.stop_servers(&[key]);
+    fake_no_cap.assert_next("shutdown");
+    fake_no_cap.exit(Some(0));
+}
+
+#[test]
+fn highlight_cancellation_and_errors_keep_the_server_running() {
+    let fixture = cpython_pr("definitions-highlight-cancel");
+    let head_lookup = lookup(&fixture, DiffEnd::Head, 12, "only_head");
+    // Superseded highlight cancels the earlier one; early cancel drops its highlight; failed highlight keeps
+    // the server running.
+    let (mut owner, mut fake) = scripted_server(
+        &fixture,
+        (
+            ServerName::Ty,
+            ty::setup(&fixture.checkout.folder),
+            changed(),
+        ),
+        json!({"documentHighlightProvider": {"workDoneProgress": false}}),
+    );
+    let first = ask_highlights(&mut owner, &head_lookup, Ticket(10));
+    let first_req = fake.expect("textDocument/documentHighlight");
+    let second = ask_highlights(&mut owner, &head_lookup, Ticket(11));
+    assert_eq!(
+        fake.expect("$/cancelRequest")["params"]["id"],
+        first_req["id"]
+    );
+    assert_eq!(first.recv_timeout(PATIENCE).unwrap(), Vec::new());
+    let second_req = fake.expect("textDocument/documentHighlight");
+    // Error reply answers empty without dropping the server.
+    fake.send(&json!({
+        "jsonrpc": "2.0",
+        "id": second_req["id"],
+        "error": {"code": -32603, "message": "boom"},
+    }));
+    assert_eq!(highlights_of(&mut owner, &second), Vec::new());
+    assert_eq!(owner.servers.len(), 1);
+
+    // Early cancel before the highlight message arrives answers empty without sending a request.
+    owner.handle(Message::CancelHighlights(Ticket(12)));
+    let early = ask_highlights(&mut owner, &head_lookup, Ticket(12));
+    assert_eq!(early.try_recv().unwrap(), Vec::new());
+
+    // Explicit cancel of a running highlight sends `$/cancelRequest`, and a pending highlight keeps the
+    // server busy and cancels when the server stops.
+    let key = (cpython(), ServerName::Ty);
+    let third = ask_highlights(&mut owner, &head_lookup, Ticket(13));
+    let third_req = fake.expect("textDocument/documentHighlight");
+    assert!(owner.busy(&key));
+    owner.handle(Message::CancelHighlights(Ticket(13)));
+    assert_eq!(
+        fake.expect("$/cancelRequest")["params"]["id"],
+        third_req["id"]
+    );
+    assert_eq!(third.recv_timeout(PATIENCE).unwrap(), Vec::new());
+
+    let fourth = ask_highlights(&mut owner, &head_lookup, Ticket(14));
+    let fourth_req = fake.expect("textDocument/documentHighlight");
+    owner.stop_servers(&[key]);
+    assert_eq!(
+        fake.expect("$/cancelRequest")["params"]["id"],
+        fourth_req["id"]
+    );
+    assert_eq!(fourth.recv_timeout(PATIENCE).unwrap(), Vec::new());
+    fake.assert_next("shutdown");
+    fake.exit(Some(0));
+}
+
+#[test]
+fn highlight_opens_unopened_clangd_files_and_normalizes_ranges() {
+    // clangd opens an unchanged file via `visit()` before sending `documentHighlight`.
+    let c_fix = c_files("definitions-highlight-clangd-visit");
+    let mut c_setup = clangd::setup(&c_fix.checkout.folder, Path::new("clangd")).unwrap();
+    c_setup.troubles = None;
+    let (mut c_owner, mut c_fake) = scripted_server(
+        &c_fix,
+        (ServerName::Clangd, c_setup, vec![EGGS_C.to_owned()]),
+        json!({"documentHighlightProvider": true}),
+    );
+    let unchanged = lookup_in(&c_fix, (OTHER_C, DiffEnd::Base), (5, "limit"), OTHER_C_TEXT);
+    let asked = ask_highlights(&mut c_owner, &unchanged, Ticket(20));
+    c_fake.assert_next("textDocument/didChange");
+    let opened = c_fake.expect("textDocument/didOpen");
+    assert!(
+        opened["params"]["textDocument"]["uri"]
+            .as_str()
+            .unwrap()
+            .ends_with("Objects/other.c")
+    );
+    let req = c_fake.expect("textDocument/documentHighlight");
+    c_fake.reply(
+        &req,
+        json!([
+            {"range": {"start": {"line": 2, "character": 19}, "end": {"line": 2, "character": 24}}},
+            {"range": {"start": {"line": 4, "character": 11}, "end": {"line": 4, "character": 16}}},
+            // Multi-line, zero-length, and duplicate ranges are filtered or deduplicated.
+            {"range": {"start": {"line": 2, "character": 19}, "end": {"line": 2, "character": 24}}},
+            {"range": {"start": {"line": 1, "character": 0}, "end": {"line": 2, "character": 1}}},
+            {"range": {"start": {"line": 4, "character": 5}, "end": {"line": 4, "character": 5}}},
+        ]),
+    );
+    assert_eq!(
+        highlights_of(&mut c_owner, &asked),
+        vec![
+            SymbolOccurrence {
+                line: 3,
+                start: 19,
+                end: 24
+            },
+            SymbolOccurrence {
+                line: 5,
+                start: 11,
+                end: 16
+            },
+        ]
+    );
+}
+
+#[test]
+fn real_ty_document_highlight_support_and_scope_shadowing() {
+    let source = "\
+def outer():
+    i = 1
+    def inner():
+        i = 2
+        return i
+    return i + inner()
+";
+    let fixture = Fixture::new(
+        "definitions-highlight-real-ty",
+        &[("Include/patchlevel.h", PATCHLEVEL), ("a.py", "")],
+        &[("a.py", Some(source))],
+    );
+    let mut owner = opened_with(&fixture, (ServerName::Ty, ty()), vec!["a.py".to_owned()]);
+    let key = (cpython(), ServerName::Ty);
+    assert!(
+        owner
+            .servers
+            .get(&key)
+            .unwrap()
+            .supports_document_highlight(),
+        "expected ty 0.0.103 to advertise documentHighlightProvider"
+    );
+    let outer_lookup = lookup_in(&fixture, ("a.py", DiffEnd::Head), (2, "i"), source);
+    let inner_lookup = lookup_in(&fixture, ("a.py", DiffEnd::Head), (4, "i"), source);
+    let outer = highlights(&mut owner, &outer_lookup);
+    let inner = highlights(&mut owner, &inner_lookup);
+    assert_eq!(
+        outer,
+        vec![
+            SymbolOccurrence {
+                line: 2,
+                start: 4,
+                end: 5
+            },
+            SymbolOccurrence {
+                line: 6,
+                start: 11,
+                end: 12
+            },
+        ]
+    );
+    assert_eq!(
+        inner,
+        vec![
+            SymbolOccurrence {
+                line: 4,
+                start: 8,
+                end: 9
+            },
+            SymbolOccurrence {
+                line: 5,
+                start: 15,
+                end: 16
+            },
+        ]
+    );
+}
+
+#[test]
+fn real_clangd_document_highlight_respects_scope_shadowing() {
+    let source = "\
+long shadow(void) {
+    long i = 1;
+    {
+        long i = 2;
+        i += 3;
+    }
+    return i;
+}
+";
+    let fixture = Fixture::new(
+        "definitions-highlight-real-clangd",
+        &[
+            ("Include/patchlevel.h", PATCHLEVEL),
+            ("Objects/shadow.c", ""),
+        ],
+        &[("Objects/shadow.c", Some(source))],
+    );
+    let mut owner = opened_with(
+        &fixture,
+        (ServerName::Clangd, super::testing::clangd()),
+        vec!["Objects/shadow.c".to_owned()],
+    );
+    let key = (cpython(), ServerName::Clangd);
+    assert!(
+        owner
+            .servers
+            .get(&key)
+            .unwrap()
+            .supports_document_highlight()
+    );
+
+    let outer = highlights(
+        &mut owner,
+        &lookup_in(
+            &fixture,
+            ("Objects/shadow.c", DiffEnd::Head),
+            (2, "i"),
+            source,
+        ),
+    );
+    let inner = highlights(
+        &mut owner,
+        &lookup_in(
+            &fixture,
+            ("Objects/shadow.c", DiffEnd::Head),
+            (4, "i"),
+            source,
+        ),
+    );
+    assert_eq!(
+        outer,
+        vec![
+            SymbolOccurrence {
+                line: 2,
+                start: 9,
+                end: 10
+            },
+            SymbolOccurrence {
+                line: 7,
+                start: 11,
+                end: 12
+            },
+        ]
+    );
+    assert_eq!(
+        inner,
+        vec![
+            SymbolOccurrence {
+                line: 4,
+                start: 13,
+                end: 14
+            },
+            SymbolOccurrence {
+                line: 5,
+                start: 8,
+                end: 9
+            },
+        ]
+    );
+}
+
+#[test]
+fn real_rust_analyzer_document_highlight_respects_scope_shadowing() {
+    let cargo =
+        "[package]\nname = \"shadow\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n";
+    let source = "\
+pub fn shadow() -> i32 {
+    let i = 1;
+    {
+        let i = 2;
+        let _ = i;
+    }
+    i
+}
+";
+    let fixture = Fixture::new(
+        "definitions-highlight-real-ra",
+        &[("Cargo.toml", cargo), ("src/lib.rs", "")],
+        &[("src/lib.rs", Some(source))],
+    );
+    let mut owner = opened_with(
+        &fixture,
+        (ServerName::RustAnalyzer, super::testing::rust_analyzer()),
+        vec!["src/lib.rs".to_owned()],
+    );
+    let outer_lookup = lookup_in(&fixture, ("src/lib.rs", DiffEnd::Head), (7, "i"), source);
+    let inner_lookup = lookup_in(&fixture, ("src/lib.rs", DiffEnd::Head), (5, "i"), source);
+    // Before first lookup, rust-analyzer stays stopped and highlights return empty.
+    assert_eq!(highlights(&mut owner, &outer_lookup), Vec::new());
+    assert!(owner.servers.is_empty());
+
+    // Start rust-analyzer via an explicit definition lookup.
+    assert!(!hits(look(&mut owner, &outer_lookup)).is_empty());
+    let key = (cpython(), ServerName::RustAnalyzer);
+    assert!(
+        owner
+            .servers
+            .get(&key)
+            .unwrap()
+            .supports_document_highlight()
+    );
+
+    let outer = highlights(&mut owner, &outer_lookup);
+    let inner = highlights(&mut owner, &inner_lookup);
+    assert_eq!(
+        outer,
+        vec![
+            SymbolOccurrence {
+                line: 2,
+                start: 8,
+                end: 9
+            },
+            SymbolOccurrence {
+                line: 7,
+                start: 4,
+                end: 5
+            },
+        ]
+    );
+    assert_eq!(
+        inner,
+        vec![
+            SymbolOccurrence {
+                line: 4,
+                start: 12,
+                end: 13
+            },
+            SymbolOccurrence {
+                line: 5,
+                start: 16,
+                end: 17
+            },
+        ]
+    );
+}

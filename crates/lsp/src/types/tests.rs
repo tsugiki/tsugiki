@@ -3,8 +3,9 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::{
-    Definitions, Diagnostic, Diagnostics, Language, Location, LocationLink, MessageKind, Position,
-    Progress, ProgressToken, Range, Severity, ShowMessage, Uri, WorkDone, hears_folder_changes,
+    Definitions, Diagnostic, Diagnostics, DocumentHighlight, HighlightKind, Language, Location,
+    LocationLink, MessageKind, Position, Progress, ProgressToken, Range, Severity, ShowMessage,
+    Uri, WorkDone, hears_folder_changes, supports_document_highlight,
 };
 
 use crate::testing::{range, uri};
@@ -274,4 +275,58 @@ fn progress_reads_each_kind_and_either_token() {
             value: WorkDone::End { message: None }
         }
     );
+}
+
+#[test]
+fn document_highlights_read_with_their_kind_and_reject_unknown_kinds() {
+    let read: Vec<DocumentHighlight> = serde_json::from_value(json!([
+        {"range": {"start": {"line": 1, "character": 2}, "end": {"line": 1, "character": 5}}, "kind": 2},
+        {"range": {"start": {"line": 3, "character": 0}, "end": {"line": 3, "character": 3}}},
+    ]))
+    .unwrap();
+    assert_eq!(
+        read,
+        vec![
+            DocumentHighlight {
+                range: range(1, 2, 5),
+                kind: Some(HighlightKind::Read),
+            },
+            DocumentHighlight {
+                range: range(3, 0, 3),
+                kind: None,
+            },
+        ]
+    );
+    assert_eq!(
+        [1_u8, 2, 3].map(|n| HighlightKind::try_from(n).unwrap()),
+        [
+            HighlightKind::Text,
+            HighlightKind::Read,
+            HighlightKind::Write,
+        ]
+    );
+    assert_eq!(
+        HighlightKind::try_from(4).unwrap_err(),
+        "4 isn't a document highlight's kind"
+    );
+}
+
+#[test]
+fn document_highlight_support_reads_true_or_an_options_object() {
+    assert!(supports_document_highlight(
+        &json!({"documentHighlightProvider": true})
+    ));
+    assert!(supports_document_highlight(
+        &json!({"documentHighlightProvider": {"workDoneProgress": false}})
+    ));
+    assert!(!supports_document_highlight(
+        &json!({"documentHighlightProvider": false})
+    ));
+    assert!(!supports_document_highlight(
+        &json!({"documentHighlightProvider": null})
+    ));
+    assert!(!supports_document_highlight(
+        &json!({"documentHighlightProvider": 1})
+    ));
+    assert!(!supports_document_highlight(&json!({})));
 }

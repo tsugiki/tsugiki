@@ -74,6 +74,11 @@ samp,
   background: color-mix(in srgb, var(--del) 18%, transparent);
 }
 
+/* Other occurrences of the picked symbol, quieter than the pick itself (#839). */
+.code-lines .text .occurrence {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
 /* The word the user picked, on a tint of the accent, with a caret that takes no room. */
 .code-lines .text .picked {
   background: color-mix(in srgb, var(--accent) 25%, transparent);

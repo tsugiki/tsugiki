@@ -27,7 +27,7 @@ import {
   readyFiles,
   refused,
 } from "$lib/testing/fixtures";
-import { clickAt, nextTask, pressed } from "$lib/testing/helpers";
+import { clickAt, nextTask, pickedWords, pressed } from "$lib/testing/helpers";
 import { ChordAction } from "./chord.svelte";
 import FilesTab from "./FilesTab.svelte";
 
@@ -39,6 +39,8 @@ const core = vi.hoisted(() => ({
   pullRequestFind: vi.fn(),
   definitions: vi.fn(),
   cancelDefinitions: vi.fn(() => Promise.resolve()),
+  documentHighlights: vi.fn<() => Promise<unknown>>(() => Promise.resolve(ok([]))),
+  cancelHighlights: vi.fn(() => Promise.resolve()),
   definitionCode: vi.fn<(code: { start: number; end: number }) => Promise<unknown>>(),
   definitionSpans: vi.fn<(code: { start: number; end: number }) => Promise<unknown>>(),
   pullRequestRow: vi.fn(),
@@ -60,6 +62,8 @@ vi.mock("$lib/data/bindings", async () => {
       pullRequestFind: core.pullRequestFind,
       definitions: core.definitions,
       cancelDefinitions: core.cancelDefinitions,
+      documentHighlights: core.documentHighlights,
+      cancelHighlights: core.cancelHighlights,
       definitionCode: core.definitionCode,
       definitionSpans: core.definitionSpans,
       pullRequestRow: core.pullRequestRow,
@@ -160,6 +164,8 @@ beforeEach(() => {
   core.pullRequestRows.mockResolvedValue(ok(rows));
   core.pullRequestSpans.mockReturnValue(new Promise(() => {}));
   core.definitionSpans.mockResolvedValue(ok([]));
+  core.documentHighlights.mockResolvedValue(ok([]));
+  core.cancelHighlights.mockResolvedValue();
 });
 
 it("waits for the mirror's clone, and says how far it got", async () => {
@@ -2690,5 +2696,118 @@ describe("the split Definition peek", () => {
     await tick();
     expect(within(view).queryByRole("group", { name: "Definition peek" })).toBeNull();
     expect(document.activeElement).toBe(code);
+  });
+});
+
+describe("symbol occurrence highlights", () => {
+  const scopeRows: DiffRow[] = [
+    { kind: "file", path: "scope.py", old_path: null, change: { kind: "lines", added: 1, removed: 1 } },
+    { kind: "hunk", text: "@@ -3,3 +3,3 @@" },
+    { kind: "context", old: 3, new: 3, text: "    i = 1" },
+    { kind: "removed", old: 4, text: "    return i" },
+    { kind: "added", new: 4, text: "    return i + 1" },
+  ];
+  const scopeFiles = readyFiles(scopeRows.length, {
+    base: "base-sha",
+    head: "head-sha",
+    files: [
+      diffFile("scope.py", 0, {
+        gaps: [{ row: 1, old: 1, new: 1, lines: 2 }],
+        pairs: [{ row: 3, removed: 1, added: 1 }],
+      }),
+    ],
+  });
+
+  const occurrences = () => [...document.querySelectorAll(".occurrence")].map((el) => el.textContent);
+
+  it("marks other occurrences in unified and split diffs, reveals ranges when a gap expands, and drops stale replies", async () => {
+    core.pullRequestRows.mockResolvedValue(ok(scopeRows));
+    core.pullRequestLines.mockResolvedValue(
+      ok([
+        { text: "def f():", spans: [] },
+        { text: "    i = 0", spans: [] },
+      ]),
+    );
+    const choice = new DiffViewChoice();
+    const files = await shown(scopeFiles, choice);
+    const addedLine = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLElement>('.text[data-row="4"]');
+      expect(el).not.toBeNull();
+      return el as HTMLElement;
+    });
+
+    // Click `i` on the added row (head line 4): marks context line 3 and gap line 2 (once expanded).
+    core.documentHighlights.mockResolvedValueOnce(
+      ok([
+        { line: 2, start: 4, end: 5 },
+        { line: 3, start: 4, end: 5 },
+        { line: 4, start: 11, end: 12 },
+      ]),
+    );
+    // Marker "+" takes offset 0, so `i` at text index 11 is at caret 12.
+    await clickAt(addedLine, 12);
+    await vi.waitFor(() => {
+      expect(occurrences()).toEqual(["i"]);
+    });
+    expect(pickedWords()).toEqual(["i"]);
+    // Removed row (base) is not marked for a head pick.
+    expect(document.querySelector('.text[data-row="3"] .occurrence')).toBeNull();
+    // Picked word itself is marked `.picked` and not `.occurrence`.
+    expect(addedLine.querySelector(".occurrence")).toBeNull();
+
+    // Expanding the collapsed gap reveals the occurrence on line 2.
+    await fireEvent.click(screen.getByRole("button", { name: "Show 2 hidden lines" }));
+    await vi.waitFor(() => {
+      expect(occurrences()).toEqual(["i", "i"]);
+    });
+    expect(document.querySelector('.text[data-line="2"] .occurrence')?.textContent).toBe("i");
+
+    // Switching to split diff keeps head occurrences on the right half only.
+    choice.toggle();
+    await tick();
+    expect(document.querySelector('.text[data-row="2"][data-column="left"] .occurrence')).toBeNull();
+    expect(document.querySelector('.text[data-row="2"][data-column="right"] .occurrence')?.textContent).toBe(
+      "i",
+    );
+    expect(document.querySelector('.text[data-line="2"][data-column="left"] .occurrence')).toBeNull();
+    expect(document.querySelector('.text[data-line="2"][data-column="right"] .occurrence')?.textContent).toBe(
+      "i",
+    );
+
+    // Picking a removed row (base) in split diff marks base occurrences on the left half only.
+    let resolveBase: (value: unknown) => void = () => {};
+    core.documentHighlights.mockReturnValueOnce(new Promise((resolve) => (resolveBase = resolve)));
+    const removedLine = document.querySelector<HTMLElement>('.text[data-row="3"][data-column="left"]');
+    await clickAt(removedLine as HTMLElement, 12);
+    // Old occurrences clear on the new pick.
+    expect(occurrences()).toEqual([]);
+    resolveBase(
+      ok([
+        { line: 2, start: 4, end: 5 },
+        { line: 3, start: 4, end: 5 },
+        { line: 4, start: 11, end: 12 },
+      ]),
+    );
+    await vi.waitFor(() => {
+      expect(occurrences()).toEqual(["i", "i"]);
+    });
+    expect(document.querySelector('.text[data-row="2"][data-column="left"] .occurrence')?.textContent).toBe(
+      "i",
+    );
+    expect(document.querySelector('.text[data-row="2"][data-column="right"] .occurrence')).toBeNull();
+    expect(document.querySelector('.text[data-line="2"][data-column="left"] .occurrence')?.textContent).toBe(
+      "i",
+    );
+    expect(document.querySelector('.text[data-line="2"][data-column="right"] .occurrence')).toBeNull();
+
+    // Clearing the pick clears occurrences and ignores a late reply.
+    let resolveStale: (value: unknown) => void = () => {};
+    core.documentHighlights.mockReturnValueOnce(new Promise((resolve) => (resolveStale = resolve)));
+    await clickAt(removedLine as HTMLElement, 12);
+    files.dropPick();
+    resolveStale(ok([{ line: 3, start: 4, end: 5 }]));
+    await nextTask();
+    await tick();
+    expect(occurrences()).toEqual([]);
   });
 });

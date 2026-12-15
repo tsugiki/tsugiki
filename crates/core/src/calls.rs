@@ -12,8 +12,8 @@ use serde::Serialize;
 use specta::Type;
 
 use crate::definitions::{
-    Answer, Code, Definitions, HitLines, Lookup, OnIndex, OnWaiting, ServerName, ServerRow, Ticket,
-    server_log,
+    Answer, Code, Definitions, HitLines, Lookup, OnIndex, OnWaiting, ServerName, ServerRow,
+    SymbolOccurrence, Ticket, server_log,
 };
 use crate::diff::{DiffOf, DiffRow, Diffs, Found, HeadLine, Highlighter};
 use crate::disk::FolderSize;
@@ -405,6 +405,16 @@ impl Calls {
     /// Cancels the lookup with `ticket`.
     pub fn cancel_definitions(&self, ticket: Ticket) {
         self.definitions.cancel(ticket);
+    }
+
+    /// Other occurrences of `lookup`'s symbol in the same file, from a running language server (#839).
+    pub fn document_highlights(&self, lookup: Lookup, ticket: Ticket) -> Vec<SymbolOccurrence> {
+        self.definitions.highlights(lookup, ticket)
+    }
+
+    /// Cancels the highlight request with `ticket`.
+    pub fn cancel_highlights(&self, ticket: Ticket) {
+        self.definitions.cancel_highlights(ticket);
     }
 
     /// The lines `wanted` names of a hit's file, from `repository`'s Mirror.

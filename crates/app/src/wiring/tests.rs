@@ -2681,6 +2681,14 @@ fn offline_a_lookup_asks_ty_in_the_lookup_checkout_at_a_commit_the_mirror_holds(
     // A cancel the core takes before its lookup still cancels it.
     let cancel = wired.ask("cancel_definitions", json!({ "ticket": 4 }));
     let cancelled = look(4, "head", "Lib/spam.py");
+    // Highlights ask the already-running ty and honour an early cancel (#839).
+    let highlight = |ticket: u32, side: &str| {
+        let lookup = json!({ "repository": CPYTHON, "base": base, "head": head, "path": "Lib/spam.py", "side": side, "line": 15, "column": 0, "ticket": ticket });
+        wired.ask("document_highlights", json!({ "lookup": lookup }))
+    };
+    let highlighted = highlight(8, "head");
+    let cancel_hl = wired.ask("cancel_highlights", json!({ "ticket": 9 }));
+    let cancelled_hl = highlight(9, "head");
     // Go to definition lands on the row that shows the hit's line, at its side, or on the line at the head
     // that a gap hides.
     let row = |side: &str, line: u32| {
@@ -2715,6 +2723,14 @@ fn offline_a_lookup_asks_ty_in_the_lookup_checkout_at_a_commit_the_mirror_holds(
     assert_eq!(unnamed, "No language server named C:/elsewhere/secret.txt.");
     assert_eq!(cancel, Ok(Value::Null));
     assert_eq!(cancelled, Ok(json!({ "state": "cancelled" })));
+    assert_eq!(
+        (highlighted, cancel_hl, cancelled_hl),
+        (
+            Ok(json!([{ "line": 15, "start": 0, "end": 3 }])),
+            Ok(Value::Null),
+            Ok(json!([])),
+        )
+    );
     // The file's header, the `@@` line and lines 12 to 14 come before the removed line 15.
     let at_row = |row: u32| Ok(json!({ "kind": "row", "row": row }));
     let hidden_line = json!({ "kind": "hidden", "file": 0, "head_line": 2 });

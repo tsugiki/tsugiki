@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
-use tsugiki_lsp::{Canceller, Exit, Pending, RequestError, Uri};
+use tsugiki_lsp::{Canceller, DocumentHighlight, Exit, Pending, Range, RequestError, Uri};
 
 pub use crate::diff::{DiffEnd, HitFile, HitLines};
 use crate::diff::{DiffFile, Highlighter};
@@ -117,6 +117,17 @@ pub struct Hit {
     pub column: u32,
     /// The line's text, as the server read it.
     pub text: String,
+}
+
+/// One occurrence of the picked symbol in the same file, in UTF-16 code units (#839).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub struct SymbolOccurrence {
+    /// Its line, from 1.
+    pub line: u32,
+    /// Where the occurrence starts in the line, in UTF-16 code units.
+    pub start: u32,
+    /// Where the occurrence ends in the line, in UTF-16 code units, exclusive.
+    pub end: u32,
 }
 
 /// What a lookup found.
@@ -378,6 +389,23 @@ impl Definitions {
         self.send(Message::Cancel(ticket));
     }
 
+    /// Other occurrences of `lookup`'s symbol in the same file, from a running server that supports
+    /// `textDocument/documentHighlight` and owns the matching checkout (#839). Never starts a server and
+    /// never cancels an in-flight definition lookup.
+    pub fn highlights(&self, lookup: Lookup, ticket: Ticket) -> Vec<SymbolOccurrence> {
+        let (reply, answer) = mpsc::channel();
+        self.send(Message::Highlights(
+            lookup,
+            HighlightAsker { ticket, reply },
+        ));
+        answer.recv().unwrap_or_default()
+    }
+
+    /// Cancels the highlight request with `ticket`, which then answers empty.
+    pub fn cancel_highlights(&self, ticket: Ticket) {
+        self.send(Message::CancelHighlights(ticket));
+    }
+
     /// Stops `repository`'s servers, cancels a lookup running on one, and waits until the servers' own
     /// processes have ended. Each gets [`EXIT_PATIENCE`] to agree and as long to exit. A process a server
     /// started may still be ending, so a delete of the Repository's folder retries.
@@ -427,6 +455,11 @@ enum Message {
     /// The server's answer to the lookup numbered so, as the places it names, which a thread of the lookup's
     /// own hands back.
     Answered(u64, Result<Vec<Hit>, RequestError>),
+    /// Ask a running server for every occurrence of the picked symbol in its file (#839).
+    Highlights(Lookup, HighlightAsker),
+    CancelHighlights(Ticket),
+    /// The server's answer to the highlight request numbered so, handed back from its waiter thread.
+    HighlightsAnswered(u64, Result<Vec<SymbolOccurrence>, RequestError>),
     /// The index of the server the key names has moved on, perhaps a server stopped since.
     Indexing(Key),
     /// A server the key names exited, perhaps on its own, perhaps one stopped since.
@@ -458,6 +491,42 @@ impl Asker {
             reason = "this fails only if the window has stopped waiting, and then nobody wants the answer"
         )]
         let _ = self.reply.send(answer);
+    }
+}
+
+/// The highlight request's ticket and where its occurrences go (#839).
+struct HighlightAsker {
+    ticket: Ticket,
+    reply: Sender<Vec<SymbolOccurrence>>,
+}
+
+impl HighlightAsker {
+    fn answer(self, occurrences: Vec<SymbolOccurrence>) {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "this fails only if the window has stopped waiting, and then nobody wants the answer"
+        )]
+        let _ = self.reply.send(occurrences);
+    }
+}
+
+/// A `textDocument/documentHighlight` request a server works on (#839).
+struct Highlighting {
+    id: u64,
+    ticket: Ticket,
+    server: Key,
+    canceller: Canceller,
+    reply: Sender<Vec<SymbolOccurrence>>,
+}
+
+impl Highlighting {
+    fn cancel(self) {
+        self.canceller.cancel();
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "this fails only if the window has stopped waiting, and then nobody wants the answer"
+        )]
+        let _ = self.reply.send(Vec::new());
     }
 }
 
@@ -589,11 +658,15 @@ struct Owner {
     files: Arc<HitFiles>,
     /// The lookup a server works on, if one does.
     running: Option<Running>,
+    /// The highlight request a server works on, independent of [`Owner::running`] (#839).
+    highlighting: Option<Highlighting>,
     /// The last lookup to answer, while its server builds its index.
     watching: Option<Watch>,
     /// The tickets of the last cancels that matched no lookup, newest last. One may have come before its
     /// lookup, which it cancels when it comes. Most are for lookups that have answered.
     cancelled: VecDeque<Ticket>,
+    /// The tickets of the last highlight cancels that matched no running highlight, newest last.
+    cancelled_highlights: VecDeque<Ticket>,
     /// How many lookups the servers have been asked.
     asked: u64,
     /// The thread's own messages: those it takes, and the way the threads that wait for a server hand back
@@ -631,8 +704,10 @@ impl Owner {
             servers: HashMap::new(),
             files: Arc::default(),
             running: None,
+            highlighting: None,
             watching: None,
             cancelled: VecDeque::new(),
+            cancelled_highlights: VecDeque::new(),
             asked: 0,
             own,
             incoming,
@@ -737,6 +812,11 @@ impl Owner {
             Message::LookUp(lookup, asker) => self.look_up(lookup, asker),
             Message::Cancel(ticket) => self.cancel(ticket),
             Message::Answered(id, hits) => self.answered(id, hits),
+            Message::Highlights(lookup, asker) => self.highlights(lookup, asker),
+            Message::CancelHighlights(ticket) => self.cancel_highlights(ticket),
+            Message::HighlightsAnswered(id, occurrences) => {
+                self.highlights_answered(id, occurrences);
+            }
             Message::Indexing(key) => self.indexing(&key),
             Message::Exited(key, exit) => self.exited(&key, exit),
             Message::Troubled(key, problem) => self.troubled(&key, problem),
@@ -752,6 +832,7 @@ impl Owner {
             }
             Message::Stop(patience, reply) => {
                 self.cancel_running();
+                self.cancel_highlighting();
                 let all: Vec<Key> = self.servers.keys().cloned().collect();
                 self.stop_servers_until(&all, Instant::now() + patience);
                 #[expect(
@@ -887,13 +968,17 @@ impl Owner {
         }
     }
 
-    /// Takes out the servers `keys` name, and cancels the lookup running on one of them. A lookup that hears
-    /// how the index of one goes hears nothing more.
+    /// Takes out the servers `keys` name, and cancels the lookup or highlight running on one of them. A
+    /// lookup that hears how the index of one goes hears nothing more.
     fn forget_servers(&mut self, keys: &[Key]) -> Vec<LanguageServer> {
         let asked = self
             .running
             .take_if(|running| keys.contains(&running.server));
         asked.into_iter().for_each(Running::cancel);
+        let highlighted = self
+            .highlighting
+            .take_if(|highlighting| keys.contains(&highlighting.server));
+        highlighted.into_iter().for_each(Highlighting::cancel);
         for key in keys {
             self.unwatch(key);
         }
@@ -990,6 +1075,7 @@ impl Owner {
             if self.asks(key) {
                 self.cancel_running();
             }
+            cancel_highlighting_on(&mut self.highlighting, key);
             self.unwatch(key);
         }
     }
@@ -1087,6 +1173,9 @@ impl Owner {
                 Message::Cancel(ticket) => *ticket == asker.ticket,
                 Message::Opened(..)
                 | Message::Answered(..)
+                | Message::Highlights(..)
+                | Message::CancelHighlights(..)
+                | Message::HighlightsAnswered(..)
                 | Message::Indexing(..)
                 | Message::Exited(..)
                 | Message::Troubled(..)
@@ -1101,7 +1190,7 @@ impl Owner {
         }
         (asker.waiting)(Waiting::Asking { server: *name });
         let request = server.request(lookup)?;
-        let (pending, hits) = server.ask(&request);
+        let (pending, hits) = ask_definition(server, &mut self.highlighting, key, &request);
         let indexing = server.indexing();
         let waits = self.wait_for(pending, hits);
         Ok(Sent::Asked(request, waits, indexing))
@@ -1279,6 +1368,128 @@ impl Owner {
         }
     }
 
+    /// Asks a running server that supports `textDocument/documentHighlight` and owns `lookup`'s checkout for
+    /// every occurrence of the symbol in its file (#839). Cancels any earlier highlight request, never starts
+    /// a server, and leaves a pending definition lookup and its revision alone.
+    fn highlights(&mut self, lookup: Lookup, asker: HighlightAsker) {
+        if let Some(at) = self
+            .cancelled_highlights
+            .iter()
+            .position(|ticket| *ticket == asker.ticket)
+        {
+            #[expect(unused_results, reason = "it is `asker`'s ticket, which `asker` holds")]
+            self.cancelled_highlights.remove(at);
+            asker.answer(Vec::new());
+            return;
+        }
+        self.cancel_highlighting();
+        let Some((key, pending)) = self.prepare_highlights(&lookup) else {
+            asker.answer(Vec::new());
+            return;
+        };
+        let (id, canceller) = self.wait_for_highlights(pending);
+        self.highlighting = Some(Highlighting {
+            id,
+            ticket: asker.ticket,
+            server: key,
+            canceller,
+            reply: asker.reply,
+        });
+    }
+
+    /// Sends `textDocument/documentHighlight` to a running, capable server that owns `lookup`'s checkout,
+    /// unless doing so would switch open documents while a definition lookup waits on that server.
+    fn prepare_highlights(
+        &mut self,
+        lookup: &Lookup,
+    ) -> Option<(Key, Pending<Vec<DocumentHighlight>>)> {
+        let name = ServerName::of(&lookup.path)?;
+        let key = (lookup.repository.clone(), name);
+        let pending_definition = self.asks(&key);
+        let server = self.servers.get_mut(&key)?;
+        if *server.at() != lookup.at
+            || !server.supports_document_highlight()
+            || (pending_definition && server.showing() != lookup.side)
+        {
+            return None;
+        }
+        let request = server.request(lookup).ok()?;
+        Some((key, server.ask_highlights(&request)))
+    }
+
+    /// Numbers the highlight request `pending` waits on, and hands its occurrences back as
+    /// [`Message::HighlightsAnswered`] from a thread of its own.
+    fn wait_for_highlights(
+        &mut self,
+        pending: Pending<Vec<DocumentHighlight>>,
+    ) -> (u64, Canceller) {
+        self.asked += 1;
+        let id = self.asked;
+        let canceller = pending.canceller();
+        let own = self.own.clone();
+        #[expect(
+            unused_results,
+            reason = "it ends once the server answers, the request is cancelled or the server ends"
+        )]
+        thread::spawn(move || {
+            let answer = pending.wait().map(occurrences_of);
+            tell(&own, Message::HighlightsAnswered(id, answer));
+        });
+        (id, canceller)
+    }
+
+    /// Hands the asker of the highlight request numbered `id` its occurrences, unless cancelled since. A
+    /// failed highlight request answers empty and leaves the running server alone.
+    fn highlights_answered(
+        &mut self,
+        id: u64,
+        result: Result<Vec<SymbolOccurrence>, RequestError>,
+    ) {
+        let Some(highlighting) = self.highlighting.take_if(|h| h.id == id) else {
+            return;
+        };
+        let occurrences = match result {
+            Ok(occurrences) => {
+                if let Some(server) = self.servers.get_mut(&highlighting.server) {
+                    server.answered();
+                }
+                occurrences
+            }
+            Err(cause) => {
+                let named = highlighting.server.1.as_str();
+                log::debug!("{named} couldn't highlight occurrences: {cause}");
+                Vec::new()
+            }
+        };
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "this fails only if the window has stopped waiting, and then nobody wants the answer"
+        )]
+        let _ = highlighting.reply.send(occurrences);
+    }
+
+    /// Cancels the highlight request with `ticket`: the one running, or the one that arrives later.
+    fn cancel_highlights(&mut self, ticket: Ticket) {
+        if (self.highlighting.as_ref()).is_some_and(|h| h.ticket == ticket) {
+            self.cancel_highlighting();
+        } else {
+            self.cancelled_highlights.push_back(ticket);
+            let older = self
+                .cancelled_highlights
+                .len()
+                .saturating_sub(EARLY_CANCELS);
+            self.cancelled_highlights.drain(..older).for_each(drop);
+        }
+    }
+
+    /// Cancels the highlight request running, if one is.
+    fn cancel_highlighting(&mut self) {
+        self.highlighting
+            .take()
+            .into_iter()
+            .for_each(Highlighting::cancel);
+    }
+
     /// Asks the server again for `watch`'s lookup, now that it has built its index. Its answer goes to
     /// whoever hears how the index goes, as [`Index::Built`].
     fn ask_again(&mut self, watch: Watch) {
@@ -1288,7 +1499,8 @@ impl Owner {
             server: key,
         } = watch;
         // The caller read the server's index, so the server runs.
-        let asked = (self.servers.get_mut(&key)).map(|server| server.ask(&request));
+        let asked = (self.servers.get_mut(&key))
+            .map(|server| ask_definition(server, &mut self.highlighting, &key, &request));
         if let Some((pending, hits)) = asked {
             let (id, canceller) = self.wait_for(pending, hits);
             self.running = Some(Running {
@@ -1331,15 +1543,61 @@ impl Owner {
         (self.running.as_ref()).is_some_and(|running| running.server == *key)
     }
 
-    /// Whether a lookup needs the server `key` names: the one running asked it, or one watches its index.
+    /// Whether a lookup or highlight needs the server `key` names: the one running asked it, or one watches
+    /// its index.
     fn busy(&self, key: &Key) -> bool {
-        self.asks(key) || (self.watching.as_ref()).is_some_and(|watch| watch.server == *key)
+        self.asks(key)
+            || (self.highlighting.as_ref()).is_some_and(|h| h.server == *key)
+            || (self.watching.as_ref()).is_some_and(|watch| watch.server == *key)
     }
 
     /// Whether the server `key` names reads `at`'s checkout.
     fn runs(&self, key: &Key, at: &LookupAt) -> bool {
         (self.servers.get(key)).is_some_and(|server| server.at() == at)
     }
+}
+
+/// Sends `request` for a definition lookup on `server`, cancelling a pending highlight on `key` first if
+/// the lookup switches open documents to the other revision.
+fn ask_definition(
+    server: &mut LanguageServer,
+    highlighting: &mut Option<Highlighting>,
+    key: &Key,
+    request: &Request,
+) -> (Pending<tsugiki_lsp::Definitions>, Hits) {
+    if server.showing() != request.side() {
+        cancel_highlighting_on(highlighting, key);
+    }
+    server.ask(request)
+}
+
+/// Cancels `highlighting` if it runs on the server `key` names.
+fn cancel_highlighting_on(highlighting: &mut Option<Highlighting>, key: &Key) {
+    if let Some(pending) = highlighting.take_if(|h| h.server == *key) {
+        pending.cancel();
+    }
+}
+
+/// Converts the single-line ranges a server returned for `textDocument/documentHighlight` into sorted,
+/// deduplicated 1-based [`SymbolOccurrence`]s.
+fn occurrences_of(highlights: Vec<DocumentHighlight>) -> Vec<SymbolOccurrence> {
+    let mut out: Vec<SymbolOccurrence> = highlights
+        .into_iter()
+        .filter_map(|highlight| {
+            let Range { start, end } = highlight.range;
+            if start.line != end.line || start.character >= end.character {
+                return None;
+            }
+            Some(SymbolOccurrence {
+                line: start.line.saturating_add(1),
+                start: start.character,
+                end: end.character,
+            })
+        })
+        .collect();
+    out.sort_unstable_by_key(|one| (one.line, one.start, one.end));
+    out.dedup();
+    out
 }
 
 /// The server in `servers` that `key` names and that reads `pr`, started at `program` if none does, which

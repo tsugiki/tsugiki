@@ -1,31 +1,47 @@
-// A diff row's text cut at the spans the core sent for it (#178), at the search's matches (#186), and at the
-// word the user picked and its caret (#437).
-import type { Picked } from "$lib/state/pick";
+// A diff row's text cut at the spans the core sent for it (#178), at the search's matches (#186), at the
+// word the user picked and its caret (#437), and at other occurrences of the picked symbol (#839).
+import type { Occurrence, Picked } from "$lib/state/pick";
 import type { Highlight, Span } from "$lib/state/pr-files.svelte";
 
 /** A match of the search in the diff (#186), from `start` to `end` in UTF-16 code units, and whether the tab
  * is on it. */
 export type Match = { start: number; end: number; current: boolean };
 
-/** A run of a row's text with one look. `picked` marks the word the user picked, and `caret` a caret
- * before the run; a caret at the end of the text comes before an empty run. Each is there only when true. */
+export type { Occurrence };
+
+/** A run of a row's text with one look. `picked` marks the word the user picked, `occurrence` marks another
+ * occurrence of the picked symbol, and `caret` a caret before the run; a caret at the end of the text comes
+ * before an empty run. Each is there only when true. */
 export type Piece = {
   text: string;
   highlight: Highlight | null;
   found: "match" | "current" | null;
   picked?: true;
+  occurrence?: true;
   caret?: true;
 };
 
 /** `text` in pieces: each span's text with its highlight, and the plain text between them, cut again where
- * the search's matches `found` start and end, and where the word `picked` and its caret are. The spans, the
- * matches and the pick count UTF-16 code units, as JavaScript's strings do, and the spans and the matches
- * each come in order without overlapping. */
-export function pieces(text: string, spans: Span[], found: Match[] = [], picked?: Picked): Piece[] {
-  // Most rows hold no match and no pick, and the rows drawn while scrolling take this way.
-  if (found.length === 0 && picked === undefined) return highlighted(text, spans);
+ * the search's matches `found` start and end, where the word `picked` and its caret are, and where other
+ * symbol `occurrences` sit. The spans, matches, pick and occurrences count UTF-16 code units, as JavaScript's
+ * strings do, and the spans and matches each come in order without overlapping. */
+export function pieces(
+  text: string,
+  spans: Span[],
+  found: Match[] = [],
+  picked?: Picked,
+  occurrences: readonly Occurrence[] = [],
+): Piece[] {
+  // Most rows hold no match, no pick and no occurrence, and the rows drawn while scrolling take this way.
+  if (found.length === 0 && picked === undefined && occurrences.length === 0) return highlighted(text, spans);
   const caret = picked?.caret ?? undefined;
-  const runs = picked === undefined ? [...spans, ...found] : [...spans, ...found, picked];
+  const clamped = occurrences.flatMap((one) => {
+    const start = Math.max(0, Math.min(text.length, one.start));
+    const end = Math.max(0, Math.min(text.length, one.end));
+    return start < end ? [{ start, end }] : [];
+  });
+  const runs =
+    picked === undefined ? [...spans, ...found, ...clamped] : [...spans, ...found, picked, ...clamped];
   const edges = runs.flatMap((run) => [run.start, run.end]);
   const cuts = [...new Set([0, text.length, ...edges, ...(caret === undefined ? [] : [caret])])];
   cuts.sort((one, other) => one - other);
@@ -40,7 +56,9 @@ export function pieces(text: string, spans: Span[], found: Match[] = [], picked?
       highlight: span?.highlight ?? null,
       found: match === undefined ? null : match.current ? "current" : "match",
     };
-    if (picked !== undefined && picked.start <= start && start < picked.end) piece.picked = true;
+    const isPicked = picked !== undefined && picked.start <= start && start < picked.end;
+    if (isPicked) piece.picked = true;
+    else if (clamped.some((one) => one.start <= start && start < one.end)) piece.occurrence = true;
     if (caret === start) piece.caret = true;
     out.push(piece);
   }

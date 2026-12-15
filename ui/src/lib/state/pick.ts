@@ -15,6 +15,9 @@ export type Side = "base" | "head";
  * null once a double-click selected the word. */
 export type Picked = { start: number; end: number; caret: number | null };
 
+/** Another occurrence of the picked symbol in a line, from `start` to `end` in UTF-16 code units (#839). */
+export type Occurrence = { start: number; end: number };
+
 /** The word the user picked, and its place in its line's text. `file`, `side` and `line` say where a lookup
  * finds it: the file's place among the diff's files, the commit, and the line's number at that commit. */
 export type Pick = Picked & {

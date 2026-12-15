@@ -93,3 +93,13 @@ it("marks other symbol occurrences without overriding the picked word, and clamp
     { text: "bar", highlight: null, found: "match", occurrence: true },
   ]);
 });
+
+it("draws a standalone caret without a picked word, including on an empty line", () => {
+  expect(pieces("a + b", [], [], undefined, [], 2)).toEqual([
+    { text: "a ", highlight: null, found: null },
+    { text: "+ b", highlight: null, found: null, caret: true },
+  ]);
+  expect(pieces("", [], [], undefined, [], 0)).toEqual([
+    { text: "", highlight: null, found: null, caret: true },
+  ]);
+});

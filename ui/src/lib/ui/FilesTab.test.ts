@@ -2913,3 +2913,294 @@ describe("symbol occurrence highlights", () => {
     expect(occurrences()).toEqual([]);
   });
 });
+
+describe("keyboard caret navigation (#1240)", () => {
+  it("focuses the diff from the keyboard, moves to a word, clears picks on punctuation/empty lines, and asks F12 at file, line and revision", async () => {
+    const caretRows: DiffRow[] = [
+      {
+        kind: "file",
+        path: "news.txt",
+        old_path: "notes.txt",
+        change: { kind: "lines", added: 2, removed: 1 },
+      },
+      { kind: "hunk", text: "@@ -1,2 +1,3 @@" },
+      { kind: "context", old: 1, new: 1, text: "a + beta" },
+      { kind: "removed", old: 2, text: "old_sym()" },
+      { kind: "added", new: 2, text: "" },
+      { kind: "added", new: 3, text: "  new_sym" },
+    ];
+    core.pullRequestRows.mockResolvedValue(ok(caretRows));
+    core.definitions.mockResolvedValue(ok({ state: "found", hits: [] }));
+    const files = await shown(
+      ready(caretRows.length, {
+        files: [diffFile("news.txt", 0, { old_path: "notes.txt", columns: 10 })],
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(lines()[2]).toBe("11 a + beta");
+    });
+
+    const diff = screen.getByRole("region", { name: "Diff" });
+    diff.focus();
+    expect(document.activeElement).toBe(diff);
+
+    // First arrow places the caret at column 0 of the first visible code line ("a + beta").
+    await fireEvent.keyDown(diff, { key: "ArrowDown" });
+    expect(files.caret).toMatchObject({ at: { kind: "row", row: 2 }, offset: 0, preferred: 0 });
+    expect(files.picked).toMatchObject({ word: "a", side: "head", line: 1, start: 0 });
+    expect(codeOf(2).querySelectorAll(".caret")).toHaveLength(1);
+    // Left at column 0 stops at the start of the line.
+    await fireEvent.keyDown(diff, { key: "ArrowLeft" });
+    expect(files.caret).toMatchObject({ at: { kind: "row", row: 2 }, offset: 0 });
+
+    // Stepping right onto '+' keeps the caret visible and clears the word pick.
+    await fireEvent.keyDown(diff, { key: "ArrowRight" });
+    await fireEvent.keyDown(diff, { key: "ArrowRight" });
+    expect(files.caret).toMatchObject({ at: { kind: "row", row: 2 }, offset: 2 });
+    expect(files.picked).toBeUndefined();
+    expect(pickedLines()).toEqual([]);
+    expect(codeOf(2).querySelectorAll(".caret")).toHaveLength(1);
+    await files.goToDefinition();
+    expect(core.definitions).not.toHaveBeenCalled();
+
+    // Stepping onto "beta" picks it; moving down lands on the removed row ("old_sym()") at base revision.
+    await fireEvent.keyDown(diff, { key: "ArrowRight" });
+    await fireEvent.keyDown(diff, { key: "ArrowRight" });
+    expect(files.picked).toMatchObject({ word: "beta", side: "head", line: 1, start: 4 });
+    await fireEvent.keyDown(diff, { key: "ArrowDown" });
+    expect(files.caret).toMatchObject({ at: { kind: "row", row: 3 }, offset: 4, preferred: 4 });
+    expect(files.picked).toMatchObject({ word: "old_sym", side: "base", line: 2, start: 0 });
+    await files.goToDefinition();
+    expect(core.definitions).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        path: "notes.txt",
+        side: "base",
+        line: 2,
+        column: 0,
+      }),
+      expect.anything(),
+      expect.anything(),
+    );
+
+    // Moving down onto an empty line keeps the caret visible at offset 0 and clears the word pick.
+    await fireEvent.keyDown(diff, { key: "ArrowDown" });
+    expect(files.caret).toMatchObject({ at: { kind: "row", row: 4 }, offset: 0, preferred: 4 });
+    expect(files.picked).toBeUndefined();
+    expect(codeOf(4).querySelectorAll(".caret")).toHaveLength(1);
+
+    // Moving down again restores preferred column 4 inside "  new_sym" at head revision.
+    await fireEvent.keyDown(diff, { key: "ArrowDown" });
+    expect(files.caret).toMatchObject({ at: { kind: "row", row: 5 }, offset: 4, preferred: 4 });
+    expect(files.picked).toMatchObject({ word: "new_sym", side: "head", line: 3, start: 2 });
+    await files.goToDefinition();
+    expect(core.definitions).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        path: "news.txt",
+        side: "head",
+        line: 3,
+        column: 2,
+      }),
+      expect.anything(),
+      expect.anything(),
+    );
+
+    // Keys targeted at child controls inside the scroller (such as a file toggle button) pass through.
+    const toggle = screen.getByRole("button", { name: "▾notes.txt → news.txt" });
+    const caretBefore = files.caret;
+    await fireEvent.keyDown(toggle, { key: "ArrowUp" });
+    expect(files.caret).toBe(caretBefore);
+  });
+
+  it("moves vertically past a short line, expanded context, collapsed gap, thread and file header, and scrolls the caret into view", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(100);
+    const navRows: DiffRow[] = [
+      { kind: "file", path: "a.py", old_path: null, change: { kind: "lines", added: 1, removed: 0 } },
+      { kind: "hunk", text: "@@ -10,3 +10,3 @@" },
+      { kind: "context", old: 10, new: 10, text: "first_long_identifier" },
+      { kind: "context", old: 11, new: 11, text: "xy" },
+      { kind: "hunk", text: "@@ -50,2 +50,2 @@" },
+      { kind: "context", old: 50, new: 50, text: "after_gap_identifier" },
+      { kind: "file", path: "b.py", old_path: null, change: { kind: "lines", added: 1, removed: 0 } },
+      { kind: "hunk", text: "@@ -1,1 +1,1 @@" },
+      { kind: "added", new: 1, text: "second_file_identifier" },
+    ];
+    core.pullRequestRows.mockResolvedValue(ok(navRows));
+    core.pullRequestLines.mockImplementation(({ start, end }) =>
+      Promise.resolve(
+        ok(
+          Array.from({ length: end - start }, (_, i) => ({
+            text: `expanded_line_${String(start + i)}_ident`,
+            spans: [],
+          })),
+        ),
+      ),
+    );
+    const navFiles: DiffFile[] = [
+      diffFile("a.py", 0, {
+        gaps: [{ row: 4, old: 12, new: 12, lines: 38 }],
+        columns: 25,
+      }),
+      diffFile("b.py", 6, { columns: 25 }),
+    ];
+    const files = await shown(
+      ready(navRows.length, {
+        files: navFiles,
+        threads: [diffThread("t1", { kind: "row", row: 2, side: "RIGHT" }, "resolved")],
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(lines()[2]).toBe("1010 first_long_identifier");
+    });
+
+    // Expand 20 lines above the gap (lines 30..49), leaving a collapsed gap of 18 lines above them.
+    await fireEvent.click(screen.getByRole("button", { name: "Show 20 lines above" }));
+    await vi.waitFor(() => {
+      expect(lines()).toContain("3030 expanded_line_30_ident");
+    });
+
+    const diff = screen.getByRole("region", { name: "Diff" });
+    diff.focus();
+
+    // Mouse click places the caret on column 12 of row 2 ("first_long_identifier"), ready for arrows.
+    await clickAt(codeOf(2), 13);
+    expect(files.caret).toMatchObject({ at: { kind: "row", row: 2 }, offset: 12, preferred: 12 });
+
+    // Down skips the review thread under row 2 and clamps to "xy" (offset 2), keeping preferred 12.
+    await fireEvent.keyDown(diff, { key: "ArrowDown" });
+    expect(files.caret).toMatchObject({ at: { kind: "row", row: 3 }, offset: 2, preferred: 12 });
+
+    // Down skips the collapsed gap row and lands on the first expanded context line (line 30) at column 12.
+    await fireEvent.keyDown(diff, { key: "ArrowDown" });
+    expect(files.caret).toMatchObject({
+      at: { kind: "line", file: 0, line: 30 },
+      offset: 12,
+      preferred: 12,
+    });
+    expect(files.picked).toMatchObject({ word: "expanded_line_30_ident", side: "head", line: 30 });
+    // Moving past the 100 px (5-row) visible window scrolled the diff down so the caret is in view.
+    expect(diff.scrollTop).toBeGreaterThan(0);
+
+    // Step through the remaining expanded lines, into row 5, and across b.py's header and hunk into row 8.
+    for (let i = 0; i < 20; i++) await fireEvent.keyDown(diff, { key: "ArrowDown" });
+    expect(files.caret).toMatchObject({ at: { kind: "row", row: 5 }, offset: 12, preferred: 12 });
+    await fireEvent.keyDown(diff, { key: "ArrowDown" });
+    expect(files.caret).toMatchObject({ at: { kind: "row", row: 8 }, offset: 12, preferred: 12 });
+
+    // Scroll far up so row 8 is off screen, then press ArrowUp: continues from row 8 and reveals row 5.
+    diff.scrollTop = 0;
+    await fireEvent.scroll(diff);
+    await fireEvent.keyDown(diff, { key: "ArrowUp" });
+    expect(files.caret).toMatchObject({ at: { kind: "row", row: 5 }, offset: 12 });
+    expect(diff.scrollTop).toBeGreaterThan(0);
+
+    // Move back to row 8, scroll past it so it is above the viewport, then press ArrowLeft to reveal it.
+    const row8Scroll = diff.scrollTop;
+    await fireEvent.keyDown(diff, { key: "ArrowDown" });
+    expect(files.caret).toMatchObject({ at: { kind: "row", row: 8 } });
+    diff.scrollTop = row8Scroll + 200;
+    await fireEvent.scroll(diff);
+    await fireEvent.keyDown(diff, { key: "ArrowLeft" });
+    expect(files.caret).toMatchObject({ at: { kind: "row", row: 8 }, offset: 11 });
+    expect(diff.scrollTop).toBeLessThan(row8Scroll + 200);
+  });
+
+  it("keeps vertical movement on the current side in a split diff and skips rows with no code on that side", async () => {
+    const splitRows: DiffRow[] = [
+      { kind: "file", path: "a.py", old_path: "old_a.py", change: { kind: "lines", added: 2, removed: 1 } },
+      { kind: "hunk", text: "@@ -1,3 +1,4 @@" },
+      { kind: "context", old: 1, new: 1, text: "ctx_top" },
+      { kind: "removed", old: 2, text: "removed_sym" },
+      { kind: "added", new: 2, text: "added_one" },
+      { kind: "added", new: 3, text: "added_only_row" },
+      { kind: "context", old: 3, new: 4, text: "ctx_bottom" },
+    ];
+    core.pullRequestRows.mockResolvedValue(ok(splitRows));
+    core.definitions.mockResolvedValue(ok({ state: "found", hits: [] }));
+    const choice = new DiffViewChoice();
+    choice.toggle();
+    const files = await shown(
+      ready(splitRows.length, {
+        files: [
+          diffFile("a.py", 0, {
+            old_path: "old_a.py",
+            pairs: [{ row: 3, removed: 1, added: 2 }],
+            columns: 20,
+          }),
+        ],
+      }),
+      choice,
+    );
+    await vi.waitFor(() => {
+      expect(document.querySelector('.text[data-row="2"][data-column="right"]')).not.toBeNull();
+    });
+
+    const diff = screen.getByRole("region", { name: "Side-by-side diff" });
+    diff.focus();
+
+    // Initial placement on a two-sided context row chooses the right side.
+    await fireEvent.keyDown(diff, { key: "ArrowDown" });
+    expect(files.caret).toMatchObject({ at: { kind: "row", row: 2 }, column: "right", offset: 0 });
+    expect(files.picked).toMatchObject({ word: "ctx_top", column: "right", side: "head", line: 1 });
+
+    // Place the caret on the left side (removed row 3), then move down: skips added-only row 5 and lands on
+    // the left side of context row 6.
+    const removedCode = document.querySelector<HTMLElement>('.text[data-row="3"][data-column="left"]');
+    await clickAt(removedCode as HTMLElement, 3);
+    expect(files.caret).toMatchObject({ at: { kind: "row", row: 3 }, column: "left", offset: 2 });
+    expect(files.picked).toMatchObject({ word: "removed_sym", column: "left", side: "base", line: 2 });
+
+    await fireEvent.keyDown(diff, { key: "ArrowDown" });
+    expect(files.caret).toMatchObject({ at: { kind: "row", row: 6 }, column: "left", offset: 2 });
+    expect(files.picked).toMatchObject({ word: "ctx_bottom", column: "left", side: "head", line: 4 });
+    // Moving back up skips added-only row 5 and returns to removed row 3 on the left, keeping base identity.
+    await fireEvent.keyDown(diff, { key: "ArrowUp" });
+    expect(files.caret).toMatchObject({ at: { kind: "row", row: 3 }, column: "left", offset: 2 });
+    await files.goToDefinition();
+    expect(core.definitions).toHaveBeenLastCalledWith(
+      expect.objectContaining({ path: "old_a.py", side: "base", line: 2, column: 0 }),
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+
+  it("starts from a visible double-click pick, falls back to scrolling when no code is visible, and supports modified scroll keys", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(100);
+    const files = await shown(ready(rows.length));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    const diff = screen.getByRole("region", { name: "Diff" });
+    const scrollBy = vi.fn();
+    Object.defineProperty(diff, "scrollBy", { value: scrollBy });
+    diff.focus();
+
+    // Double-clicking selects "line" (no caret, visible pick); ArrowRight starts from that visible pick.
+    await clickAt(codeOf(4), 6);
+    await fireEvent.click(codeOf(4), { detail: 2 });
+    await fireEvent.dblClick(codeOf(4), { detail: 2 });
+    await tick();
+    expect(files.caret).toBeUndefined();
+    expect(files.picked).toMatchObject({ word: "line", caret: null, start: 4 });
+    await fireEvent.keyDown(diff, { key: "ArrowRight" });
+    expect(files.caret).toMatchObject({ at: { kind: "row", row: 4 }, offset: 5 });
+
+    // Ctrl+Down and Ctrl+Up scroll the viewport on Windows/Linux without moving the caret or pick.
+    await fireEvent.keyDown(diff, { key: "ArrowDown", ctrlKey: true });
+    await fireEvent.keyDown(diff, { key: "ArrowUp", ctrlKey: true });
+    expect(scrollBy.mock.calls).toEqual([[{ top: 40 }], [{ top: -40 }]]);
+    expect(files.caret).toMatchObject({ at: { kind: "row", row: 4 }, offset: 5 });
+    expect(files.picked).toMatchObject({ word: "line" });
+
+    // With no caret and no visible code (all files collapsed / empty diff), Up and Down fall back to scroll.
+    files.dropPick();
+    files.toggle(0);
+    files.toggle(1);
+    await tick();
+    scrollBy.mockClear();
+    await fireEvent.keyDown(diff, { key: "ArrowDown" });
+    await fireEvent.keyDown(diff, { key: "ArrowUp" });
+    await fireEvent.keyDown(diff, { key: "ArrowLeft" });
+    expect(scrollBy.mock.calls).toEqual([[{ top: 40 }], [{ top: -40 }]]);
+    expect(files.caret).toBeUndefined();
+  });
+});

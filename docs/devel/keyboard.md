@@ -56,17 +56,25 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   list, or to the Detail pane when the list is hidden, and to the Sidebar when neither of those shows;
   `Shift+F6` goes to the pane before it. The focus lands on the Sidebar's entry for the view on show; in the
   Issue list, on the row under the cursor, or on the list itself when it has no row; and in the Detail pane,
-  on the pane itself, where ↑ ↓ scroll it. The rail inside the Detail pane is not a stop; its tabs have
-  their own keys ([layout.md](layout.md)). In the Detail pane, Esc with nothing on top gives the focus back
-  to the Issue list, on the row of the item on show, or on the list itself when that item has no row, when
-  the list shows.
-- With the focus in the Detail pane, outside a text box, ↑ ↓ scroll its content a step at a time, `PgDn` and
-  `PgUp` page it, and `Home` and `End` go to its start and end: the diff on a PR's Files tab, the file view
-  over it, the Conversation, or the code and hits of a Definition peek. The Issue list keeps `PgDn` and
-  `PgUp` while it holds the focus, where they scroll it a page at a time. `Ctrl+PageDown`, `Ctrl+PageUp` and
-  `Enter` on the open PR's row switch the PR view's tabs and leave the focus where it was: in the Issue list
-  it stays there, and in the Detail pane it follows to the new tab's content. The focus reaches the pane by a
-  click in it, by hiding the list, or with `F6`.
+  on the diff's code region while a PR's Files tab shows its diff, and on the pane itself otherwise. The rail
+  inside the Detail pane is not a stop; its tabs have their own keys ([layout.md](layout.md)). In the Detail
+  pane, Esc with nothing on top gives the focus back to the Issue list, on the row of the item on show, or on
+  the list itself when that item has no row, when the list shows.
+- While the diff's code region on a PR's Files tab holds focus, plain arrow keys move an editor-style caret
+  through displayed code lines (#1240): `←` and `→` step one character at a time and stop at the line's ends,
+  and `↑` and `↓` move to the next displayed code line while keeping the preferred column across short lines.
+  File headers, hunk controls, threads and collapsed gaps are skipped; expanded context takes the caret. With
+  no code line visible and no caret or visible pick, `↑` and `↓` scroll the diff instead. `Ctrl+↑` and
+  `Ctrl+↓` (`Option+↑` and `Option+↓` on macOS) scroll the diff a step at a time while leaving the caret and
+  picked word in place.
+- Elsewhere in the Detail pane, outside a text box, ↑ ↓ scroll its content a step at a time, and across the
+  pane `PgDn` and `PgUp` page it, and `Home` and `End` go to its start and end: the diff on a PR's Files tab,
+  the file view over it, the Conversation, or the code and hits of a Definition peek. The Issue list keeps
+  `PgDn` and `PgUp` while it holds the focus, where they scroll it a page at a time. `Ctrl+PageDown`,
+  `Ctrl+PageUp` and `Enter` on the open PR's row switch the PR view's tabs and leave the focus where it was:
+  in the Issue list it stays there, and in the Detail pane it follows to the new tab's content. The focus
+  reaches the pane by a click in it, by hiding the list, or with `F6`, and `Tab` also reaches the diff's code
+  region.
 - With the focus in an open PR's Detail pane, Archive and Mute act on the item that holds the PR even
   when the list shows another view. Mark Seen and Mark Unseen act on the PR and use its item's Archived
   state. Mute Author in the palette acts on the PR's author.

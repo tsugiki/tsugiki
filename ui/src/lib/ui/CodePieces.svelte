@@ -12,14 +12,16 @@
     found = [],
     picked,
     occurrences = [],
+    caret,
   }: {
     text: string;
     spans: Span[];
     found?: Match[];
     picked?: Picked | undefined;
     occurrences?: readonly Occurrence[];
+    caret?: number | undefined;
   } = $props();
 </script>
 
 <!-- prettier-ignore -->
-{#each pieces(text, spans, found, picked, occurrences) as piece, at (at)}{#if piece.caret}<span class="caret"></span>{/if}{#if piece.highlight || piece.found || piece.picked || piece.occurrence}<span class={[piece.highlight && `hl-${piece.highlight}`, piece.found, piece.picked && "picked", piece.occurrence && "occurrence"]}>{piece.text}</span>{:else}{piece.text}{/if}{/each}
+{#each pieces(text, spans, found, picked, occurrences, caret) as piece, at (at)}{#if piece.caret}<span class="caret"></span>{/if}{#if piece.highlight || piece.found || piece.picked || piece.occurrence}<span class={[piece.highlight && `hl-${piece.highlight}`, piece.found, piece.picked && "picked", piece.occurrence && "occurrence"]}>{piece.text}</span>{:else}{piece.text}{/if}{/each}

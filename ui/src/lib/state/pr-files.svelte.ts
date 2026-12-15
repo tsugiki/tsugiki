@@ -86,7 +86,12 @@ import {
   type PeekLayout,
 } from "./peek";
 import {
+  columnOfOffset,
+  offsetAtColumn,
+  samePickedLine,
+  stepOffset,
   wordAt,
+  type Caret,
   type Column,
   type Occurrence,
   type Pick,
@@ -178,6 +183,29 @@ const sameHit = (one: Hit, other: Hit) =>
 /** Where Go to definition lands: the diff's row that shows the hit's line, or its line at the head where
  * no hunk shows it (#445), and the side the hit is at. */
 type Landing = { at: LineInDiff; side: DiffEnd };
+
+/** A line of code the keyboard caret can sit on, with its displayed text and lookup identity (#1240). */
+type CodeTarget = {
+  at: PickedLine;
+  column: Column;
+  text: string;
+  file: number;
+  side: Side;
+  line: number;
+};
+
+/** Result of inspecting a diff layout place for the keyboard caret (#1240). */
+type PlaceCheck = { kind: "code"; target: CodeTarget } | { kind: "skip" } | { kind: "unloaded"; row: number };
+
+/** A keyboard caret move waiting for an unread chunk to arrive (#1240). */
+type PendingMove =
+  | {
+      kind: "horizontal";
+      step: 1 | -1;
+      chunk: number;
+      origin: { at: PickedLine; place: number; column: Column; offset: number };
+    }
+  | { kind: "vertical"; from: number; step: 1 | -1; column: Column; preferred: number; chunk: number };
 
 /** Where Go to definition goes: a line of the diff, the file view of a file the PR doesn't change, or
  * another line of the file view it went from (#457). */
@@ -300,10 +328,15 @@ export class PrFilesState {
     );
   });
   /** The thread, the diff's row, a line at the head of a file that a gap or the file's end left out, the
-   * top of the page, or an exact scroll position to scroll to, until the diff has scrolled there. Each move
-   * is a new one, so a move back to the same place scrolls again. */
+   * top of the page, an exact scroll position, or a layout place to bring into view (#1240), until the diff
+   * has scrolled there. Each move is a new one, so a move back to the same place scrolls again. */
   jump = $state<
-    { id: string } | { row: number } | { file: number; line: number } | { page: Page } | { scrollTop: number }
+    | { id: string }
+    | { row: number }
+    | { file: number; line: number }
+    | { page: Page }
+    | { scrollTop: number }
+    | { reveal: number }
   >();
   /** Whether a peek opened that the diff hasn't yet scrolled into view, until the diff takes it (#458). Each
    * open is a new one, even on the same line, and a diff drawn again later doesn't scroll to it again. A
@@ -414,6 +447,10 @@ export class PrFilesState {
   #lastSearch = 0;
   /** The word the user picked in the diff `view` shows. */
   #pick = $state.raw<Pick>();
+  /** The keyboard caret in the diff `view` shows, kept between words and across short lines (#1240). */
+  #caret = $state.raw<Caret>();
+  /** A keyboard caret move waiting on an unread chunk (#1240). */
+  #pendingMove: PendingMove | undefined;
   /** Other occurrences of the word picked in the diff, from the language server (#839). */
   #highlights = new HighlightState<{ file: number; side: Side }>();
   /** The Definition peek, while it shows. */
@@ -621,9 +658,12 @@ export class PrFilesState {
       this.#found = undefined;
       this.#at = undefined;
       this.#matchRow = undefined;
-      // So do the pick, its occurrences, the peek under its line and the line Go to definition marked.
+      // So do the pick, its caret, its occurrences, the peek under its line and the line Go to definition
+      // marked.
       this.#pick = undefined;
+      this.#caret = undefined;
       this.#pendingPick = undefined;
+      this.#pendingMove = undefined;
       this.#highlights.clear();
       this.#fileView?.code.clearHighlights();
       this.#diffScrollTop = 0;
@@ -749,6 +789,7 @@ export class PrFilesState {
     this.#current = id;
     this.#threadFrom = undefined;
     this.#pendingPick = undefined;
+    this.#pendingMove = undefined;
     this.jump = { id };
   }
 
@@ -918,6 +959,7 @@ export class PrFilesState {
     this.#current = undefined;
     this.#threadFrom = (first === -1 ? this.threads.length : first) - 0.5;
     this.#pendingPick = undefined;
+    this.#pendingMove = undefined;
     this.jump = { page };
   }
 
@@ -1011,6 +1053,7 @@ export class PrFilesState {
   /** Scrolls to the diff's row `row`, and opens the file among `files` it is in if that is collapsed. */
   #moveTo(files: DiffFile[], row: number) {
     this.#pendingPick = undefined;
+    this.#pendingMove = undefined;
     this.#openFile(fileOf(files, row));
     this.jump = { row };
   }
@@ -1019,6 +1062,7 @@ export class PrFilesState {
    * file if it is collapsed. */
   #moveToLine(file: number, line: number) {
     this.#pendingPick = undefined;
+    this.#pendingMove = undefined;
     this.#openFile(file);
     this.jump = { file, line };
   }
@@ -1067,6 +1111,7 @@ export class PrFilesState {
     const view = this.view;
     if (view?.state !== "ready" || view.files[file] === undefined) return;
     const opening = this.collapsed(file);
+    this.#pendingMove = undefined;
     this.#chosen.set(file, !opening);
     if (opening) this.#opened(view, [file]);
     else if (this.#pendingPick !== undefined && fileOf(view.files, this.#pendingPick.at.row) === file) {
@@ -1166,6 +1211,11 @@ export class PrFilesState {
     return this.#pick;
   }
 
+  /** The keyboard caret in the diff, even on punctuation, whitespace or an empty line (#1240). */
+  get caret(): Caret | undefined {
+    return this.#caret;
+  }
+
   /** Registers how to read the mounted diff scroller's live `scrollTop`, returning a cleanup that keeps the
    * last value on unmount (#1236). */
   attachDiffScroll(read: () => number): () => void {
@@ -1189,9 +1239,11 @@ export class PrFilesState {
   }
 
   /** Picks the word at offset `offset` of the line `at` shows in `column`, selected for a double-click, and
-   * returns the pick. With no word there, or no line the core has sent, it drops the pick. */
+   * returns the pick. With no word there, or no line the core has sent, it drops the pick. A single-click
+   * pick places the caret for the next keypress (#1240). */
   pickWord(at: PickedLine, column: Column, offset: number, selected: boolean): Pick | undefined {
     this.#pendingPick = undefined;
+    this.#pendingMove = undefined;
     const before = this.#pick;
     const view = this.view;
     const line = view?.state === "ready" ? this.#pickable(view, at) : undefined;
@@ -1210,20 +1262,271 @@ export class PrFilesState {
             end: word.end,
             caret: selected ? null : offset,
           };
+    this.#caret =
+      line === undefined || word === undefined || selected
+        ? undefined
+        : { at, column, offset, preferred: columnOfOffset(line.text, offset) };
     if (!(selected && samePickedWord(before, this.#pick))) this.#refreshHighlights();
     return this.#pick;
   }
 
   dropPick() {
     this.#pendingPick = undefined;
+    this.#pendingMove = undefined;
     this.#pick = undefined;
+    this.#caret = undefined;
     this.#highlights.clear();
   }
 
   /** Clears any destination word pick waiting on an unread chunk, as when leaving the Files tab (#1238). */
   cancelPendingPick() {
     this.#pendingPick = undefined;
+    this.#pendingMove = undefined;
     this.#fileView?.code.cancelPendingPick();
+  }
+
+  /** Moves the keyboard caret through displayed code lines, or places it at the start of the first visible
+   * code line when there is no caret or visible pick (#1240). Returns `"scroll"` when neither exists and no
+   * code line is visible in `visible`, so vertical arrows fall back to scrolling the viewport. */
+  moveCaret(
+    direction: "left" | "right" | "up" | "down",
+    visible: { first: number; last: number },
+  ): "moved" | "scroll" | "none" {
+    const view = this.view;
+    if (view?.state !== "ready") return "none";
+    const origin = this.#caretOrigin(view, visible);
+    if (origin === undefined) return this.#placeInitialCaret(view, direction, visible);
+    if (direction === "left" || direction === "right") {
+      return this.#moveHorizontal(view, origin, direction === "right" ? 1 : -1);
+    }
+    return this.#moveVertical(
+      view,
+      origin.place,
+      origin.column,
+      origin.preferred,
+      direction === "down" ? 1 : -1,
+    );
+  }
+
+  /** The starting caret position for a keyboard move: the existing caret (even off screen), else the current
+   * pick if it is visible (#1240). */
+  #caretOrigin(
+    view: Ready,
+    visible: { first: number; last: number },
+  ): { at: PickedLine; place: number; column: Column; offset: number; preferred: number } | undefined {
+    const caret = this.#caret;
+    if (caret !== undefined) {
+      const place = this.layout.placeOf(caret.at);
+      if (place !== undefined) {
+        return {
+          at: caret.at,
+          place,
+          column: this.#resolvedColumn(caret.at, caret.column),
+          offset: caret.offset,
+          preferred: caret.preferred,
+        };
+      }
+    }
+    const pick = this.#pick;
+    if (pick !== undefined) {
+      const place = this.layout.placeOf(pick.at);
+      if (place !== undefined && place >= visible.first && place <= visible.last) {
+        const line = this.#pickable(view, pick.at);
+        return {
+          at: pick.at,
+          place,
+          column: this.#resolvedColumn(pick.at, pick.column),
+          offset: pick.start,
+          preferred: line === undefined ? pick.start : columnOfOffset(line.text, pick.start),
+        };
+      }
+    }
+    return undefined;
+  }
+
+  /** Places the caret at column 0 of the first visible code line, or asks vertical arrows to scroll when no
+   * code line is visible (#1240). */
+  #placeInitialCaret(
+    view: Ready,
+    direction: "left" | "right" | "up" | "down",
+    visible: { first: number; last: number },
+  ): "moved" | "scroll" | "none" {
+    const first = Math.max(0, visible.first);
+    const last = Math.min(this.layout.count - 1, visible.last);
+    for (let place = first; place <= last; place++) {
+      const check = this.#codeAt(view, place, "initial");
+      if (check.kind === "code") {
+        this.#setCaret(check.target, 0, 0);
+        this.jump = { reveal: place };
+        return "moved";
+      }
+    }
+    return direction === "up" || direction === "down" ? "scroll" : "none";
+  }
+
+  /** Moves the caret one character left or right within its line, stopping at the line's ends (#1240). */
+  #moveHorizontal(
+    view: Ready,
+    origin: { at: PickedLine; place: number; column: Column; offset: number },
+    step: 1 | -1,
+  ): "moved" {
+    const line = this.#pickable(view, origin.at);
+    if (line === undefined) {
+      const row = (origin.at as { kind: "row"; row: number }).row;
+      this.#pendingMove = { kind: "horizontal", step, chunk: Math.floor(row / CHUNK), origin };
+      this.need(origin.place, origin.place);
+      this.jump = { reveal: origin.place };
+      return "moved";
+    }
+    const next = stepOffset(line.text, origin.offset, step);
+    const preferred = columnOfOffset(line.text, next);
+    this.#setCaret({ at: origin.at, column: origin.column, ...line }, next, preferred);
+    this.jump = { reveal: origin.place };
+    return "moved";
+  }
+
+  /** Moves the caret to the next displayed code line up or down, keeping `preferred` across short lines and
+   * staying on `column` in split mode (#1240). */
+  #moveVertical(view: Ready, fromPlace: number, column: Column, preferred: number, step: 1 | -1): "moved" {
+    const count = this.layout.count;
+    for (let place = fromPlace + step; place >= 0 && place < count; place += step) {
+      const check = this.#codeAt(view, place, column);
+      if (check.kind === "skip") continue;
+      if (check.kind === "unloaded") {
+        this.#pendingMove = {
+          kind: "vertical",
+          from: place - step,
+          step,
+          column,
+          preferred,
+          chunk: Math.floor(check.row / CHUNK),
+        };
+        this.need(place, place);
+        this.jump = { reveal: place };
+        return "moved";
+      }
+      const offset = offsetAtColumn(check.target.text, preferred);
+      this.#setCaret(check.target, offset, preferred);
+      this.jump = { reveal: place };
+      return "moved";
+    }
+    this.#pendingMove = undefined;
+    this.jump = { reveal: fromPlace };
+    return "moved";
+  }
+
+  /** Completes a pending caret move once its chunk arrives (#1240). */
+  #resumePendingMove(view: Ready, chunk: number) {
+    const move = this.#pendingMove;
+    if (move === undefined || move.chunk !== chunk) return;
+    this.#pendingMove = undefined;
+    if (move.kind === "horizontal") this.#moveHorizontal(view, move.origin, move.step);
+    else this.#moveVertical(view, move.from, move.column, move.preferred, move.step);
+  }
+
+  /** Resolves `stored` for the active diff view: null unified, left for a removed row side by side, and
+   * right for a two-sided line when no side was stored (#1240). */
+  #resolvedColumn(at: PickedLine, stored: Column): Column {
+    if (this.shownAs === "unified") return null;
+    if (stored !== null) return stored;
+    return at.kind === "row" && this.row(at.row)?.kind === "removed" ? "left" : "right";
+  }
+
+  /** Inspects layout `place` for the keyboard caret on `column`, or `"initial"` for initial placement
+   * (preferring the right side on two-sided rows) (#1240). */
+  #codeAt(view: Ready, place: number, column: Column | "initial"): PlaceCheck {
+    const shown = this.layout.at(place);
+    if (shown.kind === "line") {
+      const col: Column = this.shownAs === "side-by-side" ? (column === "initial" ? "right" : column) : null;
+      return {
+        kind: "code",
+        target: {
+          at: { kind: "line", file: shown.file, line: shown.new },
+          column: col,
+          text: this.line(shown.file, shown.new).text,
+          file: shown.file,
+          side: "head",
+          line: shown.new,
+        },
+      };
+    }
+    if (shown.kind === "pair") {
+      if (column === "initial") {
+        if (shown.added !== null) {
+          const right = this.#rowTarget(view, shown.added, "right");
+          if (right.kind !== "skip") return right;
+        }
+        return shown.removed === null ? { kind: "skip" } : this.#rowTarget(view, shown.removed, "left");
+      }
+      const row = column === "left" ? shown.removed : shown.added;
+      return row === null ? { kind: "skip" } : this.#rowTarget(view, row, column);
+    }
+    if (shown.kind === "row") {
+      if (this.layout.fileAt(shown.row) !== undefined || this.layout.gapAt(shown.row) !== undefined) {
+        return { kind: "skip" };
+      }
+      const col: Column = this.shownAs === "side-by-side" ? (column === "initial" ? "right" : column) : null;
+      return this.#rowTarget(view, shown.row, col);
+    }
+    return { kind: "skip" };
+  }
+
+  /** Inspects diff row `row` as a caret target on `column` (#1240). */
+  #rowTarget(view: Ready, row: number, column: Column): PlaceCheck {
+    const data = this.row(row);
+    if (data === undefined) return { kind: "unloaded", row };
+    if (data.kind === "removed") {
+      return {
+        kind: "code",
+        target: {
+          at: { kind: "row", row },
+          column,
+          text: data.text,
+          file: fileOf(view.files, row),
+          side: "base",
+          line: data.old,
+        },
+      };
+    }
+    if (data.kind === "added" || data.kind === "context") {
+      return {
+        kind: "code",
+        target: {
+          at: { kind: "row", row },
+          column,
+          text: data.text,
+          file: fileOf(view.files, row),
+          side: "head",
+          line: data.new,
+        },
+      };
+    }
+    return { kind: "skip" };
+  }
+
+  /** Places the caret on `target` at UTF-16 `offset` with `preferred` character column, syncing the word
+   * pick when on an identifier and clearing it on punctuation, whitespace or an empty line (#1240). */
+  #setCaret(target: CodeTarget, offset: number, preferred: number) {
+    this.#pendingPick = undefined;
+    this.#pendingMove = undefined;
+    this.#caret = { at: target.at, column: target.column, offset, preferred };
+    const before = this.#pick;
+    const word = wordAt(target.text, offset);
+    this.#pick =
+      word === undefined
+        ? undefined
+        : {
+            at: target.at,
+            column: target.column,
+            file: target.file,
+            side: target.side,
+            line: target.line,
+            word: target.text.slice(word.start, word.end),
+            start: word.start,
+            end: word.end,
+            caret: offset,
+          };
+    if (!samePickedWord(before, this.#pick)) this.#refreshHighlights();
   }
 
   /** Switches the active file view, clearing highlights and any pending pick on what is left
@@ -1688,7 +1991,19 @@ export class PrFilesState {
     this.#openFile(spot.file);
     if (spot.caret?.kind === "pick") {
       this.#pendingPick = undefined;
-      this.#pick = spot.caret.pick;
+      this.#pendingMove = undefined;
+      const pick = spot.caret.pick;
+      this.#pick = pick;
+      const line = this.#pickable(this.view as Ready, pick.at);
+      this.#caret =
+        pick.caret === null
+          ? undefined
+          : {
+              at: pick.at,
+              column: pick.column,
+              offset: pick.caret,
+              preferred: line === undefined ? pick.caret : columnOfOffset(line.text, pick.caret),
+            };
       this.#refreshHighlights();
     } else if (spot.caret?.kind === "column") {
       this.#pickAt(spot.at, spot.side, spot.caret.column);
@@ -2026,13 +2341,18 @@ export class PrFilesState {
    * shows on both halves of a line of context side by side. */
   pickedIn(at: PickedLine, column: Column): Picked | undefined {
     const pick = this.picked;
-    if (pick === undefined) return undefined;
-    const here =
-      at.kind === "row"
-        ? pick.at.kind === "row" && pick.at.row === at.row
-        : pick.at.kind === "line" && pick.at.file === at.file && pick.at.line === at.line;
-    if (!here || (pick.column !== null && column !== null && pick.column !== column)) return undefined;
+    if (pick === undefined || !samePickedLine(at, pick.at) || !columnMatches(pick.column, column))
+      return undefined;
     return { start: pick.start, end: pick.end, caret: pick.caret };
+  }
+
+  /** The keyboard caret's UTF-16 offset in the line `at` shows in `column`, if the caret sits on that line
+   * (#1240). */
+  caretIn(at: PickedLine, column: Column): number | undefined {
+    const caret = this.#caret;
+    if (caret === undefined || !samePickedLine(at, caret.at) || !columnMatches(caret.column, column))
+      return undefined;
+    return caret.offset;
   }
 
   /** The text of the line `at` shows, with where a lookup finds it, if it's a line of code the core sent. */
@@ -2205,6 +2525,7 @@ export class PrFilesState {
         this.pickWord(pending.at, this.#columnFor(pending.side), pending.offset, false);
       }
     }
+    this.#resumePendingMove(diff, chunk);
     jump?.rowsShown(early !== undefined);
     if (early !== undefined) return;
     const late = await spans;
@@ -2270,6 +2591,11 @@ function cycle(items: readonly number[], from: number, step: 1 | -1): number | u
   return step === 1
     ? (items.find((at) => at > from) ?? items[0])
     : (items.findLast((at) => at < from) ?? items.at(-1));
+}
+
+/** Whether a stored side-by-side column matches the rendered column (null matches either side). */
+function columnMatches(stored: Column, rendered: Column): boolean {
+  return stored === null || rendered === null || stored === rendered;
 }
 
 /** Whether two diff picks name the exact same symbol position. */

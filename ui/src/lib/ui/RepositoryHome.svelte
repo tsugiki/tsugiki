@@ -57,7 +57,7 @@
     type SidebarView,
     type WorkbenchRow,
   } from "$lib/state/workbench.svelte";
-  import { keepOnScreen, scrollerIn } from "./focus";
+  import { keepOnScreen, SCROLL_STEP, scrollerIn } from "./focus";
   import ActionPanel from "./ActionPanel.svelte";
   import HistoryBar from "./HistoryBar.svelte";
   import IssueDetail from "./IssueDetail.svelte";
@@ -100,8 +100,6 @@
   } from "./workbench-row";
   import { minuteClock } from "./clock.svelte";
 
-  /** How far ↑ or ↓ scrolls the Detail pane while the list is hidden, in CSS pixels, as a browser does. */
-  const LINE = 40;
   /** The separator between two names in a row's people, with the space Svelte trims at a block's edge. */
   const NAME_SEPARATOR = ", ";
   /** The view of every PR's diff, unified or side by side, which `Ctrl+Alt+U` switches. */
@@ -763,7 +761,8 @@
       // Only once the view the pane left has gone, as the control that goes with it drops the focus.
       focusedView = detail ?? unstored;
       await tick();
-      pane.focus();
+      const diff = shownFiles() ? pane.querySelector<HTMLElement>("[data-diff-code]") : null;
+      (diff ?? pane).focus({ preventScroll: true });
     });
   }
 
@@ -1653,7 +1652,7 @@
   function scrollDetail(step: 1 | -1) {
     const pane = detailPane();
     const scroller = scrollerIn(pane) ?? pane;
-    scroller?.scrollBy({ top: step * LINE });
+    scroller?.scrollBy({ top: step * SCROLL_STEP });
   }
 
   /** Pages the region PgDn and PgUp move by a screen, less a row, so a line stays in view to read on from. */

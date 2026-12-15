@@ -207,6 +207,15 @@ export function goesToDefinition(e: MouseEvent, os: Os): boolean {
   return os === "mac" ? e.metaKey : e.ctrlKey;
 }
 
+/** The direction key press `e` scrolls the diff viewport while the diff's code holds focus: Ctrl+Up/Down on
+ * Windows and Linux, or Option+Up/Down on macOS, where Ctrl+Up can be taken by the system (#1240). */
+export function scrollsDiffByKey(e: KeyboardEvent, os: Os): 1 | -1 | undefined {
+  if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return undefined;
+  if (e.shiftKey || e.metaKey) return undefined;
+  const ok = os === "mac" ? e.altKey && !e.ctrlKey : e.ctrlKey && !e.altKey;
+  return ok ? (e.key === "ArrowDown" ? 1 : -1) : undefined;
+}
+
 export function isTextBox(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLInputElement ||

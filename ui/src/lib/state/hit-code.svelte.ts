@@ -158,11 +158,31 @@ export class HitCode {
     return this.pick;
   }
 
-  /** Picks the word at `offset` on `line`, or once its chunk arrives if it hasn't been read yet (#1236). */
+  /** Picks the word at `offset` on `line`, or once its chunk arrives if it hasn't been read yet
+   * (#1236, #1238). */
   pickAt(line: number, offset: number): CodePick | undefined {
     const picked = this.pickWord(line, offset, false);
-    if (this.line(line) === undefined) this.#pendingPick = { line, offset };
+    const chunk = Math.floor((line - 1) / CODE_CHUNK);
+    if (
+      this.line(line) === undefined &&
+      chunk >= 0 &&
+      !this.#chunks.has(chunk) &&
+      (this.count === undefined || line <= this.count)
+    ) {
+      this.#pendingPick = { line, offset };
+    }
     return picked;
+  }
+
+  /** Whether a destination word pick is still waiting on an unread chunk (#1238). */
+  get hasPendingPick(): boolean {
+    return this.#pendingPick !== undefined;
+  }
+
+  /** Clears any destination word pick waiting on an unread chunk without changing the current pick
+   * (#1238). */
+  cancelPendingPick() {
+    this.#pendingPick = undefined;
   }
 
   /** Drops any picked word and any caret waiting on a chunk (#1236). */
@@ -242,7 +262,7 @@ export class HitCode {
     this.widest = Math.max(this.widest, widest);
     this.#chunks.set(chunk, read.data.lines);
     const pending = this.#pendingPick;
-    if (pending !== undefined && this.line(pending.line) !== undefined) {
+    if (pending !== undefined && Math.floor((pending.line - 1) / CODE_CHUNK) === chunk) {
       this.#pendingPick = undefined;
       this.pickWord(pending.line, pending.offset, false);
     }

@@ -246,21 +246,28 @@ it("reads a file it couldn't read again after a retry, and leaves one it read al
   expect(core.definitionCode).toHaveBeenCalledTimes(2);
 });
 
-it("places a caret once an unread chunk arrives, unless another pick or drop supersedes it", async () => {
+it("places a caret once an unread chunk arrives, unless another pick, drop, cancel or landing supersedes it", async () => {
   core.definitionCode.mockResolvedValue(ok({ count: 2, lines: ["x = 1", "def area(width):"] }));
   const code = new HitCode("python/cpython", atBase, 0);
 
   // Unread line: waits for chunk 0, then picks `area`.
   expect(code.pickAt(2, 6)).toBeUndefined();
+  expect(code.hasPendingPick).toBe(true);
   code.show(1, 2);
   await vi.waitFor(() => {
     expect(code.pick).toEqual({ line: 2, word: "area", start: 4, end: 8, caret: 6 });
   });
+  expect(code.hasPendingPick).toBe(false);
 
-  // Already-read line: picks at once.
+  // Already-read line: picks at once and leaves no pending pick, even when no word is there or past EOF.
   expect(code.pickAt(2, 10)).toEqual({ line: 2, word: "width", start: 9, end: 14, caret: 10 });
+  expect(code.hasPendingPick).toBe(false);
+  expect(code.pickAt(1, 2)).toBeUndefined();
+  expect(code.hasPendingPick).toBe(false);
+  expect(code.pickAt(99, 0)).toBeUndefined();
+  expect(code.hasPendingPick).toBe(false);
 
-  // A drop or restore cancels a pending caret before its chunk arrives.
+  // A drop, cancel or restore clears a pending caret before its chunk arrives.
   const waiting = new HitCode("python/cpython", atBase, 0);
   waiting.pickAt(2, 6);
   waiting.dropPick();
@@ -269,6 +276,16 @@ it("places a caret once an unread chunk arrives, unless another pick or drop sup
     expect(waiting.line(2)).toBe("def area(width):");
   });
   expect(waiting.pick).toBeUndefined();
+
+  const cancelled = new HitCode("python/cpython", atBase, 0);
+  cancelled.pickAt(2, 6);
+  cancelled.cancelPendingPick();
+  expect(cancelled.hasPendingPick).toBe(false);
+  cancelled.show(1, 2);
+  await vi.waitFor(() => {
+    expect(cancelled.line(2)).toBe("def area(width):");
+  });
+  expect(cancelled.pick).toBeUndefined();
 
   const restored = new HitCode("python/cpython", atBase, 0);
   const saved = { line: 1, word: "x", start: 0, end: 1, caret: 0 };
@@ -279,6 +296,42 @@ it("places a caret once an unread chunk arrives, unless another pick or drop sup
     expect(restored.line(2)).toBe("def area(width):");
   });
   expect(restored.pick).toEqual(saved);
+
+  // Out-of-range pending line in an arriving chunk is consumed without leaving a stuck pending pick.
+  const short = new HitCode("python/cpython", atBase, 0);
+  short.pickAt(5, 2);
+  expect(short.hasPendingPick).toBe(true);
+  short.show(1, 5);
+  await vi.waitFor(() => {
+    expect(short.count).toBe(2);
+  });
+  expect([short.hasPendingPick, short.pick]).toEqual([false, undefined]);
+
+  // Holding back a later chunk: clicking a loaded word supersedes the pending pick before that chunk arrives.
+  let deliverSecond: (value: unknown) => void = () => {};
+  core.definitionCode.mockResolvedValueOnce(
+    ok({
+      count: CODE_CHUNK + 2,
+      lines: Array.from({ length: CODE_CHUNK }, (_, i) => `first_${String(i + 1)} = 1`),
+    }),
+  );
+  core.definitionCode.mockReturnValueOnce(new Promise((resolve) => (deliverSecond = resolve)));
+  const multi = new HitCode("python/cpython", atBase, 0);
+  multi.show(1, 10);
+  await vi.waitFor(() => {
+    expect(multi.line(1)).toBe("first_1 = 1");
+  });
+  multi.pickAt(CODE_CHUNK + 1, 4);
+  expect(multi.hasPendingPick).toBe(true);
+  multi.show(CODE_CHUNK + 1, CODE_CHUNK + 2);
+  // User clicks a loaded word in chunk 0 before chunk 1 arrives.
+  multi.pickWord(1, 2, false);
+  expect(multi.hasPendingPick).toBe(false);
+  deliverSecond(ok({ count: CODE_CHUNK + 2, lines: ["def target():", "    pass"] }));
+  await vi.waitFor(() => {
+    expect(multi.line(CODE_CHUNK + 1)).toBe("def target():");
+  });
+  expect(multi.pick).toEqual({ line: 1, word: "first_1", start: 0, end: 7, caret: 2 });
 });
 
 it("reads live scrollTop while attached and keeps the last value on detach", () => {

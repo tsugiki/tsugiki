@@ -725,10 +725,10 @@ impl Store {
         number: u32,
     ) -> Result<Option<PendingCommentClose>, Error> {
         let repository = repository.clone();
-        let read = self.call(move |connection| {
+        let read = move |connection: &mut Connection| {
             unsent::pending_comment_close(connection, &repository, number)
-        })?;
-        read.map_err(saying(CANT_READ))
+        };
+        self.call(read)?.map_err(saying(CANT_READ))
     }
 
     /// Persisted unfinished follow-up closes (`ready` or `checking`), oldest first (#397).

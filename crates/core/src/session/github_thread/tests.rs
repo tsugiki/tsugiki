@@ -823,3 +823,81 @@ fn follow_up_close_queue_handles_unknown_offline_and_store_errors() {
     assert_eq!(err.kind, ErrorKind::Conflict);
     db.close();
 }
+
+#[test]
+fn online_write_drains_pending_read_backs_first() {
+    use crate::fetching::CheckingWrite;
+    use crate::github::testing::reply_ok;
+    use serde_json::json;
+
+    let (_tx, rx) = mpsc::channel();
+    let refreshes = make_refreshes(rx);
+    let db = OpenStore::new("github-thread-drain-read-backs");
+    let now = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
+    let empty_read_back = reply_ok(
+        &json!({
+            "data": {"node": {"comments": {
+                "nodes": [],
+                "pageInfo": {"hasPreviousPage": false, "startCursor": null}
+            }}}
+        })
+        .to_string(),
+    );
+    let (script, asked) = Scripted::new(vec![empty_read_back]);
+    let github = github(script);
+    let mut board = quiet_board();
+    let mut syncs = Syncs::default();
+    let mut queue = ReadBackQueue::default();
+    queue.writes.push_back(PendingWrite {
+        item: Item {
+            repository: cpython(),
+            number: 7,
+        },
+        sent_at: now,
+        wait: None,
+        read_back: ReadBack::Comment {
+            revision: UnsentRevision::new(1),
+            subject: NodeId::new("I_7".to_owned()),
+            account: None,
+            since: now,
+            body: "Waiting".to_owned(),
+            close: None,
+        },
+    });
+    let (reply, answer) = mpsc::channel();
+    queue.write(
+        ThreadParts {
+            board: &mut board,
+            store: &db.store,
+            github: &github,
+        },
+        WriteContext {
+            refreshes: &refreshes,
+            syncs: &mut syncs,
+            status_due: Instant::now(),
+        },
+        (
+            &db.reader,
+            WriteAsk {
+                item: Item {
+                    repository: cpython(),
+                    number: 8,
+                },
+                action: WriteAction::Close(CloseAction::Completed),
+                sent_at: now,
+                wait: WriteWait {
+                    reply,
+                    checking: CheckingWrite(None),
+                },
+            },
+        ),
+    );
+    assert!(queue.writes.is_empty());
+    assert_eq!(asked.recv().unwrap().0, "ReadBackComment");
+    // Item 8 has no stored node ID, so the write fails locally after draining #7's read-back.
+    assert_eq!(
+        answer.recv().unwrap().unwrap_err().kind,
+        ErrorKind::Conflict
+    );
+    db.close();
+}

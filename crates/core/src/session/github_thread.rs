@@ -982,21 +982,19 @@ impl ReadBackQueue {
                 );
                 return;
             }
-            if parts.github.points_back().is_none() {
-                self.retry_at = None;
-                while self.check_next(
-                    ThreadParts {
-                        board: parts.board,
-                        store: parts.store,
-                        github: parts.github,
-                    },
-                    WriteContext {
-                        refreshes: context.refreshes,
-                        syncs: context.syncs,
-                        status_due: context.status_due,
-                    },
-                ) {}
-            }
+            self.retry_at = None;
+            while self.check_next(
+                ThreadParts {
+                    board: parts.board,
+                    store: parts.store,
+                    github: parts.github,
+                },
+                WriteContext {
+                    refreshes: context.refreshes,
+                    syncs: context.syncs,
+                    status_due: context.status_due,
+                },
+            ) {}
         }
         if let Some(check) = send_write(parts, context, (reader, ask)) {
             self.writes.push_back(check);
@@ -1355,15 +1353,13 @@ fn send_close_action(
                 })
         };
         match write::close_item(&env, (item, &close), before_send) {
-            Ok(observed) => {
-                keep_close(
-                    board,
-                    store,
-                    context,
-                    (item, observed, Some(sent_at), CloseRowUpdate::Clear),
-                )?;
-                Ok(None)
-            }
+            Ok(observed) => keep_close(
+                board,
+                store,
+                context,
+                (item, observed, Some(sent_at), CloseRowUpdate::Clear),
+            )
+            .map(|()| None),
             Err(write::SendFailure::Unconfirmed { subject, .. }) => {
                 if tracked_comment_close {
                     board.changed(&written_item(item));

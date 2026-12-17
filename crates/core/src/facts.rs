@@ -4,6 +4,7 @@
 //! needs neither.
 
 pub mod activity;
+pub mod checks;
 pub mod filters;
 pub mod inbox_search;
 pub mod issue_content;

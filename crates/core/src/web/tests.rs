@@ -27,6 +27,12 @@ fn anything_else_is_refused() {
 }
 
 #[test]
+fn a_refused_web_address_does_not_deserialize() {
+    let problem = serde_json::from_str::<WebAddress>("\"javascript:alert(1)\"").unwrap_err();
+    assert!(problem.to_string().contains("web links"));
+}
+
+#[test]
 fn an_item_has_its_page_on_github() {
     let cpython = crate::testing::cpython();
     let page = |item| WebAddress::of_item(&cpython, item);

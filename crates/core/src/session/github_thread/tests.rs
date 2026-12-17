@@ -4,6 +4,9 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use super::*;
+use crate::facts::checks::{Check, CheckOutcome, PrChecks};
+use crate::facts::pull_requests::CiState;
+use crate::github::pull_request_content::ChecksRead;
 use crate::github::testing::{RATE_LIMIT, Scripted, filter_page, github};
 use crate::mirror::HeardRequests;
 use crate::status::testing::quiet_board;
@@ -899,5 +902,56 @@ fn online_write_drains_pending_read_backs_first() {
         answer.recv().unwrap().unwrap_err().kind,
         ErrorKind::Conflict
     );
+    db.close();
+}
+
+#[test]
+fn keeping_a_prs_conversation_also_keeps_its_checks() {
+    let db = OpenStore::new("github-thread-checks");
+    let item = Item {
+        repository: cpython(),
+        number: 7,
+    };
+    let content = crate::workbench::pr_view::testing::reviewed();
+    let checks = PrChecks {
+        head: content.head.clone().unwrap(),
+        headline: "Fix the crash".to_owned(),
+        parents: 1,
+        state: Some(CiState::Pending),
+        checks: vec![Check {
+            name: "Tests / Ubuntu".to_owned(),
+            outcome: CheckOutcome::Running,
+            details_url: None,
+            started_at: None,
+            completed_at: None,
+        }],
+    };
+    let mut board = quiet_board();
+    let keep = |board: &mut StatusBoard, checks: ChecksRead| {
+        keep_conversation(
+            board,
+            &db.store,
+            &item,
+            Content::PullRequest(Box::new((
+                crate::workbench::pr_view::testing::reviewed(),
+                OffsetDateTime::UNIX_EPOCH,
+                MergeObservation::default(),
+                checks,
+            ))),
+        )
+    };
+
+    assert!(keep(&mut board, ChecksRead::Known(checks.clone())).is_some());
+    assert_eq!(
+        db.reader.pull_request_checks(&cpython(), 7).unwrap(),
+        Some(checks.clone())
+    );
+    assert!(keep(&mut board, ChecksRead::NotAsked).is_some());
+    assert_eq!(
+        db.reader.pull_request_checks(&cpython(), 7).unwrap(),
+        Some(checks.clone())
+    );
+    assert!(keep(&mut board, ChecksRead::Unavailable).is_some());
+    assert_eq!(db.reader.pull_request_checks(&cpython(), 7).unwrap(), None);
     db.close();
 }

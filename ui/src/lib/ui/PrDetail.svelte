@@ -24,6 +24,7 @@
   import { prIcon } from "./octicons";
   import PaneEdge from "./PaneEdge.svelte";
   import PersonLink from "./PersonLink.svelte";
+  import { checkGroups, checksSummary, checkWords } from "./pr-checks";
   import Rail from "./Rail.svelte";
   import RailFiles from "./RailFiles.svelte";
   import RailSearch from "./RailSearch.svelte";
@@ -89,6 +90,15 @@
   // Svelte sets each to null as its element goes.
   let section = $state<HTMLElement | null>(null);
   let panel = $state<HTMLElement | null>(null);
+  /** Whether the header's CI summary is open to its checks (#1256). */
+  let checksOpen = $state(false);
+  const offline = $derived(repositoryState?.connection === "offline");
+  $effect(() => {
+    void pr.number;
+    untrack(() => {
+      checksOpen = false;
+    });
+  });
   /** The rail's tabs, each with the pane it draws. Derived, so that a count a tab takes from the PR, as
    * #413's Review will, follows it. */
   const railTabs: Readonly<Record<RailTabId, RailTab>> = $derived({
@@ -205,6 +215,7 @@
   {:else if pr.view}
     {@const view = pr.view}
     {@const stale = staleReviewLine(view.your_review, view.shares_review_of)}
+    {@const ciSummary = checksSummary(view.checks, view.ci, offline)}
     <h2 class="title-line">
       <span class="state-icon"><StateIcon icon={prIcon(view)} /></span>
       <button
@@ -218,7 +229,18 @@
       <b
         >{#if view.author}<PersonLink login={view.author} onopen={onperson} />{:else}deleted user{/if}</b
       >
-      <StateWords row={view} />{#if view.totals != null}{@const totals = view.totals}
+      <StateWords
+        row={view}
+        ci={ciSummary
+          ? {
+              word: ciSummary,
+              expanded: checksOpen,
+              onclick: () => {
+                checksOpen = !checksOpen;
+              },
+            }
+          : undefined}
+      />{#if view.totals != null}{@const totals = view.totals}
         <span class="totals"
           ><ChangeCounts
             change={{
@@ -229,6 +251,33 @@
           />{` · ${counted(totals.changed_files, "file", "files")}`}</span
         >{/if}
     </p>
+    {#if checksOpen && view.checks && view.checks.checks.length > 0}
+      <div class="checks-panel" role="region" aria-label="Checks">
+        {#each checkGroups(view.checks.checks) as group (group.name)}
+          <section class="check-group">
+            <h3>
+              <span>{group.name}</span>
+              <span class="check-count">{group.checks.length}</span>
+            </h3>
+            <ul>
+              {#each group.checks as check, index (index)}
+                <li>
+                  <span class={`check-outcome ${check.outcome}`}>{checkWords(check.outcome)}</span>
+                  {#if check.details_url}
+                    {@const url = check.details_url}
+                    <button type="button" class="link check-name" onclick={() => void links.openLink(url)}
+                      >{check.name}</button
+                    >
+                  {:else}
+                    <span class="check-name">{check.name}</span>
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+          </section>
+        {/each}
+      </div>
+    {/if}
     <!-- A PR no Issue's tree holds offers the actions of the item it shows: its own, or the Standalone PR's
          over its Backport (#1077). A PR in an Issue's tree shows only Mark Seen, as its `gh-N` crumb opens
          the Issue view, where the Issue's buttons are. -->
@@ -510,5 +559,64 @@
 
   .stale button {
     flex: none;
+  }
+
+  .checks-panel {
+    margin: 8px 16px 0;
+    padding: 8px 12px;
+    font-size: 12px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+  }
+
+  .check-group + .check-group {
+    margin-top: 8px;
+  }
+
+  .check-group h3 {
+    margin: 0 0 4px;
+    font-size: 12px;
+  }
+
+  .check-count {
+    margin-left: 4px;
+    color: var(--fg-muted);
+  }
+
+  .check-group ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .check-group li {
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+    padding: 2px 0;
+  }
+
+  .check-outcome {
+    flex: none;
+    min-width: 90px;
+    color: var(--fg-muted);
+  }
+
+  .check-outcome.failed,
+  .check-outcome.timed_out,
+  .check-outcome.cancelled,
+  .check-outcome.action_required,
+  .check-outcome.startup_failure,
+  .check-outcome.stale,
+  .check-outcome.error {
+    color: var(--danger);
+  }
+
+  .check-outcome.passed {
+    color: var(--state-open);
+  }
+
+  .check-name {
+    overflow-wrap: anywhere;
   }
 </style>

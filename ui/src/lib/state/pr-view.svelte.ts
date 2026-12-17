@@ -2,7 +2,10 @@
 // code.
 import {
   commands,
+  type Check_Serialize,
+  type CheckOutcome,
   type HoldingIssue,
+  type PrChecks_Serialize,
   type PrView_Serialize,
   type PullRequestContent_Serialize,
   type ReviewState as ReviewStateData,
@@ -20,6 +23,9 @@ import { type Match, TextSearchState } from "./text-search.svelte";
 import type { Stop } from "./workbench.svelte";
 
 export type PrView = PrView_Serialize;
+export type Check = Check_Serialize;
+export type { CheckOutcome };
+export type PrChecks = PrChecks_Serialize;
 /** A PR's description, recent comments and Reviews. */
 export type PullRequestContent = PullRequestContent_Serialize;
 export type Review = Review_Serialize;

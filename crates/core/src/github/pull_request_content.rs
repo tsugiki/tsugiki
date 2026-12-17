@@ -1,14 +1,18 @@
 //! A PR's Conversation: its description and recent comments, and its Reviews with a line for each thread a
 //! Review started (#156). Files shows the threads themselves under their code (#184).
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Deserializer};
 use time::OffsetDateTime;
 
 use super::GitHub;
+use super::checks::{self, DetailedLastCommitWire};
 use super::issue_content::{IssueWire, MinimizedWire, Thread, big_int};
-use super::pull_requests::{Person, RateLimit};
+use super::pull_requests::{Nodes, Person, RateLimit};
 use crate::error::Error;
 use crate::facts::CommitSha;
+use crate::facts::checks::PrChecks;
 use crate::facts::issue_content::Comment;
 use crate::facts::pull_request_content::{
     Anchor, DiffHunk, Opening, PullRequestContent, Resolution, Review, ReviewId, Side, Subject,
@@ -159,6 +163,8 @@ pub(super) struct PullRequestWire {
     mergeable: Option<MergeableState>,
     reviews: ReviewsWire,
     review_threads: ThreadsWire,
+    #[serde(default)]
+    last_commit: Option<Nodes<DetailedLastCommitWire>>,
 }
 
 /// The first line of `text` with words in it, cut to [`FIRST_WORDS`] characters.
@@ -285,6 +291,16 @@ impl From<PullRequestWire> for PullRequestContent {
     }
 }
 
+/// The PR head's checks a Conversation read brought.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChecksRead {
+    /// The read didn't ask for them.
+    NotAsked,
+    /// The read asked, but GitHub wouldn't give a page.
+    Unavailable,
+    Known(PrChecks),
+}
+
 /// A PR's Conversation as GitHub gave it, and the points GitHub has left.
 #[derive(Debug)]
 pub struct PullRequestRead {
@@ -294,31 +310,121 @@ pub struct PullRequestRead {
     pub updated_at: OffsetDateTime,
     /// The commit pair and `mergeable` state read with this Conversation, for the PR's merge conflict cache.
     pub merge: MergeObservation,
+    /// The PR head's checks, or why the read has none.
+    pub checks: ChecksRead,
     pub rate_limit: RateLimit,
 }
 
 impl GitHub {
-    /// PR `number`'s Conversation: its description, recent comments and Reviews.
+    /// PR `number`'s Conversation: its description, recent comments, Reviews and its head's checks.
     pub fn pull_request_content(
         &self,
         repository: &RepositoryName,
         number: u32,
     ) -> Result<PullRequestRead, Error> {
-        let (wire, rate_limit): (PullRequestWire, RateLimit) =
-            self.conversation(Thread::PullRequest, repository, number)?;
+        self.pull_request_read(repository, number, Thread::PullRequest)
+    }
+
+    /// PR `number`'s Conversation without its checks, for a read-ahead that only wants the Conversation.
+    pub(crate) fn pull_request_conversation(
+        &self,
+        repository: &RepositoryName,
+        number: u32,
+    ) -> Result<PullRequestRead, Error> {
+        self.pull_request_read(repository, number, Thread::PullRequestConversation)
+    }
+
+    fn pull_request_read(
+        &self,
+        repository: &RepositoryName,
+        number: u32,
+        thread: Thread,
+    ) -> Result<PullRequestRead, Error> {
+        let (mut wire, mut rate_limit): (PullRequestWire, RateLimit) =
+            self.conversation(thread, repository, number)?;
         let updated_at = wire.updated_at;
         let merge = MergeObservation {
             head: CommitSha::parse(&wire.head_ref_oid),
             base: wire.base_ref_oid.as_deref().and_then(CommitSha::parse),
             mergeable: wire.mergeable,
         };
+        let checks = if thread.with_checks() {
+            let first = wire
+                .last_commit
+                .take()
+                .unwrap_or(Nodes { nodes: Vec::new() });
+            match self.all_checks(ChecksWalk {
+                repository,
+                number,
+                head_fallback: &wire.head_ref_oid,
+                last_commit: first,
+                rate_limit: &mut rate_limit,
+            }) {
+                Some(checks) => ChecksRead::Known(checks),
+                None => ChecksRead::Unavailable,
+            }
+        } else {
+            ChecksRead::NotAsked
+        };
         Ok(PullRequestRead {
             updated_at,
             content: wire.into(),
             merge,
+            checks,
             rate_limit,
         })
     }
+
+    /// Reads all pages of PR `number`'s checks after `last_commit`. Gives `None` if a later page names
+    /// another head or GitHub won't give it.
+    fn all_checks(&self, walk: ChecksWalk<'_>) -> Option<PrChecks> {
+        let ChecksWalk {
+            repository,
+            number,
+            head_fallback,
+            last_commit,
+            rate_limit,
+        } = walk;
+        let mut read = checks::first_page(head_fallback, last_commit)?;
+        let mut seen = HashSet::new();
+        while let Some(cursor) = read.next.take() {
+            if !seen.insert(cursor.clone()) {
+                log::warn!("GitHub gave PR #{number} in {repository} the same checks cursor twice");
+                return None;
+            }
+            let page = match self.pull_request_checks_page(repository, number, &cursor) {
+                Ok(page) => page,
+                Err(problem) => {
+                    log::warn!(
+                        "GitHub wouldn't give PR #{number} in {repository} another page of checks: {}",
+                        problem.message
+                    );
+                    return None;
+                }
+            };
+            *rate_limit = page.rate_limit;
+            if page.head.as_ref() != Some(&read.checks.head) {
+                return None;
+            }
+            if page.state.is_some() {
+                read.checks.state = page.state;
+            }
+            read.checks.checks.extend(page.checks);
+            checks::sort_checks(&mut read.checks.checks);
+            read.next = page.next;
+        }
+        Some(read.checks)
+    }
+}
+
+/// The repository, head and first page that reading a PR's remaining check pages needs, with where to put
+/// the points of those pages.
+struct ChecksWalk<'a> {
+    repository: &'a RepositoryName,
+    number: u32,
+    head_fallback: &'a str,
+    last_commit: Nodes<DetailedLastCommitWire>,
+    rate_limit: &'a mut RateLimit,
 }
 
 #[cfg(test)]

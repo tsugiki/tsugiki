@@ -5,6 +5,7 @@
 
 mod action_history;
 mod activity;
+mod checks;
 mod columns;
 mod failed_checks;
 mod file;
@@ -51,6 +52,7 @@ use crate::error::{Error, ErrorKind};
 use crate::facts::activity::{
     ActionHistory, ActionHistoryPage, ActivityFacts, ItemActivity, ItemKey, ShowMuted,
 };
+use crate::facts::checks::PrChecks;
 use crate::facts::filters::FilterResults;
 use crate::facts::inbox_search::InboxSearch;
 use crate::facts::issue_content::{IssueComment, IssueContent};
@@ -617,6 +619,30 @@ impl Store {
         let repository = repository.clone();
         let saved =
             self.call(move |connection| failed_checks::save(connection, &repository, &read))?;
+        saved.map_err(saying(CANT_WRITE))
+    }
+
+    /// Replaces the detailed checks kept for PR `number` with `checks` (#1256).
+    pub fn save_pull_request_checks(
+        &self,
+        repository: &RepositoryName,
+        number: u32,
+        checks: PrChecks,
+    ) -> Result<(), Error> {
+        let repository = repository.clone();
+        let saved =
+            self.call(move |connection| checks::save(connection, &repository, number, &checks))?;
+        saved.map_err(saying(CANT_WRITE))
+    }
+
+    /// Forgets the detailed checks kept for PR `number` when a read couldn't get them (#1256).
+    pub fn forget_pull_request_checks(
+        &self,
+        repository: &RepositoryName,
+        number: u32,
+    ) -> Result<(), Error> {
+        let repository = repository.clone();
+        let saved = self.call(move |connection| checks::forget(connection, &repository, number))?;
         saved.map_err(saying(CANT_WRITE))
     }
 
@@ -1558,6 +1584,12 @@ impl Snapshot<'_> {
         pull_request_content::read(transaction, repository, number).map_err(saying(CANT_READ))
     }
 
+    /// PR `number`'s detailed checks, once Tsugiki has read them for its current head.
+    pub fn pull_request_checks(&self, number: u32) -> Result<Option<PrChecks>, Error> {
+        let (transaction, repository) = (&self.transaction, &self.repository);
+        checks::read(transaction, repository, number).map_err(saying(CANT_READ))
+    }
+
     /// Saved Unsent text or active uncertain check for `place` in this Repository (#394).
     pub fn unsent_text(&self, place: &UnsentPlace) -> Result<Option<SavedUnsent>, Error> {
         unsent::read(&self.transaction, &self.repository, place).map_err(saying(CANT_READ))
@@ -1598,6 +1630,18 @@ impl StoreReader {
             };
             Ok(Some((pr, snapshot.pull_request_content(number)?)))
         })
+    }
+
+    /// PR `number`'s detailed checks, once Tsugiki has read them for its current head (#1256).
+    #[cfg(test)]
+    pub fn pull_request_checks(
+        &self,
+        repository: &RepositoryName,
+        number: u32,
+    ) -> Result<Option<PrChecks>, Error> {
+        let repository = repository.clone();
+        let read = self.call(move |connection| checks::read(connection, &repository, number))?;
+        read.map_err(saying(CANT_READ))
     }
 
     /// Whether the store marks `repository` as one the token can't write to (#398).

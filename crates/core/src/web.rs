@@ -26,6 +26,13 @@ pub enum GitHubItem {
 #[serde(transparent)]
 pub struct WebAddress(String);
 
+impl<'de> Deserialize<'de> for WebAddress {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Self::parse(&text).map_err(|problem| serde::de::Error::custom(problem.message))
+    }
+}
+
 impl WebAddress {
     /// Reads a link, and refuses anything but an `http` or `https` address with a host. An address that names
     /// a user or a password can pass for another site, so that's refused too.

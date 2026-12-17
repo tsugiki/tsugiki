@@ -212,6 +212,17 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
         show "Merge conflicts" in the PR header, on Standalone PR rows in the Issue list (with or without
         Needs attention), and on Origin PR and Backport rows in the PR tree (folded Backports included);
         closed and merged PRs hide it.
+      - A PR's CI word in the header is a button that opens its checks (#1256). While checks are pending it
+        says GitHub's overall verdict with how many checks finished, as `CI · 7 of 12 checks finished` or
+        `CI failed · 3 of 12 checks finished`; once all finish it gives the verdict and count, as
+        `CI passed · 12 checks`. The count covers the checks GitHub reports for the PR's head, external
+        status checks included, across its pages. While no detailed checks are known, the header keeps the
+        overall state word. The button shows on both tabs and opens a panel under the
+        byline: checks grouped under **Failed**, **In progress** and **Finished** in that order, each with
+        its count and empty groups left out. Each row says what happened (such as Failed, Timed out,
+        Running, Queued, Passed, Skipped or Cancelled), and its name opens the check on GitHub when GitHub
+        gives a details address. Offline, cached details for the current head stay on show and the summary
+        ends with `last known`.
       - After the state words, the PR header gives GitHub's totals for the whole PR, as
         `+120 −48 · 7 files`, or `1 file` for one, with a readable label on each count naming its additions
         or deletions. They come from the PR's saved facts without waiting for the local mirror, and cover

@@ -27,13 +27,15 @@ use crate::repository::RepositoryName;
 pub(super) enum Thread {
     Issue,
     PullRequest,
+    /// A PR's Conversation read ahead without its checks.
+    PullRequestConversation,
 }
 
 impl Thread {
     const fn operation(self) -> &'static str {
         match self {
             Self::Issue => "FetchIssueContent",
-            Self::PullRequest => "FetchPullRequestContent",
+            Self::PullRequest | Self::PullRequestConversation => "FetchPullRequestContent",
         }
     }
 
@@ -41,33 +43,70 @@ impl Thread {
     const fn field(self) -> &'static str {
         match self {
             Self::Issue => "issue",
-            Self::PullRequest => "pullRequest",
+            Self::PullRequest | Self::PullRequestConversation => "pullRequest",
         }
     }
 
     const fn noun(self) -> &'static str {
         match self {
             Self::Issue => "Issue",
-            Self::PullRequest => "PR",
+            Self::PullRequest | Self::PullRequestConversation => "PR",
         }
     }
 
-    const fn more_fields(self) -> &'static str {
+    pub(super) const fn with_checks(self) -> bool {
+        matches!(self, Self::PullRequest)
+    }
+
+    fn more_fields(self) -> String {
         match self {
-            Self::Issue => EVENTS_FIELDS,
-            Self::PullRequest => super::pull_request_content::REVIEW_FIELDS,
+            Self::Issue => EVENTS_FIELDS.to_owned(),
+            Self::PullRequest | Self::PullRequestConversation => format!(
+                "{} {}",
+                super::pull_request_content::REVIEW_FIELDS,
+                super::checks::detailed_fields()
+            ),
         }
     }
 
+    /// The variables of `query`. Only a PR's query declares `withChecks`, so only it passes the variable.
+    fn variables(self, repository: &RepositoryName, number: u32) -> serde_json::Value {
+        match self {
+            Self::Issue => json!({
+                "owner": repository.owner(),
+                "name": repository.name(),
+                "number": number,
+            }),
+            Self::PullRequest | Self::PullRequestConversation => json!({
+                "owner": repository.owner(),
+                "name": repository.name(),
+                "number": number,
+                "withChecks": self.with_checks(),
+            }),
+        }
+    }
+
+    /// The query for `number`'s Conversation. A PR's query asks for its last commit's checks only when its
+    /// `withChecks` variable is true, so a read-ahead that doesn't need them skips them.
     pub(super) fn query(self) -> String {
-        format!(
-            "query {}($owner: String!, $name: String!, $number: Int!) {{ \
-             repository(owner: $owner, name: $name) {{ {}(number: $number) {{ {CONVERSATION_FIELDS}{} }} }} \
-             {RATE_LIMIT_FIELDS} }} {COMMENT_FRAGMENT}",
-            self.operation(),
-            self.field(),
-            self.more_fields(),
-        )
+        match self {
+            Self::Issue => format!(
+                "query {}($owner: String!, $name: String!, $number: Int!) {{ \
+                 repository(owner: $owner, name: $name) {{ {}(number: $number) {{ {CONVERSATION_FIELDS}{} }} }} \
+                 {RATE_LIMIT_FIELDS} }} {COMMENT_FRAGMENT}",
+                self.operation(),
+                self.field(),
+                self.more_fields(),
+            ),
+            Self::PullRequest | Self::PullRequestConversation => format!(
+                "query {}($owner: String!, $name: String!, $number: Int!, $withChecks: Boolean!) {{ \
+                 repository(owner: $owner, name: $name) {{ {}(number: $number) {{ {CONVERSATION_FIELDS}{} }} }} \
+                 {RATE_LIMIT_FIELDS} }} {COMMENT_FRAGMENT}",
+                self.operation(),
+                self.field(),
+                self.more_fields(),
+            ),
+        }
     }
 }
 
@@ -663,14 +702,11 @@ impl GitHub {
             #[serde(alias = "pullRequest")]
             issue: Option<W>,
         }
+        let variables = thread.variables(repository, number);
         let data: Data<W> = self.query(&Request {
             operation: thread.operation(),
             query: thread.query().into(),
-            variables: json!({
-                "owner": repository.owner(),
-                "name": repository.name(),
-                "number": number,
-            }),
+            variables,
         })?;
         let read = data.repository.issue.ok_or_else(|| {
             Error::new(

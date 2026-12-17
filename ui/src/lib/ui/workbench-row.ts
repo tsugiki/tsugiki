@@ -185,7 +185,7 @@ export const hasMergeConflicts = (row: Pick<WorkbenchRow, "state" | "merge_confl
 export type WordTone = "request" | "bad" | "good" | "plain";
 
 /** A word of a PR's state, and what its hover says, if it says more. */
-export type StateWord = { words: string; tone: WordTone; hover?: string; role?: "note" };
+export type StateWord = { words: string; tone: WordTone; hover?: string; role?: "note"; ci?: boolean };
 
 const fileCount = (count: number) => counted(count, "file", "files");
 
@@ -281,15 +281,22 @@ const CI_TONES: Record<CiState, WordTone> = {
   SUCCESS: "good",
 };
 
-/** A PR's state words in the Issue view and the PR view: its state, CI and where the user stands on it. */
-export function prStateWords(row: WorkbenchRow): StateWord[] {
+/** GitHub's overall CI verdict as a state word, and its tone. */
+export const ciWord = (ci: CiState): string => CI[ci];
+export const ciTone = (ci: CiState): WordTone => CI_TONES[ci];
+
+/** A PR's state words in the Issue view and the PR view: its state, CI and where the user stands on it.
+ * `ciOverride` replaces the overall CI word, or removes it when null. */
+export function prStateWords(row: WorkbenchRow, ciOverride?: StateWord | null): StateWord[] {
+  const ci =
+    ciOverride === undefined ? (row.ci ? { words: ciWord(row.ci), tone: ciTone(row.ci) } : null) : ciOverride;
   return [
     { words: STATES[row.state], tone: "plain" as const },
     ...(showsAsDraft(row) ? [{ words: "Draft", tone: "plain" as const }] : []),
     ...(hasMergeConflicts(row)
       ? [{ words: MERGE_CONFLICTS, tone: "bad" as const, role: "note" as const }]
       : []),
-    ...(row.ci ? [{ words: CI[row.ci], tone: CI_TONES[row.ci] }] : []),
+    ...(ci ? [{ ...ci, ...(ciOverride !== undefined ? { ci: true } : {}) }] : []),
     ...(row.reasons.includes("review_request")
       ? [{ words: REASONS.review_request, tone: "request" as const }]
       : []),

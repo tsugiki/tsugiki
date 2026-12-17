@@ -160,7 +160,7 @@ const LAYERS: &[Layer] = &[
     },
     Layer {
         module: "facts",
-        uses: &["filters", "login", "repository"],
+        uses: &["filters", "login", "repository", "web"],
         why: "Holds the facts `work` judges: what `github` parses, the patch-ids the Mirror worker reads, \
               and the bundles the store fills. They belong to neither the client nor the store, so a module \
               that judges facts needs neither. A bundle names each Filter's results by its query, and an \
@@ -188,6 +188,7 @@ const LAYERS: &[Layer] = &[
             "read_only",
             "repository",
             "token",
+            "web",
         ],
         why: "Sends the token with each request, runs a Filter's search, parses what GitHub answers into \
               `facts` through the Repository's Conventions, and sends a write only for a writable \

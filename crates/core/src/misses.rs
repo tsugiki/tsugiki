@@ -168,9 +168,9 @@ impl Miss {
 }
 
 impl StartupBreakdown {
-    /// The phases one after another, each with its start offset and duration.
+    /// The phases by start time, each with its start offset and duration.
     fn line(&self) -> String {
-        let mut parts = Vec::new();
+        let mut parts: Vec<(f64, String)> = Vec::new();
         for (name, phase) in [
             ("webview navigation", self.webview_navigation),
             ("window and webview setup", Some(self.window)),
@@ -194,24 +194,38 @@ impl StartupBreakdown {
             ),
         ] {
             if let Some(phase) = phase {
-                parts.push(format!(
-                    "{name} started at {:.1} ms and took {:.1} ms",
-                    phase.start_ms, phase.duration_ms
+                parts.push((
+                    phase.start_ms,
+                    format!(
+                        "{name} started at {:.1} ms and took {:.1} ms",
+                        phase.start_ms, phase.duration_ms
+                    ),
                 ));
             }
         }
         if let Some(ms) = self.first_request_ms {
-            parts.push(format!("first Workbench request at {ms:.1} ms"));
+            parts.push((ms, format!("first Workbench request at {ms:.1} ms")));
         }
-        parts.push(format!(
-            "first Workbench query started at {:.1} ms and took {:.1} ms",
-            self.first_query.start_ms, self.first_query.duration_ms
+        parts.push((
+            self.first_query.start_ms,
+            format!(
+                "first Workbench query started at {:.1} ms and took {:.1} ms",
+                self.first_query.start_ms, self.first_query.duration_ms
+            ),
         ));
-        parts.push(format!(
-            "rows to a usable Workbench started at {:.1} ms and took {:.1} ms",
-            self.render.start_ms, self.render.duration_ms
+        parts.push((
+            self.render.start_ms,
+            format!(
+                "rows to a usable Workbench started at {:.1} ms and took {:.1} ms",
+                self.render.start_ms, self.render.duration_ms
+            ),
         ));
-        parts.join("; ")
+        parts.sort_by(|a, b| a.0.total_cmp(&b.0));
+        parts
+            .into_iter()
+            .map(|(_, part)| part)
+            .collect::<Vec<_>>()
+            .join("; ")
     }
 }
 

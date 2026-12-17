@@ -69,8 +69,9 @@ and then their colors follow ([#158](https://github.com/tsugiki/tsugiki/issues/1
   usable Workbench marker. It also records the first Workbench request's offset when a later query's answer
   reaches the Workbench first. The phases share one monotonic timeline, so the native and webview offsets
   line up, and they can overlap as the database opens while a query waits for it. The HUD's Start-up row
-  keeps the total and expands to show the same start offsets and durations the log has, after start-up has
-  finished whether or not the HUD was showing then. An idle window does no work for this. The HUD's timers
+  keeps the total and expands to show the same start offsets and durations the log has, in start-time order,
+  after start-up has finished whether or not the HUD was showing then. An idle window does no work for this.
+  The HUD's timers
   run only around a query, a click or a launch, and the browser reports slow keys and long frames itself
   (the Event Timing API and `long-animation-frame` entries, which report nothing under 50 ms). WebView2 has
   both reports and WKWebView neither, so on macOS only the HUD's timers log. A line names no key, and the

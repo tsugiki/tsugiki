@@ -108,10 +108,10 @@ it("expands Start-up after start-up completed while hidden, showing the retained
   expect(screen.queryByText(/^Webview navigation/)).toBeNull();
   await fireEvent.click(screen.getByRole("button", { name: "Start-up" }));
   const details = [
-    "Webview navigation started at 195.0 ms and took 40.0 ms",
     "Window and webview setup started at 0.0 ms and took 100.0 ms",
     "Core and database readiness started at 100.0 ms and took 150.0 ms",
     "Window shown to home request started at 100.0 ms and took 105.0 ms",
+    "Webview navigation started at 195.0 ms and took 40.0 ms",
     "Home request started at 205.0 ms and took 10.0 ms",
     "Home reply to Workbench listeners started at 215.0 ms and took 5.0 ms",
     "Workbench listener registration started at 220.0 ms and took 5.0 ms",
@@ -120,9 +120,7 @@ it("expands Start-up after start-up completed while hidden, showing the retained
     "First Workbench query started at 265.0 ms and took 40.0 ms",
     "Rows to a usable Workbench started at 305.0 ms and took 90.0 ms",
   ];
-  for (const detail of details) {
-    expect(screen.getByText(detail)).toBeTruthy();
-  }
+  expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual(details);
 });
 
 it("expands Start-up with no phases before start-up and only the phases it has", async () => {

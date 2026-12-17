@@ -64,7 +64,7 @@ fn a_startup_names_the_webview_phases_and_first_request_when_it_has_them() {
         "core_database": {"start_ms": 100, "duration_ms": 150},
         "first_query": {"start_ms": 320.5, "duration_ms": 40},
         "render": {"start_ms": 360.5, "duration_ms": 120},
-        "webview_navigation": {"start_ms": -20, "duration_ms": 130},
+        "webview_navigation": {"start_ms": 105.5, "duration_ms": 130},
         "window_shown_to_home_request": {"start_ms": 100, "duration_ms": 62.4},
         "home_request": {"start_ms": 162.4, "duration_ms": 16},
         "home_reply_to_listeners": {"start_ms": 178.4, "duration_ms": 24.8},
@@ -73,10 +73,10 @@ fn a_startup_names_the_webview_phases_and_first_request_when_it_has_them() {
         "first_request_ms": 230.2}}"#;
     assert_eq!(
         line(json),
-        "Start-up to a usable Workbench took 812 ms: webview navigation started at -20.0 ms and took \
-         130.0 ms; window and webview setup started at 0.0 ms and took 100.0 ms; core and database \
-         readiness started at 100.0 ms and took 150.0 ms; window shown to home request started at 100.0 \
-         ms and took 62.4 ms; home request started at 162.4 ms and took 16.0 ms; home reply to Workbench \
+        "Start-up to a usable Workbench took 812 ms: window and webview setup started at 0.0 ms and took \
+         100.0 ms; core and database readiness started at 100.0 ms and took 150.0 ms; window shown to \
+         home request started at 100.0 ms and took 62.4 ms; webview navigation started at 105.5 ms and \
+         took 130.0 ms; home request started at 162.4 ms and took 16.0 ms; home reply to Workbench \
          listeners started at 178.4 ms and took 24.8 ms; Workbench listener registration started at \
          203.2 ms and took 10.5 ms; Workbench listeners to first request started at 213.7 ms and took \
          8.5 ms; first Workbench request at 230.2 ms; first Workbench query started at 320.5 ms and took \

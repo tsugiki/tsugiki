@@ -32,15 +32,16 @@
   /** Whether the Start-up row shows its phases. */
   let startupOpen = $state(false);
 
-  /** The start-up phases, each with its start offset and duration, as the log words them. */
+  /** The start-up phases by start time, each with its duration, as the log words them. */
   function startupDetails(breakdown: StartupBreakdown | undefined): string[] {
     if (breakdown === undefined) return [];
-    const details: string[] = [];
+    const details: { start: number; words: string }[] = [];
     const add = (name: string, phase: StartupPhase | null | undefined) => {
       if (phase) {
-        details.push(
-          `${name} started at ${phase.start_ms.toFixed(1)} ms and took ${phase.duration_ms.toFixed(1)} ms`,
-        );
+        details.push({
+          start: phase.start_ms,
+          words: `${name} started at ${phase.start_ms.toFixed(1)} ms and took ${phase.duration_ms.toFixed(1)} ms`,
+        });
       }
     };
     add("Webview navigation", breakdown.webview_navigation);
@@ -52,11 +53,14 @@
     add("Workbench listener registration", breakdown.workbench_listener_registration);
     add("Workbench listeners to first request", breakdown.workbench_listeners_to_first_request);
     if (typeof breakdown.first_request_ms === "number") {
-      details.push(`First Workbench request at ${breakdown.first_request_ms.toFixed(1)} ms`);
+      details.push({
+        start: breakdown.first_request_ms,
+        words: `First Workbench request at ${breakdown.first_request_ms.toFixed(1)} ms`,
+      });
     }
     add("First Workbench query", breakdown.first_query);
     add("Rows to a usable Workbench", breakdown.render);
-    return details;
+    return details.sort((a, b) => a.start - b.start).map((detail) => detail.words);
   }
 
   const ms = (value: number | undefined, digits = 1) =>

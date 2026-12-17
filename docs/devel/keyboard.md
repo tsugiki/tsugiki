@@ -3,6 +3,7 @@
 Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.md](../../CONTEXT.md).
 
 - Every action can be done from the keyboard. Default keybindings follow VS Code, and on macOS `Cmd` replaces
+  `Ctrl` and `Option` replaces `Alt`; the diff's scroll keys are the exception, using `Option` in place of
   `Ctrl`.
 
 | Action | Key |
@@ -25,6 +26,7 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
 | Search the PR's code in the rail | `Ctrl+Shift+F`, or the command palette |
 | Next / previous tab in the PR view | `Ctrl+PageDown` / `Ctrl+PageUp` |
 | Next / previous file in the Files tab | `Alt+PageDown` / `Alt+PageUp` |
+| Scroll the diff up / down | `Ctrl+↑` / `Ctrl+↓` (`Option+↑` / `Option+↓` on macOS) |
 | Send comment | `Ctrl+Enter` |
 | Open in editor | `Ctrl+Shift+E` |
 | Local mark | `Ctrl+K M` |
@@ -129,9 +131,9 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   `Ctrl+P` does nothing and the command palette has no `>` to delete.
 - `?` lists the keys that work where the focus is, each with its action's title and the key in force: the
   Issue list's while the list has the focus, the diff's while the Files tab shows its diff, then those that
-  work anywhere. A key is listed only where it would run its action: Next Tab while a PR shows, `Q` and
-  `Shift+Q` while they have an item to mark, and in a text box only the keys that work there. Esc closes the
-  list, and in a text box `?` types.
+  work anywhere. A key is listed only where it would run its action: the diff's scroll keys only while its
+  code region has the focus, Next Tab while a PR shows, `Q` and `Shift+Q` while they have an item to mark,
+  and in a text box only the keys that work there. Esc closes the list, and in a text box `?` types.
 - The command palette lists each action of the key table that can run where the focus was as it opened, in
   the table's order, each with its key in force on the right, remaps included, or no key. Running one does
   what its key does there, once the palette has handed the focus back, and in a text box too, where the box
@@ -157,7 +159,8 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   `Cmd+K M` on macOS, or the note on a key another action took. Esc in the box clears it, and closes
   Settings once the box holds nothing but spaces; an Esc that cancels an input method's candidates leaves
   the box alone. The page says the
-  defaults follow VS Code, and that `Cmd` stands for `Ctrl` on macOS.
+  defaults follow VS Code, and that `Cmd` stands for `Ctrl` and `Option` for `Alt` on macOS, except the diff's
+  scroll keys, which use `Option` in place of `Ctrl`.
 - Keybindings can be remapped on the Settings Keyboard page: click a key and press the new one; chords such as
   `Ctrl+K M` work, and two actions on one key are flagged. Only remapped keys are written to the portable
   config file.

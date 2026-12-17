@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { remapKeys } from "$lib/state/keymap.svelte";
+import { actionOn, remapKeys } from "$lib/state/keymap.svelte";
 import { keydown } from "$lib/testing/helpers";
 import {
   actionLabel,
@@ -8,7 +8,7 @@ import {
   keyGuard,
   keyLabel,
   keyName,
-  scrollsDiffByKey,
+  keyTarget,
   typesInTextBox,
   withKey,
 } from "./keys";
@@ -243,6 +243,35 @@ describe("keyGuard", () => {
     }
   });
 
+  it("leaves the diff's scroll keys to the diff, in a text box and elsewhere", () => {
+    const box = document.createElement("input");
+    document.body.append(box);
+    const guard = keyGuard({}, "other");
+    const inBox = keydown({ key: "ArrowUp", code: "ArrowUp", ctrlKey: true });
+    box.addEventListener("keydown", guard, { once: true });
+    box.dispatchEvent(inBox);
+    box.remove();
+    const outside = keydown({ key: "ArrowUp", code: "ArrowUp", ctrlKey: true });
+    guard(outside);
+    const mac = keydown({ key: "ArrowDown", code: "ArrowDown", altKey: true });
+    keyGuard({}, "mac")(mac);
+    expect([inBox.defaultPrevented, outside.defaultPrevented, mac.defaultPrevented]).toEqual([
+      false,
+      false,
+      false,
+    ]);
+  });
+
+  it("owns a scroll key once another action takes it", () => {
+    remapKeys({ quick_open: "ctrl+arrowup" });
+    const quick = vi.fn();
+    const event = keydown({ key: "ArrowUp", code: "ArrowUp", ctrlKey: true });
+    keyGuard({ quick_open: quick }, "other")(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(quick).toHaveBeenCalledOnce();
+    remapKeys({});
+  });
+
   it("leaves a key Tsugiki doesn't own to the browser", () => {
     for (const init of [
       { key: "c", code: "KeyC", ctrlKey: true },
@@ -409,28 +438,32 @@ describe("keyGuard", () => {
   });
 });
 
-describe("scrollsDiffByKey", () => {
-  it("uses Ctrl+Up/Down on Windows and Linux and Option+Up/Down on macOS", () => {
-    expect(scrollsDiffByKey(keydown({ key: "ArrowDown", ctrlKey: true }), "other")).toBe(1);
-    expect(scrollsDiffByKey(keydown({ key: "ArrowUp", ctrlKey: true }), "other")).toBe(-1);
-    expect(scrollsDiffByKey(keydown({ key: "ArrowDown", altKey: true }), "other")).toBeUndefined();
-    expect(
-      scrollsDiffByKey(keydown({ key: "ArrowDown", ctrlKey: true, altKey: true }), "other"),
-    ).toBeUndefined();
-    expect(
-      scrollsDiffByKey(keydown({ key: "ArrowDown", ctrlKey: true, shiftKey: true }), "other"),
-    ).toBeUndefined();
-    expect(scrollsDiffByKey(keydown({ key: "ArrowDown", metaKey: true }), "other")).toBeUndefined();
-    expect(scrollsDiffByKey(keydown({ key: "ArrowLeft", ctrlKey: true }), "other")).toBeUndefined();
+describe("the diff's scroll keys", () => {
+  const action = (e: KeyboardEvent, os: "mac" | "other") => actionOn(keyName(e, os), os);
 
-    expect(scrollsDiffByKey(keydown({ key: "ArrowDown", altKey: true }), "mac")).toBe(1);
-    expect(scrollsDiffByKey(keydown({ key: "ArrowUp", altKey: true }), "mac")).toBe(-1);
-    expect(scrollsDiffByKey(keydown({ key: "ArrowDown", ctrlKey: true }), "mac")).toBeUndefined();
-    expect(
-      scrollsDiffByKey(keydown({ key: "ArrowDown", altKey: true, ctrlKey: true }), "mac"),
-    ).toBeUndefined();
-    expect(
-      scrollsDiffByKey(keydown({ key: "ArrowDown", altKey: true, metaKey: true }), "mac"),
-    ).toBeUndefined();
+  it("uses Ctrl+Up/Down on Windows and Linux and Option+Up/Down on macOS", () => {
+    expect(action(keydown({ key: "ArrowDown", ctrlKey: true }), "other")).toBe("scroll_diff_down");
+    expect(action(keydown({ key: "ArrowUp", ctrlKey: true }), "other")).toBe("scroll_diff_up");
+    expect(action(keydown({ key: "ArrowDown", altKey: true }), "other")).toBeUndefined();
+    expect(action(keydown({ key: "ArrowDown", ctrlKey: true, altKey: true }), "other")).toBeUndefined();
+    expect(action(keydown({ key: "ArrowDown", ctrlKey: true, shiftKey: true }), "other")).toBeUndefined();
+    expect(action(keydown({ key: "ArrowDown", metaKey: true }), "other")).toBeUndefined();
+    expect(action(keydown({ key: "ArrowLeft", ctrlKey: true }), "other")).toBeUndefined();
+
+    expect(action(keydown({ key: "ArrowDown", altKey: true }), "mac")).toBe("scroll_diff_down");
+    expect(action(keydown({ key: "ArrowUp", altKey: true }), "mac")).toBe("scroll_diff_up");
+    expect(action(keydown({ key: "ArrowDown", ctrlKey: true }), "mac")).toBeUndefined();
+    expect(action(keydown({ key: "ArrowDown", altKey: true, ctrlKey: true }), "mac")).toBeUndefined();
+    expect(action(keydown({ key: "ArrowDown", altKey: true, metaKey: true }), "mac")).toBeUndefined();
+  });
+
+  it("counts the diff's code region itself, not a control inside it, as diffCode", () => {
+    const code = document.createElement("div");
+    code.setAttribute("data-diff-code", "");
+    const control = document.createElement("button");
+    code.append(control);
+    expect(keyTarget(code).diffCode).toBe(true);
+    expect(keyTarget(control).diffCode).toBe(false);
+    expect(keyTarget(document.body).diffCode).toBe(false);
   });
 });

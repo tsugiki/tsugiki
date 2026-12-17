@@ -1884,10 +1884,27 @@ it("names the views whose keys work where a press goes, for the `?` list", async
   await screen.findByRole("region", { name: "Diff" });
 
   expect([...onList, onConversation]).toEqual([["issue_list"], ["issue_list"], []]);
-  // The diff's keys work from the list too, while the Files tab shows, every one of them.
+  // While the Files tab shows, the diff's keys work from the list too, except its scroll keys.
   expect([views(detail), views(treeRow)]).toEqual([["diff"], ["issue_list", "diff"]]);
+  const listed = keysIn("diff");
+  const scroll = ["scroll_diff_up", "scroll_diff_down"];
   const here = component.keysHere(keyTarget(detail, component.paneOf));
-  expect(keysIn("diff").every((row) => here.works(row.action))).toBe(true);
+  const onRow = component.keysHere(keyTarget(treeRow, component.paneOf));
+  expect(listed.filter((row) => !scroll.includes(row.action)).every((row) => here.works(row.action))).toBe(
+    true,
+  );
+  expect(
+    listed
+      .filter((row) => scroll.includes(row.action))
+      .map((row) => [here.works(row.action), onRow.works(row.action)]),
+  ).toEqual([
+    [false, false],
+    [false, false],
+  ]);
+  // Its scroll keys work in its code region alone, which takes the focus, and all of them work there.
+  const code = await screen.findByRole("region", { name: "Diff" });
+  const inCode = component.keysHere(keyTarget(code, component.paneOf));
+  expect(listed.every((row) => inCode.works(row.action))).toBe(true);
 });
 
 it("opens what quick open found on its line, unfolded, which takes the focus, or one the list hasn't", async () => {
@@ -7257,6 +7274,20 @@ it("scrolls the diff with ↑ and ↓ on a PR's Files tab while the list is hidd
   await press("ArrowDown");
 
   expect(scrollBy.mock.calls).toEqual([[{ top: 40 }]]);
+});
+
+it("scrolls the diff from the Command Palette while its code region holds the focus", async () => {
+  core.pullRequestFiles.mockResolvedValue(ok(readyFiles(0)));
+  const { component, treeRow } = await listing();
+  await fireEvent.click(treeRow);
+  await fireEvent.click(await screen.findByRole("tab", { name: "Files" }));
+  const diff = await screen.findByRole("region", { name: "Diff" });
+  const onScroll = scrollsBy(diff);
+
+  paletteRow(component, "scroll_diff_down", diff)?.run();
+  paletteRow(component, "scroll_diff_up", diff)?.run();
+
+  expect(onScroll.mock.calls).toEqual([[{ top: 40 }], [{ top: -40 }]]);
 });
 
 it("still goes back through the Issues and PRs it opened with Alt+← while the list is hidden", async () => {

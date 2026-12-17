@@ -16,6 +16,7 @@ import {
   readyFiles,
   refused,
   statusOf,
+  treedFiles,
   workbenchPage,
   workbenchRow,
 } from "$lib/testing/fixtures";
@@ -2764,6 +2765,10 @@ describe("the key list", () => {
     within(keyList() as HTMLElement)
       .getAllByRole("region")
       .flatMap((section) => section.getAttribute("aria-label") ?? []);
+  /** The key the list shows for `title` in `section`. */
+  const keyFor = (section: string, title: string) =>
+    within(within(keyList() as HTMLElement).getByRole("region", { name: section })).getByText(title)
+      .previousElementSibling?.textContent;
 
   beforeEach(() => {
     vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
@@ -2925,6 +2930,80 @@ describe("the key list", () => {
     await screen.findByRole("button", { name: gcmon.name });
     await question();
     expect(titles()).not.toContain("Open DevTools");
+  });
+
+  it("lists the diff's scroll keys with the platform's modifier while its code region holds the focus", async () => {
+    core.home.mockResolvedValue(gcmonHome);
+    listOnePr();
+    render(Page);
+    await fireEvent.click(await screen.findByRole("button", { name: "#70 gh-7: Fix the crash" }));
+    await fireEvent.click(await screen.findByRole("tab", { name: "Files" }));
+    await screen.findByRole("tab", { name: "Files", selected: true });
+    const diff = await screen.findByRole("region", { name: "Diff" });
+    diff.focus();
+    await question(diff);
+    expect([keyFor("Diff", "Scroll diff up"), keyFor("Diff", "Scroll diff down")]).toEqual([
+      "Ctrl+↑",
+      "Ctrl+↓",
+    ]);
+    await fireEvent.keyDown(window, { key: "Escape" });
+
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    diff.focus();
+    await question(diff);
+    platform.mockRestore();
+    expect([keyFor("Diff", "Scroll diff up"), keyFor("Diff", "Scroll diff down")]).toEqual([
+      "Option+↑",
+      "Option+↓",
+    ]);
+  });
+
+  it("leaves the diff's scroll keys out of the list on the Conversation and in the rail", async () => {
+    core.home.mockResolvedValue(gcmonHome);
+    listOnePr();
+    core.pullRequestFiles.mockResolvedValue(ok(treedFiles()));
+    render(Page);
+    await fireEvent.click(await screen.findByRole("button", { name: "#70 gh-7: Fix the crash" }));
+    const conversation = await screen.findByRole("tab", { name: "Conversation", selected: true });
+    conversation.focus();
+    await question(conversation);
+    expect(titles()).not.toContain("Scroll diff up");
+    expect(titles()).not.toContain("Scroll diff down");
+    await fireEvent.keyDown(window, { key: "Escape" });
+
+    await fireEvent.click(await screen.findByRole("tab", { name: "Files" }));
+    await screen.findByRole("tab", { name: "Files", selected: true });
+    await ctrlK();
+    await fireEvent.keyDown(document.body, { key: "f", code: "KeyF" });
+    const tree = await screen.findByRole("tree", { name: "Changed files" });
+    tree.focus();
+    await question(tree);
+    // The diff's other keys still work from the rail.
+    expect(titles()).toContain("Find in Diff");
+    expect(titles()).not.toContain("Scroll diff up");
+    expect(titles()).not.toContain("Scroll diff down");
+  });
+
+  it("lists the action a remap puts on a diff scroll key", async () => {
+    core.home.mockResolvedValue(gcmonHome);
+    const remapped = structuredClone(SETTINGS);
+    remapped.settings.keys = { quick_open: "ctrl+arrowdown" };
+    core.settings.mockResolvedValue(remapped);
+    listOnePr();
+    render(Page);
+    await fireEvent.click(await screen.findByRole("button", { name: "#70 gh-7: Fix the crash" }));
+    await fireEvent.click(await screen.findByRole("tab", { name: "Files" }));
+    await screen.findByRole("tab", { name: "Files", selected: true });
+    await vi.waitFor(() => {
+      expect(actionOn("ctrl+arrowdown")).toBe("quick_open");
+    });
+    const diff = await screen.findByRole("region", { name: "Diff" });
+    diff.focus();
+    await question(diff);
+
+    expect(keyFor("Diff", "Scroll diff up")).toBe("Ctrl+↑");
+    expect(keyFor("Anywhere", "Quick Open")).toBe("Ctrl+↓");
+    expect(titles()).not.toContain("Scroll diff down");
   });
 
   it("types ? in a text box", async () => {

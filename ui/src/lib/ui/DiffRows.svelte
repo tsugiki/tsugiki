@@ -32,7 +32,7 @@
   import CodePieces from "./CodePieces.svelte";
   import { SCROLL_STEP } from "./focus";
   import NewsEntries from "./NewsEntries.svelte";
-  import { currentOs, goesToDefinition, keyName, scrollsDiffByKey } from "./keys";
+  import { currentOs, goesToDefinition, keyName } from "./keys";
   import PeekBox from "./PeekBox.svelte";
   import { wordPicker } from "./picking";
   import ReviewThread from "./ReviewThread.svelte";
@@ -284,16 +284,18 @@
     ArrowDown: "down",
   };
 
-  /** Moves the keyboard caret on plain arrows and scrolls the viewport on Ctrl+Up/Down (Option+Up/Down on
-   * macOS) while the diff's code region holds focus (#1240). Keys on child controls pass through. */
+  /** Moves the keyboard caret on plain arrows and scrolls the viewport on the diff's scroll keys
+   * (Ctrl+Up/Down, Option+Up/Down on macOS) while the diff's code region holds focus (#1240). Keys on child
+   * controls pass through, and a key another action has taken runs that action instead (#1258). */
   function handleKeyDown(e: KeyboardEvent) {
     if (e.target !== e.currentTarget) return;
-    const current = currentOs();
-    const scroll = scrollsDiffByKey(e, current);
-    if (scroll !== undefined && actionOn(keyName(e, current)) === undefined) {
+    const action = actionOn(keyName(e, currentOs()));
+    if (action === "scroll_diff_up" || action === "scroll_diff_down") {
       e.preventDefault();
       e.stopPropagation();
-      (e.currentTarget as HTMLElement).scrollBy({ top: scroll * SCROLL_STEP });
+      (e.currentTarget as HTMLElement).scrollBy({
+        top: (action === "scroll_diff_down" ? 1 : -1) * SCROLL_STEP,
+      });
       return;
     }
     const direction = !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey ? ARROWS[e.key] : undefined;

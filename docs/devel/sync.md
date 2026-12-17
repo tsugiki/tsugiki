@@ -15,6 +15,11 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   - An open Issue or PR is refreshed when it is opened, and about once a minute while it stays on screen.
     It waits while a PR from its tree or a hidden window hides it, and one whose minute came round
     meanwhile is refreshed as it shows again.
+  - A PR's Conversation read also reads the detailed checks GitHub reports for its current head, external
+    status checks included, across its pages (#1256). Tsugiki keeps them with that head, so the PR header
+    shows the last known checks for the current head while Offline. A rerun on the same head replaces them;
+    a push that moves the head drops the old head's checks until the new head's arrive. A read-ahead that
+    only wants the Conversation skips the checks.
   - A merged or closed PR is fetched once, and then only when a refresh's poll sees its `updatedAt` move,
     so a comment on it, such as a Bot's that a backport failed, still arrives. The poll saves each changed
     Issue the database holds, whatever its state.

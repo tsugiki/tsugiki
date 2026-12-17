@@ -378,7 +378,7 @@ pub(super) fn keep_head(
             asked,
         )
     });
-    dated.map(drop)
+    dated.and_then(|_dated| super::checks::drop_stale(connection, repository, number))
 }
 
 /// The mergeability observation carried by `facts`.

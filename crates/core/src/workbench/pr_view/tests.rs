@@ -3,9 +3,10 @@ use time::OffsetDateTime;
 use super::testing::reviewed;
 use super::*;
 use crate::facts::activity::ItemKey;
-use crate::facts::pull_requests::{PrTotals, PullRequestFacts};
+use crate::facts::checks::{Check, CheckOutcome, PrChecks};
+use crate::facts::pull_requests::{CiState, PrTotals, PullRequestFacts};
 use crate::store::testing::OpenStore;
-use crate::testing::{cpython, cpython_settings};
+use crate::testing::{cpython, cpython_settings, sha_of};
 use crate::workbench::issue_view::IssueView;
 use crate::workbench::testing::{
     ViewWorld, backport, bots_backport, fixing, grouped_whole, issue, someone, stranger, under_each,
@@ -82,6 +83,42 @@ fn a_pr_shows_githubs_totals_or_none_when_they_were_never_saved() {
 
     assert_eq!(shown, Some(totals));
     assert_eq!(absent, None);
+}
+
+#[test]
+fn a_pr_keeps_the_checks_of_the_head_its_facts_keep() {
+    let world = ViewWorld::new("pr-view-checks");
+    let facts = PullRequestFacts {
+        head: Some(sha_of('a')),
+        ..fixing(5, 1)
+    };
+    world.has(vec![facts], vec![issue(1)]);
+    let checks = |head: char| PrChecks {
+        head: sha_of(head),
+        headline: "Fix the crash".to_owned(),
+        parents: 1,
+        state: Some(CiState::Pending),
+        checks: vec![Check {
+            name: "Tests".to_owned(),
+            outcome: CheckOutcome::Running,
+            details_url: None,
+            started_at: None,
+            completed_at: None,
+        }],
+    };
+    world
+        .db
+        .store
+        .save_pull_request_checks(&cpython(), 5, checks('a'))
+        .unwrap();
+    assert_eq!(view(&world, 5).unwrap().checks, Some(checks('a')));
+    world
+        .db
+        .store
+        .save_pull_request_checks(&cpython(), 5, checks('b'))
+        .unwrap();
+    assert_eq!(view(&world, 5).unwrap().checks, Some(checks('a')));
+    world.finish();
 }
 
 #[test]

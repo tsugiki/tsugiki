@@ -6,19 +6,33 @@
 -->
 <script lang="ts">
   import type { WorkbenchRow } from "$lib/state/workbench.svelte";
-  import { prStateWords } from "./workbench-row";
+  import { prStateWords, type StateWord } from "./workbench-row";
 
-  let { row }: { row: WorkbenchRow } = $props();
+  let {
+    row,
+    ci,
+  }: {
+    row: WorkbenchRow;
+    /** The PR header's CI summary button, in place of the overall CI word (#1256). */
+    ci?: { word: StateWord; expanded: boolean; onclick: () => void } | undefined;
+  } = $props();
+
+  const stateWords = $derived(prStateWords(row, ci?.word));
 
   // Svelte drops the spaces at the ends of an element's text, so the dot comes from here.
   const DOT = " · ";
 </script>
 
 <span class="words"
-  >{#each prStateWords(row) as { words, tone, hover, role }, index (words)}{#if index > 0}<span class="dot"
+  >{#each stateWords as { words, tone, hover, role, ci: isCi }, index (words)}{#if index > 0}<span class="dot"
         >{DOT}</span
-      >{/if}<span class={tone} title={hover} {role} aria-label={role ? words : undefined}>{words}</span
-    >{/each}</span
+      >{/if}{#if isCi && ci}<button
+        type="button"
+        class={`ci-summary ${tone}`}
+        aria-expanded={ci.expanded}
+        onclick={ci.onclick}>{words}</button
+      >{:else}<span class={tone} title={hover} {role} aria-label={role ? words : undefined}>{words}</span
+      >{/if}{/each}</span
 >
 
 <style>
@@ -35,6 +49,13 @@
     color: var(--fg-muted);
   }
 
+  .ci-summary {
+    all: unset;
+    cursor: pointer;
+    white-space: nowrap;
+    font-size: 11.5px;
+  }
+
   .request {
     font-weight: 600;
     color: var(--accent);
@@ -46,5 +67,14 @@
 
   .good {
     color: var(--state-open);
+  }
+
+  .ci-summary:hover {
+    text-decoration: underline;
+  }
+
+  .ci-summary:focus-visible {
+    outline: 1px solid var(--focus-border);
+    outline-offset: 1px;
   }
 </style>

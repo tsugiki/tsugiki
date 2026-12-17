@@ -614,7 +614,10 @@ pub(super) fn read_ahead(
     let Some(number) = wanted.difference(&ahead.tried).next().copied() else {
         return Ok((Step::Finished, None));
     };
-    let step = match link.github.pull_request_content(link.repository, number) {
+    let step = match link
+        .github
+        .pull_request_conversation(link.repository, number)
+    {
         Ok(read) => {
             drop(link.store.save_pull_request_read(
                 link.repository,

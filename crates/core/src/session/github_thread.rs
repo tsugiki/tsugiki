@@ -30,6 +30,7 @@ use crate::github::close::{Close, CloseFacts};
 use crate::github::in_flight::{self, AnnounceInFlight, Asking};
 use crate::github::issue_content::CommentMatch;
 use crate::github::item::Numbered;
+use crate::github::pull_request_content::ChecksRead;
 use crate::github::{GitHub, GitHubAccess};
 use crate::latest::{self, LatestReader, LatestWriter};
 use crate::login::Login;
@@ -2084,8 +2085,16 @@ fn hand_over_heads(fetching: &Fetching, syncs: &Syncs, saved: &Change) {
 /// An Issue's or a PR's content, as GitHub answered.
 enum Content {
     Issue(IssueContent),
-    /// A PR's, GitHub's `updatedAt` for it at the read, and its commit pair / `mergeable` observation.
-    PullRequest(Box<(PullRequestContent, OffsetDateTime, MergeObservation)>),
+    /// A PR's, GitHub's `updatedAt` for it at the read, its commit pair / `mergeable` observation, and its
+    /// head's checks when the read asked for them.
+    PullRequest(
+        Box<(
+            PullRequestContent,
+            OffsetDateTime,
+            MergeObservation,
+            ChecksRead,
+        )>,
+    ),
 }
 
 fn record_displayed(
@@ -2266,7 +2275,12 @@ fn ask_github(
         Fetched::PullRequest(_) => {
             let read = github.pull_request_content(&item.repository, item.number);
             let read = read.map(|read| {
-                Content::PullRequest(Box::new((read.content, read.updated_at, read.merge)))
+                Content::PullRequest(Box::new((
+                    read.content,
+                    read.updated_at,
+                    read.merge,
+                    read.checks,
+                )))
             });
             ("PR", read)
         }
@@ -2312,8 +2326,23 @@ fn keep_conversation(
         Content::Issue(content) => {
             (store.save_issue_content(repository, *number, content)).map(|()| Kept::Issue(change))
         }
-        Content::PullRequest(read) => (store.save_pull_request_read(repository, *number, *read))
-            .map(|saved| Kept::PullRequest(change, saved)),
+        Content::PullRequest(read) => {
+            let (content, updated_at, merge, checks) = *read;
+            store
+                .save_pull_request_read(repository, *number, (content, updated_at, merge))
+                .and_then(|saved| {
+                    let saved_checks = match checks {
+                        ChecksRead::Known(checks) => {
+                            store.save_pull_request_checks(repository, *number, checks)
+                        }
+                        ChecksRead::Unavailable => {
+                            store.forget_pull_request_checks(repository, *number)
+                        }
+                        ChecksRead::NotAsked => Ok(()),
+                    };
+                    saved_checks.map(|()| Kept::PullRequest(change, saved))
+                })
+        }
     };
     match kept {
         Ok(kept) => Some(kept),

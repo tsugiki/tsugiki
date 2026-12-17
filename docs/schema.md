@@ -95,6 +95,15 @@ erDiagram
         INTEGER number PK
         TEXT name PK
     }
+    pr_checks {
+        TEXT repository PK
+        INTEGER number PK
+        TEXT head_sha
+        TEXT state "nullable"
+        TEXT headline
+        INTEGER parents
+        TEXT checks
+    }
     pr_reviews {
         TEXT repository PK, FK
         INTEGER number PK, FK

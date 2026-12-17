@@ -904,6 +904,54 @@ export type ChangedFile = {
 	whitespace_only: boolean,
 };
 
+/**  One check GitHub reported on a PR's head. */
+export type Check = Check_Serialize | Check_Deserialize;
+
+/**  One check's outcome as GitHub reported it: where it stands and, once finished, how it ended. */
+export type CheckOutcome = 
+/**  A CheckRun waiting for a runner. */
+"queued" | 
+/**  A CheckRun that is running. */
+"running" | 
+/**  A CheckRun waiting on a deployment or another check. */
+"waiting" | 
+/**  A check that GitHub reports as pending, such as a StatusContext still being updated. */
+"pending" | 
+/**  A CheckRun requested from GitHub but not yet queued. */
+"requested" | 
+/**  A StatusContext GitHub expects but hasn't reported yet. */
+"expected" | "passed" | "skipped" | "neutral" | "failed" | "timed_out" | "cancelled" | "action_required" | "startup_failure" | 
+/**  A CheckRun GitHub marked stale. */
+"stale" | 
+/**  A StatusContext GitHub reports as an error. */
+"error";
+
+/**  One check GitHub reported on a PR's head. */
+export type Check_Deserialize = {
+	/**  The name people know it by: "Tests / Ubuntu" for a job of a workflow, or a status context's name. */
+	name: string,
+	outcome: CheckOutcome,
+	/**  The page on GitHub that shows the check's log, when it has one. */
+	details_url?: WebAddress | null,
+	/**  The time a CheckRun started, or a StatusContext was created. */
+	started_at: string | null,
+	/**  The time a CheckRun completed, if it has. */
+	completed_at: string | null,
+};
+
+/**  One check GitHub reported on a PR's head. */
+export type Check_Serialize = {
+	/**  The name people know it by: "Tests / Ubuntu" for a job of a workflow, or a status context's name. */
+	name: string,
+	outcome: CheckOutcome,
+	/**  The page on GitHub that shows the check's log, when it has one. */
+	details_url: WebAddress | null,
+	/**  The time a CheckRun started, or a StatusContext was created. */
+	started_at: string | null,
+	/**  The time a CheckRun completed, if it has. */
+	completed_at: string | null,
+};
+
 /**  A commit's CI, as GitHub rolls its checks up. */
 export type CiState = "EXPECTED" | "ERROR" | "FAILURE" | "PENDING" | "SUCCESS";
 
@@ -3276,6 +3324,37 @@ export type PointsBack_Serialize = {
 	at: string,
 };
 
+/**  The CI facts of a PR's head commit, as GitHub reported them for one read. */
+export type PrChecks = PrChecks_Serialize | PrChecks_Deserialize;
+
+/**  The CI facts of a PR's head commit, as GitHub reported them for one read. */
+export type PrChecks_Deserialize = {
+	/**  The commit these facts belong to. */
+	head: string,
+	/**  The head commit's first line. */
+	headline: string,
+	/**  The head's parent count; more than one means a merge commit. */
+	parents: number,
+	/**  GitHub's overall CI state for the head, as its rollup reports it. */
+	state?: CiState | null,
+	/**  The checks GitHub reported, in name order. */
+	checks: Check_Deserialize[],
+};
+
+/**  The CI facts of a PR's head commit, as GitHub reported them for one read. */
+export type PrChecks_Serialize = {
+	/**  The commit these facts belong to. */
+	head: string,
+	/**  The head commit's first line. */
+	headline: string,
+	/**  The head's parent count; more than one means a merge commit. */
+	parents: number,
+	/**  GitHub's overall CI state for the head, as its rollup reports it. */
+	state: CiState | null,
+	/**  The checks GitHub reported, in name order. */
+	checks: Check_Serialize[],
+};
+
 /**  What the Files tab shows. */
 export type PrFiles = PrFiles_Serialize | PrFiles_Deserialize;
 
@@ -3357,6 +3436,8 @@ export type PrView_Deserialize = {
 	totals?: PrTotals | null,
 	/**  Its description, comments and Reviews. Nothing, until Tsugiki has read this PR from GitHub once. */
 	content?: PullRequestContent_Deserialize | null,
+	/**  Its head's checks, when Tsugiki has read them for the head the PR's facts keep (#1256). */
+	checks?: PrChecks_Deserialize | null,
 	/**
 	 *  The Origin PR whose review state this Bot backport shares (ADR 0011), so its `your_review` names that
 	 *  PR's reviewed commit and files.
@@ -3390,6 +3471,8 @@ export type PrView_Serialize = {
 	totals: PrTotals | null,
 	/**  Its description, comments and Reviews. Nothing, until Tsugiki has read this PR from GitHub once. */
 	content: PullRequestContent_Serialize | null,
+	/**  Its head's checks, when Tsugiki has read them for the head the PR's facts keep (#1256). */
+	checks: PrChecks_Serialize | null,
 	/**
 	 *  The Origin PR whose review state this Bot backport shares (ADR 0011), so its `your_review` names that
 	 *  PR's reviewed commit and files.

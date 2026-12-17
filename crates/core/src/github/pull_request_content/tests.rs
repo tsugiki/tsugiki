@@ -272,6 +272,10 @@ fn a_hidden_comment_review_or_thread_says_why() {
           "isMinimized": true, "minimizedReason": null },
         { "author": null, "createdAt": "2026-11-04T09:40:00Z", "bodyHTML": "<p>Fine</p>",
           "isMinimized": false, "minimizedReason": null },
+        { "author": null, "createdAt": "2026-11-04T09:50:00Z", "bodyHTML": "<p>Mean</p>",
+          "isMinimized": true, "minimizedReason": "abuse" },
+        { "author": null, "createdAt": "2026-11-04T09:55:00Z", "bodyHTML": "<p>Same</p>",
+          "isMinimized": true, "minimizedReason": "duplicate" },
     ]);
 
     let content = read(
@@ -291,7 +295,9 @@ fn a_hidden_comment_review_or_thread_says_why() {
         [
             Some(HiddenReason::Outdated),
             Some(HiddenReason::Unstated),
-            None
+            None,
+            Some(HiddenReason::Abuse),
+            Some(HiddenReason::Duplicate),
         ]
     );
     assert_eq!(content.reviews[0].hidden, Some(HiddenReason::Spam));
@@ -451,12 +457,13 @@ fn a_conversation_asks_for_pages_that_cost_about_a_point() {
         "reviews(last: 100)",
         "reviewThreads(last: 100)",
         "comments(first: 100)",
+        "contexts(first: 100)",
     ] {
         assert!(query.contains(page), "{query}");
     }
     assert_eq!(
         query.matches("(last: ").count() + query.matches("(first: ").count(),
-        4,
+        6,
         "{query}"
     );
 }

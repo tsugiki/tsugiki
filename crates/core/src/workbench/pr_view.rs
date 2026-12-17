@@ -8,6 +8,7 @@ use specta::Type;
 use super::trees::{ItemRead, Named, Trees};
 use super::{Hidden, WorkbenchItem, WorkbenchRow, candidates};
 use crate::error::Error;
+use crate::facts::checks::PrChecks;
 use crate::facts::pull_request_content::PullRequestContent;
 use crate::facts::pull_requests::PrTotals;
 use crate::facts::unsent::{SavedCommentClose, SavedUnsent};
@@ -24,6 +25,8 @@ pub struct PrView {
     pub totals: Option<PrTotals>,
     /// Its description, comments and Reviews. Nothing, until Tsugiki has read this PR from GitHub once.
     pub content: Option<PullRequestContent>,
+    /// Its head's checks, when Tsugiki has read them for the head the PR's facts keep (#1256).
+    pub checks: Option<PrChecks>,
     /// The Origin PR whose review state this Bot backport shares (ADR 0011), so its `your_review` names that
     /// PR's reviewed commit and files.
     pub shares_review_of: Option<u32>,
@@ -67,7 +70,12 @@ impl PrView {
             prs.extend(own);
             Ok(Named { issues, prs })
         };
-        let more = move |snapshot: &Snapshot<'_>| snapshot.pull_request_content(number);
+        let more = move |snapshot: &Snapshot<'_>| {
+            Ok((
+                snapshot.pull_request_content(number)?,
+                snapshot.pull_request_checks(number)?,
+            ))
+        };
         let Some(read) = ItemRead::read(reader, (repository, number), trees_of, more)? else {
             return Ok(None);
         };
@@ -76,16 +84,15 @@ impl PrView {
             links,
             unsent,
             pending_close,
-            more: content,
+            more: (content, checks),
         } = read;
+        let pr = facts.pull_requests.iter().find(|pr| pr.number == number);
+        let head = pr.and_then(|pr| pr.head.clone());
+        let totals = pr.and_then(|pr| pr.totals);
+        let checks = checks.filter(|checks| Some(&checks.head) == head.as_ref());
         let causes = Causes::of(&facts, repository);
         let shares_review_of =
             SharedReviews::of(&facts.pull_requests, conventions).origin_of(number);
-        let totals = facts
-            .pull_requests
-            .iter()
-            .find(|pr| pr.number == number)
-            .and_then(|pr| pr.totals);
         let items = candidates((facts, &links), repository, &BTreeSet::new(), &causes);
         let holds = |item: &WorkbenchItem| item.rows().iter().any(|row| row.number == number);
         let issues = (items.iter().filter(|item| holds(item)))
@@ -112,6 +119,7 @@ impl PrView {
             row,
             totals,
             content,
+            checks,
             shares_review_of,
             hidden,
             issues,

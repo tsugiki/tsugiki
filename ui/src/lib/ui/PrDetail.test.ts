@@ -3,8 +3,9 @@ import { tick } from "svelte";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { remapKeys } from "$lib/state/keymap.svelte";
 import { PanesState } from "$lib/state/panes.svelte";
-import { PrViewState, type PrView } from "$lib/state/pr-view.svelte";
+import { PrViewState, type PrChecks, type PrView } from "$lib/state/pr-view.svelte";
 import type { DiffRow } from "$lib/state/pr-files.svelte";
+import type { RepositoryState } from "$lib/state/repository-state.svelte";
 import { diffFile, diffThread, done, ok, readyFiles, refused, workbenchRow } from "$lib/testing/fixtures";
 import { headerButtons } from "$lib/testing/helpers";
 import { stampOf } from "./time";
@@ -85,6 +86,7 @@ const view: PrView = {
     earlier_reviews: 0,
   },
   totals: null,
+  checks: null,
   shares_review_of: null,
   issues: [],
   hidden: null,
@@ -172,6 +174,7 @@ const shown = async (
     onmuteauthor?: (view: PrView) => void;
     onperson?: (login: string) => void;
     marks?: boolean;
+    repositoryState?: RepositoryState;
   } = {},
 ) => {
   core.pullRequest.mockResolvedValue(ok(held(answer, issue)));
@@ -190,6 +193,7 @@ const shown = async (
     onmuteauthor: buttons.onmuteauthor ?? vi.fn(),
     marks: buttons.marks ?? true,
     ...(buttons.onperson === undefined ? {} : { onperson: buttons.onperson }),
+    ...(buttons.repositoryState === undefined ? {} : { repositoryState: buttons.repositoryState }),
   });
   return state;
 };
@@ -210,6 +214,93 @@ beforeEach(() => {
   core.cloning.mockResolvedValue(null);
   core.mirrorStates.mockResolvedValue([]);
   core.mirrorsHeld.mockResolvedValue(false);
+});
+
+const HEAD = "0123abcdef0123abcdef0123abcdef0123abcdef";
+
+const checks = (over: Partial<PrChecks> = {}): PrChecks => ({
+  head: HEAD,
+  headline: "Fix the crash",
+  parents: 1,
+  state: "PENDING",
+  checks: [
+    {
+      name: "Tests / Ubuntu",
+      outcome: "running",
+      details_url: "https://github.com/tsugiki/tsugiki/actions/runs/1/job/2",
+      started_at: UPDATED,
+      completed_at: null,
+    },
+    {
+      name: "Tests / Windows",
+      outcome: "queued",
+      details_url: null,
+      started_at: null,
+      completed_at: null,
+    },
+    {
+      name: "Tests / Docs",
+      outcome: "passed",
+      details_url: null,
+      started_at: UPDATED,
+      completed_at: UPDATED,
+    },
+    {
+      name: "netlify",
+      outcome: "failed",
+      details_url: "https://github.com/tsugiki/tsugiki/pull/11/checks",
+      started_at: UPDATED,
+      completed_at: UPDATED,
+    },
+  ],
+  ...over,
+});
+
+it("shows CI progress in the header and opens its checks grouped by outcome", async () => {
+  await shown({ ...view, ci: "FAILURE", checks: checks({ state: "FAILURE" }) }, 10);
+
+  const summary = screen.getByRole("button", { name: "CI failed · 2 of 4 checks finished" });
+  expect(summary.getAttribute("aria-expanded")).toBe("false");
+  await fireEvent.click(summary);
+
+  expect(summary.getAttribute("aria-expanded")).toBe("true");
+  const panel = screen.getByRole("region", { name: "Checks" });
+  const groups = [...panel.querySelectorAll("section")].map((group) => [
+    group.querySelector("h3")?.textContent?.replace(/\s+/g, " ").trim(),
+    [...group.querySelectorAll("li")].map((row) => row.textContent?.replace(/\s+/g, " ").trim()),
+  ]);
+  expect(groups).toEqual([
+    ["Failed 1", ["Failed netlify"]],
+    ["In progress 2", ["Running Tests / Ubuntu", "Queued Tests / Windows"]],
+    ["Finished 1", ["Passed Tests / Docs"]],
+  ]);
+  await fireEvent.click(screen.getByRole("button", { name: "netlify" }));
+  expect(core.openLink).toHaveBeenCalledExactlyOnceWith("https://github.com/tsugiki/tsugiki/pull/11/checks");
+});
+
+it("shows the overall CI state word when the checks are not known", async () => {
+  await shown({ ...view, ci: "PENDING", checks: null }, 10);
+
+  expect(screen.getByText("CI running")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^CI/ })).toBeNull();
+});
+
+it("marks cached checks as last known while offline", async () => {
+  const passed = checks({
+    state: "SUCCESS",
+    checks: (["passed", "passed", "skipped", "neutral"] as const).map((outcome, at) => ({
+      name: `Check ${String(at)}`,
+      outcome,
+      details_url: null,
+      started_at: UPDATED,
+      completed_at: UPDATED,
+    })),
+  });
+  await shown({ ...view, ci: "SUCCESS", checks: passed }, 10, vi.fn(), vi.fn(), new PanesState(), {
+    repositoryState: { read_only: [], connection: "offline" },
+  });
+
+  expect(screen.getByRole("button", { name: "CI passed · 4 checks · last known" })).toBeTruthy();
 });
 
 it("opens on the Conversation: the title and author, the description, comments and Reviews", async () => {

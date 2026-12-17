@@ -7,6 +7,7 @@ use time::OffsetDateTime;
 
 use crate::facts::CommitSha;
 use crate::facts::activity::ActionHistoryId;
+use crate::facts::checks::Check;
 use crate::facts::inbox_search::RowKind;
 use crate::facts::issue_content::{CommentId, HiddenReason, IssueEvent};
 use crate::facts::issues::IssueState;
@@ -77,6 +78,27 @@ impl FromSql for NodeColumn {
     fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
         let text = serde_json::Value::String(value.as_str()?.to_owned());
         serde_json::from_value(text)
+            .map(Self)
+            .map_err(Cause::from)
+            .map_err(FromSqlError::Other)
+    }
+}
+
+/// A PR's detailed checks in a column, as JSON (#1256).
+pub(super) struct ChecksColumn(pub(super) Vec<Check>);
+
+impl ToSql for ChecksColumn {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        serde_json::to_string(&self.0)
+            .map(ToSqlOutput::from)
+            .map_err(Cause::from)
+            .map_err(rusqlite::Error::ToSqlConversionFailure)
+    }
+}
+
+impl FromSql for ChecksColumn {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        serde_json::from_str(value.as_str()?)
             .map(Self)
             .map_err(Cause::from)
             .map_err(FromSqlError::Other)

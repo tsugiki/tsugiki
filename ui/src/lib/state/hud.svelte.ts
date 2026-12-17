@@ -8,7 +8,6 @@ import {
   type IssueOpenings_Deserialize as IssueOpenings,
   type Jumps,
   type Measurement_Deserialize as Measurement,
-  type StartupBreakdown,
   type StartupTimeline,
 } from "$lib/data/bindings";
 import { type Cause, causeOf, type Happening } from "./frame-causes";

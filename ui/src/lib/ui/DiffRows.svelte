@@ -22,13 +22,13 @@
   import {
     EXPAND,
     type DiffFile,
-    type FileChange,
     type HiddenLines,
     type NewsEntry,
     type PrFilesState,
     type Span,
   } from "$lib/state/pr-files.svelte";
   import { PEEK_ID, ROW } from "$lib/state/peek";
+  import ChangeCounts from "./ChangeCounts.svelte";
   import CodePieces from "./CodePieces.svelte";
   import { SCROLL_STEP } from "./focus";
   import NewsEntries from "./NewsEntries.svelte";
@@ -307,8 +307,6 @@
     }
   }
 
-  const counted = (change: FileChange) =>
-    change.kind === "binary" ? "binary" : `+${String(change.added)} −${String(change.removed)}`;
   const named = (file: { path: string; old_path: string | null }) =>
     file.old_path === null ? file.path : `${file.old_path} → ${file.path}`;
   /** The place among the files of the file whose header is row `index` of the diff, if the tab has it. */
@@ -577,7 +575,7 @@
             {#if row?.kind === "file"}
               {@const file = fileOfHeader(index)}
               {#if file === undefined}
-                <span class="path">{named(row)}</span><span class="count">{counted(row.change)}</span>
+                <span class="path">{named(row)}</span><ChangeCounts change={row.change} />
               {:else}
                 <button
                   type="button"
@@ -589,8 +587,8 @@
                   ><span class="chevron">{diff.collapsed(file) ? "▸" : "▾"}</span><span class="path"
                     >{named(row)}</span
                   ></button
-                ><span class="count">{counted(row.change)}</span>{#if files[file]?.generated}<span
-                    class="count">Generated</span
+                ><ChangeCounts change={row.change} />{#if files[file]?.generated}<span class="count"
+                    >Generated</span
                   >{/if}{#if diff.sinceReview(file) === "changed"}<span class="since"
                     >Changed since your Review</span
                   >{:else if diff.sinceReview(file) === "whitespace_only"}<span class="since"

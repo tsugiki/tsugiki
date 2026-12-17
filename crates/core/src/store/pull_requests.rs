@@ -14,7 +14,7 @@ use crate::facts::activity::{ItemActivity, ItemKey};
 use crate::facts::labels::Label;
 use crate::facts::pull_requests::{
     LatestReview, MergeObservation, Mergeability, Mergeable, MergeableState, OffDefault, PrState,
-    PullRequestFacts,
+    PrTotals, PullRequestFacts,
 };
 use crate::github::refresh::PrProbe;
 use crate::login::Login;
@@ -132,6 +132,14 @@ pub(super) const MERGEABILITY: &str = "
     ALTER TABLE pull_requests ADD COLUMN mergeable_head TEXT;
     ALTER TABLE pull_requests ADD COLUMN mergeable_base TEXT;
     ALTER TABLE pull_requests ADD COLUMN mergeable_at INTEGER;
+";
+
+/// GitHub's totals for each PR's whole change. A PR stored before this has none until the next fetch
+/// brings them.
+pub(super) const TOTALS: &str = "
+    ALTER TABLE pull_requests ADD COLUMN additions INTEGER;
+    ALTER TABLE pull_requests ADD COLUMN deletions INTEGER;
+    ALTER TABLE pull_requests ADD COLUMN changed_files INTEGER;
 ";
 
 /// Results of saving a batch of probed PRs (#1213).
@@ -277,12 +285,14 @@ fn save_pull_request(
     let saved = connection.execute(
         "INSERT INTO pull_requests
                  (repository, number, title, state, is_draft, author, target_branch, ci, updated_at,
-                  off_default_description, merge_commit, base, ci_finished_at)
+                  off_default_description, merge_commit, base, ci_finished_at,
+                  additions, deletions, changed_files)
              VALUES (:repository, :number, :title, :state, :is_draft, :author, :target_branch, :ci,
                      :updated_at, :off_default_description, :merge_commit, :base, CASE
                          WHEN :ci IN ('SUCCESS', 'FAILURE', 'ERROR')
                              AND EXISTS (SELECT 1 FROM first_syncs WHERE repository = :repository)
-                         THEN :now END)
+                         THEN :now END,
+                     :additions, :deletions, :changed_files)
              ON CONFLICT (repository, number) DO UPDATE SET
                  title = excluded.title,
                  state = excluded.state,
@@ -305,7 +315,16 @@ fn save_pull_request(
                          pull_requests.updated_at,
                          COALESCE(pull_requests.mergeable_at, pull_requests.updated_at)
                      ) THEN excluded.base
-                     ELSE pull_requests.base END
+                     ELSE pull_requests.base END,
+                 additions = CASE
+                     WHEN excluded.updated_at > pull_requests.updated_at THEN excluded.additions
+                     ELSE COALESCE(excluded.additions, pull_requests.additions) END,
+                 deletions = CASE
+                     WHEN excluded.updated_at > pull_requests.updated_at THEN excluded.deletions
+                     ELSE COALESCE(excluded.deletions, pull_requests.deletions) END,
+                 changed_files = CASE
+                     WHEN excluded.updated_at > pull_requests.updated_at THEN excluded.changed_files
+                     ELSE COALESCE(excluded.changed_files, pull_requests.changed_files) END
              WHERE excluded.updated_at >= pull_requests.updated_at",
         named_params! {
             ":repository": repository,
@@ -321,6 +340,9 @@ fn save_pull_request(
             ":merge_commit": facts.merge_commit,
             ":base": facts.base,
             ":now": OffsetDateTime::now_utc().unix_timestamp(),
+            ":additions": facts.totals.map(|totals| totals.additions),
+            ":deletions": facts.totals.map(|totals| totals.deletions),
+            ":changed_files": facts.totals.map(|totals| totals.changed_files),
         },
     );
     saved.map(|written| written > 0)
@@ -989,6 +1011,9 @@ struct PullRequestColumns {
     mergeable: usize,
     mergeable_head: usize,
     mergeable_base: usize,
+    additions: usize,
+    deletions: usize,
+    changed_files: usize,
 }
 
 impl PullRequestColumns {
@@ -1009,6 +1034,9 @@ impl PullRequestColumns {
             mergeable: statement.column_index("mergeable")?,
             mergeable_head: statement.column_index("mergeable_head")?,
             mergeable_base: statement.column_index("mergeable_base")?,
+            additions: statement.column_index("additions")?,
+            deletions: statement.column_index("deletions")?,
+            changed_files: statement.column_index("changed_files")?,
         })
     }
 }
@@ -1069,7 +1097,8 @@ pub(super) fn read(
     let query = format!(
         "SELECT number, title, state, is_draft, author, target_branch, ci, updated_at,
                 off_default_description, merge_commit, base, head,
-                mergeable, mergeable_head, mergeable_base
+                mergeable, mergeable_head, mergeable_base,
+                additions, deletions, changed_files
          FROM pull_requests
          WHERE repository = :repository {condition}
          ORDER BY +updated_at DESC, number DESC"
@@ -1090,6 +1119,18 @@ pub(super) fn read(
             (Some(state), Some(head), Some(base)) => Some(Mergeability { state, head, base }),
             _ => None,
         };
+        let totals = match (
+            row.get::<_, Option<u32>>(column.additions)?,
+            row.get::<_, Option<u32>>(column.deletions)?,
+            row.get::<_, Option<u32>>(column.changed_files)?,
+        ) {
+            (Some(additions), Some(deletions), Some(changed_files)) => Some(PrTotals {
+                additions,
+                deletions,
+                changed_files,
+            }),
+            _ => None,
+        };
         found.push(PullRequestFacts {
             number,
             title: row.get(column.title)?,
@@ -1097,6 +1138,7 @@ pub(super) fn read(
             is_draft: row.get(column.is_draft)?,
             author: row.get(column.author)?,
             target_branch: row.get(column.target_branch)?,
+            totals,
             ci: row.get(column.ci)?,
             updated_at,
             review_requests: requests.remove(&number).unwrap_or_default(),

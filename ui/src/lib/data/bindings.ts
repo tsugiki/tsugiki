@@ -3325,6 +3325,16 @@ export type PrFiles_Serialize =
 
 export type PrState = "OPEN" | "CLOSED" | "MERGED";
 
+/**
+ *  GitHub's totals for a PR's whole change: lines added, lines deleted and files changed, including
+ *  binary and generated files.
+ */
+export type PrTotals = {
+	additions: number,
+	deletions: number,
+	changed_files: number,
+};
+
 /**  A PR with its Backports beneath it. */
 export type PrTree = PrTree_Serialize | PrTree_Deserialize;
 
@@ -3343,6 +3353,8 @@ export type PrView = PrView_Serialize | PrView_Deserialize;
 
 /**  A PR as the Detail pane shows it. */
 export type PrView_Deserialize = {
+	/**  GitHub's totals for the PR's whole change. Nothing until a fetch saves them. */
+	totals?: PrTotals | null,
 	/**  Its description, comments and Reviews. Nothing, until Tsugiki has read this PR from GitHub once. */
 	content?: PullRequestContent_Deserialize | null,
 	/**
@@ -3374,6 +3386,8 @@ export type PrView_Deserialize = {
 
 /**  A PR as the Detail pane shows it. */
 export type PrView_Serialize = {
+	/**  GitHub's totals for the PR's whole change. Nothing until a fetch saves them. */
+	totals: PrTotals | null,
 	/**  Its description, comments and Reviews. Nothing, until Tsugiki has read this PR from GitHub once. */
 	content: PullRequestContent_Serialize | null,
 	/**

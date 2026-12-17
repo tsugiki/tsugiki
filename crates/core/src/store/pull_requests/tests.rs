@@ -2,7 +2,9 @@ use super::super::testing::{OpenStore, database_before, temp_database};
 use super::super::*;
 use crate::error::ErrorKind;
 use crate::facts::labels::Label;
-use crate::facts::pull_requests::{CiState, LatestReview, OffDefault, PrState, ReviewState};
+use crate::facts::pull_requests::{
+    CiState, LatestReview, OffDefault, PrState, PrTotals, ReviewState,
+};
 use crate::repository::RepositoryName;
 use crate::testing::{cpython, sha};
 use std::fs;
@@ -10,6 +12,7 @@ use time::OffsetDateTime;
 
 fn facts(number: u32) -> PullRequestFacts {
     PullRequestFacts {
+        totals: None,
         number,
         title: format!("gh-{number}: Fix it"),
         state: PrState::Open,
@@ -86,6 +89,40 @@ fn a_pr_with_nothing_optional_reads_back_the_same() {
     db.close();
 
     assert_eq!(read.pull_requests, [sparse]);
+}
+
+#[test]
+fn a_prs_totals_round_trip_stay_at_the_same_version_and_clear_when_a_newer_read_omits_them() {
+    let db = OpenStore::new("pr-totals");
+    let totals = PrTotals {
+        additions: 120,
+        deletions: 48,
+        changed_files: 7,
+    };
+    let with_totals = PullRequestFacts {
+        totals: Some(totals),
+        ..facts(1)
+    };
+    db.store
+        .save_pull_requests(&cpython(), vec![at(1, with_totals.clone())])
+        .unwrap();
+    let read = db.reader.work_facts(&cpython()).unwrap();
+    assert_eq!(read.pull_requests, [with_totals]);
+
+    db.store
+        .save_pull_requests(&cpython(), vec![at(1, facts(1))])
+        .unwrap();
+    let kept = db.reader.work_facts(&cpython()).unwrap();
+    assert_eq!(kept.pull_requests[0].totals, Some(totals));
+
+    db.store
+        .save_pull_requests(&cpython(), vec![at(2, facts(1))])
+        .unwrap();
+    let cleared = db.reader.work_facts(&cpython()).unwrap();
+    db.close();
+
+    assert_eq!(cleared.pull_requests.len(), 1);
+    assert_eq!(cleared.pull_requests[0].totals, None);
 }
 
 #[test]

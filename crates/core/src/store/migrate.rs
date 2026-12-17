@@ -231,6 +231,10 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         version: 51,
         sql: super::issues::CREATED_AT,
     },
+    Migration {
+        version: 52,
+        sql: super::pull_requests::TOTALS,
+    },
 ];
 
 /// The version a file has after all of `migrations`.

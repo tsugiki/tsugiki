@@ -16,7 +16,7 @@ use crate::error::{Error, ErrorKind};
 use crate::facts::CommitSha;
 use crate::facts::activity::ItemActivity;
 use crate::facts::pull_requests::{
-    CiState, LatestReview, MergeObservation, MergeableState, NodeId, OffDefault, PrState,
+    CiState, LatestReview, MergeObservation, MergeableState, NodeId, OffDefault, PrState, PrTotals,
     PullRequestFacts, ReviewState,
 };
 use crate::login::Login;
@@ -54,7 +54,8 @@ fn search_query(operation: &str) -> String {
 /// searches found. GitHub returns at most 100 at a time, and it limits a PR to 10 assignees. `lastCommit`
 /// asks for CI on its own, because CI rollups are slow and `commits` can run to 100. The last 50 items of a
 /// timeline are enough for New activity, which has to say that someone did something lately.
-pub(super) const PULL_REQUEST_FIELDS: &str = "number title state isDraft updatedAt baseRefName body \
+pub(super) const PULL_REQUEST_FIELDS: &str = "number title state isDraft updatedAt additions deletions \
+     changedFiles baseRefName body \
      mergeCommit { oid } baseRefOid headRefOid mergeable \
      repository { nameWithOwner defaultBranchRef { name } } \
      closingIssuesReferences(first: 100) { nodes { number \
@@ -292,6 +293,12 @@ pub(super) struct PullRequestWire {
     is_draft: bool,
     #[serde(with = "time::serde::rfc3339")]
     updated_at: OffsetDateTime,
+    #[serde(default)]
+    additions: Option<u32>,
+    #[serde(default)]
+    deletions: Option<u32>,
+    #[serde(default)]
+    changed_files: Option<u32>,
     base_ref_name: String,
     body: String,
     merge_commit: Option<MergeCommitWire>,
@@ -425,6 +432,14 @@ impl From<PullRequestWire> for (PullRequestFacts, ItemActivity) {
             mergeable: wire.mergeable,
         }
         .confirmed();
+        let totals = match (wire.additions, wire.deletions, wire.changed_files) {
+            (Some(additions), Some(deletions), Some(changed_files)) => Some(PrTotals {
+                additions,
+                deletions,
+                changed_files,
+            }),
+            _ => None,
+        };
         let facts = PullRequestFacts {
             number: wire.number,
             title: wire.title,
@@ -432,6 +447,7 @@ impl From<PullRequestWire> for (PullRequestFacts, ItemActivity) {
             is_draft: wire.is_draft,
             author: wire.author.map(|person| person.login),
             target_branch: wire.base_ref_name,
+            totals,
             ci,
             updated_at: wire.updated_at,
             review_requests,

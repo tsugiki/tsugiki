@@ -219,6 +219,7 @@ fn view_statements(connection: &mut Connection) -> Vec<String> {
     let viewer = Login::new("octocat");
     let saved_at = OffsetDateTime::UNIX_EPOCH;
     let pull_request = PullRequestFacts {
+        totals: None,
         number: 1,
         title: "gh-1: Fix it".to_owned(),
         state: PrState::Open,

@@ -84,6 +84,7 @@ const view: PrView = {
     ],
     earlier_reviews: 0,
   },
+  totals: null,
   shares_review_of: null,
   issues: [],
   hidden: null,
@@ -254,6 +255,26 @@ it("says over the title which Issue the PR is under, where it goes and when it c
   expect(document.querySelector("p.byline")?.textContent).toBe(
     `pr-author ${document.querySelector(".words")?.textContent ?? ""}`,
   );
+});
+
+it("shows GitHub's totals on Conversation and Files, and omits them when none were saved", async () => {
+  const totals = { additions: 120, deletions: 48, changed_files: 7 };
+  await shown({ ...view, totals }, 10);
+
+  expect(document.querySelector(".totals")?.textContent).toBe("+120 −48 · 7 files");
+  expect(document.querySelector(".totals")?.querySelector('[aria-label="120 additions"]')).toBeTruthy();
+  expect(document.querySelector(".totals")?.querySelector('[aria-label="48 deletions"]')).toBeTruthy();
+
+  await fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+  expect(document.querySelector(".totals")?.textContent).toBe("+120 −48 · 7 files");
+  cleanup();
+
+  await shown({ ...view, totals: { additions: 1, deletions: 0, changed_files: 1 } }, 10);
+  expect(document.querySelector(".totals")?.textContent).toBe("+1 −0 · 1 file");
+  cleanup();
+
+  await shown(view, 10);
+  expect(document.querySelector(".totals")).toBeNull();
 });
 
 it("marks the PR's title with the icon of its state", async () => {

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { type Snippet, untrack } from "svelte";
+  import { counted } from "$lib/state/counted";
   import { LinkOpener } from "$lib/state/link-opener.svelte";
   import {
     BESIDE_RAIL_LEAST,
@@ -11,6 +12,7 @@
   import type { PrTab, PrView, PrViewState } from "$lib/state/pr-view.svelte";
   import { RAIL_TABS, type RailTab, railTabLabel, type RailTabId } from "$lib/state/rail.svelte";
   import type { RepositoryState } from "$lib/state/repository-state.svelte";
+  import ChangeCounts from "./ChangeCounts.svelte";
   import CloseItem from "./CloseItem.svelte";
   import Conversation from "./Conversation.svelte";
   import ConversationComposer from "./ConversationComposer.svelte";
@@ -216,7 +218,16 @@
       <b
         >{#if view.author}<PersonLink login={view.author} onopen={onperson} />{:else}deleted user{/if}</b
       >
-      <StateWords row={view} />
+      <StateWords row={view} />{#if view.totals != null}{@const totals = view.totals}
+        <span class="totals"
+          ><ChangeCounts
+            change={{
+              kind: "lines",
+              added: totals.additions,
+              removed: totals.deletions,
+            }}
+          />{` · ${counted(totals.changed_files, "file", "files")}`}</span
+        >{/if}
     </p>
     <!-- A PR no Issue's tree holds offers the actions of the item it shows: its own, or the Standalone PR's
          over its Backport (#1077). A PR in an Issue's tree shows only Mark Seen, as its `gh-N` crumb opens
@@ -408,6 +419,10 @@
 
   .detail-pane:not(.files) [role="tabpanel"] {
     padding-bottom: 24px;
+  }
+
+  .totals {
+    white-space: nowrap;
   }
 
   .crumb {

@@ -34,6 +34,9 @@ erDiagram
         TEXT mergeable_head "nullable"
         TEXT mergeable_base "nullable"
         INTEGER mergeable_at "nullable"
+        INTEGER additions "nullable"
+        INTEGER deletions "nullable"
+        INTEGER changed_files "nullable"
     }
     review_requests {
         TEXT repository PK, FK

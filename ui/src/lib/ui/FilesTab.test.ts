@@ -305,6 +305,9 @@ it("says the newer head waits for the network over the diff before, with its thr
     "Showing abc · the newer def5678 comes once GitHub answers. 2 threads wait for it.",
   );
   expect(screen.queryByRole("alert")).toBeNull();
+  await vi.waitFor(() => {
+    expect(lines()[0]).toBe("▾notes.txt → news.txt+1 −1");
+  });
 });
 
 it("counts no threads beside a newer head that waits for the network when none wait", async () => {
@@ -355,6 +358,8 @@ it("draws each kind of row once the core sends them", async () => {
     "Binary files differ",
     "ast.py+0 −0",
   ]);
+  expect(document.querySelector('[aria-label="1 addition"]')?.textContent).toBe("+1");
+  expect(document.querySelector('[aria-label="0 additions"]')?.textContent).toBe("+0");
   expect(core.pullRequestRows).toHaveBeenCalledExactlyOnceWith({
     repository: "python/cpython",
     number: 11,

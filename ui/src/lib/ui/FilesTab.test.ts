@@ -1420,6 +1420,17 @@ it("gives the threads on files no longer in the diff a last page of their own", 
   expect(threadBoxes()).toHaveLength(1);
 });
 
+/** The `.side` halves of the row at DOM index `rowIndex`, side by side. */
+const sidesOf = (rowIndex: number) => [
+  ...(document.querySelectorAll(".row")[rowIndex]?.querySelectorAll(".side") ?? []),
+];
+
+/** The DOM index of the row showing diff row `row`, side by side. */
+const rowIndexOf = (row: number) =>
+  [...document.querySelectorAll(".row")].findIndex(
+    (element) => element.querySelector(`.text[data-row="${String(row)}"]`) !== null,
+  );
+
 /** The code of the row `row` of the tab, on its `half` side by side. */
 const codeOf = (row: number, half = 0) =>
   document.querySelectorAll(".row")[row]?.querySelectorAll(".text")[half] as Element;
@@ -2022,9 +2033,6 @@ it("picks a word side by side on the half it was clicked on, and on the lines a 
   });
 
   // A line of context shows on both halves, and only the one clicked on takes the pick and line tint.
-  const sidesOf = (rowIndex: number) => [
-    ...(document.querySelectorAll(".row")[rowIndex]?.querySelectorAll(".side") ?? []),
-  ];
   await clickAt(codeOf(2, 1), 1);
   expect(files.picked).toMatchObject({ word: "a", side: "head", line: 50, column: "right" });
   expect(codeOf(2, 0).querySelector(".picked")).toBeNull();
@@ -2958,23 +2966,25 @@ describe("keyboard caret navigation (#1240)", () => {
     await fireEvent.keyDown(diff, { key: "ArrowLeft" });
     expect(files.caret).toMatchObject({ at: { kind: "row", row: 2 }, offset: 0 });
 
-    // Stepping right onto '+' keeps the caret visible and clears the word pick.
+    // Stepping right onto '+' keeps the caret visible, clears the word pick, and keeps the line tinted.
     await fireEvent.keyDown(diff, { key: "ArrowRight" });
     await fireEvent.keyDown(diff, { key: "ArrowRight" });
     expect(files.caret).toMatchObject({ at: { kind: "row", row: 2 }, offset: 2 });
     expect(files.picked).toBeUndefined();
-    expect(pickedLines()).toEqual([]);
+    expect(pickedLines()).toEqual(["11 a + beta"]);
     expect(codeOf(2).querySelectorAll(".caret")).toHaveLength(1);
     await files.goToDefinition();
     expect(core.definitions).not.toHaveBeenCalled();
 
-    // Stepping onto "beta" picks it; moving down lands on the removed row ("old_sym()") at base revision.
+    // Stepping onto "beta" picks it; moving down lands on the removed row ("old_sym()") at base revision,
+    // moving the tint with the caret.
     await fireEvent.keyDown(diff, { key: "ArrowRight" });
     await fireEvent.keyDown(diff, { key: "ArrowRight" });
     expect(files.picked).toMatchObject({ word: "beta", side: "head", line: 1, start: 4 });
     await fireEvent.keyDown(diff, { key: "ArrowDown" });
     expect(files.caret).toMatchObject({ at: { kind: "row", row: 3 }, offset: 4, preferred: 4 });
     expect(files.picked).toMatchObject({ word: "old_sym", side: "base", line: 2, start: 0 });
+    expect(pickedLines()).toEqual(["2-old_sym()"]);
     await files.goToDefinition();
     expect(core.definitions).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -2987,16 +2997,18 @@ describe("keyboard caret navigation (#1240)", () => {
       expect.anything(),
     );
 
-    // Moving down onto an empty line keeps the caret visible at offset 0 and clears the word pick.
+    // Moving down onto an empty line keeps the caret visible, clears the word pick, and moves the tint.
     await fireEvent.keyDown(diff, { key: "ArrowDown" });
     expect(files.caret).toMatchObject({ at: { kind: "row", row: 4 }, offset: 0, preferred: 4 });
     expect(files.picked).toBeUndefined();
+    expect(pickedLines()).toEqual(["2+"]);
     expect(codeOf(4).querySelectorAll(".caret")).toHaveLength(1);
 
     // Moving down again restores preferred column 4 inside "  new_sym" at head revision.
     await fireEvent.keyDown(diff, { key: "ArrowDown" });
     expect(files.caret).toMatchObject({ at: { kind: "row", row: 5 }, offset: 4, preferred: 4 });
     expect(files.picked).toMatchObject({ word: "new_sym", side: "head", line: 3, start: 2 });
+    expect(pickedLines()).toEqual(["3+  new_sym"]);
     await files.goToDefinition();
     expect(core.definitions).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -3082,14 +3094,19 @@ describe("keyboard caret navigation (#1240)", () => {
       preferred: 12,
     });
     expect(files.picked).toMatchObject({ word: "expanded_line_30_ident", side: "head", line: 30 });
+    expect(document.querySelector(".row.context.expanded.picked-line")?.textContent).toBe(
+      "3030 expanded_line_30_ident",
+    );
     // Moving past the 100 px (5-row) visible window scrolled the diff down so the caret is in view.
     expect(diff.scrollTop).toBeGreaterThan(0);
 
     // Step through the remaining expanded lines, into row 5, and across b.py's header and hunk into row 8.
     for (let i = 0; i < 20; i++) await fireEvent.keyDown(diff, { key: "ArrowDown" });
     expect(files.caret).toMatchObject({ at: { kind: "row", row: 5 }, offset: 12, preferred: 12 });
+    expect(pickedLines()).toEqual(["5050 after_gap_identifier"]);
     await fireEvent.keyDown(diff, { key: "ArrowDown" });
     expect(files.caret).toMatchObject({ at: { kind: "row", row: 8 }, offset: 12, preferred: 12 });
+    expect(pickedLines()).toEqual(["1+second_file_identifier"]);
 
     // Scroll far up so row 8 is off screen, then press ArrowUp: continues from row 8 and reveals row 5.
     diff.scrollTop = 0;
@@ -3146,6 +3163,9 @@ describe("keyboard caret navigation (#1240)", () => {
     await fireEvent.keyDown(diff, { key: "ArrowDown" });
     expect(files.caret).toMatchObject({ at: { kind: "row", row: 2 }, column: "right", offset: 0 });
     expect(files.picked).toMatchObject({ word: "ctx_top", column: "right", side: "head", line: 1 });
+    const tinted = (row: number) =>
+      sidesOf(rowIndexOf(row)).map((side) => side.classList.contains("picked-line"));
+    expect(tinted(2)).toEqual([false, true]);
 
     // Place the caret on the left side (removed row 3), then move down: skips added-only row 5 and lands on
     // the left side of context row 6.
@@ -3153,13 +3173,18 @@ describe("keyboard caret navigation (#1240)", () => {
     await clickAt(removedCode as HTMLElement, 3);
     expect(files.caret).toMatchObject({ at: { kind: "row", row: 3 }, column: "left", offset: 2 });
     expect(files.picked).toMatchObject({ word: "removed_sym", column: "left", side: "base", line: 2 });
+    expect(tinted(2)).toEqual([false, false]);
+    expect(tinted(3)).toEqual([true, false]);
 
     await fireEvent.keyDown(diff, { key: "ArrowDown" });
     expect(files.caret).toMatchObject({ at: { kind: "row", row: 6 }, column: "left", offset: 2 });
     expect(files.picked).toMatchObject({ word: "ctx_bottom", column: "left", side: "head", line: 4 });
+    expect(tinted(6)).toEqual([true, false]);
     // Moving back up skips added-only row 5 and returns to removed row 3 on the left, keeping base identity.
     await fireEvent.keyDown(diff, { key: "ArrowUp" });
     expect(files.caret).toMatchObject({ at: { kind: "row", row: 3 }, column: "left", offset: 2 });
+    expect(tinted(6)).toEqual([false, false]);
+    expect(tinted(3)).toEqual([true, false]);
     await files.goToDefinition();
     expect(core.definitions).toHaveBeenLastCalledWith(
       expect.objectContaining({ path: "old_a.py", side: "base", line: 2, column: 0 }),
@@ -3186,6 +3211,7 @@ describe("keyboard caret navigation (#1240)", () => {
     await tick();
     expect(files.caret).toBeUndefined();
     expect(files.picked).toMatchObject({ word: "line", caret: null, start: 4 });
+    expect(pickedLines()).toEqual(["2+new line"]);
     await fireEvent.keyDown(diff, { key: "ArrowRight" });
     expect(files.caret).toMatchObject({ at: { kind: "row", row: 4 }, offset: 5 });
 

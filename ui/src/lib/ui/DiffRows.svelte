@@ -323,7 +323,7 @@
 
 <!-- One side of a row side by side: a line's number and its code. -->
 <!-- prettier-ignore -->
-{#snippet side(kind: string, number: number, marker: string, text: string, spans: Span[], found: Match[], where: PickedLine, column: Column, old?: number)}{@const picked = diff.pickedIn(where, column)}<span class={["side", kind, picked && "picked-line"]}><span class="number">{number}</span><span class="clip">{@render code(marker, text, spans, found, where, column, picked, old)}</span></span>{/snippet}
+{#snippet side(kind: string, number: number, marker: string, text: string, spans: Span[], found: Match[], where: PickedLine, column: Column, old?: number)}{@const picked = diff.pickedIn(where, column)}{@const tinted = diff.tintedIn(where, column)}<span class={["side", kind, tinted && "picked-line"]}><span class="number">{number}</span><span class="clip">{@render code(marker, text, spans, found, where, column, picked, old)}</span></span>{/snippet}
 
 <!-- A side with nothing on it, as the right side of a removed row has, or one whose row hasn't come. -->
 {#snippet blank(kind: string)}<span class={`side ${kind}`}></span>{/snippet}
@@ -510,7 +510,8 @@
         {@const line = diff.line(at.file, at.new)}
         {@const where: PickedLine = { kind: "line", file: at.file, line: at.new }}
         {@const picked = diff.pickedIn(where, null)}
-        <div class={["row context expanded", picked && "picked-line"]} style:top={`${String(place * ROW)}px`}>
+        {@const tinted = diff.tintedIn(where, null)}
+        <div class={["row context expanded", tinted && "picked-line"]} style:top={`${String(place * ROW)}px`}>
           <span class="number">{at.old}</span><span class="number">{at.new}</span>{@render code(
             " ",
             line.text,
@@ -564,12 +565,11 @@
           </div>
         {:else}
           {@const where: PickedLine = { kind: "row", row: index }}
-          {@const picked =
-            row?.kind === "context" || row?.kind === "added" || row?.kind === "removed"
-              ? diff.pickedIn(where, null)
-              : undefined}
+          {@const codeRow = row?.kind === "context" || row?.kind === "added" || row?.kind === "removed"}
+          {@const picked = codeRow ? diff.pickedIn(where, null) : undefined}
+          {@const tinted = codeRow && diff.tintedIn(where, null)}
           <div
-            class={["row", row?.kind ?? "waiting", picked && "picked-line"]}
+            class={["row", row?.kind ?? "waiting", tinted && "picked-line"]}
             style:top={`${String(place * ROW)}px`}
           >
             {#if row?.kind === "file"}

@@ -2346,6 +2346,22 @@ export class PrFilesState {
     return { start: pick.start, end: pick.end, caret: pick.caret };
   }
 
+  /** Whether the code line `at` shows in `column` takes the line tint (#1257): the caret's line, or the
+   * picked word's while a double-click leaves the caret off. A unified pick or caret maps to its side in
+   * side-by-side view as a move does (#1240). */
+  tintedIn(at: PickedLine, column: Column): boolean {
+    const caret = this.#caret;
+    if (caret !== undefined) {
+      return samePickedLine(at, caret.at) && this.#resolvedColumn(caret.at, caret.column) === column;
+    }
+    const pick = this.#pick;
+    return (
+      pick !== undefined &&
+      samePickedLine(at, pick.at) &&
+      this.#resolvedColumn(pick.at, pick.column) === column
+    );
+  }
+
   /** The keyboard caret's UTF-16 offset in the line `at` shows in `column`, if the caret sits on that line
    * (#1240). */
   caretIn(at: PickedLine, column: Column): number | undefined {

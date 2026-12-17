@@ -122,13 +122,15 @@ Decided in [#374](https://github.com/tsugiki/tsugiki/issues/374), with the proto
   does, and so does anything with the `mono` class. The diff and the code of the file view and the
   Definition peek take 12 px from the `code-lines` class, so a file shows at one size wherever it is drawn.
   A thread or a peek under one of their lines takes it too, and a peek split below them doesn't. The line Go
-  to definition lands on takes the `landed` class in all three. The code line holding the picked word takes
-  the `picked-line` class (an 8% tint of `accent` layered over the row's or side's background, #1239), the
-  picked word takes the `picked` class (a 25% tint of `accent`), and other occurrences of the same symbol
-  take the `occurrence` class (a quieter 14% tint of `accent`, the same for reads and writes in light and
-  dark themes, #839). Text in the UI font inside code, such as a review thread in the diff, takes the `sans`
-  class. Descriptions, comments and other long text take the `reading` class, a line height of 1.5. A key in
-  `<kbd>` keeps the UI font. No component names a font family of its own, and a test fails on one that does.
+  to definition lands on takes the `landed` class in all three. The code line under the diff caret or
+  holding a double-click selection takes the `picked-line` class in the diff, and the line holding the
+  picked word takes it in the file view and Definition peek (an 8% tint of `accent` layered over the row's
+  or side's background, #1239, #1257), the picked word takes the `picked` class (a 25% tint of `accent`), and
+  other occurrences of the same symbol take the `occurrence` class (a quieter 14% tint of `accent`, the same
+  for reads and writes in light and dark themes, #839). Text in the UI font inside code, such as a review
+  thread in the diff, takes the `sans` class. Descriptions, comments and other long text take the `reading`
+  class, a line height of 1.5. A key in `<kbd>` keeps the UI font. No component names a font family of its
+  own, and a test fails on one that does.
 - **Buttons.** A 1 px `border`, 4 px corners, `2px 8px` padding, `bg_chrome` behind, a tint of the text
   colour under the pointer, and half opacity when disabled. A button that reads as a link takes the `link`
   class: plain text, underlined under the pointer and with the focus.

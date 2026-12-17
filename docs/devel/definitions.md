@@ -3,26 +3,28 @@
 Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.md](../../CONTEXT.md).
 
 - A click on a word in the Files tab's diff puts the caret on it, and a double-click selects it. The picked
-  word is highlighted, and its code line and line-number gutter take a quieter accent tint layered over the
-  added, removed or context background for as long as the word stays picked (#1239); side by side, only the
-  clicked half takes the tint, including on unchanged context and expanded rows, and moving or clearing the
-  pick moves or clears it. The line tint stays distinct from Go to definition's destination marker, which may
-  fade while the picked line stays highlighted. When a language server for the file's language is running on
-  the PR's **Lookup checkout** and advertises `documentHighlightProvider`, Tsugiki asks it for
-  `textDocument/documentHighlight` and marks the same symbol's other occurrences in that file (#839). Two
-  variables with the same name in different scopes stay distinct. A word is a run of letters, digits and
-  underscores. Any line of code from the **Mirror** takes a pick: added, removed, unchanged or expanded, in
-  either view. A removed line asks at the base, and an added, unchanged or expanded line asks at the head;
-  unified diffs map unchanged rows to whichever revision was asked, while side-by-side diffs paint base ranges
-  on the left half and head ranges on the right. A range in a collapsed gap appears once its row expands,
-  leaving gaps collapsed. A pick while the server is stopped, starting, unsupported or unavailable highlights
-  the picked word alone, as do an empty or failed reply and peek code outside the Repository. Picking another
-  word or clearing the pick drops the old occurrences, cancels any in-flight highlight request and ignores
-  late replies. Highlight requests run apart from `F12` and `Alt+F12`: a click never cancels a pending
-  definition lookup and leaves only the picked word highlighted when it would switch open documents to the
-  other revision while a definition lookup waits on that server; an explicit definition lookup cancels a
-  pending highlight request before switching revisions. A thread's snippet on the Conversation tab takes no
-  pick. A click on no word drops the pick, and a drag still selects text to copy.
+  word is highlighted, and the code line and line-number gutter under the caret take a quieter accent tint
+  layered over the added, removed or context background (#1257); the tint stays on the caret's line on
+  whitespace, punctuation and empty lines, moves with the caret, and includes expanded context rows. A word
+  selected by double-click keeps its line tinted (#1239). Side by side, only the half holding the caret or
+  selection takes the tint, including on unchanged context. The line tint stays distinct from Go to
+  definition's destination marker, which may fade while the tinted line stays highlighted. When a language
+  server for the file's language is running on the PR's **Lookup checkout** and advertises
+  `documentHighlightProvider`, Tsugiki asks it for `textDocument/documentHighlight` and marks the same
+  symbol's other occurrences in that file (#839). Two variables with the same name in different scopes stay
+  distinct. A word is a run of letters, digits and underscores. Any line of code from the **Mirror** takes a
+  pick: added, removed, unchanged or expanded, in either view. A removed line asks at the base, and an added,
+  unchanged or expanded line asks at the head; unified diffs map unchanged rows to whichever revision was
+  asked, while side-by-side diffs paint base ranges on the left half and head ranges on the right. A range in
+  a collapsed gap appears once its row expands, leaving gaps collapsed. A pick while the server is stopped,
+  starting, unsupported or unavailable highlights the picked word alone, as do an empty or failed reply and
+  peek code outside the Repository. Picking another word or clearing the pick drops the old occurrences,
+  cancels any in-flight highlight request and ignores late replies. Highlight requests run apart from `F12`
+  and `Alt+F12`: a click never cancels a pending definition lookup and leaves only the picked word
+  highlighted when it would switch open documents to the other revision while a definition lookup waits on
+  that server; an explicit definition lookup cancels a pending highlight request before switching revisions. A
+  thread's snippet on the Conversation tab takes no pick. A click on no word drops the pick, and a drag still
+  selects text to copy.
 - While the diff's code region holds focus, plain arrow keys move an editor-style caret through displayed code
   lines (including expanded context) and reveal it when it moves off screen (#1240). Movement continues from
   the existing caret even after scrolling it out of view; with no caret it starts from the current pick if
@@ -30,7 +32,9 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   the right side of a two-sided row in split view). Side by side, `↑` and `↓` stay on the current side and
   skip rows with no code on that side. Landing on an identifier updates the word pick for `F12` and `Alt+F12`
   while keeping the row's base or head identity; landing on punctuation, whitespace or an empty line keeps the
-  caret visible and clears the word pick. Clicking a word still places the caret for the next keypress.
+  caret visible and clears the word pick. The code line and line-number gutter under the caret take the line
+  tint, which moves with the caret and stays after the word pick clears (#1257). Clicking a word still places
+  the caret for the next keypress.
 
 - **Go to definition** (`F12`) and **Definition peek** (`Alt+F12`) ask a language server where the picked
   word is defined: ty for Python, clangd for C and rust-analyzer for Rust

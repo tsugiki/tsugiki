@@ -3,7 +3,7 @@ use time::OffsetDateTime;
 use super::testing::reviewed;
 use super::*;
 use crate::facts::activity::ItemKey;
-use crate::facts::pull_requests::PullRequestFacts;
+use crate::facts::pull_requests::{PrTotals, PullRequestFacts};
 use crate::store::testing::OpenStore;
 use crate::testing::{cpython, cpython_settings};
 use crate::workbench::issue_view::IssueView;
@@ -51,6 +51,37 @@ fn a_pr_in_an_issues_tree_shows_its_row_before_tsugiki_has_read_its_conversation
     assert_eq!(view.row.title, "gh-1: Fix it");
     assert_eq!(view.content, None);
     world.finish();
+}
+
+#[test]
+fn a_pr_shows_githubs_totals_or_none_when_they_were_never_saved() {
+    let world = ViewWorld::new("pr-view-totals");
+    let totals = PrTotals {
+        additions: 120,
+        deletions: 48,
+        changed_files: 7,
+    };
+    world.has(
+        vec![
+            PullRequestFacts {
+                totals: Some(totals),
+                ..fixing(5, 1)
+            },
+            PullRequestFacts {
+                number: 6,
+                title: "PR 6".to_owned(),
+                ..stranger()
+            },
+        ],
+        vec![issue(1)],
+    );
+
+    let shown = view(&world, 5).unwrap().totals;
+    let absent = view(&world, 6).unwrap().totals;
+    world.finish();
+
+    assert_eq!(shown, Some(totals));
+    assert_eq!(absent, None);
 }
 
 #[test]

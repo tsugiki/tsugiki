@@ -212,6 +212,12 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
         show "Merge conflicts" in the PR header, on Standalone PR rows in the Issue list (with or without
         Needs attention), and on Origin PR and Backport rows in the PR tree (folded Backports included);
         closed and merged PRs hide it.
+      - After the state words, the PR header gives GitHub's totals for the whole PR, as
+        `+120 −48 · 7 files`, or `1 file` for one, with a readable label on each count naming its additions
+        or deletions. They come from the PR's saved facts without waiting for the local mirror, and cover
+        the whole PR, generated and binary files included. Offline they show the last saved totals, and a
+        PR with none saved shows none. Folding files or filtering the rail leaves them as they are, and
+        both tabs keep them in the header (#1254).
       - In a description or comment, code sits on the panel colour, a quote has a muted line on its left,
         images keep inside the pane and emoji images are as tall as the text. Images show from the hosts
         GitHub serves them from, and from no other ([ADR 0005](../adr/0005-token-stays-in-the-rust-core.md)):

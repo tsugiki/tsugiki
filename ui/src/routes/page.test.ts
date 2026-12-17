@@ -915,6 +915,7 @@ function listOnePr() {
     data: {
       ...pr,
       content: null,
+      totals: null,
       shares_review_of: null,
       hidden: null,
       issues: [],

@@ -9,6 +9,7 @@ use super::trees::{ItemRead, Named, Trees};
 use super::{Hidden, WorkbenchItem, WorkbenchRow, candidates};
 use crate::error::Error;
 use crate::facts::pull_request_content::PullRequestContent;
+use crate::facts::pull_requests::PrTotals;
 use crate::facts::unsent::{SavedCommentClose, SavedUnsent};
 use crate::repository_settings::RepositorySettings;
 use crate::store::{Snapshot, StoreReader};
@@ -19,6 +20,8 @@ use crate::work::{Causes, Hiding, SharedReviews};
 pub struct PrView {
     #[serde(flatten)]
     pub row: WorkbenchRow,
+    /// GitHub's totals for the PR's whole change. Nothing until a fetch saves them.
+    pub totals: Option<PrTotals>,
     /// Its description, comments and Reviews. Nothing, until Tsugiki has read this PR from GitHub once.
     pub content: Option<PullRequestContent>,
     /// The Origin PR whose review state this Bot backport shares (ADR 0011), so its `your_review` names that
@@ -78,6 +81,11 @@ impl PrView {
         let causes = Causes::of(&facts, repository);
         let shares_review_of =
             SharedReviews::of(&facts.pull_requests, conventions).origin_of(number);
+        let totals = facts
+            .pull_requests
+            .iter()
+            .find(|pr| pr.number == number)
+            .and_then(|pr| pr.totals);
         let items = candidates((facts, &links), repository, &BTreeSet::new(), &causes);
         let holds = |item: &WorkbenchItem| item.rows().iter().any(|row| row.number == number);
         let issues = (items.iter().filter(|item| holds(item)))
@@ -102,6 +110,7 @@ impl PrView {
         });
         Ok(found.map(|(row, hidden, holding)| Self {
             row,
+            totals,
             content,
             shares_review_of,
             hidden,

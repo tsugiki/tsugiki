@@ -733,11 +733,11 @@ test("the rail's tree jumps to a file from either tab, marks the file on screen 
   const tree = rail.getByRole("tree", { name: "Changed files" });
   await expect(tree.getByRole("treeitem")).toHaveText([
     "▾Doc",
-    "whatsnew.rst+40−0",
+    "whatsnew.rst+40 −0",
     "▾Lib",
-    "ast.py2+98−0",
-    "os.py+40−0",
-    "setup.py+3−0",
+    "ast.py2+98 −0",
+    "os.py+40 −0",
+    "setup.py+3 −0",
   ]);
   // A click on a file goes to its header on the Files tab, and marks it.
   await tree.getByRole("treeitem", { name: /os\.py/ }).click();
@@ -745,16 +745,16 @@ test("the rail's tree jumps to a file from either tab, marks the file on screen 
   await expect(pane.locator("#pr-tab-files")).toHaveAttribute("aria-selected", "true");
   await expect.poll(() => headerBelowTop(diff, "Lib/os.py")).toBe(0);
   const current = tree.locator('[aria-current="true"]');
-  await expect(current).toHaveText("os.py+40−0");
+  await expect(current).toHaveText("os.py+40 −0");
   // The mark follows the diff as it scrolls.
   await diff.focus();
   await page.keyboard.press("Alt+PageUp");
   await expect.poll(() => headerBelowTop(diff, "Lib/ast.py")).toBe(0);
-  await expect(current).toHaveText("ast.py2+98−0");
+  await expect(current).toHaveText("ast.py2+98 −0");
   // A short file at the end is marked, though its header can't reach the top, which shows the file before.
   await tree.getByRole("treeitem", { name: /setup\.py/ }).click();
   await expect.poll(() => headerBelowTop(diff, "setup.py")).toBeGreaterThan(100);
-  await expect(current).toHaveText("setup.py+3−0");
+  await expect(current).toHaveText("setup.py+3 −0");
   // Side by side and back, and one file at a time and back, leave the tab at that file.
   await diff.focus();
   await page.keyboard.press("ControlOrMeta+Alt+u");
@@ -767,24 +767,24 @@ test("the rail's tree jumps to a file from either tab, marks the file on screen 
     await page.keyboard.press("ControlOrMeta+k");
     await page.keyboard.press("o");
     await expect(bar).toBeHidden();
-    await expect(current).toHaveText("setup.py+3−0");
+    await expect(current).toHaveText("setup.py+3 −0");
   }
   // The file before goes on from the file marked.
   await page.keyboard.press("Alt+PageUp");
   await expect.poll(() => headerBelowTop(diff, "Lib/os.py")).toBe(0);
-  await expect(current).toHaveText("os.py+40−0");
+  await expect(current).toHaveText("os.py+40 −0");
   // The next file is the short one again, past which there is none, and the file before goes back.
   await page.keyboard.press("Alt+PageDown");
   await expect.poll(() => headerBelowTop(diff, "setup.py")).toBeGreaterThan(100);
-  await expect(current).toHaveText("setup.py+3−0");
+  await expect(current).toHaveText("setup.py+3 −0");
   await page.keyboard.press("Alt+PageDown");
-  await expect(current).toHaveText("setup.py+3−0");
+  await expect(current).toHaveText("setup.py+3 −0");
   await page.keyboard.press("Alt+PageUp");
   await expect.poll(() => headerBelowTop(diff, "Lib/os.py")).toBe(0);
-  await expect(current).toHaveText("os.py+40−0");
+  await expect(current).toHaveText("os.py+40 −0");
   await page.keyboard.press("Alt+PageUp");
   await expect.poll(() => headerBelowTop(diff, "Lib/ast.py")).toBe(0);
-  await expect(current).toHaveText("ast.py2+98−0");
+  await expect(current).toHaveText("ast.py2+98 −0");
 
   // ↓ ↑ move, ← folds, and Enter opens a file, one file at a time showing it alone.
   await page.keyboard.press("ControlOrMeta+k");
@@ -793,15 +793,20 @@ test("the rail's tree jumps to a file from either tab, marks the file on screen 
   await tree.focus();
   await page.keyboard.press("ArrowUp");
   await page.keyboard.press("ArrowLeft");
-  await expect(tree.getByRole("treeitem")).toHaveText(["▾Doc", "whatsnew.rst+40−0", "▸Lib", "setup.py+3−0"]);
+  await expect(tree.getByRole("treeitem")).toHaveText([
+    "▾Doc",
+    "whatsnew.rst+40 −0",
+    "▸Lib",
+    "setup.py+3 −0",
+  ]);
   await expect(current).toHaveText("▸Lib");
   await page.keyboard.press("ArrowUp");
   await page.keyboard.press("Enter");
   await expect(bar).toContainText("1 of 4");
-  await expect(current).toHaveText("whatsnew.rst+40−0");
+  await expect(current).toHaveText("whatsnew.rst+40 −0");
   await expect(tree).toBeFocused();
 
   // The filter narrows the tree to the paths that hold what the user types, its folders open.
   await rail.getByRole("textbox", { name: "Filter the changed files" }).fill("os");
-  await expect(tree.getByRole("treeitem")).toHaveText(["▾Lib", "os.py+40−0"]);
+  await expect(tree.getByRole("treeitem")).toHaveText(["▾Lib", "os.py+40 −0"]);
 });

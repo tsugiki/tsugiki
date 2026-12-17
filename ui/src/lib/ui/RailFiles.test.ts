@@ -52,7 +52,7 @@ it("reads the PR's diff and shows its files as a tree, each file with its counts
   const { pr } = drawn(view);
 
   expect(pr.loadFiles).toHaveBeenCalled();
-  expect(texts()).toEqual(["▾Lib", "ast.py21+12−3", "old.py1+1−0", "▾Python", "gen.c.hGeneratedbinary"]);
+  expect(texts()).toEqual(["▾Lib", "ast.py21+12 −3", "old.py1+1 −0", "▾Python", "gen.c.hGeneratedbinary"]);
   const titles = (selector: string) =>
     [...list().querySelectorAll<HTMLElement>(selector)].map((each) => each.title);
   expect(titles(".rail-count")).toEqual(["2 review threads", "1 draft", "1 review thread"]);
@@ -66,6 +66,8 @@ it("reads the PR's diff and shows its files as a tree, each file with its counts
   expect(items()[4]?.classList.contains("generated")).toBe(true);
   expect(items().map((item) => item.getAttribute("aria-level"))).toEqual(["1", "2", "2", "1", "2"]);
   expect(items()[0]?.getAttribute("aria-expanded")).toBe("true");
+  expect(items()[1]?.querySelector('[aria-label="12 additions"]')?.textContent).toBe("+12");
+  expect(items()[1]?.querySelector('[aria-label="3 deletions"]')?.textContent).toBe("−3");
 });
 
 it("says why it has no tree: the diff isn't ready, changes no file, or the filter keeps none", async () => {
@@ -90,14 +92,14 @@ it("narrows the tree to the files whose path holds what the user types", async (
 
   await fireEvent.input(box(), { target: { value: "test_r" } });
 
-  expect(texts()).toEqual(["▾Lib", "▾test", "test_re.py+1−0"]);
+  expect(texts()).toEqual(["▾Lib", "▾test", "test_re.py+1 −0"]);
 });
 
 it("opens a file on a click, and folds or unfolds a folder", async () => {
   const { pr } = drawn(treedFiles());
 
   await fireEvent.click(items()[2] as HTMLElement);
-  expect(texts()).toEqual(["▾Lib", "ast.py+1−0", "▸test", "README.rst+1−0"]);
+  expect(texts()).toEqual(["▾Lib", "ast.py+1 −0", "▸test", "README.rst+1 −0"]);
   await fireEvent.click(items()[3] as HTMLElement);
 
   expect(pr.goToFile).toHaveBeenCalledWith(3);
@@ -113,14 +115,14 @@ it("goes from the box to the list on ↓, where the keys move, fold, unfold and 
   await pressOnFocus("ArrowDown");
   expect(document.activeElement).toBe(list());
   await pressOnFocus("ArrowRight");
-  expect(texts()).toEqual(["▾Lib", "ast.py+1−0", "▸test", "README.rst+1−0"]);
+  expect(texts()).toEqual(["▾Lib", "ast.py+1 −0", "▸test", "README.rst+1 −0"]);
   await pressOnFocus("ArrowRight");
-  expect(cursorText()).toBe("ast.py+1−0");
+  expect(cursorText()).toBe("ast.py+1 −0");
   await pressOnFocus("End");
-  expect(cursorText()).toBe("README.rst+1−0");
+  expect(cursorText()).toBe("README.rst+1 −0");
   await pressOnFocus("Home");
   await pressOnFocus("PageDown");
-  expect(cursorText()).toBe("ast.py+1−0");
+  expect(cursorText()).toBe("ast.py+1 −0");
   await pressOnFocus("PageUp");
   await pressOnFocus("ArrowDown");
   await pressOnFocus("ArrowDown");

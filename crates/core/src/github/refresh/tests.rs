@@ -425,6 +425,7 @@ fn a_probe_of_each_number_asks_for_it_by_name() {
 #[test]
 fn a_probe_changes_only_what_it_read() {
     let stored = PullRequestFacts {
+        totals: None,
         number: 1,
         title: "A title".to_owned(),
         state: PrState::Open,

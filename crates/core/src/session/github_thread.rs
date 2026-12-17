@@ -687,6 +687,12 @@ pub(super) fn run_thread(
     }
 }
 
+/// The client and syncs of a GitHub thread whose token is ready.
+struct Connected {
+    github: GitHub,
+    syncs: Syncs,
+}
+
 /// Connects, and while a read of the token finds none, answers what the thread is asked that GitHub can't
 /// be asked, and reads the token again at the status check's interval and on the user's click. Gives the
 /// client and the syncs of the Repositories the window opened meanwhile, or nothing once the session stops
@@ -696,12 +702,12 @@ fn until_connected(
     store: &Store,
     access: GitHubAccess,
     refreshes: &Refreshes,
-) -> Option<(GitHub, Syncs)> {
+) -> Option<Connected> {
     let mut syncs = Syncs::new(refreshes.settings.clone());
     let mut connected = connect(board, store, access, refreshes);
     loop {
         match connected {
-            Ok(github) => return Some((github, syncs)),
+            Ok(github) => return Some(Connected { github, syncs }),
             Err(unconnected) => {
                 let read = refreshes.wait_for_token(board, store, &mut syncs)?;
                 // The window still says each item on screen needs a token, so it reads them now.
@@ -1508,9 +1514,26 @@ pub(super) fn watch(
     access: GitHubAccess,
     refreshes: &Refreshes,
 ) {
-    let Some((github, mut syncs)) = until_connected(board, store, access, refreshes) else {
+    let Some(connected) = until_connected(board, store, access, refreshes) else {
         return;
     };
+    run_watch(board, (store, reader), refreshes, connected);
+}
+
+/// Runs a connected GitHub thread's turns until the session stops it. Split from `watch` so the loop
+/// has no early return before it: with both in one function, rustc's coverage counters for the
+/// `Turn::Refresh` arm went negative for a run that stopped before the loop.
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "watch was under the threshold before the coverage split moved its early return out"
+)]
+fn run_watch(
+    board: &mut StatusBoard,
+    (store, reader): (&Store, &StoreReader),
+    refreshes: &Refreshes,
+    connected: Connected,
+) {
+    let Connected { github, mut syncs } = connected;
     board.hour_points(github.hour_points());
     board.points_back(github.points_back());
     let intervals = refreshes.intervals;

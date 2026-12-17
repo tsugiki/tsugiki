@@ -6,9 +6,10 @@
      shows, on either of the PR's tabs. -->
 <script lang="ts">
   import { untrack } from "svelte";
+  import { counted } from "$lib/state/counted";
   import type { ShownRow } from "$lib/state/file-tree.svelte";
-  import type { FileChange } from "$lib/state/pr-files.svelte";
   import type { PrViewState } from "$lib/state/pr-view.svelte";
+  import ChangeCounts from "./ChangeCounts.svelte";
   import { currentOs, keyName } from "./keys";
   import RailList, { type RailRow } from "./RailList.svelte";
 
@@ -51,20 +52,13 @@
     const title = old_path === null ? path : `${old_path} → ${path}`;
     return { ...shown, title, class: ["file", generated && "generated"] };
   }
-
-  /** A file's counts of added and removed lines, or that git counts none. */
-  const counts = (change: FileChange) =>
-    change.kind === "binary" ? ["binary"] : [`+${String(change.added)}`, `−${String(change.removed)}`];
-
-  /** The words of a count of `n` things, each called `one`. */
-  const many = (n: number, one: string) => `${String(n)} ${one}${n === 1 ? "" : "s"}`;
 </script>
 
 <!-- A row's pieces, with no space between them: the row's gap spaces them, and its text reads as one. -->
 {#snippet drawn(index: number)}
   {@const row = rows[index] as ShownRow}
   <!-- prettier-ignore -->
-  {#if row.kind === "folder"}<span class="rail-chevron" aria-hidden="true">{row.folded ? "▸" : "▾"}</span><span class="rail-text">{row.row.name}</span>{:else}<span class="rail-chevron" aria-hidden="true"></span><span class="rail-text">{row.row.name}</span>{#if row.file.generated}<span class="rail-aside">Generated</span>{/if}{#if row.row.threads > 0}<span class="rail-aside rail-count" title={many(row.row.threads, "review thread")}>{row.row.threads}</span>{/if}{#if row.row.drafts > 0}<span class="rail-aside rail-count draft" title={many(row.row.drafts, "draft")}>{row.row.drafts}</span>{/if}<span class="rail-aside counts">{#each counts(row.file.change) as count (count)}<span>{count}</span>{/each}</span>{/if}
+  {#if row.kind === "folder"}<span class="rail-chevron" aria-hidden="true">{row.folded ? "▸" : "▾"}</span><span class="rail-text">{row.row.name}</span>{:else}<span class="rail-chevron" aria-hidden="true"></span><span class="rail-text">{row.row.name}</span>{#if row.file.generated}<span class="rail-aside">Generated</span>{/if}{#if row.row.threads > 0}<span class="rail-aside rail-count" title={counted(row.row.threads, "review thread", "review threads")}>{row.row.threads}</span>{/if}{#if row.row.drafts > 0}<span class="rail-aside rail-count draft" title={counted(row.row.drafts, "draft", "drafts")}>{row.row.drafts}</span>{/if}<span class="rail-aside"><ChangeCounts change={row.file.change} /></span>{/if}
 {/snippet}
 
 <div class="rail-tab">
@@ -110,11 +104,6 @@
 <style>
   .rail-box {
     margin-bottom: 4px;
-  }
-
-  .counts {
-    display: flex;
-    gap: 4px;
   }
 
   /* The theme's attention colour, for the drafts only the user sees, as a draft in the Files tab has. */

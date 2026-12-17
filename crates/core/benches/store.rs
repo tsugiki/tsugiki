@@ -388,6 +388,7 @@ fn pull_request(number: u32) -> (PullRequestFacts, ItemActivity) {
         committers: vec![Some(Login::new("miss-islington"))],
     });
     let facts = PullRequestFacts {
+        totals: None,
         number,
         title: format!("gh-{}: Fix the thing", FIRST_ISSUE + number % ISSUES),
         merge_commit: (state == PrState::Merged).then(|| sha(u64::from(number) << 8)),

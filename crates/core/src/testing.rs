@@ -113,6 +113,7 @@ pub fn hours_ago(hours: i64) -> OffsetDateTime {
 /// An open PR `number` to main, with no author or anything else: a base whose fields a test overrides.
 pub fn pr_facts(number: u32) -> PullRequestFacts {
     PullRequestFacts {
+        totals: None,
         number,
         title: format!("PR {number}"),
         state: PrState::Open,

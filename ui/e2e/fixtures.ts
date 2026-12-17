@@ -92,6 +92,7 @@ export const prView = (reviews: Review[] = []): PrView => ({
     reviews,
     earlier_reviews: 0,
   },
+  totals: null,
   shares_review_of: null,
   issues: [{ number: issue.number, pinned: false }],
   hidden: null,

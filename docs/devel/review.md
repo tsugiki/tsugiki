@@ -56,7 +56,11 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
     folders, as github.com does, in the order of the Files tab. A folder that holds only one folder joins
     it into one row, as `Lib/test`. Each file's row shows its name, its +/− counts, how many review
     threads others can read and how many drafts of the user's Pending review it holds, and a Generated
-    file's row is greyed. The core builds the tree with the PR's file list, and the window only draws it.
+    file's row is greyed. The counts are those of the diff on screen, as each file's diff header
+    shows them: `+N −M`, or `binary` for a binary file, and `+0 −0` for a text file renamed without content
+    changes, with a readable label for each count (#1254). Both places keep the diff on screen's counts
+    while a newer head is fetched. The core builds the tree with the PR's file list, and the window only
+    draws it.
     The tab reads the PR's diff on either of the PR's tabs.
   - A click or Enter on a file goes to it in the Files tab, from the Conversation too: to its header with
     all the files, opened if it was collapsed, or one file at a time, to that file in place of the one on

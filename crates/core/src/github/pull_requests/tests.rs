@@ -37,6 +37,9 @@ fn pr_json() -> serde_json::Value {
         "state": "OPEN",
         "isDraft": true,
         "updatedAt": "2026-11-04T10:00:00Z",
+        "additions": 120,
+        "deletions": 48,
+        "changedFiles": 7,
         "baseRefName": "main",
         "body": "Fixes #2",
         "repository": { "nameWithOwner": "python/cpython", "defaultBranchRef": { "name": "main" } },
@@ -310,6 +313,11 @@ fn a_fetched_pr_is_read_into_its_facts() {
     assert_eq!(
         *pr,
         PullRequestFacts {
+            totals: Some(PrTotals {
+                additions: 120,
+                deletions: 48,
+                changed_files: 7,
+            }),
             number: 140_124,
             title: "gh-1: Fix it".to_owned(),
             state: PrState::Open,
@@ -359,6 +367,15 @@ fn only_a_pr_off_the_default_branch_keeps_its_description() {
         Some("Fixes #2")
     );
     assert_eq!(kept_description("3.14", Value::Null), None);
+}
+
+#[test]
+fn a_pr_without_any_totals_keeps_none() {
+    for missing in ["additions", "deletions", "changedFiles"] {
+        let mut pr = pr_json();
+        drop(pr.as_object_mut().unwrap().remove(missing));
+        assert_eq!(read_back(&pr).totals, None, "missing {missing}");
+    }
 }
 
 #[test]

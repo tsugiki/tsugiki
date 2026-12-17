@@ -176,16 +176,19 @@ vi.mock("$lib/data/channel", () => ({
   },
 }));
 
-const row = workbenchRow(160662, {
-  title: "gh-112564: Fix UAF for gc debug print",
-  author: "some-author",
-  reasons: ["review_request"],
-  seen: {
-    mark: { numbers: [160662], up_to: "2026-11-04T10:00:00Z", findings: [] },
-    state: "new_activity",
-  },
-  mute_author: { kind: "mute", login: "some-author" },
-});
+const row = {
+  ...workbenchRow(160662, {
+    title: "gh-112564: Fix UAF for gc debug print",
+    author: "some-author",
+    reasons: ["review_request"],
+    seen: {
+      mark: { numbers: [160662], up_to: "2026-11-04T10:00:00Z", findings: [] },
+      state: "new_activity",
+    },
+    mute_author: { kind: "mute", login: "some-author" },
+  }),
+  totals: null,
+};
 
 const issue = {
   kind: "issue",
@@ -4587,6 +4590,7 @@ it("unpins on Ctrl+K P with the list hidden the Issue the PR on show came from, 
         ...row,
         number,
         content: null,
+        totals: null,
         shares_review_of: null,
         hidden: null,
         issues: [

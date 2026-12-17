@@ -114,6 +114,15 @@ pub struct LatestReview {
     pub state: ReviewState,
 }
 
+/// GitHub's totals for a PR's whole change: lines added, lines deleted and files changed, including
+/// binary and generated files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub struct PrTotals {
+    pub additions: u32,
+    pub deletions: u32,
+    pub changed_files: u32,
+}
+
 /// The facts Tsugiki keeps about a PR, as GitHub reports them (ADR 0010).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestFacts {
@@ -124,6 +133,9 @@ pub struct PullRequestFacts {
     /// Nobody, when the account no longer exists.
     pub author: Option<Login>,
     pub target_branch: String,
+    /// GitHub's totals for the whole PR. Nothing for a PR stored before Tsugiki read them, until a fetch
+    /// brings them.
+    pub totals: Option<PrTotals>,
     /// Nothing, when the last commit has no checks.
     pub ci: Option<CiState>,
     pub updated_at: OffsetDateTime,

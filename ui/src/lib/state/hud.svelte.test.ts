@@ -1,7 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Miss } from "$lib/data/bindings";
+import type { Miss, StartupTimeline } from "$lib/data/bindings";
 import { keydown } from "$lib/testing/helpers";
 import { browserClock, HudState } from "./hud.svelte";
+
+/** The native timeline a launch reports, at `running_ms`. */
+const timeline = (running_ms: number): StartupTimeline => ({
+  running_ms,
+  window: { start_ms: 0, duration_ms: 100 },
+  core_database: { start_ms: 100, duration_ms: 150 },
+});
 
 /** A clock the test moves by hand, and frames that come only when the test draws one. */
 function harness() {
@@ -23,7 +30,7 @@ function harness() {
     }),
   };
   const core = {
-    timeRunning: vi.fn(() => Promise.resolve<number | null>(640)),
+    startupTimeline: vi.fn(() => Promise.resolve<StartupTimeline | null>(timeline(640))),
     recordMeasurement: vi.fn(() => Promise.resolve("the line")),
     recordMiss: vi.fn<(miss: Miss) => Promise<string>>(() => Promise.resolve("the line")),
   };
@@ -183,23 +190,95 @@ describe("view queries", () => {
 });
 
 describe("start-up", () => {
-  it("asks the core how long it has run once the Workbench is usable, and only the first time", async () => {
+  it("asks the core for its timeline once the Workbench is usable, and only the first time", async () => {
     const { hud, core, setNow } = harness();
     setNow(100);
-    core.timeRunning.mockImplementationOnce(() => {
+    core.startupTimeline.mockImplementationOnce(() => {
       setNow(110);
-      return Promise.resolve(640);
+      return Promise.resolve(timeline(640));
     });
     await hud.markUsable();
     expect(hud.startup).toBe(635);
     await hud.markUsable();
     expect(hud.startup).toBe(635);
-    expect(core.timeRunning).toHaveBeenCalledOnce();
+    expect(core.startupTimeline).toHaveBeenCalledOnce();
+  });
+
+  it("puts the first Workbench query and render on the native timeline", async () => {
+    const { hud, core, setNow } = harness();
+    setNow(100);
+    await hud.timedWorkbench(
+      () => {
+        setNow(140);
+        return Promise.resolve("rows");
+      },
+      (query) => hud.workbenchShown(query),
+    );
+    await hud.timedWorkbench(
+      () => {
+        setNow(180);
+        return Promise.resolve("rows");
+      },
+      (query) => hud.workbenchShown(query),
+    );
+    setNow(400);
+    core.startupTimeline.mockImplementationOnce(() => {
+      setNow(410);
+      return Promise.resolve(timeline(1_000));
+    });
+    await hud.markUsable();
+    expect(hud.startup).toBe(995);
+    expect(core.recordMiss).toHaveBeenCalledExactlyOnceWith({
+      kind: "startup",
+      ms: 995,
+      breakdown: {
+        window: { start_ms: 0, duration_ms: 100 },
+        core_database: { start_ms: 100, duration_ms: 150 },
+        first_query: { start_ms: 695, duration_ms: 40 },
+        render: { start_ms: 735, duration_ms: 260 },
+      },
+    });
+  });
+
+  it("leaves a Workbench query the Workbench discards out of the start-up breakdown", async () => {
+    const { hud, core, setNow } = harness();
+    setNow(100);
+    await hud.timedWorkbench(
+      () => {
+        setNow(140);
+        return Promise.resolve("discarded");
+      },
+      () => {},
+    );
+    setNow(160);
+    await hud.timedWorkbench(
+      () => {
+        setNow(200);
+        return Promise.resolve("shown");
+      },
+      (query) => hud.workbenchShown(query),
+    );
+    setNow(400);
+    core.startupTimeline.mockImplementationOnce(() => {
+      setNow(410);
+      return Promise.resolve(timeline(1_000));
+    });
+    await hud.markUsable();
+    expect(core.recordMiss).toHaveBeenCalledExactlyOnceWith({
+      kind: "startup",
+      ms: 995,
+      breakdown: {
+        window: { start_ms: 0, duration_ms: 100 },
+        core_database: { start_ms: 100, duration_ms: 150 },
+        first_query: { start_ms: 755, duration_ms: 40 },
+        render: { start_ms: 795, duration_ms: 200 },
+      },
+    });
   });
 
   it("has no start-up time when the core can't say", async () => {
     const { hud, core } = harness();
-    core.timeRunning.mockResolvedValueOnce(null);
+    core.startupTimeline.mockResolvedValueOnce(null);
     await hud.markUsable();
     expect(hud.startup).toBeUndefined();
   });
@@ -209,12 +288,12 @@ describe("start-up", () => {
     hud.skipStartup();
     await hud.markUsable();
     expect(hud.startup).toBeUndefined();
-    expect(core.timeRunning).not.toHaveBeenCalled();
+    expect(core.startupTimeline).not.toHaveBeenCalled();
   });
 
   it("says why it has no start-up time", async () => {
     const { hud, core } = harness();
-    core.timeRunning.mockRejectedValueOnce(new Error("no core"));
+    core.startupTimeline.mockRejectedValueOnce(new Error("no core"));
     await hud.markUsable();
     expect(hud.startup).toBeUndefined();
     expect(hud.error).toBe("Error: no core");
@@ -593,7 +672,7 @@ describe("the misses it logs, shown or not", () => {
 
   it("logs no start-up the core can't say", async () => {
     const { hud, core } = harness();
-    core.timeRunning.mockResolvedValueOnce(null);
+    core.startupTimeline.mockResolvedValueOnce(null);
     await hud.markUsable();
     expect(core.recordMiss).not.toHaveBeenCalled();
   });

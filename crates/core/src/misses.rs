@@ -1,8 +1,44 @@
 //! The budgets of ADR 0017 that the window misses in daily use, which it logs through 0.x whether or not the
 //! performance HUD shows. The log then says where Tsugiki is slow without anyone starting a recording.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use specta::Type;
+
+/// One phase of a launch's start-up: when it began and how long it took, in milliseconds from Tsugiki's code
+/// starting to run.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Type)]
+pub struct StartupPhase {
+    #[specta(type = specta_typescript::Number)]
+    pub start_ms: f64,
+    #[specta(type = specta_typescript::Number)]
+    pub duration_ms: f64,
+}
+
+/// Each part of a launch that reached a usable Workbench, on Tsugiki's monotonic timeline. Phases can
+/// overlap, as the database opens while a Workbench query waits for it.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Type)]
+pub struct StartupBreakdown {
+    /// Window and webview setup, through the call that shows the window.
+    pub window: StartupPhase,
+    /// Core and database readiness, including settings load and any SQLite migration.
+    pub core_database: StartupPhase,
+    /// The wait for the first Workbench query, from request to response in the webview.
+    pub first_query: StartupPhase,
+    /// From receiving the query's rows to the usable Workbench marker.
+    pub render: StartupPhase,
+}
+
+/// The native side's part of a launch's start-up timeline, with the time running when the window asked.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Type)]
+pub struct StartupTimeline {
+    /// Milliseconds since Tsugiki's code started running.
+    #[specta(type = specta_typescript::Number)]
+    pub running_ms: f64,
+    /// Window and webview setup, through the call that shows the window.
+    pub window: StartupPhase,
+    /// Core and database readiness, including settings load and any SQLite migration.
+    pub core_database: StartupPhase,
+}
 
 /// One budget the window missed, or the start-up time, which it logs each launch. Each time is in
 /// milliseconds.
@@ -10,7 +46,11 @@ use specta::Type;
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Miss {
     /// From Tsugiki's code starting to run to a usable Workbench, slow or not.
-    Startup { ms: f64 },
+    Startup {
+        ms: f64,
+        #[serde(default)]
+        breakdown: Option<StartupBreakdown>,
+    },
     /// The window's wait for a view query.
     ViewQuery { ms: f64 },
     /// From the click on an Issue to the window showing what the database held of it.
@@ -63,7 +103,13 @@ impl Miss {
     /// The line the window's miss writes to `tsugiki.log`.
     pub fn line(&self) -> String {
         match self {
-            Self::Startup { ms } => format!("Start-up to a usable Workbench took {ms:.0} ms"),
+            Self::Startup { ms, breakdown } => {
+                let total = format!("Start-up to a usable Workbench took {ms:.0} ms");
+                match breakdown {
+                    Some(breakdown) => format!("{total}: {}", breakdown.line()),
+                    None => total,
+                }
+            }
             Self::ViewQuery { ms } => format!("Slow view query: {ms:.1} ms"),
             Self::IssueFromDatabase { number, ms } => {
                 format!("Slow opening of #{number} from the database: {ms:.1} ms")
@@ -103,6 +149,25 @@ impl Miss {
                 format!("{limit} {misses} in a minute, so no more are logged until it ends")
             }
         }
+    }
+}
+
+impl StartupBreakdown {
+    /// The phases one after another, each with its start offset and duration.
+    fn line(&self) -> String {
+        [
+            ("window and webview setup", self.window),
+            ("core and database readiness", self.core_database),
+            ("first Workbench query", self.first_query),
+            ("rows to a usable Workbench", self.render),
+        ]
+        .map(|(name, phase)| {
+            format!(
+                "{name} started at {:.1} ms and took {:.1} ms",
+                phase.start_ms, phase.duration_ms
+            )
+        })
+        .join("; ")
     }
 }
 

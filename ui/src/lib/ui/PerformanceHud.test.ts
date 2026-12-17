@@ -5,7 +5,7 @@ import PerformanceHud from "./PerformanceHud.svelte";
 
 function shownHud() {
   const core = {
-    timeRunning: () => Promise.resolve(null),
+    startupTimeline: () => Promise.resolve(null),
     recordMeasurement: vi.fn(() => Promise.resolve("Performance of Tsugiki 0.1.0 over 1.0 s")),
     recordMiss: () => Promise.resolve("a miss"),
   };

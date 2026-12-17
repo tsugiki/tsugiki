@@ -8,7 +8,7 @@ import ActionPanel from "./ActionPanel.svelte";
 
 function harness() {
   const core = {
-    timeRunning: () => Promise.resolve(null),
+    startupTimeline: () => Promise.resolve(null),
     recordMeasurement: () => Promise.resolve("a line"),
     recordMiss: () => Promise.resolve("a line"),
   };

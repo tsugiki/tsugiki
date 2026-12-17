@@ -2,7 +2,7 @@
 // to `tsugiki.log` whether or not the performance HUD shows, so the log says where Tsugiki is slow without
 // anyone starting a recording. None of it may cost an idle window anything: the HUD's timers run only around
 // what the user does, and the browser reports slow keys and long frames on its own.
-import { commands, type Miss, type MissKind, type Script } from "$lib/data/bindings";
+import { commands, type Miss, type MissKind, type Script, type StartupBreakdown } from "$lib/data/bindings";
 import { frameInterval, nextFrameLimit } from "./frames";
 
 /** The most misses of one kind the window logs in a minute, so a burst can't flood the log. */
@@ -82,8 +82,8 @@ export class MissLog {
   }
 
   /** Logs the time from Tsugiki starting to a usable Workbench, which a launch logs slow or not. */
-  startup(ms: number) {
-    this.#send({ kind: "startup", ms });
+  startup(ms: number, breakdown?: StartupBreakdown) {
+    this.#send({ kind: "startup", ms, ...(breakdown === undefined ? {} : { breakdown }) });
   }
 
   /** Logs `miss`, unless the minute's cap for its kind has been reached. */

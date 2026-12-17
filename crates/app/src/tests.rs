@@ -88,6 +88,30 @@ fn time_running_counts_from_the_start() {
 }
 
 #[test]
+fn startup_timeline_reports_the_window_and_core_phases_once_ready() {
+    let app = mock_app();
+    assert!(app.manage(Started::now()));
+    let started = app.state::<Started>().clone();
+    assert!(startup_timeline(app.state()).is_none());
+    started.window_shown();
+    started.core_started();
+    started.core_ready();
+    assert!(startup_timeline(app.state()).is_none());
+    std::thread::sleep(Duration::from_millis(10));
+    started.database_ready();
+
+    let timeline = startup_timeline(app.state()).unwrap();
+
+    assert_eq!(timeline.window.start_ms, 0.0);
+    assert!(timeline.window.duration_ms >= 0.0);
+    assert!(timeline.core_database.start_ms >= 0.0);
+    assert!(timeline.core_database.duration_ms >= 0.0);
+    assert!(
+        timeline.running_ms >= timeline.core_database.start_ms + timeline.core_database.duration_ms
+    );
+}
+
+#[test]
 fn a_measurement_answers_with_the_line_it_wrote() {
     let measurement: Measurement = serde_json::from_str(
             r#"{"seconds": 2, "frames": null, "startup_ms": null, "keys": null, "view_queries": null,

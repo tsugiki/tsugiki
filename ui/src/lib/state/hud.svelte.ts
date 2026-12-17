@@ -8,6 +8,7 @@ import {
   type IssueOpenings_Deserialize as IssueOpenings,
   type Jumps,
   type Measurement_Deserialize as Measurement,
+  type StartupTimeline,
 } from "$lib/data/bindings";
 import { type Cause, causeOf, type Happening } from "./frame-causes";
 import { droppedFrames, type Frame, frameInterval, frameStats, type FrameStats, recent } from "./frames";
@@ -104,9 +105,15 @@ export interface HudClock {
   afterPaint(callback: () => void): void;
 }
 
+/** A Workbench query's request and answer on the window's clock. */
+export interface WorkbenchQuery {
+  started: number;
+  answered: number;
+}
+
 /** The core's commands the HUD calls. */
 export interface HudCore extends MissCore {
-  timeRunning(): Promise<number | null>;
+  startupTimeline(): Promise<StartupTimeline | null>;
   recordMeasurement(measurement: Measurement): Promise<string>;
 }
 
@@ -208,6 +215,7 @@ export class HudState implements JumpTimer {
   #lastJump: JumpTimes | undefined;
   #refreshDropped: number | undefined;
   #recording: Recording | undefined;
+  #firstQuery: WorkbenchQuery | undefined;
   #startupSettled = false;
   /** The last answer `refreshing` heard since the HUD showed. A refresh it didn't see start isn't counted. */
   #lastHeard: boolean | undefined;
@@ -327,7 +335,19 @@ export class HudState implements JumpTimer {
   }
 
   /** Waits for a view query, and times it. */
-  async timed<T>(ask: () => Promise<T>): Promise<T> {
+  timed<T>(ask: () => Promise<T>): Promise<T> {
+    return this.#timed(ask);
+  }
+
+  /**
+   * Waits for a Workbench query and times it as a view query, telling `settled` when it was sent and
+   * answered so the Workbench can record the launch's first query once it puts that answer on show.
+   */
+  timedWorkbench<T>(ask: () => Promise<T>, settled: (query: WorkbenchQuery) => void): Promise<T> {
+    return this.#timed(ask, settled);
+  }
+
+  async #timed<T>(ask: () => Promise<T>, settled?: (query: WorkbenchQuery) => void): Promise<T> {
     const start = this.#clock.now();
     const hidings = this.#hidings;
     try {
@@ -341,21 +361,47 @@ export class HudState implements JumpTimer {
         this.#misses.missed({ kind: "view_query", ms: answered - start });
       }
       this.#recording?.viewQueries.push(answered - start);
+      settled?.({ started: start, answered });
       this.#happened({ at: answered, cause: { kind: "view_query" } });
     }
   }
 
-  /** Asks the core how long it has been running, the first time a Workbench is usable. */
+  /** Records the first Workbench query whose answer the Workbench puts on show. */
+  workbenchShown(query: WorkbenchQuery) {
+    this.#firstQuery ??= query;
+  }
+
+  /** Asks the core for the launch's native timeline, the first time a Workbench is usable. */
   async markUsable() {
     if (this.#startupSettled) return;
     this.#startupSettled = true;
     const usable = this.#clock.now();
     try {
-      const running = await this.#core.timeRunning();
+      const timeline = await this.#core.startupTimeline();
+      const after = this.#clock.now();
+      if (timeline === null) {
+        this.startup = undefined;
+        return;
+      }
       // The core read its clock somewhere between the question and the answer, and the middle stands for it.
-      const since = (this.#clock.now() - usable) / 2;
-      this.startup = running === null ? undefined : running - since;
-      if (this.startup !== undefined) this.#misses.startup(this.startup);
+      const offset = timeline.running_ms - (usable + after) / 2;
+      this.startup = timeline.running_ms - (after - usable) / 2;
+      const query = this.#firstQuery;
+      this.#misses.startup(
+        this.startup,
+        query && {
+          window: timeline.window,
+          core_database: timeline.core_database,
+          first_query: {
+            start_ms: query.started + offset,
+            duration_ms: query.answered - query.started,
+          },
+          render: {
+            start_ms: query.answered + offset,
+            duration_ms: usable - query.answered,
+          },
+        },
+      );
     } catch (e) {
       this.error = String(e);
     }

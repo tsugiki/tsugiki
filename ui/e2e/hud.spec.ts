@@ -8,6 +8,11 @@ const core: CoreAnswers = {
   home,
   workbench: workbenchPage([]),
   timeRunning: 640,
+  startupTimeline: {
+    running_ms: 640,
+    window: { start_ms: 0, duration_ms: 100 },
+    core_database: { start_ms: 100, duration_ms: 150 },
+  },
   recordMeasurement: "Performance of Tsugiki 0.1.0 over 1.0 s: frame p95 16.7 ms",
 };
 
@@ -33,8 +38,8 @@ test("Ctrl+Shift+H shows the performance HUD, and its numbers move", async ({ pa
   await page.keyboard.press("ControlOrMeta+Shift+H");
 
   await expect(hud(page)).toBeVisible();
-  // The HUD takes half the round trip of the time_running call off the core's 640 ms, and on a slow runner
-  // that call takes a few ms.
+  // The HUD takes half the round trip of the startup_timeline call off the core's 640 ms, and on a slow
+  // runner that call takes a few ms.
   await expect(value(page, "Start-up")).toHaveText(/^(6[0-3]\d|640) ms$/);
   await expect(value(page, "View query")).toHaveText(/^\d+\.\d ms$/);
   await expect(value(page, "Frame, latest")).toHaveText(/^\d+\.\d ms$/);

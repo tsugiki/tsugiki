@@ -93,6 +93,7 @@ const core = vi.hoisted(() => ({
   savePaneLayout: vi.fn(),
   // The HUD logs a slow opening of an Issue whether or not it shows.
   recordMiss: vi.fn(() => Promise.resolve("a miss")),
+  startupTimeline: vi.fn(() => Promise.resolve(null)),
   textSearch: vi.fn(),
   textSearchState: vi.fn(),
   listen: vi.fn(),
@@ -154,6 +155,7 @@ vi.mock("$lib/data/bindings", async () => {
       paneLayout: core.paneLayout,
       savePaneLayout: core.savePaneLayout,
       recordMiss: core.recordMiss,
+      startupTimeline: core.startupTimeline,
       textSearch: core.textSearch,
       textSearchState: core.textSearchState,
       textSearchCancel: () => Promise.resolve(null),

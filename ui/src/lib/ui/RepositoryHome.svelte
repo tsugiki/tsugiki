@@ -1400,6 +1400,17 @@
       );
     };
 
+  /** Scrolls the diff by `step` lines while the diff's code region holds the focus, which takes the focus
+   * for the diff's scroll keys (#1240, #1258). The file view covers the diff, so they wait until Back. */
+  const onDiffCode =
+    (step: 1 | -1): ScreenAction =>
+    (at) =>
+      at.diffCode && shownFiles()
+        ? () => {
+            scrollDetail(step);
+          }
+        : undefined;
+
   /** Runs `step` on the Files tab, with or without the file view over it, which looks up the word picked
    * in it (#457). A held key would ask the language server again and again. */
   const onTab =
@@ -1503,6 +1514,8 @@
     previous_tab: tabSwitch,
     next_file: onDiff((files) => files.nextFile(1)),
     previous_file: onDiff((files) => files.nextFile(-1)),
+    scroll_diff_up: onDiffCode(-1),
+    scroll_diff_down: onDiffCode(1),
     next_thread: onDiff((files) => files.nextThread(1)),
     previous_thread: onDiff((files) => files.nextThread(-1)),
     next_change: onDiff((files) => files.nextChange(1)),

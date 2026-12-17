@@ -44,7 +44,10 @@
   }
 </script>
 
-<p class="help">The default keys follow VS Code's. On macOS, Cmd stands for Ctrl.</p>
+<p class="help">
+  The default keys follow VS Code's. On macOS, Cmd stands for Ctrl and Option for Alt, except the diff's
+  scroll keys, which use Option in place of Ctrl.
+</p>
 <p class="help">
   A line in settings.toml's <code>[keys]</code> remaps a key. <StoredIn where="settings" />
 </p>

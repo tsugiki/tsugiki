@@ -127,6 +127,63 @@ describe("the key table", () => {
     expect(actionOn("f7")).toBe("command_palette");
   });
 
+  it("gives the diff's scroll keys Option on macOS and Ctrl elsewhere", () => {
+    expect([
+      keyOf("scroll_diff_up", "mac"),
+      keyOf("scroll_diff_down", "mac"),
+      keyOf("scroll_diff_up", "other"),
+      keyOf("scroll_diff_down", "other"),
+      actionOn("alt+arrowup", "mac"),
+      actionOn("ctrl+arrowup", "mac"),
+      actionOn("ctrl+arrowup", "other"),
+      actionOn("alt+arrowup", "other"),
+    ]).toEqual([
+      "alt+arrowup",
+      "alt+arrowdown",
+      "ctrl+arrowup",
+      "ctrl+arrowdown",
+      "scroll_diff_up",
+      undefined,
+      "scroll_diff_up",
+      undefined,
+    ]);
+  });
+
+  it("lets a remapped action take a diff scroll key on the platform where it works", () => {
+    remapKeys({ quick_open: "alt+arrowdown" });
+    expect([
+      actionOn("alt+arrowdown", "mac"),
+      keyOf("scroll_diff_down", "mac"),
+      actionOn("ctrl+arrowdown", "mac"),
+      actionOn("alt+arrowdown", "other"),
+      actionOn("ctrl+arrowdown", "other"),
+    ]).toEqual(["quick_open", null, undefined, "quick_open", "scroll_diff_down"]);
+    remapKeys({ quick_open: "ctrl+arrowdown" });
+    expect([
+      actionOn("ctrl+arrowdown", "other"),
+      keyOf("scroll_diff_down", "other"),
+      actionOn("ctrl+arrowdown", "mac"),
+      actionOn("alt+arrowdown", "mac"),
+    ]).toEqual(["quick_open", null, "quick_open", "scroll_diff_down"]);
+  });
+
+  it("leaves the diff's scroll keys to the diff, whichever key they have", () => {
+    expect([
+      ownsKey("ctrl+arrowup", "other"),
+      ownsKey("ctrl+arrowdown", "other"),
+      ownsKey("alt+arrowup", "mac"),
+      ownsKey("alt+arrowdown", "mac"),
+    ]).toEqual([false, false, false, false]);
+    remapKeys({ scroll_diff_up: "ctrl+alt+u" });
+    expect(ownsKey("ctrl+alt+u", "other")).toBe(false);
+    remapKeys({ quick_open: "ctrl+arrowup" });
+    expect([
+      ownsKey("ctrl+arrowup", "other"),
+      ownsKey("ctrl+arrowup", "mac"),
+      ownsKey("alt+arrowup", "mac"),
+    ]).toEqual([true, true, false]);
+  });
+
   it("puts each default back once the remaps change again", () => {
     remapKeys({ archive: "a", reset_layout: "ctrl+k l" });
     remapKeys({});

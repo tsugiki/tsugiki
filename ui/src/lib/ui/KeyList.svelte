@@ -35,7 +35,7 @@
     [...here.views, "anywhere" as const]
       .map((context) => ({
         heading: CONTEXT_NAMES[context],
-        rows: keysIn(context).filter((row) => here.actions.has(row.action)),
+        rows: keysIn(context, os).filter((row) => here.actions.has(row.action)),
       }))
       .filter((group) => group.rows.length > 0),
   );

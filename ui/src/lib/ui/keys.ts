@@ -2,6 +2,7 @@
 // for every key Tsugiki owns, so a key with no action yet can't print or reload instead. Only the wait for a
 // chord's second key comes first: the key that ends it goes to neither. The keys come from the core's key
 // table, with the user's remaps (#549), and screens bind actions, not keys (#548).
+import { currentOs, type Os } from "$lib/state/os";
 import {
   type Action,
   actionOn,
@@ -11,28 +12,35 @@ import {
   shiftedOnUsKeyboard,
 } from "$lib/state/keymap.svelte";
 
+export { currentOs, type Os } from "$lib/state/os";
 export { isChordStart } from "$lib/state/keymap.svelte";
 
-export type Os = "mac" | "other";
-
 /** Where a press went, as the keys, the `?` list and the command palette ask: into the Issue list, the
- * Detail pane or neither, and whether into a text box. It is worked out from the press's target once, as the
- * key comes or the palette opens, so it holds while the element that had the focus is drawn again. */
+ * Detail pane or neither, whether into a text box, and whether into the diff's code region. It is worked out
+ * from the press's target once, as the key comes or the palette opens, so it holds while the element that had
+ * the focus is drawn again. */
 export interface KeyTarget {
   readonly pane: Pane;
   readonly textBox: boolean;
+  readonly diffCode: boolean;
 }
 
 /** A pane a press can go to, or null for neither. */
 export type Pane = "list" | "detail" | null;
 
-/** Where a press on `target` went: into the pane `paneOf` finds it in, none unless it's given, and whether
- * into a text box. The Repository's screen knows its panes, and elsewhere a press goes to no pane. */
+/** The `KeyTarget` a press on `target` gives: the pane `paneOf` finds it in, none unless it's given, whether
+ * into a text box, and whether into the diff's code region itself, which holds the focus for its scroll keys
+ * and lets a control inside it keep its own (#1240). The Repository's screen knows its panes, and elsewhere
+ * a press goes to no pane. */
 export function keyTarget(
   target: EventTarget | null,
   paneOf: (target: EventTarget | null) => Pane = () => null,
 ): KeyTarget {
-  return { pane: paneOf(target), textBox: isTextBox(target) };
+  return {
+    pane: paneOf(target),
+    textBox: isTextBox(target),
+    diffCode: target instanceof Element && target.matches("[data-diff-code]"),
+  };
 }
 
 /** What each bound action does, handed the key press that ran it. The guard runs the action of a key, and
@@ -77,9 +85,9 @@ export function worksInTextBox(action: Action): boolean {
 /** Whether `name` types or edits in a text box: a plain key, Backspace and Delete, a capital letter such as
  * Shift+Q, Ctrl+Z for the box's own undo (#1071), and Ctrl+Alt with a key that types, which AltGr sends on
  * Windows, as on Ctrl+Alt+B or a German Ctrl+Alt+Q, unless its action works in a text box. */
-export function typesInTextBox(name: string): boolean {
+export function typesInTextBox(name: string, os: Os = currentOs()): boolean {
   if (name === "ctrl+z" || /^(?:shift\+)?(?:.|backspace|delete)$/.test(name)) return true;
-  const action = actionOn(name);
+  const action = actionOn(name, os);
   return /^ctrl\+alt\+(?:shift\+)?.$/.test(name) && (action === undefined || !IN_TEXT_BOX.has(action));
 }
 
@@ -181,7 +189,7 @@ function chordLabel(chord: string, os: Os): string {
 /** The key of `action` as the user reads it, such as "Ctrl+K O" for All Files or One File at a Time, or null
  * while the user has left it with no key. */
 export function actionLabel(action: Action, os: Os): string | null {
-  const key = keyOf(action);
+  const key = keyOf(action, os);
   return key === null ? null : bindingLabel(key, os);
 }
 
@@ -196,24 +204,10 @@ export function withKey(text: string, action: Action, os: Os): string {
   return label === null ? text : `${text} (${label})`;
 }
 
-/** Which OS this is, for `keyName`. */
-export function currentOs(platform: string = navigator.platform): Os {
-  return platform.startsWith("Mac") ? "mac" : "other";
-}
-
 /** Whether click `e` asks for Go to definition: Ctrl+click, or Cmd+click on macOS, where Ctrl+click is the
  * system's (#444). */
 export function goesToDefinition(e: MouseEvent, os: Os): boolean {
   return os === "mac" ? e.metaKey : e.ctrlKey;
-}
-
-/** The direction key press `e` scrolls the diff viewport while the diff's code holds focus: Ctrl+Up/Down on
- * Windows and Linux, or Option+Up/Down on macOS, where Ctrl+Up can be taken by the system (#1240). */
-export function scrollsDiffByKey(e: KeyboardEvent, os: Os): 1 | -1 | undefined {
-  if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return undefined;
-  if (e.shiftKey || e.metaKey) return undefined;
-  const ok = os === "mac" ? e.altKey && !e.ctrlKey : e.ctrlKey && !e.altKey;
-  return ok ? (e.key === "ArrowDown" ? 1 : -1) : undefined;
 }
 
 export function isTextBox(target: EventTarget | null): boolean {
@@ -226,8 +220,8 @@ export function isTextBox(target: EventTarget | null): boolean {
 
 /** Whether a text box keeps press `name` on `target` for itself, as `typesInTextBox` says, whatever its
  * action. */
-export function keptByTextBox(name: string, target: EventTarget | null): boolean {
-  return typesInTextBox(name) && isTextBox(target);
+export function keptByTextBox(name: string, target: EventTarget | null, os: Os = currentOs()): boolean {
+  return typesInTextBox(name, os) && isTextBox(target);
 }
 
 /**
@@ -239,9 +233,9 @@ export function keptByTextBox(name: string, target: EventTarget | null): boolean
 export function keyGuard(bindings: Bindings, os: Os): (e: KeyboardEvent) => void {
   return (e) => {
     const name = keyName(e, os);
-    if (name === null || !ownsKey(name) || keptByTextBox(name, e.target)) return;
+    if (name === null || !ownsKey(name, os) || keptByTextBox(name, e.target, os)) return;
     e.preventDefault();
-    const action = actionOn(name);
+    const action = actionOn(name, os);
     if (action !== undefined) bindings[action]?.(e);
   };
 }

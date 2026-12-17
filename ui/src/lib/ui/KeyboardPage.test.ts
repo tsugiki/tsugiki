@@ -49,9 +49,14 @@ it("lists every action with its key and where it works, in the table's order", (
   expect(rowOf("Reset Layout")).toEqual(["Reset Layout", "No key", "Anywhere"]);
 });
 
-it("says the defaults follow VS Code, and that Cmd stands for Ctrl on macOS", () => {
+it("says the defaults follow VS Code, and how Cmd and Option stand for Ctrl and Alt on macOS", () => {
   render(KeyboardPage);
-  expect(screen.getByText("The default keys follow VS Code's. On macOS, Cmd stands for Ctrl.")).toBeTruthy();
+  expect(
+    screen.getByText(
+      "The default keys follow VS Code's. On macOS, Cmd stands for Ctrl and Option for Alt, except the diff's " +
+        "scroll keys, which use Option in place of Ctrl.",
+    ),
+  ).toBeTruthy();
 });
 
 it("leaves the rows whose action or key holds what the box holds, in any case", async () => {

@@ -423,42 +423,75 @@ pub struct Binding {
     pub title: &'static str,
     /// None for an action only the command palette runs until the user gives it a key.
     pub key: Option<Keys>,
+    /// The default on macOS where it differs from `key`, as for the diff's scroll keys (#1258).
+    pub mac_key: Option<Keys>,
     pub context: Context,
 }
 
 impl Binding {
-    /// Whether the two actions can't both keep their keys: they share a context, and one's key is the
-    /// other's, or starts the other's chord.
-    pub fn clashes(&self, other: &Self) -> bool {
-        match (self.key, other.key) {
-            (Some(mine), Some(theirs)) => {
-                self.context.overlaps(other.context) && mine.clashes(theirs)
-            }
-            (None, _) | (_, None) => false,
+    /// The row `table!` writes for an action, with its defaults as `keys!` gives them.
+    const fn new(
+        action: Action,
+        title: &'static str,
+        keys: (Option<Keys>, Option<Keys>),
+        context: Context,
+    ) -> Self {
+        Self {
+            action,
+            title,
+            key: keys.0,
+            mac_key: keys.1,
+            context,
         }
     }
 
-    /// The end of a problem with a line of `[keys]`: the action keeps its default key.
+    /// Whether the two actions can't both keep their keys: they share a context, and one's key is the
+    /// other's, or starts the other's chord, on either platform.
+    pub fn clashes(&self, other: &Self) -> bool {
+        if !self.context.overlaps(other.context) {
+            return false;
+        }
+        let clash = |mine: Option<Keys>, theirs: Option<Keys>| match (mine, theirs) {
+            (Some(mine), Some(theirs)) => mine.clashes(theirs),
+            _ => false,
+        };
+        clash(self.key, other.key) || clash(self.mac_key.or(self.key), other.mac_key.or(other.key))
+    }
+
+    /// The end of a problem with a line of `[keys]`: the action keeps its default key, or on macOS its own.
     fn kept(&self) -> String {
-        match self.key {
-            Some(key) => format!(r#"so {} keeps "{key}"."#, self.title),
-            None => format!("so {} keeps no key.", self.title),
+        match (self.key, self.mac_key) {
+            (Some(key), Some(mac)) => {
+                format!(r#"so {} keeps "{key}", or "{mac}" on macOS."#, self.title)
+            }
+            (Some(key), None) => format!(r#"so {} keeps "{key}"."#, self.title),
+            (None, _) => format!("so {} keeps no key.", self.title),
         }
     }
 }
 
-/// An action's default key, written in `table!` as its modifiers and key, two of those for a chord, or
-/// nothing for no key. A key that types is a `char`, and one that types nothing names its `Named`. A macro
-/// and not a `const fn`, which would run only as the code compiles, where the coverage gate can't see it.
+/// An action's default key, written in `table!` as its modifiers and key, two of those for a chord, a key
+/// after `|` for its default on macOS where that differs, or nothing for no key. A key that types is a
+/// `char`, and one that types nothing names its `Named`. A macro and not a `const fn`, which would run only
+/// as the code compiles, where the coverage gate can't see it.
 macro_rules! keys {
     () => {
-        None
+        (None, None)
     };
     ($held:ident $key:tt) => {
-        Some(Keys::One(press!($held $key)))
+        (Some(Keys::One(press!($held $key))), None)
     };
     ($held:ident $key:tt, $then_held:ident $then:tt) => {
-        Some(Keys::Chord(press!($held $key), press!($then_held $then)))
+        (
+            Some(Keys::Chord(press!($held $key), press!($then_held $then))),
+            None,
+        )
+    };
+    ($held:ident $key:tt | $mac_held:ident $mac_key:tt) => {
+        (
+            Some(Keys::One(press!($held $key))),
+            Some(Keys::One(press!($mac_held $mac_key))),
+        )
     };
 }
 
@@ -493,24 +526,24 @@ macro_rules! table {
             /// The action's row of `TABLE`.
             pub fn binding(self) -> Binding {
                 match self {
-                    $(Self::$action => Binding {
-                        action: self,
-                        title: $title,
-                        key: keys!($($key)*),
-                        context: Context::$context,
-                    },)*
+                    $(Self::$action => Binding::new(
+                        self,
+                        $title,
+                        keys!($($key)*),
+                        Context::$context,
+                    ),)*
                 }
             }
         }
 
         /// Every action, in the order the Keyboard page lists them, which is `docs/devel/keyboard.md`'s.
         pub const TABLE: &[Binding] = &[
-            $(Binding {
-                action: Action::$action,
-                title: $title,
-                key: keys!($($key)*),
-                context: Context::$context,
-            },)*
+            $(Binding::new(
+                Action::$action,
+                $title,
+                keys!($($key)*),
+                Context::$context,
+            ),)*
         ];
     };
 }
@@ -541,6 +574,8 @@ table! {
     PreviousTab: "Previous Tab", (Ctrl PageUp), Anywhere;
     NextFile: "Next File", (Alt PageDown), Diff;
     PreviousFile: "Previous File", (Alt PageUp), Diff;
+    ScrollDiffUp: "Scroll diff up", (Ctrl ArrowUp | Alt ArrowUp), Diff;
+    ScrollDiffDown: "Scroll diff down", (Ctrl ArrowDown | Alt ArrowDown), Diff;
     SendComment: "Send Comment", (Ctrl Enter), Composer;
     OpenInEditor: "Open in Editor", (CtrlShift 'e'), Diff;
     LocalMark: "Local Mark", (Ctrl 'k', Plain 'm'), Anywhere;

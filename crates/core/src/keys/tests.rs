@@ -5,6 +5,7 @@ fn binding(action: Action, key: Option<Keys>, context: Context) -> Binding {
         action,
         title: "",
         key,
+        mac_key: None,
         context,
     }
 }
@@ -21,13 +22,18 @@ fn keys(text: &str) -> Option<Keys> {
 fn no_two_default_keys_clash_in_any_context() {
     for (index, mine) in TABLE.iter().enumerate() {
         for theirs in TABLE.iter().skip(index + 1) {
-            if let (Some(my_key), Some(their_key)) = (mine.key, theirs.key) {
-                assert!(
-                    !my_key.clashes(their_key),
-                    "{:?} and {:?} share {my_key}",
-                    mine.action,
-                    theirs.action
-                );
+            for (my_key, their_key) in [
+                (mine.key, theirs.key),
+                (mine.mac_key.or(mine.key), theirs.mac_key.or(theirs.key)),
+            ] {
+                if let (Some(my_key), Some(their_key)) = (my_key, their_key) {
+                    assert!(
+                        !my_key.clashes(their_key),
+                        "{:?} and {:?} share {my_key}",
+                        mine.action,
+                        theirs.action
+                    );
+                }
             }
         }
     }
@@ -83,6 +89,38 @@ fn an_action_with_no_key_clashes_with_none() {
 
     assert!(!reset.clashes(&e));
     assert!(!e.clashes(&reset));
+}
+
+#[test]
+fn a_mac_key_clashes_in_place_of_the_default_key() {
+    let scroll = Binding {
+        mac_key: keys("alt+arrowup"),
+        ..binding(Action::ScrollDiffUp, keys("ctrl+arrowup"), Context::Diff)
+    };
+    let on_mac = binding(Action::Archive, keys("alt+arrowup"), Context::Diff);
+
+    assert!(scroll.clashes(&on_mac));
+    assert!(on_mac.clashes(&scroll));
+}
+
+/// A refused line tells the action's default key on each platform where it differs, so the user knows what
+/// the action keeps.
+#[test]
+fn a_refused_line_says_the_key_the_action_keeps_on_both_platforms() {
+    let (remaps, unread) = remapped(&[("scroll_diff_down", Some("tab"))]);
+
+    assert_eq!(remaps, "{}");
+    let problems: Vec<(&str, &str)> = unread
+        .iter()
+        .map(|(name, problem)| (name.as_str(), problem.as_str()))
+        .collect();
+    assert_eq!(
+        problems,
+        [(
+            "scroll_diff_down",
+            r#"gives "tab", but without Ctrl or Alt that key keeps its own work, so Scroll diff down keeps "ctrl+arrowdown", or "alt+arrowdown" on macOS."#
+        )]
+    );
 }
 
 /// The key `Keys::parse` reads in `text`, named as the window names it.
@@ -342,8 +380,13 @@ fn the_window_reads_each_action_by_its_name_in_keys() {
 
     assert_eq!(
         row("local_mark"),
-        serde_json::json!({"action": "local_mark", "title": "Local Mark", "key": "ctrl+k m", "context": "anywhere"})
+        serde_json::json!({"action": "local_mark", "title": "Local Mark", "key": "ctrl+k m", "mac_key": null, "context": "anywhere"})
     );
+    assert_eq!(
+        row("scroll_diff_up"),
+        serde_json::json!({"action": "scroll_diff_up", "title": "Scroll diff up", "key": "ctrl+arrowup", "mac_key": "alt+arrowup", "context": "diff"})
+    );
+    assert_eq!(row("scroll_diff_down")["mac_key"], "alt+arrowdown");
     assert_eq!(row("reset_layout")["key"], serde_json::Value::Null);
     assert_eq!(row("next_file")["context"], "diff");
     assert_eq!(row("unfold")["context"], "issue_list");
@@ -398,6 +441,10 @@ const DOCUMENTED: &[(&str, &[Action])] = &[
         "Next / previous file in the Files tab",
         &[Action::NextFile, Action::PreviousFile],
     ),
+    (
+        "Scroll the diff up / down",
+        &[Action::ScrollDiffUp, Action::ScrollDiffDown],
+    ),
     ("Send comment", &[Action::SendComment]),
     ("Open in editor", &[Action::OpenInEditor]),
     ("Local mark", &[Action::LocalMark]),
@@ -447,23 +494,26 @@ fn name_of(label: &str) -> String {
     keys(label).map(|key| key.to_string()).unwrap_or_default()
 }
 
-/// Each row of `docs/devel/keyboard.md`'s table: its Action cell, and the keys between backticks in its Key
-/// cell.
-fn rows_in_the_docs() -> Vec<(String, Vec<String>)> {
+/// Each row of `docs/devel/keyboard.md`'s table: its Action cell, the keys between backticks in its Key
+/// cell, and those between backticks in the parentheses after them, which name the row's keys on macOS
+/// where they differ.
+fn rows_in_the_docs() -> Vec<(String, Vec<String>, Vec<String>)> {
     let page = include_str!("../../../../docs/devel/keyboard.md");
+    let names = |text: &str| {
+        text.split('`')
+            .skip(1)
+            .step_by(2)
+            .map(name_of)
+            .collect::<Vec<_>>()
+    };
     page.lines()
         .skip_while(|line| !line.starts_with("| Action"))
         .skip(2)
         .take_while(|line| line.starts_with('|'))
         .map(|line| {
             let cells: Vec<&str> = line.trim_matches('|').split('|').map(str::trim).collect();
-            let keys = cells[1]
-                .split('`')
-                .skip(1)
-                .step_by(2)
-                .map(name_of)
-                .collect();
-            (cells[0].to_owned(), keys)
+            let (default, mac) = cells[1].split_once('(').unwrap_or((cells[1], ""));
+            (cells[0].to_owned(), names(default), names(mac))
         })
         .collect()
 }
@@ -476,18 +526,33 @@ fn each_action_has_the_key_the_docs_give_it() {
         DOCUMENTED.len(),
         "keyboard.md's table has {rows:?}"
     );
-    for (action_cell, keys) in rows {
+    for (action_cell, keys, mac_keys) in rows {
         let actions = DOCUMENTED
             .iter()
             .find(|(cell, _)| *cell == action_cell)
             .map(|(_, actions)| *actions)
             .unwrap_or_else(|| panic!("keyboard.md's row {action_cell:?} names no action here"));
-        let table_keys: Vec<String> = actions
+        let bindings: Vec<&Binding> = actions
             .iter()
             .filter_map(|action| TABLE.iter().find(|row| row.action == *action))
-            .filter_map(|row| row.key.map(|key| key.to_string()))
             .collect();
-        assert_eq!(table_keys, keys, "keyboard.md's row {action_cell:?}");
+        let names = |keys: Vec<Option<Keys>>| {
+            keys.into_iter()
+                .flatten()
+                .map(|key| key.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names(bindings.iter().map(|row| row.key).collect()),
+            keys,
+            "keyboard.md's row {action_cell:?}"
+        );
+        let mac = if mac_keys.is_empty() { keys } else { mac_keys };
+        assert_eq!(
+            names(bindings.iter().map(|row| row.mac_key.or(row.key)).collect()),
+            mac,
+            "keyboard.md's row {action_cell:?} on macOS"
+        );
     }
 }
 

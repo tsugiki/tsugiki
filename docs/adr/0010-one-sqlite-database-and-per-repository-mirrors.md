@@ -24,10 +24,12 @@ with `VACUUM INTO`, and **Import database** replaces the other machine's file wi
 confirmation and with a backup kept. The cache travels too, which saves a new machine CPython's first sync of
 about 20 minutes. The mirrors are cloned again there; with `--reference` that takes under a minute.
 
-The database stores facts, as GitHub and git report them. Needs attention, review state, Issue trees and
-counts are computed in Rust when a screen asks ([ADR 0008](0008-view-models-and-invalidation-over-ipc.md)), so
-they can't go stale or miss a rule change. The one exception is work too slow to repeat: per-file patch-ids,
-keyed by commit, which can't change. Anything else is stored only if profiling on CPython asks for it.
+The database stores facts, as GitHub and git report them. A PR's totals for lines added and deleted and for
+files changed are such facts, not sums over the mirror's diff. Needs attention, review state, Issue trees
+and derived counts are computed in Rust when a screen asks
+([ADR 0008](0008-view-models-and-invalidation-over-ipc.md)), so they can't go stale or miss a rule change.
+The one exception is work too slow to repeat: per-file patch-ids, keyed by commit, which can't change.
+Anything else is stored only if profiling on CPython asks for it.
 
 ## Considered Options
 

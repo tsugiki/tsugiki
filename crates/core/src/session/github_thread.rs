@@ -1511,6 +1511,19 @@ pub(super) fn watch(
     let Some((github, mut syncs)) = until_connected(board, store, access, refreshes) else {
         return;
     };
+    run_watch(board, (store, reader), refreshes, github, syncs);
+}
+
+/// Runs a connected GitHub thread's turns until the session stops it. Split from `watch` so the loop
+/// has no early return before it: with both in one function, rustc's coverage counters for the
+/// `Turn::Refresh` arm went negative for a run that stopped before the loop.
+fn run_watch(
+    board: &mut StatusBoard,
+    (store, reader): (&Store, &StoreReader),
+    refreshes: &Refreshes,
+    github: GitHub,
+    mut syncs: Syncs,
+) {
     board.hour_points(github.hour_points());
     board.points_back(github.points_back());
     let intervals = refreshes.intervals;

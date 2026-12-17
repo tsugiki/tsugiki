@@ -7276,6 +7276,20 @@ it("scrolls the diff with ↑ and ↓ on a PR's Files tab while the list is hidd
   expect(scrollBy.mock.calls).toEqual([[{ top: 40 }]]);
 });
 
+it("scrolls the diff from the Command Palette while its code region holds the focus", async () => {
+  core.pullRequestFiles.mockResolvedValue(ok(readyFiles(0)));
+  const { component, treeRow } = await listing();
+  await fireEvent.click(treeRow);
+  await fireEvent.click(await screen.findByRole("tab", { name: "Files" }));
+  const diff = await screen.findByRole("region", { name: "Diff" });
+  const onScroll = scrollsBy(diff);
+
+  paletteRow(component, "scroll_diff_down", diff)?.run();
+  paletteRow(component, "scroll_diff_up", diff)?.run();
+
+  expect(onScroll.mock.calls).toEqual([[{ top: 40 }], [{ top: -40 }]]);
+});
+
 it("still goes back through the Issues and PRs it opened with Alt+← while the list is hidden", async () => {
   const { issueRow, prRow } = await listing();
   await fireEvent.click(issueRow);

@@ -8,8 +8,11 @@ import {
   type IssueOpenings_Deserialize as IssueOpenings,
   type Jumps,
   type Measurement_Deserialize as Measurement,
+  type StartupBreakdown,
+  type StartupPhase,
   type StartupTimeline,
 } from "$lib/data/bindings";
+export type { StartupBreakdown, StartupPhase, StartupTimeline };
 import { type Cause, causeOf, type Happening } from "./frame-causes";
 import { droppedFrames, type Frame, frameInterval, frameStats, type FrameStats, recent } from "./frames";
 import { type MissCore, MissLog, type ObserverClass } from "./misses";
@@ -97,12 +100,20 @@ const RECENT = 10_000;
 /** The gap between changes to the HUD's numbers, so drawing them costs the window little. */
 const SHOW_EVERY = 250;
 
+/** The browser's navigation timing entry: when navigation started and when the HTML response completed. */
+export interface NavigationTiming {
+  startTime: number;
+  responseEnd: number;
+}
+
 export interface HudClock {
   now(): number;
   requestFrame(callback: (time: number) => void): number;
   cancelFrame(handle: number): void;
   /** Calls `callback` once the frame being drawn has been painted. */
   afterPaint(callback: () => void): void;
+  /** The page's navigation timing entry, or nothing when the browser doesn't have one. */
+  navigation(): NavigationTiming | undefined;
 }
 
 /** A Workbench query's request and answer on the window's clock. */
@@ -152,6 +163,27 @@ function jumpTimes(jumps: readonly { rows: number; plain: boolean }[]): Jumps | 
   return rows === null ? null : { rows, plain: jumps.filter((jump) => jump.plain).length };
 }
 
+/** The navigation span on the native timeline, or nothing when the entry or either endpoint is
+ * unavailable. */
+function navigationPhase(entry: NavigationTiming | undefined, offset: number): StartupPhase | undefined {
+  if (entry === undefined) return undefined;
+  const { startTime, responseEnd } = entry;
+  if (!Number.isFinite(startTime) || !Number.isFinite(responseEnd) || responseEnd === 0) {
+    return undefined;
+  }
+  return phaseOn(startTime, responseEnd, offset);
+}
+
+/** The phase from `from` to `to` on the webview's clock, on the native timeline. */
+function phaseOn(from: number, to: number, offset: number): StartupPhase {
+  return { start_ms: from + offset, duration_ms: to - from };
+}
+
+/** The phase between two webview timestamps, or nothing when either endpoint is missing. */
+function between(from: number | undefined, to: number | undefined, offset: number): StartupPhase | undefined {
+  return from === undefined || to === undefined ? undefined : phaseOn(from, to, offset);
+}
+
 export const browserClock: HudClock = {
   now: () => performance.now(),
   requestFrame: (callback) => requestAnimationFrame(callback),
@@ -166,6 +198,11 @@ export const browserClock: HudClock = {
     };
     channel.port2.postMessage(undefined);
   },
+  navigation: () => {
+    if (typeof performance.getEntriesByType !== "function") return undefined;
+    const entry = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+    return entry === undefined ? undefined : { startTime: entry.startTime, responseEnd: entry.responseEnd };
+  },
 };
 
 export class HudState implements JumpTimer {
@@ -177,6 +214,8 @@ export class HudState implements JumpTimer {
   /** The display's frame, from the median of the last 10 s. */
   interval = $state(frameInterval([]));
   startup = $state<number>();
+  /** The start-up phases behind `startup`, kept after start-up for the HUD and the log. */
+  startupBreakdown = $state.raw<StartupBreakdown>();
   /** The last key, to the frame after it. */
   key = $state<number>();
   /** The window's wait for its last view query. */
@@ -215,7 +254,12 @@ export class HudState implements JumpTimer {
   #lastJump: JumpTimes | undefined;
   #refreshDropped: number | undefined;
   #recording: Recording | undefined;
+  #firstDispatch: number | undefined;
   #firstQuery: WorkbenchQuery | undefined;
+  #homeRequest: number | undefined;
+  #homeReply: number | undefined;
+  #listenersStarted: number | undefined;
+  #listenersRegistered: number | undefined;
   #startupSettled = false;
   /** The last answer `refreshing` heard since the HUD showed. A refresh it didn't see start isn't counted. */
   #lastHeard: boolean | undefined;
@@ -344,11 +388,36 @@ export class HudState implements JumpTimer {
    * answered so the Workbench can record the launch's first query once it puts that answer on show.
    */
   timedWorkbench<T>(ask: () => Promise<T>, settled: (query: WorkbenchQuery) => void): Promise<T> {
-    return this.#timed(ask, settled);
+    return this.#timed(ask, settled, true);
   }
 
-  async #timed<T>(ask: () => Promise<T>, settled?: (query: WorkbenchQuery) => void): Promise<T> {
+  /** Notes immediately before the initial `home` request, before it is sent. */
+  homeRequested() {
+    this.#homeRequest ??= this.#clock.now();
+  }
+
+  /** Notes when the initial `home` request resolved, before the window publishes its answer. */
+  homeReplied() {
+    this.#homeReply ??= this.#clock.now();
+  }
+
+  /** Notes immediately before the Workbench starts registering its event listeners. */
+  listenersStarted() {
+    this.#listenersStarted ??= this.#clock.now();
+  }
+
+  /** Notes once all three Workbench listeners have registered. */
+  listenersRegistered() {
+    this.#listenersRegistered ??= this.#clock.now();
+  }
+
+  async #timed<T>(
+    ask: () => Promise<T>,
+    settled?: (query: WorkbenchQuery) => void,
+    recordDispatch = false,
+  ): Promise<T> {
     const start = this.#clock.now();
+    if (recordDispatch) this.#firstDispatch ??= start;
     const hidings = this.#hidings;
     try {
       return await ask();
@@ -381,30 +450,62 @@ export class HudState implements JumpTimer {
       const after = this.#clock.now();
       if (timeline === null) {
         this.startup = undefined;
+        this.startupBreakdown = undefined;
         return;
       }
       // The core read its clock somewhere between the question and the answer, and the middle stands for it.
       const offset = timeline.running_ms - (usable + after) / 2;
       this.startup = timeline.running_ms - (after - usable) / 2;
       const query = this.#firstQuery;
-      this.#misses.startup(
-        this.startup,
-        query && {
-          window: timeline.window,
-          core_database: timeline.core_database,
-          first_query: {
-            start_ms: query.started + offset,
-            duration_ms: query.answered - query.started,
-          },
-          render: {
-            start_ms: query.answered + offset,
-            duration_ms: usable - query.answered,
-          },
-        },
-      );
+      const breakdown = query && this.#buildBreakdown(timeline, query, usable, offset);
+      this.startupBreakdown = breakdown;
+      this.#misses.startup(this.startup, breakdown);
     } catch (e) {
       this.error = String(e);
     }
+  }
+
+  /** The launch's phases on the native timeline, keeping the actual offsets when they overlap. */
+  #buildBreakdown(
+    timeline: StartupTimeline,
+    query: WorkbenchQuery,
+    usable: number,
+    offset: number,
+  ): StartupBreakdown {
+    const windowEnd = timeline.window.start_ms + timeline.window.duration_ms;
+    const windowToHome =
+      this.#homeRequest === undefined
+        ? undefined
+        : { start_ms: windowEnd, duration_ms: this.#homeRequest + offset - windowEnd };
+    const firstRequest =
+      this.#firstDispatch !== undefined && this.#firstDispatch !== query.started
+        ? this.#firstDispatch + offset
+        : undefined;
+    const navigation = navigationPhase(this.#clock.navigation(), offset);
+    const homeRequest = between(this.#homeRequest, this.#homeReply, offset);
+    const homeToListeners = between(this.#homeReply, this.#listenersStarted, offset);
+    const listenerRegistration = between(this.#listenersStarted, this.#listenersRegistered, offset);
+    const listenersToFirstRequest = between(this.#listenersRegistered, this.#firstDispatch, offset);
+    return {
+      window: timeline.window,
+      core_database: timeline.core_database,
+      first_query: phaseOn(query.started, query.answered, offset),
+      render: {
+        start_ms: query.answered + offset,
+        duration_ms: usable - query.answered,
+      },
+      ...(navigation === undefined ? {} : { webview_navigation: navigation }),
+      ...(windowToHome === undefined ? {} : { window_shown_to_home_request: windowToHome }),
+      ...(homeRequest === undefined ? {} : { home_request: homeRequest }),
+      ...(homeToListeners === undefined ? {} : { home_reply_to_listeners: homeToListeners }),
+      ...(listenerRegistration === undefined
+        ? {}
+        : { workbench_listener_registration: listenerRegistration }),
+      ...(listenersToFirstRequest === undefined
+        ? {}
+        : { workbench_listeners_to_first_request: listenersToFirstRequest }),
+      ...(firstRequest === undefined ? {} : { first_request_ms: firstRequest }),
+    };
   }
 
   /** Leaves this run without a start-up time, because it opened on something other than a Workbench. */

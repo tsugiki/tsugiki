@@ -2783,7 +2783,7 @@ export type MissKind = "view_query" | "issue_from_database" | "issue_from_github
  */
 export type Miss_Deserialize = 
 /**  From Tsugiki's code starting to run to a usable Workbench, slow or not. */
-{ kind: "startup"; ms: number | null; breakdown?: StartupBreakdown | null } | 
+{ kind: "startup"; ms: number | null; breakdown?: StartupBreakdown_Deserialize | null } | 
 /**  The window's wait for a view query. */
 { kind: "view_query"; ms: number | null } | 
 /**  From the click on an Issue to the window showing what the database held of it. */
@@ -2805,7 +2805,7 @@ export type Miss_Deserialize =
  */
 export type Miss_Serialize = 
 /**  From Tsugiki's code starting to run to a usable Workbench, slow or not. */
-{ kind: "startup"; ms: number | null; breakdown: StartupBreakdown | null } | 
+{ kind: "startup"; ms: number | null; breakdown: StartupBreakdown_Serialize | null } | 
 /**  The window's wait for a view query. */
 { kind: "view_query"; ms: number | null } | 
 /**  From the click on an Issue to the window showing what the database held of it. */
@@ -4387,7 +4387,13 @@ export type StaleFinding_Serialize = {
  *  Each part of a launch that reached a usable Workbench, on Tsugiki's monotonic timeline. Phases can
  *  overlap, as the database opens while a Workbench query waits for it.
  */
-export type StartupBreakdown = {
+export type StartupBreakdown = StartupBreakdown_Serialize | StartupBreakdown_Deserialize;
+
+/**
+ *  Each part of a launch that reached a usable Workbench, on Tsugiki's monotonic timeline. Phases can
+ *  overlap, as the database opens while a Workbench query waits for it.
+ */
+export type StartupBreakdown_Deserialize = {
 	/**  Window and webview setup, through the call that shows the window. */
 	window: StartupPhase,
 	/**  Core and database readiness, including settings load and any SQLite migration. */
@@ -4396,6 +4402,49 @@ export type StartupBreakdown = {
 	first_query: StartupPhase,
 	/**  From receiving the query's rows to the usable Workbench marker. */
 	render: StartupPhase,
+	/**  Browser navigation, from its start to the HTML response. */
+	webview_navigation?: StartupPhase | null,
+	/**  From the end of the window and webview setup to the initial `home` request. */
+	window_shown_to_home_request?: StartupPhase | null,
+	/**  The initial `home` request, from request to response. */
+	home_request?: StartupPhase | null,
+	/**  From the initial `home` reply to starting Workbench listener registration. */
+	home_reply_to_listeners?: StartupPhase | null,
+	/**  Registering the three Workbench listeners. */
+	workbench_listener_registration?: StartupPhase | null,
+	/**  From registering the Workbench listeners to the first Workbench request. */
+	workbench_listeners_to_first_request?: StartupPhase | null,
+	/**  The first Workbench request's start offset, when it differs from the shown query's. */
+	first_request_ms?: number | null,
+};
+
+/**
+ *  Each part of a launch that reached a usable Workbench, on Tsugiki's monotonic timeline. Phases can
+ *  overlap, as the database opens while a Workbench query waits for it.
+ */
+export type StartupBreakdown_Serialize = {
+	/**  Window and webview setup, through the call that shows the window. */
+	window: StartupPhase,
+	/**  Core and database readiness, including settings load and any SQLite migration. */
+	core_database: StartupPhase,
+	/**  The wait for the first Workbench query, from request to response in the webview. */
+	first_query: StartupPhase,
+	/**  From receiving the query's rows to the usable Workbench marker. */
+	render: StartupPhase,
+	/**  Browser navigation, from its start to the HTML response. */
+	webview_navigation: StartupPhase | null,
+	/**  From the end of the window and webview setup to the initial `home` request. */
+	window_shown_to_home_request: StartupPhase | null,
+	/**  The initial `home` request, from request to response. */
+	home_request: StartupPhase | null,
+	/**  From the initial `home` reply to starting Workbench listener registration. */
+	home_reply_to_listeners: StartupPhase | null,
+	/**  Registering the three Workbench listeners. */
+	workbench_listener_registration: StartupPhase | null,
+	/**  From registering the Workbench listeners to the first Workbench request. */
+	workbench_listeners_to_first_request: StartupPhase | null,
+	/**  The first Workbench request's start offset, when it differs from the shown query's. */
+	first_request_ms: number | null,
 };
 
 /**

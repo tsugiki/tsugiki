@@ -26,6 +26,21 @@ pub struct StartupBreakdown {
     pub first_query: StartupPhase,
     /// From receiving the query's rows to the usable Workbench marker.
     pub render: StartupPhase,
+    /// Browser navigation, from its start to the HTML response.
+    pub webview_navigation: Option<StartupPhase>,
+    /// From the end of the window and webview setup to the initial `home` request.
+    pub window_shown_to_home_request: Option<StartupPhase>,
+    /// The initial `home` request, from request to response.
+    pub home_request: Option<StartupPhase>,
+    /// From the initial `home` reply to starting Workbench listener registration.
+    pub home_reply_to_listeners: Option<StartupPhase>,
+    /// Registering the three Workbench listeners.
+    pub workbench_listener_registration: Option<StartupPhase>,
+    /// From registering the Workbench listeners to the first Workbench request.
+    pub workbench_listeners_to_first_request: Option<StartupPhase>,
+    /// The first Workbench request's start offset, when it differs from the shown query's.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub first_request_ms: Option<f64>,
 }
 
 /// The native side's part of a launch's start-up timeline, with the time running when the window asked.
@@ -153,21 +168,64 @@ impl Miss {
 }
 
 impl StartupBreakdown {
-    /// The phases one after another, each with its start offset and duration.
+    /// The phases by start time, each with its start offset and duration.
     fn line(&self) -> String {
-        [
-            ("window and webview setup", self.window),
-            ("core and database readiness", self.core_database),
-            ("first Workbench query", self.first_query),
-            ("rows to a usable Workbench", self.render),
-        ]
-        .map(|(name, phase)| {
+        let mut parts: Vec<(f64, String)> = Vec::new();
+        for (name, phase) in [
+            ("webview navigation", self.webview_navigation),
+            ("window and webview setup", Some(self.window)),
+            ("core and database readiness", Some(self.core_database)),
+            (
+                "window shown to home request",
+                self.window_shown_to_home_request,
+            ),
+            ("home request", self.home_request),
+            (
+                "home reply to Workbench listeners",
+                self.home_reply_to_listeners,
+            ),
+            (
+                "Workbench listener registration",
+                self.workbench_listener_registration,
+            ),
+            (
+                "Workbench listeners to first request",
+                self.workbench_listeners_to_first_request,
+            ),
+        ] {
+            if let Some(phase) = phase {
+                parts.push((
+                    phase.start_ms,
+                    format!(
+                        "{name} started at {:.1} ms and took {:.1} ms",
+                        phase.start_ms, phase.duration_ms
+                    ),
+                ));
+            }
+        }
+        if let Some(ms) = self.first_request_ms {
+            parts.push((ms, format!("first Workbench request at {ms:.1} ms")));
+        }
+        parts.push((
+            self.first_query.start_ms,
             format!(
-                "{name} started at {:.1} ms and took {:.1} ms",
-                phase.start_ms, phase.duration_ms
-            )
-        })
-        .join("; ")
+                "first Workbench query started at {:.1} ms and took {:.1} ms",
+                self.first_query.start_ms, self.first_query.duration_ms
+            ),
+        ));
+        parts.push((
+            self.render.start_ms,
+            format!(
+                "rows to a usable Workbench started at {:.1} ms and took {:.1} ms",
+                self.render.start_ms, self.render.duration_ms
+            ),
+        ));
+        parts.sort_by(|a, b| a.0.total_cmp(&b.0));
+        parts
+            .into_iter()
+            .map(|(_, part)| part)
+            .collect::<Vec<_>>()
+            .join("; ")
     }
 }
 

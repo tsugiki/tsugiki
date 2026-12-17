@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Miss, StartupTimeline } from "$lib/data/bindings";
 import { keydown } from "$lib/testing/helpers";
-import { browserClock, HudState } from "./hud.svelte";
+import { browserClock, HudState, type NavigationTiming } from "./hud.svelte";
 
 /** The native timeline a launch reports, at `running_ms`. */
 const timeline = (running_ms: number): StartupTimeline => ({
@@ -13,6 +13,7 @@ const timeline = (running_ms: number): StartupTimeline => ({
 /** A clock the test moves by hand, and frames that come only when the test draws one. */
 function harness() {
   let now = 0;
+  let navigation: NavigationTiming | undefined;
   const waiting = new Map<number, (time: number) => void>();
   let handles = 0;
   const clock = {
@@ -28,6 +29,7 @@ function harness() {
     afterPaint: vi.fn((callback: () => void) => {
       callback();
     }),
+    navigation: vi.fn(() => navigation),
   };
   const core = {
     startupTimeline: vi.fn(() => Promise.resolve<StartupTimeline | null>(timeline(640))),
@@ -56,6 +58,9 @@ function harness() {
     waiting,
     setNow: (time: number) => {
       now = time;
+    },
+    setNavigation: (entry: NavigationTiming | undefined) => {
+      navigation = entry;
     },
   };
 }
@@ -272,6 +277,188 @@ describe("start-up", () => {
         core_database: { start_ms: 100, duration_ms: 150 },
         first_query: { start_ms: 755, duration_ms: 40 },
         render: { start_ms: 795, duration_ms: 200 },
+        first_request_ms: 695,
+      },
+    });
+  });
+
+  it("puts the webview's start-up spans on the native timeline, keeping overlapping offsets", async () => {
+    const { hud, core, setNow, setNavigation } = harness();
+    setNavigation({ startTime: 0, responseEnd: 100 });
+    setNow(180);
+    hud.homeRequested();
+    setNow(196);
+    hud.homeReplied();
+    setNow(221);
+    hud.listenersStarted();
+    setNow(230);
+    hud.listenersRegistered();
+    setNow(238.5);
+    await hud.timedWorkbench(
+      () => {
+        setNow(268.5);
+        return Promise.resolve("rows");
+      },
+      (query) => hud.workbenchShown(query),
+    );
+    setNow(400);
+    core.startupTimeline.mockImplementationOnce(() => {
+      setNow(410);
+      return Promise.resolve(timeline(455));
+    });
+    await hud.markUsable();
+
+    const breakdown = {
+      window: { start_ms: 0, duration_ms: 100 },
+      core_database: { start_ms: 100, duration_ms: 150 },
+      first_query: { start_ms: 288.5, duration_ms: 30 },
+      render: { start_ms: 318.5, duration_ms: 131.5 },
+      webview_navigation: { start_ms: 50, duration_ms: 100 },
+      window_shown_to_home_request: { start_ms: 100, duration_ms: 130 },
+      home_request: { start_ms: 230, duration_ms: 16 },
+      home_reply_to_listeners: { start_ms: 246, duration_ms: 25 },
+      workbench_listener_registration: { start_ms: 271, duration_ms: 9 },
+      workbench_listeners_to_first_request: { start_ms: 280, duration_ms: 8.5 },
+    };
+    expect(hud.startup).toBe(450);
+    expect(hud.startupBreakdown).toEqual(breakdown);
+    expect(core.recordMiss).toHaveBeenCalledExactlyOnceWith({
+      kind: "startup",
+      ms: 450,
+      breakdown,
+    });
+    expect(hud.startupBreakdown).toBe(
+      (core.recordMiss.mock.calls[0]?.[0] as Extract<Miss, { kind: "startup" }>).breakdown,
+    );
+  });
+
+  it("keeps the first home and listener timestamps when they are recorded again", async () => {
+    const { hud, core, setNow } = harness();
+    setNow(10);
+    hud.homeRequested();
+    setNow(15);
+    hud.homeReplied();
+    setNow(20);
+    hud.listenersStarted();
+    setNow(25);
+    hud.listenersRegistered();
+    setNow(30);
+    hud.homeRequested();
+    setNow(40);
+    hud.homeReplied();
+    setNow(50);
+    hud.listenersStarted();
+    setNow(60);
+    hud.listenersRegistered();
+    await hud.timedWorkbench(
+      () => {
+        setNow(70);
+        return Promise.resolve("rows");
+      },
+      (query) => hud.workbenchShown(query),
+    );
+    setNow(100);
+    core.startupTimeline.mockImplementationOnce(() => {
+      setNow(110);
+      return Promise.resolve(timeline(305));
+    });
+    await hud.markUsable();
+    expect(hud.startupBreakdown?.home_request).toEqual({ start_ms: 210, duration_ms: 5 });
+    expect(hud.startupBreakdown?.workbench_listener_registration).toEqual({
+      start_ms: 220,
+      duration_ms: 5,
+    });
+  });
+
+  it("omits the spans whose endpoints it doesn't have", async () => {
+    const { hud, core, setNow, setNavigation } = harness();
+    setNavigation({ startTime: 0, responseEnd: 100 });
+    setNow(160);
+    hud.homeRequested();
+    setNow(200);
+    await hud.timedWorkbench(
+      () => {
+        setNow(210);
+        return Promise.resolve("rows");
+      },
+      (query) => hud.workbenchShown(query),
+    );
+    setNow(400);
+    core.startupTimeline.mockImplementationOnce(() => {
+      setNow(410);
+      return Promise.resolve(timeline(455));
+    });
+    await hud.markUsable();
+    const breakdown = hud.startupBreakdown;
+    expect(breakdown?.window_shown_to_home_request).toEqual({ start_ms: 100, duration_ms: 110 });
+    expect(breakdown).not.toHaveProperty("home_request");
+    expect(breakdown).not.toHaveProperty("home_reply_to_listeners");
+    expect(breakdown).not.toHaveProperty("workbench_listener_registration");
+    expect(breakdown).not.toHaveProperty("workbench_listeners_to_first_request");
+    expect(breakdown).not.toHaveProperty("first_request_ms");
+  });
+
+  it("omits the navigation span when its entry or an endpoint is unavailable", async () => {
+    const entries = [
+      undefined,
+      { startTime: 0, responseEnd: 0 },
+      { startTime: Number.NaN, responseEnd: 50 },
+      { startTime: 0, responseEnd: Number.NaN },
+    ];
+    for (const entry of entries) {
+      const { hud, core, setNow, setNavigation } = harness();
+      setNavigation(entry);
+      setNow(100);
+      await hud.timedWorkbench(
+        () => {
+          setNow(120);
+          return Promise.resolve("rows");
+        },
+        (query) => hud.workbenchShown(query),
+      );
+      setNow(200);
+      core.startupTimeline.mockImplementationOnce(() => {
+        setNow(210);
+        return Promise.resolve(timeline(400));
+      });
+      await hud.markUsable();
+      expect(hud.startupBreakdown).not.toHaveProperty("webview_navigation");
+    }
+  });
+
+  it("keeps the first request offset when a later query's answer is shown", async () => {
+    const { hud, core, setNow } = harness();
+    setNow(100);
+    await hud.timedWorkbench(
+      () => {
+        setNow(130);
+        return Promise.resolve("superseded");
+      },
+      () => {},
+    );
+    setNow(150);
+    await hud.timedWorkbench(
+      () => {
+        setNow(190);
+        return Promise.resolve("shown");
+      },
+      (query) => hud.workbenchShown(query),
+    );
+    setNow(300);
+    core.startupTimeline.mockImplementationOnce(() => {
+      setNow(310);
+      return Promise.resolve(timeline(700));
+    });
+    await hud.markUsable();
+    expect(core.recordMiss).toHaveBeenCalledExactlyOnceWith({
+      kind: "startup",
+      ms: 695,
+      breakdown: {
+        window: { start_ms: 0, duration_ms: 100 },
+        core_database: { start_ms: 100, duration_ms: 150 },
+        first_query: { start_ms: 545, duration_ms: 40 },
+        render: { start_ms: 585, duration_ms: 110 },
+        first_request_ms: 495,
       },
     });
   });
@@ -461,6 +648,27 @@ describe("the browser's clock", () => {
     await new Promise((resolve) => browserClock.requestFrame(resolve));
     expect(never).not.toHaveBeenCalled();
     expect(browserClock.now()).toBeGreaterThan(0);
+  });
+
+  it("reads the browser's navigation timing entry when it has one", () => {
+    const original = Object.getOwnPropertyDescriptor(performance, "getEntriesByType");
+    Object.defineProperty(performance, "getEntriesByType", { configurable: true, value: undefined });
+    expect(browserClock.navigation()).toBeUndefined();
+    Object.defineProperty(performance, "getEntriesByType", {
+      configurable: true,
+      value: () => [{ startTime: 0, responseEnd: 50 }],
+    });
+    expect(browserClock.navigation()).toEqual({ startTime: 0, responseEnd: 50 });
+    Object.defineProperty(performance, "getEntriesByType", {
+      configurable: true,
+      value: () => [],
+    });
+    expect(browserClock.navigation()).toBeUndefined();
+    if (original === undefined) {
+      Reflect.deleteProperty(performance, "getEntriesByType");
+    } else {
+      Object.defineProperty(performance, "getEntriesByType", original);
+    }
   });
 });
 

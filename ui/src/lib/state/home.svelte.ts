@@ -3,6 +3,7 @@
 // every Repository (#564): the core keeps the open one open, and leaving the page goes back to it.
 import { commands, type Home_Serialize, type Opened, type TokenSource } from "$lib/data/bindings";
 import { ask } from "./answer";
+import { hud } from "./hud.svelte";
 
 export type Home = Home_Serialize;
 export type { Opened, TokenSource };
@@ -42,7 +43,10 @@ export class HomeState {
 
   async load() {
     try {
-      this.current = await commands.home();
+      hud.homeRequested();
+      const answer = await commands.home();
+      hud.homeReplied();
+      this.current = answer;
     } catch (e) {
       this.error = String(e);
     }

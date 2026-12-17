@@ -61,16 +61,22 @@ and then their colors follow ([#158](https://github.com/tsugiki/tsugiki/issues/1
   or not the HUD shows (#151): a view query over 50 ms, an Issue over 200 ms from the database, its text over
   2 s from GitHub, a key or click past the next frame, and each long frame with the scripts that ran in it.
   It also writes the start-up time of each launch that opens on a Workbench, slow or not, with the start and
-  duration of each phase: window and webview setup through the call that shows the window; core and
-  database readiness, including settings load and any SQLite migration; the first Workbench query; and
-  the rows' drawing to the usable Workbench marker. The phases share one monotonic timeline, so the
-  native and webview offsets line up, and they can overlap as the database opens while a query waits for
-  it. An idle window does no work for this. The HUD's timers run only around a query, a click or a launch,
-  and the browser reports slow keys and long frames itself (the Event Timing API and
-  `long-animation-frame` entries, which report nothing under 50 ms). WebView2 has both reports and
-  WKWebView neither, so on macOS only the HUD's timers log. A line names no key, and the window logs
-  at most 10 misses of a kind a minute, then a line saying it stopped. A time the window spent hidden
-  isn't a miss. We decide at 1.0 whether this stays.
+  duration of each phase: webview navigation from the browser's navigation start to the HTML response;
+  window and webview setup through the call that shows the window; core and database readiness, including
+  settings load and any SQLite migration; the wait from the window show call to the initial `home` request;
+  that request; the wait from its reply to the start of Workbench listener registration; registering those
+  listeners; the wait to the first Workbench query; the first Workbench query; and the rows' drawing to the
+  usable Workbench marker. It also records the first Workbench request's offset when a later query's answer
+  reaches the Workbench first. The phases share one monotonic timeline, so the native and webview offsets
+  line up, and they can overlap as the database opens while a query waits for it. The HUD's Start-up row
+  keeps the total and expands to show the same start offsets and durations the log has, in start-time order,
+  after start-up has finished whether or not the HUD was showing then. An idle window does no work for this.
+  The HUD's timers
+  run only around a query, a click or a launch, and the browser reports slow keys and long frames itself
+  (the Event Timing API and `long-animation-frame` entries, which report nothing under 50 ms). WebView2 has
+  both reports and WKWebView neither, so on macOS only the HUD's timers log. A line names no key, and the
+  window logs at most 10 misses of a kind a minute, then a line saying it stopped. A time the window spent
+  hidden isn't a miss. We decide at 1.0 whether this stays.
 
 ## Considered Options
 

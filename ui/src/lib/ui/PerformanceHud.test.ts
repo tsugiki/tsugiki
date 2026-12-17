@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { expect, it, vi } from "vitest";
+import { HudState, type StartupTimeline } from "$lib/state/hud.svelte";
 import { testHud } from "$lib/testing/state";
 import PerformanceHud from "./PerformanceHud.svelte";
 
@@ -45,6 +46,103 @@ it("shows each number against its budget, and marks a miss", () => {
   expect(line("Frames over 25 ms")).toEqual({ value: "2 of 600", budget: "none", missed: true });
   expect(line("Dropped in last refresh")).toEqual({ value: "3", budget: "none", missed: true });
   expect(line("View query")).toEqual({ value: "31.3 ms", budget: "50 ms", missed: false });
+});
+
+it("expands Start-up after start-up completed while hidden, showing the retained timings", async () => {
+  let now = 0;
+  const core = {
+    startupTimeline: () => {
+      now = 210;
+      return Promise.resolve<StartupTimeline>({
+        running_ms: 400,
+        window: { start_ms: 0, duration_ms: 100 },
+        core_database: { start_ms: 100, duration_ms: 150 },
+      });
+    },
+    recordMeasurement: vi.fn(() => Promise.resolve("Performance of Tsugiki 0.1.0 over 1.0 s")),
+    recordMiss: vi.fn(() => Promise.resolve("a miss")),
+  };
+  const hud = new HudState(
+    {
+      now: () => now,
+      requestFrame: () => 1,
+      cancelFrame: () => {},
+      afterPaint: (callback) => {
+        callback();
+      },
+      navigation: () => ({ startTime: 0, responseEnd: 40 }),
+    },
+    core,
+  );
+  now = 10;
+  hud.homeRequested();
+  now = 20;
+  hud.homeReplied();
+  now = 25;
+  hud.listenersStarted();
+  now = 30;
+  hud.listenersRegistered();
+  now = 40;
+  await hud.timedWorkbench(
+    () => {
+      now = 60;
+      return Promise.resolve("superseded");
+    },
+    () => {},
+  );
+  now = 70;
+  await hud.timedWorkbench(
+    () => {
+      now = 110;
+      return Promise.resolve("shown");
+    },
+    (query) => hud.workbenchShown(query),
+  );
+  now = 200;
+  await hud.markUsable();
+  expect(hud.visible).toBe(false);
+
+  hud.toggle();
+  render(PerformanceHud, { hud, refreshing: false });
+  expect(line("Start-up")).toEqual({ value: "395 ms", budget: "1 s", missed: false });
+  expect(screen.queryByText(/^Webview navigation/)).toBeNull();
+  await fireEvent.click(screen.getByRole("button", { name: "Start-up" }));
+  const details = [
+    "Webview navigation started at 195.0 ms and took 40.0 ms",
+    "Window and webview setup started at 0.0 ms and took 100.0 ms",
+    "Core and database readiness started at 100.0 ms and took 150.0 ms",
+    "Window shown to home request started at 100.0 ms and took 105.0 ms",
+    "Home request started at 205.0 ms and took 10.0 ms",
+    "Home reply to Workbench listeners started at 215.0 ms and took 5.0 ms",
+    "Workbench listener registration started at 220.0 ms and took 5.0 ms",
+    "Workbench listeners to first request started at 225.0 ms and took 10.0 ms",
+    "First Workbench request at 235.0 ms",
+    "First Workbench query started at 265.0 ms and took 40.0 ms",
+    "Rows to a usable Workbench started at 305.0 ms and took 90.0 ms",
+  ];
+  for (const detail of details) {
+    expect(screen.getByText(detail)).toBeTruthy();
+  }
+});
+
+it("expands Start-up with no phases before start-up and only the phases it has", async () => {
+  const { hud } = shownHud();
+  render(PerformanceHud, { hud, refreshing: false });
+  await fireEvent.click(screen.getByRole("button", { name: "Start-up" }));
+  expect(screen.queryAllByRole("listitem")).toHaveLength(0);
+  hud.startupBreakdown = {
+    window: { start_ms: 0, duration_ms: 100 },
+    core_database: { start_ms: 100, duration_ms: 150 },
+    first_query: { start_ms: 250, duration_ms: 40 },
+    render: { start_ms: 290, duration_ms: 110 },
+  };
+  await Promise.resolve();
+  expect(screen.getByText("Window and webview setup started at 0.0 ms and took 100.0 ms")).toBeTruthy();
+  expect(screen.getByText("Core and database readiness started at 100.0 ms and took 150.0 ms")).toBeTruthy();
+  expect(screen.getByText("First Workbench query started at 250.0 ms and took 40.0 ms")).toBeTruthy();
+  expect(screen.getByText("Rows to a usable Workbench started at 290.0 ms and took 110.0 ms")).toBeTruthy();
+  expect(screen.queryByText(/^Webview navigation/)).toBeNull();
+  expect(screen.queryByText(/^First Workbench request/)).toBeNull();
 });
 
 it("tells the HUD when a background refresh starts and ends", async () => {

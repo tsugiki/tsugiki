@@ -9,6 +9,8 @@
     type HudState,
     type IssueOpening,
     type JumpTimes,
+    type StartupBreakdown,
+    type StartupPhase,
   } from "$lib/state/hud.svelte";
 
   let {
@@ -26,6 +28,36 @@
   $effect(() => {
     hud.height = drawn;
   });
+
+  /** Whether the Start-up row shows its phases. */
+  let startupOpen = $state(false);
+
+  /** The start-up phases, each with its start offset and duration, as the log words them. */
+  function startupDetails(breakdown: StartupBreakdown | undefined): string[] {
+    if (breakdown === undefined) return [];
+    const details: string[] = [];
+    const add = (name: string, phase: StartupPhase | null | undefined) => {
+      if (phase) {
+        details.push(
+          `${name} started at ${phase.start_ms.toFixed(1)} ms and took ${phase.duration_ms.toFixed(1)} ms`,
+        );
+      }
+    };
+    add("Webview navigation", breakdown.webview_navigation);
+    add("Window and webview setup", breakdown.window);
+    add("Core and database readiness", breakdown.core_database);
+    add("Window shown to home request", breakdown.window_shown_to_home_request);
+    add("Home request", breakdown.home_request);
+    add("Home reply to Workbench listeners", breakdown.home_reply_to_listeners);
+    add("Workbench listener registration", breakdown.workbench_listener_registration);
+    add("Workbench listeners to first request", breakdown.workbench_listeners_to_first_request);
+    if (typeof breakdown.first_request_ms === "number") {
+      details.push(`First Workbench request at ${breakdown.first_request_ms.toFixed(1)} ms`);
+    }
+    add("First Workbench query", breakdown.first_query);
+    add("Rows to a usable Workbench", breakdown.render);
+    return details;
+  }
 
   const ms = (value: number | undefined, digits = 1) =>
     value === undefined ? "—" : `${value.toFixed(digits)} ms`;
@@ -150,10 +182,36 @@
     <tbody>
       {#each lines as line (line.name)}
         <tr class:miss={line.missed}>
-          <th scope="row">{line.name}</th>
+          <th scope="row">
+            {#if line.name === "Start-up"}
+              <button
+                type="button"
+                class="disclosure"
+                aria-expanded={startupOpen}
+                onclick={() => {
+                  startupOpen = !startupOpen;
+                }}
+              >
+                <span aria-hidden="true">{startupOpen ? "▾" : "▸"}</span><span>{line.name}</span>
+              </button>
+            {:else}
+              {line.name}
+            {/if}
+          </th>
           <td>{line.value}</td>
           <td>{line.budget}</td>
         </tr>
+        {#if line.name === "Start-up" && startupOpen}
+          <tr class="startup-detail">
+            <td colspan="3">
+              <ul>
+                {#each startupDetails(hud.startupBreakdown) as detail (detail)}
+                  <li>{detail}</li>
+                {/each}
+              </ul>
+            </td>
+          </tr>
+        {/if}
       {/each}
     </tbody>
   </table>
@@ -222,6 +280,32 @@
 
   button {
     margin-top: 4px;
+  }
+
+  .disclosure {
+    margin-top: 0;
+    padding: 0;
+    border: none;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .disclosure span[aria-hidden="true"] {
+    margin-right: 4px;
+  }
+
+  .startup-detail td {
+    padding: 2px 0 2px 10px;
+    text-align: left;
+    white-space: normal;
+  }
+
+  .startup-detail ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
   }
 
   p {

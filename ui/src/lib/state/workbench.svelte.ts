@@ -303,6 +303,7 @@ export class WorkbenchState {
     // A test can mock an event without a way to stop listening, so what comes back stays unknown here.
     const stops: unknown[] = [];
     try {
+      hud.listenersStarted();
       // The list can gain an item it doesn't hold yet, so any change in this Repository asks again, whichever
       // items it names. The core answers each action it kept (#1052) and publishes the held Undo entry after
       // each store commit (#1071).
@@ -332,6 +333,7 @@ export class WorkbenchState {
       }
       const failed = settled.find((one) => one.status === "rejected");
       if (failed) throw failed.reason;
+      hud.listenersRegistered();
       const kept = stops.filter((stop): stop is () => void => typeof stop === "function");
       if (this.#stopped) {
         for (const stop of kept) stop();

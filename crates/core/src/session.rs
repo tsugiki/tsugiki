@@ -83,6 +83,9 @@ pub type AnnounceActed = Box<dyn Fn(&Answered) + Send + Sync>;
 /// Tells the window which Undo entry the session currently holds in memory, if any (#1071).
 pub type AnnounceUndo = Box<dyn FnMut(Option<UndoAvailable>) + Send>;
 
+/// Told once the database is open, after any migration, for the start-up breakdown.
+pub type DatabaseReady = Box<dyn FnOnce() + Send>;
+
 /// What a session reaches beyond its threads: GitHub with `gh`'s token, the Mirror worker, which it hands
 /// the rules' wants, which hands it the patch-ids it reads, and which asks it a Repository's size, and the
 /// settings owner's view, which it reads each Repository's settings from.
@@ -95,6 +98,8 @@ pub struct Connections {
     pub acted: AnnounceActed,
     /// What Undo currently holds in memory (#1071). It starts silent.
     pub undo: AnnounceUndo,
+    /// Told once the database is open, after any migration. It starts silent.
+    pub database_ready: DatabaseReady,
 }
 
 impl Connections {
@@ -110,6 +115,7 @@ impl Connections {
             settings,
             acted: Box::new(|_| {}),
             undo: Box::new(|_| {}),
+            database_ready: Box::new(|| {}),
         }
     }
 
@@ -124,6 +130,13 @@ impl Connections {
     #[must_use]
     pub fn with_undo(mut self, undo: AnnounceUndo) -> Self {
         self.undo = undo;
+        self
+    }
+
+    /// Also tells the caller once the database is open, for the start-up breakdown.
+    #[must_use]
+    pub fn with_database_ready(mut self, database_ready: DatabaseReady) -> Self {
+        self.database_ready = database_ready;
         self
     }
 }
@@ -153,6 +166,7 @@ impl Session {
             settings,
             acted,
             undo,
+            database_ready,
         } = connections;
         let (to_github, github_queue) = mpsc::channel();
         let shown = board.shown();
@@ -167,6 +181,7 @@ impl Session {
             folders,
             to_open,
             writer_to_open,
+            ready: database_ready,
         };
         let (refreshes, refreshes_done) =
             Refreshes::new(intervals, github_queue, fetching.clone(), settings.clone());
@@ -762,16 +777,23 @@ struct Database {
     folders: Result<Folders, Error>,
     to_open: ReaderToOpen,
     writer_to_open: WriterToOpen,
+    ready: DatabaseReady,
 }
 
 impl Database {
     /// The writer first, since it moves the file to the current schema, and then the read-only connection.
     fn open(self) -> Result<(Store, OpenReader), Error> {
-        let path = self.folders?.database();
-        let store = self.writer_to_open.open(&path)?;
+        let Self {
+            folders,
+            to_open,
+            writer_to_open,
+            ready,
+        } = self;
+        let path = folders?.database();
+        let store = writer_to_open.open(&path)?;
         // They said how the mirrors stood in the last run, and the Mirror worker says again for this one.
         store.forget_unchecked()?;
-        let reader = self.to_open.open(&path)?;
+        let reader = to_open.open_then(&path, ready)?;
         Ok((store, reader))
     }
 }

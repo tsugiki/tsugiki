@@ -37,6 +37,7 @@ const QUIT_PATIENCE: Duration = Duration::from_secs(1);
 )]
 pub fn run() {
     let started = Started::now();
+    let setup_started = started.clone();
     let folders = Folders::current();
     if let Ok(found) = &folders {
         logfile::start(found.log());
@@ -58,7 +59,7 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
-            open_window(app.handle(), webview_data)?;
+            open_window(app.handle(), webview_data, &setup_started)?;
             turn_off_browser_keys(app.handle());
             Ok(())
         })
@@ -110,7 +111,11 @@ pub fn run() {
 /// stays in its folder (ADR 0014). The file can't say this itself, because it takes only a path inside
 /// Tauri's folder. Without `webview_data` the webview uses Tauri's folder, and the session shows why there
 /// are none.
-fn open_window(app: &AppHandle, webview_data: Option<PathBuf>) -> tauri::Result<()> {
+fn open_window(
+    app: &AppHandle,
+    webview_data: Option<PathBuf>,
+    started: &Started,
+) -> tauri::Result<()> {
     let Some(config) = app.config().app.windows.first() else {
         return Err(tauri::Error::WindowNotFound);
     };
@@ -153,7 +158,11 @@ fn open_window(app: &AppHandle, webview_data: Option<PathBuf>) -> tauri::Result<
     first_frame::show_in(
         window.theme(),
         |color| window.set_background_color(Some(color)),
-        || window.show(),
+        || {
+            let shown = window.show();
+            started.window_shown();
+            shown
+        },
     )
 }
 

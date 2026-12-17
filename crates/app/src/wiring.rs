@@ -173,6 +173,8 @@ pub(crate) fn connect_core<R: Runtime>(
     outside: Outside,
     refresh: Duration,
 ) -> Core {
+    let started = app.state::<Started>().inner().clone();
+    started.core_started();
     assert!(
         app.manage(Picker(outside.pick)),
         "only this manages the picker"
@@ -207,9 +209,11 @@ pub(crate) fn connect_core<R: Runtime>(
     });
     // The session hands the mirrors the rules' wants, takes the patch-ids they read, reads each Repository's
     // settings from the settings owner's view, and tells the window what each action it keeps did (#1052).
+    let database_ready = started.clone();
     let connections = Connections::new(outside.github, mirrors.requests(), settings.reader())
         .with_acted(acted)
-        .with_undo(undo);
+        .with_undo(undo)
+        .with_database_ready(Box::new(move || database_ready.database_ready()));
     let session = Session::start(board, folders, connections, intervals);
     let (checkouts, view, idle_view) = (mirrors.requests(), settings.reader(), settings.reader());
     let rows_handle = app.clone();
@@ -253,6 +257,7 @@ pub(crate) fn connect_core<R: Runtime>(
     );
     assert!(app.manage(calls), "only this manages the calls");
     let releases = check_releases(app, check_releases_on.then_some(outside.releases));
+    started.core_ready();
     Core {
         session,
         settings,

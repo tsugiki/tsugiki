@@ -42,7 +42,7 @@ import {
 } from "$lib/data/bindings";
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { ask, problemIn } from "./answer";
-import { hud } from "./hud.svelte";
+import { hud, type WorkbenchQuery } from "./hud.svelte";
 
 export type ActionHistoryEntry = ActionHistoryEntry_Serialize;
 export type Attention = Attention_Serialize;
@@ -1118,14 +1118,23 @@ export class WorkbenchState {
     const history = view.kind === "action_history";
     const search = this.search.trim();
     const historyRequest = history ? this.#historyRequest() : undefined;
+    let query!: WorkbenchQuery;
     const [answer, list, actions] = await Promise.all([
       ask(
-        hud.timed(() => commands.workbench(this.#repository, inbox || history ? { kind: "counts" } : view)),
+        hud.timedWorkbench(
+          () => commands.workbench(this.#repository, inbox || history ? { kind: "counts" } : view),
+          (settled) => {
+            query = settled;
+          },
+        ),
       ),
       inbox ? this.#inboxPage(this.#againPage()) : undefined,
       historyRequest ? this.#actionHistoryPage(historyRequest.page) : undefined,
     ]);
     if (!this.#current(question)) return;
+    const recordQuery = () => {
+      if (answer.status === "ok") hud.workbenchShown(query);
+    };
     if (answer.status === "ok") {
       this.count = answer.data.count;
       this.reviewRequests = answer.data.review_requests;
@@ -1155,6 +1164,7 @@ export class WorkbenchState {
         this.#pendingHistoryItems.clear();
         this.#pendingHistoryCheckUndo = false;
         this.#show(view, order, { items: [], muted: [] }, null);
+        recordQuery();
         this.olderError = undefined;
       }
       const failed = [answer, actions].find((one) => one?.status === "error");
@@ -1170,6 +1180,7 @@ export class WorkbenchState {
         { items: listed.data.items, muted },
         list?.status === "ok" ? list.data.older : null,
       );
+      recordQuery();
       this.olderError = undefined;
     }
     const failed = [answer, listed].find((one) => one.status === "error");

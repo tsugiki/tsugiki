@@ -42,6 +42,22 @@ fn each_miss_says_what_was_slow_and_how_long_it_took() {
 }
 
 #[test]
+fn a_startup_names_each_phase_with_its_start_and_duration() {
+    let json = r#"{"kind": "startup", "ms": 812.4, "breakdown": {
+        "window": {"start_ms": 0, "duration_ms": 120.4},
+        "core_database": {"start_ms": 120.4, "duration_ms": 159.6},
+        "first_query": {"start_ms": 248, "duration_ms": 172.5},
+        "render": {"start_ms": 420.5, "duration_ms": 391.9}}}"#;
+    assert_eq!(
+        line(json),
+        "Start-up to a usable Workbench took 812 ms: window and webview setup started at 0.0 ms and \
+         took 120.4 ms; core and database readiness started at 120.4 ms and took 159.6 ms; first \
+         Workbench query started at 248.0 ms and took 172.5 ms; rows to a usable Workbench started at \
+         420.5 ms and took 391.9 ms"
+    );
+}
+
+#[test]
 fn a_long_frame_names_its_scripts() {
     let json = r#"{"kind": "long_frame", "ms": 82, "scripts": [
             {"invoker": "HTMLDivElement.onkeydown", "function": "onKey", "source": "/_app/start.js", "ms": 60},

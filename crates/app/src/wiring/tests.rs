@@ -155,6 +155,7 @@ impl Wired {
         let webview = tauri::WebviewWindowBuilder::new(&app, "main", tauri::WebviewUrl::default())
             .build()
             .unwrap();
+        app.state::<Started>().window_shown();
         let core = connect_core(app.handle(), folders, outside, Duration::from_secs(3600));
         Self {
             core,
@@ -351,6 +352,27 @@ fn a_name_that_isnt_one_is_refused_before_the_missing_folders_matter() {
     assert_eq!(checking.unwrap_err()["kind"], "not_found");
     assert_eq!(costing.unwrap_err()["kind"], "not_found");
     assert_eq!(reading.unwrap_err()["kind"], "not_found");
+}
+
+#[test]
+fn startup_timeline_reports_the_native_phases_once_the_database_is_open() {
+    let (folders, _root) = temp_folders("wired-startup-timeline");
+    let wired = Wired::start(Ok(folders), no_network());
+
+    let mut timeline = Value::Null;
+    wait_until(PLENTY, || {
+        timeline = wired.ask("startup_timeline", json!({})).unwrap();
+        !timeline.is_null()
+    });
+    drop(wired.stop());
+
+    assert_eq!(timeline["window"]["start_ms"], 0.0);
+    assert!(timeline["window"]["duration_ms"].as_f64().unwrap() >= 0.0);
+    assert!(timeline["core_database"]["duration_ms"].as_f64().unwrap() >= 0.0);
+    assert!(
+        timeline["running_ms"].as_f64().unwrap()
+            >= timeline["core_database"]["start_ms"].as_f64().unwrap()
+    );
 }
 
 #[test]

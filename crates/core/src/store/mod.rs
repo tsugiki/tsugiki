@@ -1763,9 +1763,17 @@ pub(crate) fn reader() -> (ReaderToOpen, StoreReader) {
 
 impl ReaderToOpen {
     /// Opens `path` read-only, on a thread of its own.
+    #[cfg(any(test, feature = "testing"))]
     pub fn open(self, path: &Path) -> Result<OpenReader, Error> {
+        self.open_then(path, || {})
+    }
+
+    /// Opens `path` read-only, calls `opened`, and then serves jobs on a thread of its own, so a job waiting
+    /// for the connection can't run before `opened` has.
+    pub fn open_then(self, path: &Path, opened: impl FnOnce()) -> Result<OpenReader, Error> {
         let mut connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(saying(CANT_OPEN))?;
+        opened();
         let queue = self.queue;
         let thread = thread::spawn(move || {
             for job in queue {
@@ -1917,7 +1925,7 @@ fn saying<E: Display>(message: &'static str) -> impl FnOnce(E) -> Error {
 }
 
 #[cfg(test)]
-pub(super) mod testing;
+pub(crate) mod testing;
 
 #[cfg(test)]
 mod tests;

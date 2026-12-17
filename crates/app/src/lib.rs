@@ -10,7 +10,7 @@ mod startup;
 mod wiring;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
@@ -34,14 +34,14 @@ use tsugiki_core::filters::{FilterQuery, OnWorkbench};
 use tsugiki_core::github::in_flight::InFlight;
 use tsugiki_core::github::points::HourPoints;
 use tsugiki_core::highlight::Span;
-use tsugiki_core::latest::LatestReader;
+use tsugiki_core::latest::{LatestReader, channel};
 use tsugiki_core::login::Login;
 use tsugiki_core::measurement::Measurement;
 use tsugiki_core::mirror::{
     CloneRefusal, Cloning, LookupAt, MirrorProblem, RepositoryMirror, Unfetched,
 };
 use tsugiki_core::mirror_source::MirrorSource;
-use tsugiki_core::misses::Miss;
+use tsugiki_core::misses::{Miss, StartupPhase, StartupTimeline};
 use tsugiki_core::read_only::RepositoryState;
 use tsugiki_core::releases::NewVersion;
 use tsugiki_core::repository::RepositoryName;
@@ -582,17 +582,137 @@ fn recent_commands(owner: State<'_, SettingsOwner>) -> Vec<CommandId> {
     owner.recent_commands()
 }
 
+/// The native side's recorded moments of this launch's start-up, in milliseconds from Tsugiki's code
+/// starting to run.
+#[derive(Debug, Clone, Copy, Default)]
+struct NativeStartup {
+    window_shown_ms: Option<f64>,
+    core_started_ms: Option<f64>,
+    core_ready_ms: Option<f64>,
+    database_ready_ms: Option<f64>,
+}
+
+/// A start-up moment the window records on the native timeline.
+#[derive(Debug, Clone, Copy)]
+enum StartupMark {
+    WindowShown,
+    CoreStarted,
+    CoreReady,
+    DatabaseReady,
+}
+
+/// A moment the recorder thread writes into its copy of the start-up, and the caller waiting for it to.
+struct Marked {
+    mark: StartupMark,
+    at_ms: f64,
+    done: mpsc::Sender<()>,
+}
+
+impl NativeStartup {
+    fn note(&mut self, mark: StartupMark, at_ms: f64) {
+        let slot = match mark {
+            StartupMark::WindowShown => &mut self.window_shown_ms,
+            StartupMark::CoreStarted => &mut self.core_started_ms,
+            StartupMark::CoreReady => &mut self.core_ready_ms,
+            StartupMark::DatabaseReady => &mut self.database_ready_ms,
+        };
+        *slot = slot.or(Some(at_ms));
+    }
+}
+
 /// The moment Tsugiki's code started running, for the performance HUD's start-up time (ADR 0017). The
 /// process itself started a moment earlier, but Rust has no portable way to ask the OS when.
-pub(crate) struct Started(Instant);
+#[derive(Clone)]
+pub(crate) struct Started {
+    origin: Instant,
+    startup: LatestReader<NativeStartup>,
+    marks: mpsc::Sender<Marked>,
+}
 
 impl Started {
     pub(crate) fn now() -> Self {
-        Self(Instant::now())
+        let origin = Instant::now();
+        let (mut latest, startup) = channel(NativeStartup::default());
+        let (marks, recorded) = mpsc::channel::<Marked>();
+        drop(std::thread::spawn(move || {
+            let mut native = NativeStartup::default();
+            while let Ok(mark) = recorded.recv() {
+                native.note(mark.mark, mark.at_ms);
+                latest.set(&native);
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "the caller may have gone, and the moment is still recorded"
+                )]
+                let _ = mark.done.send(());
+            }
+        }));
+        Self {
+            origin,
+            startup,
+            marks,
+        }
     }
 
     pub(crate) fn instant(&self) -> Instant {
-        self.0
+        self.origin
+    }
+
+    /// The milliseconds since Tsugiki started running.
+    fn millis(&self) -> f64 {
+        self.origin.elapsed().as_secs_f64() * 1000.0
+    }
+
+    /// Notes `mark` at this moment for the recorder thread, and waits until it is published.
+    fn note(&self, mark: StartupMark) {
+        let at_ms = self.millis();
+        let (done, published) = mpsc::channel();
+        if self.marks.send(Marked { mark, at_ms, done }).is_ok() {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "the recorder thread lives as long as this value, so it answers"
+            )]
+            let _ = published.recv();
+        }
+    }
+
+    /// Notes the moment the call that shows the window returned.
+    pub(crate) fn window_shown(&self) {
+        self.note(StartupMark::WindowShown);
+    }
+
+    /// Notes the moment the core started connecting.
+    pub(crate) fn core_started(&self) {
+        self.note(StartupMark::CoreStarted);
+    }
+
+    /// Notes the moment the core had started its threads and its commands.
+    pub(crate) fn core_ready(&self) {
+        self.note(StartupMark::CoreReady);
+    }
+
+    /// Notes the moment the database was open, after any migration.
+    pub(crate) fn database_ready(&self) {
+        self.note(StartupMark::DatabaseReady);
+    }
+
+    /// The native phases, once the window has shown and the core and database are both ready.
+    pub(crate) fn startup_timeline(&self) -> Option<StartupTimeline> {
+        // Read the phases before the clock, so the phases it reports are no later than `running_ms`.
+        let startup = self.startup.get();
+        let running_ms = self.millis();
+        let start = startup.core_started_ms?;
+        let ready = startup.core_ready_ms?.max(startup.database_ready_ms?);
+        Some(StartupTimeline {
+            running_ms,
+            window: StartupPhase {
+                start_ms: 0.0,
+                duration_ms: startup.window_shown_ms?,
+            },
+            core_database: StartupPhase {
+                start_ms: start,
+                duration_ms: ready - start,
+            },
+        })
     }
 }
 
@@ -600,7 +720,14 @@ impl Started {
 #[tauri::command]
 #[specta::specta]
 fn time_running(started: State<'_, Started>) -> f64 {
-    started.0.elapsed().as_secs_f64() * 1000.0
+    started.millis()
+}
+
+/// The native side's part of this launch's start-up timeline, for the window's start-up breakdown.
+#[tauri::command]
+#[specta::specta]
+fn startup_timeline(started: State<'_, Started>) -> Option<StartupTimeline> {
+    started.startup_timeline()
 }
 
 /// Writes what the performance HUD measured to `tsugiki.log`, and says the summary line it wrote.
@@ -1266,6 +1393,7 @@ pub fn specta_builder<R: tauri::Runtime>() -> Builder<R> {
             pane_layout,
             recent_commands,
             time_running,
+            startup_timeline,
             record_measurement,
             record_miss,
             slow_commands::check_repository,

@@ -214,6 +214,8 @@ export const commands = {
 	recentCommands: () => __TAURI_INVOKE<CommandId[]>("recent_commands"),
 	/**  The milliseconds since Tsugiki started running. */
 	timeRunning: () => __TAURI_INVOKE<number | null>("time_running"),
+	/**  The native side's part of this launch's start-up timeline, for the window's start-up breakdown. */
+	startupTimeline: () => __TAURI_INVOKE<StartupTimeline | null>("startup_timeline"),
 	/**  Writes what the performance HUD measured to `tsugiki.log`, and says the summary line it wrote. */
 	recordMeasurement: (measurement: Measurement_Deserialize) => __TAURI_INVOKE<string>("record_measurement", { measurement }),
 	/**  Writes a budget the window missed to `tsugiki.log`, and says the line it wrote. */
@@ -2781,7 +2783,7 @@ export type MissKind = "view_query" | "issue_from_database" | "issue_from_github
  */
 export type Miss_Deserialize = 
 /**  From Tsugiki's code starting to run to a usable Workbench, slow or not. */
-{ kind: "startup"; ms: number | null } | 
+{ kind: "startup"; ms: number | null; breakdown?: StartupBreakdown | null } | 
 /**  The window's wait for a view query. */
 { kind: "view_query"; ms: number | null } | 
 /**  From the click on an Issue to the window showing what the database held of it. */
@@ -2803,7 +2805,7 @@ export type Miss_Deserialize =
  */
 export type Miss_Serialize = 
 /**  From Tsugiki's code starting to run to a usable Workbench, slow or not. */
-{ kind: "startup"; ms: number | null } | 
+{ kind: "startup"; ms: number | null; breakdown: StartupBreakdown | null } | 
 /**  The window's wait for a view query. */
 { kind: "view_query"; ms: number | null } | 
 /**  From the click on an Issue to the window showing what the database held of it. */
@@ -4379,6 +4381,40 @@ export type StaleFinding_Serialize = {
 	reviewed: string,
 	head: string,
 	found_at: string,
+};
+
+/**
+ *  Each part of a launch that reached a usable Workbench, on Tsugiki's monotonic timeline. Phases can
+ *  overlap, as the database opens while a Workbench query waits for it.
+ */
+export type StartupBreakdown = {
+	/**  Window and webview setup, through the call that shows the window. */
+	window: StartupPhase,
+	/**  Core and database readiness, including settings load and any SQLite migration. */
+	core_database: StartupPhase,
+	/**  The wait for the first Workbench query, from request to response in the webview. */
+	first_query: StartupPhase,
+	/**  From receiving the query's rows to the usable Workbench marker. */
+	render: StartupPhase,
+};
+
+/**
+ *  One phase of a launch's start-up: when it began and how long it took, in milliseconds from Tsugiki's code
+ *  starting to run.
+ */
+export type StartupPhase = {
+	start_ms: number,
+	duration_ms: number,
+};
+
+/**  The native side's part of a launch's start-up timeline, with the time running when the window asked. */
+export type StartupTimeline = {
+	/**  Milliseconds since Tsugiki's code started running. */
+	running_ms: number,
+	/**  Window and webview setup, through the call that shows the window. */
+	window: StartupPhase,
+	/**  Core and database readiness, including settings load and any SQLite migration. */
+	core_database: StartupPhase,
 };
 
 /**

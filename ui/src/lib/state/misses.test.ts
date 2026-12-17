@@ -50,6 +50,18 @@ describe("the cap on repeats", () => {
     expect(logged()).toEqual([{ kind: "startup", ms: 400 }]);
   });
 
+  it("logs the start-up's phases when it has them", () => {
+    const { misses, logged } = harness();
+    const breakdown = {
+      window: { start_ms: 0, duration_ms: 100 },
+      core_database: { start_ms: 100, duration_ms: 150 },
+      first_query: { start_ms: 250, duration_ms: 50 },
+      render: { start_ms: 300, duration_ms: 100 },
+    };
+    misses.startup(400, breakdown);
+    expect(logged()).toEqual([{ kind: "startup", ms: 400, breakdown }]);
+  });
+
   it("carries on when the core can't write the line", async () => {
     const { misses, core, logged } = harness();
     core.recordMiss.mockRejectedValueOnce(new Error("no log"));

@@ -581,12 +581,38 @@ fn database(folders: Result<Folders, Error>) -> Database {
         folders,
         to_open,
         writer_to_open,
+        ready: Box::new(|| {}),
     }
 }
 
 /// A read-only connection no database answers, for a session part that never reads a list back (#1052).
 fn unopened_reader() -> StoreReader {
     store::reader().1
+}
+
+#[test]
+fn the_database_says_when_it_is_open_after_its_migration() {
+    let (folders, _folder) = temp_folders("database-ready");
+    let path = folders.database();
+    let (to_open, reader) = store::reader();
+    let (writer_to_open, _writer) = store::writer();
+    let (said, ready) = mpsc::channel();
+    let database = Database {
+        folders: Ok(folders),
+        to_open,
+        writer_to_open,
+        ready: Box::new(move || {
+            let version = store::testing::user_version(&path);
+            said.send(version).unwrap();
+        }),
+    };
+
+    let (store, open_reader) = database.open().unwrap();
+
+    assert!(ready.try_recv().unwrap() > 0);
+    open_reader.close();
+    store.close();
+    drop(reader);
 }
 
 /// Runs a session on `database` whose thread has nothing to take, so its GitHub thread connects through

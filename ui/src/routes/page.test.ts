@@ -117,6 +117,7 @@ vi.mock("$lib/data/bindings", async () => {
       syncActivity: async () => null,
       refreshSchedule: async () => null,
       timeRunning: async () => 0,
+      startupTimeline: async () => null,
       hourPoints: async () => null,
       undoAvailable: async () => null,
       actionHistory: async () => ({ status: "ok", data: { entries: [], older: null } }),

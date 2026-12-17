@@ -407,7 +407,7 @@ impl World {
     }
 }
 
-pub(super) fn user_version(path: &Path) -> u32 {
+pub(crate) fn user_version(path: &Path) -> u32 {
     Connection::open(path)
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get("user_version"))

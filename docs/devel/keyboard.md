@@ -65,7 +65,9 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
 - While the diff's code region on a PR's Files tab holds focus, plain arrow keys move an editor-style caret
   through displayed code lines (#1240): `←` and `→` step one character at a time and stop at the line's ends,
   and `↑` and `↓` move to the next displayed code line while keeping the preferred column across short lines.
-  File headers, hunk controls, threads and collapsed gaps are skipped; expanded context takes the caret. With
+  File headers, hunk controls, threads and collapsed gaps are skipped; expanded context takes the caret. The
+  caret's code line and line-number gutter take the diff's quieter line tint, which moves with the caret and
+  stays on whitespace, punctuation and empty lines; side by side, only the caret's side takes it (#1257). With
   no code line visible and no caret or visible pick, `↑` and `↓` scroll the diff instead. `Ctrl+↑` and
   `Ctrl+↓` (`Option+↑` and `Option+↓` on macOS) scroll the diff a step at a time while leaving the caret and
   picked word in place.

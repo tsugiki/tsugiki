@@ -139,9 +139,13 @@ const timer = () => {
 };
 
 /** A Files tab for PR 11 that has loaded, with the core answering `answer`. */
-const loaded = async (answer: PrFiles | null = { state: "fetching" }, jumps = timer()) => {
+const loaded = async (
+  answer: PrFiles | null = { state: "fetching" },
+  jumps = timer(),
+  choice = new DiffViewChoice(),
+) => {
   core.pullRequestFiles.mockResolvedValue(ok(answer));
-  const files = new PrFilesState("python/cpython", 11, new PanesState(), jumps);
+  const files = new PrFilesState("python/cpython", 11, new PanesState(), jumps, choice);
   await files.load();
   return files;
 };
@@ -2314,9 +2318,9 @@ const picking: DiffRow[] = [
 
 /** The Files tab of `picking`'s diff at `head`, once its rows came. The diff also changes the files `more`
  * names, past its rows. */
-const pickable = async (head = "abc", more: DiffFile[] = []) => {
+const pickable = async (head = "abc", more: DiffFile[] = [], choice = new DiffViewChoice()) => {
   core.pullRequestRows.mockResolvedValue(ok(picking));
-  const files = await loaded(ready(head, picking.length, [diffFile("a.py", 0), ...more]));
+  const files = await loaded(ready(head, picking.length, [diffFile("a.py", 0), ...more]), timer(), choice);
   files.need(0, picking.length - 1);
   await vi.waitFor(() => {
     expect(files.row(4)).toBeDefined();
@@ -2378,6 +2382,50 @@ it("shows the pick on its line alone, and on the half of a line of context it wa
   expect(files.pickedIn({ kind: "line", file: 0, line: 2 }, null)).toBeUndefined();
   files.pickWord({ kind: "row", row: 2 }, null, 5, false);
   expect(files.pickedIn({ kind: "row", row: 2 }, "right")).toEqual({ start: 4, end: 8, caret: 5 });
+});
+
+it("tints the caret's code line without a picked word, on the caret's side alone (#1257)", async () => {
+  const sideBySide = new DiffViewChoice();
+  sideBySide.toggle();
+  const split = await pickable("abc", [], sideBySide);
+
+  split.pickWord({ kind: "row", row: 2 }, "left", 5, false);
+  expect(split.tintedIn({ kind: "row", row: 2 }, "left")).toBe(true);
+  expect(split.tintedIn({ kind: "row", row: 2 }, "right")).toBe(false);
+
+  // A double-click selection clears the caret, and its line stays tinted on its side alone.
+  split.pickWord({ kind: "row", row: 4 }, "right", 12, true);
+  expect(split.caret).toBeUndefined();
+  expect(split.tintedIn({ kind: "row", row: 4 }, "right")).toBe(true);
+  expect(split.tintedIn({ kind: "row", row: 4 }, "left")).toBe(false);
+
+  const files = await pickable();
+  // Stepping off the word clears the pick while the caret keeps the line tinted.
+  files.pickWord({ kind: "row", row: 2 }, null, 13, false);
+  expect(files.picked).toMatchObject({ word: "width" });
+  files.moveCaret("right", { first: 0, last: 10 });
+  files.moveCaret("right", { first: 0, last: 10 });
+  expect(files.caret).toMatchObject({ at: { kind: "row", row: 2 }, offset: 15 });
+  expect(files.picked).toBeUndefined();
+  expect(files.tintedIn({ kind: "row", row: 2 }, null)).toBe(true);
+  expect(files.tintedIn({ kind: "row", row: 3 }, null)).toBe(false);
+
+  // A unified caret or double-click pick maps to its side once the view turns side by side.
+  const choice = new DiffViewChoice();
+  const switching = await pickable("abc", [], choice);
+  switching.pickWord({ kind: "row", row: 2 }, null, 5, false);
+  choice.toggle();
+  expect(switching.tintedIn({ kind: "row", row: 2 }, "right")).toBe(true);
+  expect(switching.tintedIn({ kind: "row", row: 2 }, "left")).toBe(false);
+  choice.toggle();
+  switching.pickWord({ kind: "row", row: 2 }, null, 6, true);
+  choice.toggle();
+  expect(switching.tintedIn({ kind: "row", row: 2 }, "right")).toBe(true);
+  expect(switching.tintedIn({ kind: "row", row: 2 }, "left")).toBe(false);
+
+  // Dropping the pick clears the tint.
+  switching.dropPick();
+  expect(switching.tintedIn({ kind: "row", row: 2 }, "right")).toBe(false);
 });
 
 it("picks a word on a line an expanded gap shows, at the head", async () => {

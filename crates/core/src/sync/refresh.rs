@@ -47,6 +47,8 @@ pub(super) struct Poll {
     tag: Option<Etag>,
     /// A change after this is too new for the search to have caught up.
     settled_before: OffsetDateTime,
+    /// Whether a Filter search must revisit a recent change this poll held back.
+    revisit: Revisit,
     /// A refresh before this one stopped partway, so its saved facts may have lost the work they lead to.
     redo: bool,
     /// Each item this poll found updated, once the search can have caught up.
@@ -61,9 +63,31 @@ pub(super) struct Poll {
     count: Option<OpenItems>,
 }
 
+/// Whether a recent change this poll held back asks the next refresh for a poll, so a Filter search can
+/// revisit it once GitHub's search catches up.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Revisit {
+    /// No Filter is configured, so a recent change needs no revisit.
+    #[default]
+    NoFilter,
+    /// A Filter is configured, and this poll has not held back a recent change yet.
+    Waiting,
+    /// A page held back an item updated after `settled_before`. A small Repository then polls next refresh
+    /// even when the list's tag stays the same.
+    Deferred,
+}
+
 impl Poll {
     fn has_read_everything(&self) -> bool {
         self.issues.is_finished() && self.pull_requests.is_finished()
+    }
+
+    /// Notes that this answer held back an item updated after `settled_before`, which a Filter search must
+    /// revisit once GitHub's search catches up.
+    fn defer(&mut self) {
+        if self.revisit == Revisit::Waiting {
+            self.revisit = Revisit::Deferred;
+        }
     }
 }
 
@@ -72,6 +96,7 @@ impl Default for Poll {
         Self {
             since: OffsetDateTime::UNIX_EPOCH,
             settled_before: OffsetDateTime::UNIX_EPOCH,
+            revisit: Revisit::NoFilter,
             redo: false,
             issues: ListPlace::Next(None),
             pull_requests: ListPlace::Next(None),
@@ -117,9 +142,15 @@ pub(super) fn first_phase(
         .iter()
         .cloned()
         .partition(|query| can_narrow(stored.get(query)));
+    let revisit = if link.filters.is_empty() {
+        Revisit::NoFilter
+    } else {
+        Revisit::Waiting
+    };
     let poll = Poll {
         since: state.changes_since(),
         settled_before: link.github.clock().now() - OVERLAP,
+        revisit,
         redo: state.refresh_under_way,
         in_request,
         whole,
@@ -138,22 +169,31 @@ pub(super) fn first_phase(
     Ok(Some(next))
 }
 
-/// Asks whether the list moved since its tag. After a 304 only the probe and any new search are left.
+/// Asks whether the list moved since its tag. After a 304 only the probe and any whole Filter search are
+/// left; running one clears the tag so the next refresh polls and narrows it.
 pub(super) fn check_list(
     link: &Link<'_>,
     poll: &mut Poll,
-    check: &ChangeCheck,
+    check: &mut ChangeCheck,
 ) -> Result<Moved, Error> {
     let stored_tag = match check {
-        ChangeCheck::Tagged(tag) => Some(tag),
+        ChangeCheck::Tagged(tag) => Some(tag.clone()),
         ChangeCheck::Skipped | ChangeCheck::Untagged => None,
     };
-    let next = match link.github.check_list(link.repository, stored_tag)? {
+    let next = match link
+        .github
+        .check_list(link.repository, stored_tag.as_ref())?
+    {
         ListCheck::Same => {
+            let whole = std::mem::take(&mut poll.whole);
+            // A whole search can lag behind the list's tag, so the next refresh polls and narrows it.
+            if !whole.is_empty() {
+                *check = ChangeCheck::Untagged;
+            }
             // Nothing to narrow, but the walk still reads the tree of each Pinned issue that no sync has
             // read since the pin (#488).
             let walk = FilterWalk::of_refresh(RefreshWalk {
-                whole: std::mem::take(&mut poll.whole),
+                whole,
                 ..RefreshWalk::default()
             });
             Phase::FetchingChanged(Changed {
@@ -229,13 +269,25 @@ fn read_page(link: &Link<'_>, poll: &mut Poll, check: &mut ChangeCheck) -> Resul
         .iter()
         .filter(|pr| pr.updated_at <= poll.settled_before);
     poll.changed.extend(settled.map(|pr| pr.number));
+    if answer
+        .pull_requests
+        .iter()
+        .any(|pr| pr.updated_at > poll.settled_before)
+    {
+        poll.defer();
+    }
     poll.changed_prs.extend(answer.pull_requests);
     poll.issues = answer.next_issues;
     poll.pull_requests = answer.next_pull_requests;
-    *check = match (RepositorySize::of(answer.open.total()), poll.tag.clone()) {
-        (RepositorySize::Large, _) => ChangeCheck::Skipped,
-        (RepositorySize::Small, None) => ChangeCheck::Untagged,
-        (RepositorySize::Small, Some(tag)) => ChangeCheck::Tagged(tag),
+    *check = match (
+        RepositorySize::of(answer.open.total()),
+        poll.revisit,
+        poll.tag.clone(),
+    ) {
+        (RepositorySize::Large, _, _) => ChangeCheck::Skipped,
+        (RepositorySize::Small, Revisit::Deferred, _) => ChangeCheck::Untagged,
+        (RepositorySize::Small, _, None) => ChangeCheck::Untagged,
+        (RepositorySize::Small, _, Some(tag)) => ChangeCheck::Tagged(tag),
     };
     Ok(Step::saved_if_any(touched))
 }
@@ -252,6 +304,9 @@ fn save_moved_issues(
         .into_iter()
         .map(|issue| (issue.number, issue))
         .collect();
+    let recent = issues
+        .iter()
+        .any(|issue| issue.updated_at > poll.settled_before);
     let settled: Vec<u32> = issues
         .iter()
         .filter(|issue| issue.updated_at <= poll.settled_before)
@@ -273,6 +328,9 @@ fn save_moved_issues(
         .collect();
     link.store
         .save_fetched_issues(link.repository, moved, activity)?;
+    if recent {
+        poll.defer();
+    }
     poll.changed.extend(settled);
     if poll.redo {
         poll.moved_issues.extend(in_the_window);

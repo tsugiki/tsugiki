@@ -663,7 +663,7 @@ impl UserWorkSync {
                 self.pace.sync_part(self.part());
                 return self.advance(deps, (settings, displayed));
             }
-            Phase::CheckingList(poll) => refresh::check_list(&link, poll, &self.check)?,
+            Phase::CheckingList(poll) => refresh::check_list(&link, poll, &mut self.check)?,
             Phase::Polling(poll) => refresh::poll(&link, poll, &mut self.check)?,
             Phase::FetchingChanged(changed) => {
                 refresh::fetch_changed(&link, changed, fetched, &mut displayed)?

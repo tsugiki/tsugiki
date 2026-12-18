@@ -47,6 +47,8 @@ pub(super) struct Poll {
     tag: Option<Etag>,
     /// A change after this is too new for the search to have caught up.
     settled_before: OffsetDateTime,
+    /// Whether a narrowed Filter search must revisit a recent change this poll held back.
+    revisit: Revisit,
     /// A refresh before this one stopped partway, so its saved facts may have lost the work they lead to.
     redo: bool,
     /// Each item this poll found updated, once the search can have caught up.
@@ -61,9 +63,31 @@ pub(super) struct Poll {
     count: Option<OpenItems>,
 }
 
+/// Whether a recent change this poll held back asks the next refresh for a poll, so a narrowed Filter search
+/// can revisit it once GitHub's search catches up.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Revisit {
+    /// No Filter searches narrowed, so a recent change needs no revisit.
+    #[default]
+    NotNarrowed,
+    /// A Filter searches narrowed, and this poll has not held back a recent change yet.
+    Narrowed,
+    /// A page held back an item updated after `settled_before`. A small Repository then polls next refresh
+    /// even when the list's tag stays the same.
+    Deferred,
+}
+
 impl Poll {
     fn has_read_everything(&self) -> bool {
         self.issues.is_finished() && self.pull_requests.is_finished()
+    }
+
+    /// Notes an item updated at `updated_at` that this answer returned. One too new for the search to have
+    /// caught up with is held back from `changed`, and a narrowed Filter search has to revisit it next time.
+    fn note_update(&mut self, updated_at: OffsetDateTime) {
+        if self.revisit == Revisit::Narrowed && updated_at > self.settled_before {
+            self.revisit = Revisit::Deferred;
+        }
     }
 }
 
@@ -72,6 +96,7 @@ impl Default for Poll {
         Self {
             since: OffsetDateTime::UNIX_EPOCH,
             settled_before: OffsetDateTime::UNIX_EPOCH,
+            revisit: Revisit::NotNarrowed,
             redo: false,
             issues: ListPlace::Next(None),
             pull_requests: ListPlace::Next(None),
@@ -117,9 +142,15 @@ pub(super) fn first_phase(
         .iter()
         .cloned()
         .partition(|query| can_narrow(stored.get(query)));
+    let revisit = if in_request.is_empty() {
+        Revisit::NotNarrowed
+    } else {
+        Revisit::Narrowed
+    };
     let poll = Poll {
         since: state.changes_since(),
         settled_before: link.github.clock().now() - OVERLAP,
+        revisit,
         redo: state.refresh_under_way,
         in_request,
         whole,
@@ -229,13 +260,21 @@ fn read_page(link: &Link<'_>, poll: &mut Poll, check: &mut ChangeCheck) -> Resul
         .iter()
         .filter(|pr| pr.updated_at <= poll.settled_before);
     poll.changed.extend(settled.map(|pr| pr.number));
+    for pr in &answer.pull_requests {
+        poll.note_update(pr.updated_at);
+    }
     poll.changed_prs.extend(answer.pull_requests);
     poll.issues = answer.next_issues;
     poll.pull_requests = answer.next_pull_requests;
-    *check = match (RepositorySize::of(answer.open.total()), poll.tag.clone()) {
-        (RepositorySize::Large, _) => ChangeCheck::Skipped,
-        (RepositorySize::Small, None) => ChangeCheck::Untagged,
-        (RepositorySize::Small, Some(tag)) => ChangeCheck::Tagged(tag),
+    *check = match (
+        RepositorySize::of(answer.open.total()),
+        poll.revisit,
+        poll.tag.clone(),
+    ) {
+        (RepositorySize::Large, _, _) => ChangeCheck::Skipped,
+        (RepositorySize::Small, Revisit::Deferred, _) => ChangeCheck::Untagged,
+        (RepositorySize::Small, _, None) => ChangeCheck::Untagged,
+        (RepositorySize::Small, _, Some(tag)) => ChangeCheck::Tagged(tag),
     };
     Ok(Step::saved_if_any(touched))
 }
@@ -252,6 +291,9 @@ fn save_moved_issues(
         .into_iter()
         .map(|issue| (issue.number, issue))
         .collect();
+    for issue in &issues {
+        poll.note_update(issue.updated_at);
+    }
     let settled: Vec<u32> = issues
         .iter()
         .filter(|issue| issue.updated_at <= poll.settled_before)

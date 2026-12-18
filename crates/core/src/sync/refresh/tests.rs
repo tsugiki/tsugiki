@@ -2118,6 +2118,179 @@ fn a_tag_github_didnt_give_leaves_a_small_repository_asking() {
     harness.finish();
 }
 
+/// `time` as GitHub writes it, to the whole second.
+fn rfc3339(time: OffsetDateTime) -> String {
+    time.replace_nanosecond(0)
+        .unwrap()
+        .format(&Rfc3339)
+        .unwrap()
+}
+
+#[test]
+fn a_recent_closure_rechecks_the_filter_on_the_next_refresh_even_when_the_list_stays_same() {
+    let start = OffsetDateTime::now_utc().replace_nanosecond(0).unwrap();
+    let closed_at = start - time::Duration::minutes(1);
+    let later = start + time::Duration::minutes(3);
+    let closed = rfc3339(closed_at);
+    let poll_with_close = |issues_next: Option<&str>| {
+        polled_with_open(
+            10,
+            &list(&[issue_in(1, &closed, "CLOSED")], issues_next),
+            &list(&[], None),
+            &[search(&[], None)],
+        )
+    };
+    let (harness, tags) = small_repository(
+        "small-recent-close",
+        vec![
+            check_reply(200, Some("\"first\"")),
+            check_reply(200, Some("\"later\"")),
+        ],
+        vec![
+            dated(signed_in_as("reviewer"), start),
+            dated(poll_with_close(Some("more")), later),
+            polled_with_open(10, &list(&[], None), &list(&[], None), &[]),
+            no_cross_references(RATE_LIMIT),
+            poll_with_close(None),
+        ],
+    );
+    drop(harness.github.viewer().unwrap());
+    synced(&harness, ChangeCheck::Tagged(Etag::new("\"old\"")));
+    holding_issue(&harness, 1, LONG_BEFORE);
+    stored_filter(&harness, "a", &[1]);
+
+    let mut syncs = refreshing(filtering(&["a"]));
+    drop(run(&mut syncs, &harness));
+
+    assert_eq!(check_after_a_refresh(&harness), ChangeCheck::Untagged);
+    let held = facts(&harness);
+    assert_eq!(held.issues[0].state, Some(IssueState::Closed));
+    assert_eq!(held.filters[&query("a")].numbers, BTreeSet::from([1]));
+    assert_eq!(tags.recv().unwrap().as_deref(), Some("\"old\""));
+
+    // A fresh Syncs reads the state Tsugiki saved, as a restart does.
+    let mut restarted = refreshing(filtering(&["a"]));
+    drop(run(&mut restarted, &harness));
+
+    assert_eq!(tags.recv().unwrap(), None);
+    assert_eq!(
+        facts(&harness).filters[&query("a")].numbers,
+        BTreeSet::new()
+    );
+    assert_eq!(
+        check_after_a_refresh(&harness),
+        ChangeCheck::Tagged(Etag::new("\"later\""))
+    );
+    harness.finish();
+}
+
+#[test]
+fn a_recent_merge_rechecks_the_filter_on_the_next_refresh_even_when_the_list_stays_same() {
+    let start = OffsetDateTime::now_utc().replace_nanosecond(0).unwrap();
+    let merged_at = start - time::Duration::minutes(1);
+    let later = start + time::Duration::minutes(3);
+    let merged_at_text = rfc3339(merged_at);
+    let merged = || merged_pr("some-author", &merged_at_text, &[]);
+    let poll_with_merge = || {
+        polled_with_open(
+            10,
+            &list(&[], None),
+            &list(&[changed_pr(3, &merged_at_text)], None),
+            &[search(&[], None)],
+        )
+    };
+    let (harness, tags) = small_repository(
+        "small-recent-merge",
+        vec![
+            check_reply(200, Some("\"first\"")),
+            check_reply(200, Some("\"later\"")),
+        ],
+        vec![
+            dated(signed_in_as("reviewer"), start),
+            dated(poll_with_merge(), later),
+            fetched_nodes(&[merged()], RATE_LIMIT),
+            approved(),
+            poll_with_merge(),
+        ],
+    );
+    drop(harness.github.viewer().unwrap());
+    synced(&harness, ChangeCheck::Tagged(Etag::new("\"old\"")));
+    holding_pr(&harness, &strangers_pr(3, LONG_BEFORE));
+    stored_filter(&harness, "a", &[3]);
+
+    let mut syncs = refreshing(filtering(&["a"]));
+    drop(run(&mut syncs, &harness));
+
+    assert_eq!(check_after_a_refresh(&harness), ChangeCheck::Untagged);
+    let held = facts(&harness);
+    assert_eq!(held.pull_requests[0].state, PrState::Merged);
+    assert_eq!(held.filters[&query("a")].numbers, BTreeSet::from([3]));
+    assert_eq!(tags.recv().unwrap().as_deref(), Some("\"old\""));
+
+    // A fresh Syncs reads the state Tsugiki saved, as a restart does.
+    let mut restarted = refreshing(filtering(&["a"]));
+    drop(run(&mut restarted, &harness));
+
+    assert_eq!(tags.recv().unwrap(), None);
+    assert_eq!(
+        facts(&harness).filters[&query("a")].numbers,
+        BTreeSet::new()
+    );
+    assert_eq!(
+        check_after_a_refresh(&harness),
+        ChangeCheck::Tagged(Etag::new("\"later\""))
+    );
+    harness.finish();
+}
+
+#[test]
+fn a_poll_with_nothing_deferred_keeps_its_tag_and_the_next_304_still_probes() {
+    let (harness, tags) = small_repository(
+        "small-settled-then-304",
+        vec![check_reply(200, Some("\"tag\"")), check_reply(304, None)],
+        vec![
+            polled_with_open(
+                10,
+                &list(&[issue_node(1, AFTER_IT)], None),
+                &list(&[], None),
+                &[search(&[], None)],
+            ),
+            no_cross_references(RATE_LIMIT),
+            probed(&[(2, "FAILURE")]),
+            failed_checks(2, &["Tests"]),
+            approved(),
+        ],
+    );
+    synced(&harness, ChangeCheck::Untagged);
+    holding_issue(&harness, 1, LONG_BEFORE);
+    stored_filter(&harness, "a", &[1]);
+
+    let mut syncs = refreshing(filtering(&["a"]));
+    drop(run(&mut syncs, &harness));
+
+    assert_eq!(
+        check_after_a_refresh(&harness),
+        ChangeCheck::Tagged(Etag::new("\"tag\""))
+    );
+    assert_eq!(
+        facts(&harness).filters[&query("a")].numbers,
+        BTreeSet::new()
+    );
+    assert_eq!(tags.recv().unwrap(), None);
+
+    holding_pr(&harness, &own_open_pr(2, &json!({})));
+    let mut restarted = refreshing(filtering(&["a"]));
+    let changes = run(&mut restarted, &harness);
+
+    assert_eq!(tags.recv().unwrap().as_deref(), Some("\"tag\""));
+    assert_eq!(
+        check_after_a_refresh(&harness),
+        ChangeCheck::Tagged(Etag::new("\"tag\""))
+    );
+    assert_eq!(changes[0].items, [2]);
+    harness.finish();
+}
+
 #[test]
 fn a_name_in_another_repository_shares_nothing() {
     let other = RepositoryName::parse("python/peps").unwrap();

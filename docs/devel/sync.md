@@ -12,6 +12,10 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
     switching Repositories, clicking Refresh, and finishing the open Repository's sync start a fresh window;
     account checks and on-screen Issue or PR rereads leave it alone. No window is published before the open
     Repository finishes its first sync, or while Offline, rate-limited, or waiting for a token.
+  - A small Repository's list check answers `304 Not Modified` while its list stays the same, and the refresh
+    skips the poll, runs the probe and each Filter that searches whole. After a poll deferred a change too new
+    for GitHub's search while a Filter searched narrowed, Tsugiki drops the saved tag so the next refresh
+    polls and revisits it (#1263).
   - An open Issue or PR is refreshed when it is opened, and about once a minute while it stays on screen.
     It waits while a PR from its tree or a hidden window hides it, and one whose minute came round
     meanwhile is refreshed as it shows again.

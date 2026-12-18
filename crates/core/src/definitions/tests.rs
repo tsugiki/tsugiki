@@ -449,6 +449,22 @@ fn a_lookup_before_its_pr_opened_starts_ty_with_no_file_open() {
     let eggs = "def eggs(count):";
     let spam = ("Lib/spam.py", 1, 4);
     assert_eq!(found, [hit(&fixture, DiffEnd::Base, spam, eggs)]);
+
+    let pr = Pr {
+        at: fixture.checkout.at.clone(),
+        changed: changed(),
+    };
+    owner.handle(Message::Opened(cpython(), pr));
+    let only_head = hits(look(
+        &mut owner,
+        &lookup(&fixture, DiffEnd::Head, 12, "only_head"),
+    ));
+
+    let only = "def only_head():";
+    assert_eq!(
+        only_head,
+        [hit(&fixture, DiffEnd::Head, (SHOP, 5, 4), only)]
+    );
 }
 
 #[test]

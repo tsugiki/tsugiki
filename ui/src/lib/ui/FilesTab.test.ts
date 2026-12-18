@@ -5,6 +5,7 @@ import { remapKeys } from "$lib/state/keymap.svelte";
 import { chooseMirrorSource, mirrorCost, pickClone } from "$lib/state/mirror-source";
 import { PanesState } from "$lib/state/panes.svelte";
 import type { PeekLayout } from "$lib/state/peek";
+import type { RepositoryState } from "$lib/state/repository-state.svelte";
 import {
   CHUNK,
   DiffViewChoice,
@@ -16,7 +17,7 @@ import {
   type PrFiles,
 } from "$lib/state/pr-files.svelte";
 import type { YourReview } from "$lib/state/workbench.svelte";
-import { setThreadResolution } from "$lib/state/item-write";
+import { setFileViewed, setThreadResolution } from "$lib/state/item-write";
 import {
   diffFile,
   diffThread,
@@ -84,7 +85,7 @@ vi.mock("$lib/data/channel", () => ({
   },
 }));
 
-vi.mock("$lib/state/item-write", () => ({ setThreadResolution: vi.fn() }));
+vi.mock("$lib/state/item-write", () => ({ setFileViewed: vi.fn(), setThreadResolution: vi.fn() }));
 
 vi.mock("$lib/state/mirror-source", () => ({
   pickClone: vi.fn(),
@@ -138,6 +139,7 @@ const shown = async (
   choice = new DiffViewChoice(),
   review?: YourReview,
   peekLayout?: () => PeekLayout,
+  repositoryState?: RepositoryState,
 ) => {
   core.pullRequestFiles.mockResolvedValue(ok(answer));
   const files = new PrFilesState(
@@ -152,7 +154,7 @@ const shown = async (
   );
   files.followReview(review);
   await files.load();
-  render(FilesTab, { files, now: NOW, onlink, onperson });
+  render(FilesTab, { files, now: NOW, onlink, onperson, repositoryState });
   return files;
 };
 
@@ -481,7 +483,8 @@ it("shows a Viewed checkbox in each file header and counts Viewed files in the h
   });
   const boxes = screen.getAllByRole("checkbox");
   expect(boxes.map((box) => (box as HTMLInputElement).checked)).toEqual([true, true, false]);
-  expect(boxes.every((box) => (box as HTMLInputElement).disabled)).toBe(true);
+  expect(boxes.every((box) => (box as HTMLInputElement).disabled)).toBe(false);
+  expect(boxes.map((box) => box.title)).toEqual(["", "", ""]);
   expect(screen.getByText("2 of 3 viewed")).toBeTruthy();
   expect(boxes.map((box) => box.closest(".row")?.textContent)).toEqual([
     "▸notes.txt → news.txt+1 −1Viewed",
@@ -512,6 +515,152 @@ it("leaves a Generated file that changed since viewed collapsed and labels it", 
   const boxes = within(logo as HTMLElement).getAllByRole("checkbox");
   expect(boxes.map((box) => (box as HTMLInputElement).checked)).toEqual([false]);
   expect(screen.getByText("0 of 3 viewed")).toBeTruthy();
+});
+
+it("marks a file Viewed on a click at once, collapsing it, and opens it again if GitHub refuses", async () => {
+  const setViewed = vi.mocked(setFileViewed);
+  const plain = { change: { kind: "lines" as const, added: 0, removed: 0 }, columns: 8 };
+  const files = [
+    diffFile("news.txt", 0, plain),
+    diffFile("logo.png", 5, { ...plain, generated: true }),
+    diffFile("ast.py", 7, plain),
+  ];
+  let answer!: (value: Awaited<ReturnType<typeof setFileViewed>>) => void;
+  setViewed.mockReturnValueOnce(
+    new Promise((resolve) => {
+      answer = resolve;
+    }),
+  );
+  await shown(
+    readyFiles(rows.length, {
+      files,
+      viewed: ["unviewed", "unviewed", "unviewed"],
+    }),
+  );
+  await vi.waitFor(() => {
+    expect(lines()[0]).toBe("▾notes.txt → news.txt+1 −1Viewed");
+  });
+  const box = screen.getAllByRole("checkbox")[0] as HTMLInputElement;
+
+  await fireEvent.click(box);
+
+  expect(setViewed).toHaveBeenCalledExactlyOnceWith(
+    { repository: "python/cpython", number: 11, path: "news.txt", action: "mark" },
+    expect.any(Function),
+  );
+  await vi.waitFor(() => {
+    expect(lines()[0]).toBe("▸notes.txt → news.txt+1 −1Viewed");
+  });
+  expect(box.checked).toBe(true);
+  expect(box.disabled).toBe(true);
+  expect(screen.getByText("1 of 3 viewed")).toBeTruthy();
+  answer(done);
+  await vi.waitFor(() => {
+    expect(box.disabled).toBe(false);
+  });
+  expect(box.checked).toBe(true);
+
+  cleanup();
+  let refusal!: (value: Awaited<ReturnType<typeof setFileViewed>>) => void;
+  setViewed.mockReturnValueOnce(
+    new Promise((resolve) => {
+      refusal = resolve;
+    }),
+  );
+  await shown(
+    readyFiles(rows.length, {
+      files,
+      viewed: ["unviewed", "unviewed", "unviewed"],
+    }),
+  );
+  await vi.waitFor(() => {
+    expect(lines()[0]).toBe("▾notes.txt → news.txt+1 −1Viewed");
+  });
+  const refusedBox = screen.getAllByRole("checkbox")[0] as HTMLInputElement;
+  await fireEvent.click(refusedBox);
+  await vi.waitFor(() => {
+    expect(lines()[0]).toBe("▸notes.txt → news.txt+1 −1Viewed");
+  });
+  expect(refusedBox.checked).toBe(true);
+  refusal(refused("GitHub said: Resource not accessible"));
+  await vi.waitFor(() => {
+    expect(lines()[0]).toBe("▾notes.txt → news.txt+1 −1Viewed");
+  });
+  expect(refusedBox.checked).toBe(false);
+  expect(screen.getByText("0 of 3 viewed")).toBeTruthy();
+});
+
+it("unticks a Viewed file on a click and opens it", async () => {
+  const setViewed = vi.mocked(setFileViewed);
+  setViewed.mockResolvedValue(done);
+  const plain = { change: { kind: "lines" as const, added: 0, removed: 0 }, columns: 8 };
+  const files = [
+    diffFile("news.txt", 0, plain),
+    diffFile("logo.png", 5, { ...plain, generated: true }),
+    diffFile("ast.py", 7, plain),
+  ];
+  await shown(
+    readyFiles(rows.length, {
+      files,
+      viewed: ["viewed", "unviewed", "unviewed"],
+    }),
+  );
+  await vi.waitFor(() => {
+    expect(lines()[0]).toBe("▸notes.txt → news.txt+1 −1Viewed");
+  });
+  const box = screen.getAllByRole("checkbox")[0] as HTMLInputElement;
+
+  await fireEvent.click(box);
+
+  expect(setViewed).toHaveBeenCalledExactlyOnceWith(
+    { repository: "python/cpython", number: 11, path: "news.txt", action: "unmark" },
+    expect.any(Function),
+  );
+  await vi.waitFor(() => {
+    expect(lines()[0]).toBe("▾notes.txt → news.txt+1 −1Viewed");
+  });
+  expect(box.checked).toBe(false);
+  expect(screen.getByText("0 of 3 viewed")).toBeTruthy();
+});
+
+it("disables the Viewed checkbox with its reason offline and on a Read-only Repository", async () => {
+  const setViewed = vi.mocked(setFileViewed);
+  const plain = { change: { kind: "lines" as const, added: 0, removed: 0 }, columns: 8 };
+  const files = [
+    diffFile("news.txt", 0, plain),
+    diffFile("logo.png", 5, { ...plain, generated: true }),
+    diffFile("ast.py", 7, plain),
+  ];
+  const answer = readyFiles(rows.length, {
+    files,
+    viewed: ["unviewed", "unviewed", "unviewed"],
+  });
+  await shown(answer, new DiffViewChoice(), undefined, undefined, {
+    read_only: [],
+    connection: "offline",
+  });
+  await vi.waitFor(() => {
+    expect(lines()[0]).toBe("▾notes.txt → news.txt+1 −1Viewed");
+  });
+  const offline = screen.getAllByRole("checkbox")[0] as HTMLInputElement;
+  expect(offline.disabled).toBe(true);
+  expect(offline.title).toBe("Offline · mark it once the connection is back");
+  await fireEvent.click(offline);
+  expect(setViewed).not.toHaveBeenCalled();
+
+  cleanup();
+  await shown(answer, new DiffViewChoice(), undefined, undefined, {
+    read_only: ["token"],
+    connection: "online",
+  });
+  await vi.waitFor(() => {
+    expect(lines()[0]).toBe("▾notes.txt → news.txt+1 −1Viewed");
+  });
+  const readOnly = screen.getAllByRole("checkbox")[0] as HTMLInputElement;
+  expect(readOnly.disabled).toBe(true);
+  expect(readOnly.title).toBe("Read-only · change the token on the Account page");
+  await fireEvent.click(readOnly);
+  expect(setViewed).not.toHaveBeenCalled();
 });
 
 it("shows no Viewed checkboxes or count while the snapshot is unknown or held back", async () => {

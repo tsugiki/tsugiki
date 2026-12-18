@@ -1,12 +1,13 @@
 import { expect, it, vi } from "vitest";
 import { commands } from "$lib/data/bindings";
-import { closeItem, postComment, saveUnsentText, setThreadResolution } from "./item-write";
+import { closeItem, postComment, saveUnsentText, setFileViewed, setThreadResolution } from "./item-write";
 
 vi.mock("$lib/data/bindings", () => ({
   commands: {
     saveUnsentText: vi.fn(),
     postComment: vi.fn(),
     closeOnGithub: vi.fn(),
+    setFileViewed: vi.fn(),
     setThreadResolution: vi.fn(),
   },
 }));
@@ -61,6 +62,24 @@ it("passes on a thread change and the wait for read-back", async () => {
 
   expect(await setThreadResolution(input, onChecking)).toEqual({ status: "ok", data: null });
   expect(commands.setThreadResolution).toHaveBeenCalledExactlyOnceWith(input, expect.anything());
+  expect(onChecking).toHaveBeenCalledOnce();
+});
+
+it("passes on a Viewed change and the wait for read-back", async () => {
+  const onChecking = vi.fn();
+  const input = {
+    repository: "owner/project",
+    number: 42,
+    path: "src/lib.rs",
+    action: "mark",
+  } as const;
+  vi.mocked(commands.setFileViewed).mockImplementationOnce(async (_input, checking) => {
+    checking.onmessage(true);
+    return { status: "ok", data: null };
+  });
+
+  expect(await setFileViewed(input, onChecking)).toEqual({ status: "ok", data: null });
+  expect(commands.setFileViewed).toHaveBeenCalledExactlyOnceWith(input, expect.anything());
   expect(onChecking).toHaveBeenCalledOnce();
 });
 

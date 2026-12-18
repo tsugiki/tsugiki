@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Answer, DefinitionLookup, DiffLine, Hit, LineInDiff, Waiting } from "$lib/data/bindings";
-import { diffFile, diffThread, foundText, ok, readyFiles, type ReadyFiles } from "$lib/testing/fixtures";
+import {
+  diffFile,
+  diffThread,
+  foundText,
+  ok,
+  readyFiles,
+  refused,
+  type ReadyFiles,
+} from "$lib/testing/fixtures";
 import { nextTask } from "$lib/testing/helpers";
 import {
   CHUNK,
@@ -67,6 +75,7 @@ const core = vi.hoisted(() => {
     documentHighlights: vi.fn<(lookup: DefinitionLookup) => Promise<unknown>>(),
     cancelHighlights: vi.fn<(ticket: number) => Promise<void>>(),
     pullRequestRow: vi.fn<(line: DiffLine) => Promise<unknown>>(),
+    setFileViewed: vi.fn(),
     cloning: vi.fn(),
     mirrorStates: vi.fn(),
     mirrorsHeld: vi.fn(),
@@ -97,6 +106,7 @@ vi.mock("$lib/data/bindings", async () => {
       documentHighlights: core.documentHighlights,
       cancelHighlights: core.cancelHighlights,
       pullRequestRow: core.pullRequestRow,
+      setFileViewed: core.setFileViewed,
       cloning: core.cloning,
       mirrorStates: core.mirrorStates,
       mirrorsHeld: core.mirrorsHeld,
@@ -194,6 +204,7 @@ beforeEach(() => {
   core.pullRequestLines.mockImplementation(({ start, end }) => Promise.resolve(ok(headLines(start, end))));
   core.documentHighlights.mockResolvedValue(ok([]));
   core.cancelHighlights.mockResolvedValue();
+  core.setFileViewed.mockResolvedValue(ok(null));
 });
 
 afterEach(() => {
@@ -696,6 +707,257 @@ it("leaves Viewed unknown for a cache without a snapshot", async () => {
   expect(state.viewedOf(0)).toBeUndefined();
   expect(state.viewedSummary).toBeUndefined();
   expect(state.collapsed(0)).toBe(false);
+});
+
+it("marks a file Viewed at once, collapsing it and counting it before GitHub answers", async () => {
+  const files = [diffFile("Lib/ast.py", 0), diffFile("Lib/os.py", 10)];
+  const state = await loaded(readyFiles(20, { files, viewed: ["unviewed", "unviewed"] }));
+  let answer: (value: unknown) => void = () => {};
+  core.setFileViewed.mockReturnValueOnce(
+    new Promise((resolve) => {
+      answer = resolve;
+    }),
+  );
+
+  state.toggleViewed(0);
+
+  expect(state.viewedOf(0)).toBe("viewed");
+  expect(state.collapsed(0)).toBe(true);
+  expect(state.viewedSummary).toEqual({ viewed: 1, total: 2 });
+  expect(state.viewedPending(0)).toBe(true);
+  expect(core.setFileViewed).toHaveBeenCalledExactlyOnceWith(
+    { repository: "python/cpython", number: 11, path: "Lib/ast.py", action: "mark" },
+    expect.anything(),
+  );
+  const checking = core.setFileViewed.mock.calls[0]?.[1] as
+    { onmessage?: (value: boolean) => void } | undefined;
+  checking?.onmessage?.(true);
+  // Another toggle while the first is being sent does nothing.
+  state.toggleViewed(0);
+  expect(core.setFileViewed).toHaveBeenCalledTimes(1);
+
+  answer(ok(null));
+  await vi.waitFor(() => {
+    expect(state.viewedPending(0)).toBe(false);
+  });
+  expect(state.viewedOf(0)).toBe("viewed");
+  expect(state.collapsed(0)).toBe(true);
+
+  // A newer core answer takes the mark it kept.
+  core.pullRequestFiles.mockResolvedValue(ok(readyFiles(20, { files, viewed: ["viewed", "unviewed"] })));
+  await state.ask();
+  expect(state.viewedOf(0)).toBe("viewed");
+  expect(state.viewedSummary).toEqual({ viewed: 1, total: 2 });
+});
+
+it("unmarks a Viewed file and opens it at once", async () => {
+  const files = [diffFile("Lib/ast.py", 0), diffFile("Lib/os.py", 10)];
+  const state = await loaded(readyFiles(20, { files, viewed: ["viewed", "unviewed"] }));
+
+  state.toggleViewed(0);
+
+  expect(state.viewedOf(0)).toBe("unviewed");
+  expect(state.collapsed(0)).toBe(false);
+  expect(state.viewedSummary).toEqual({ viewed: 0, total: 2 });
+  expect(core.setFileViewed).toHaveBeenCalledExactlyOnceWith(
+    { repository: "python/cpython", number: 11, path: "Lib/ast.py", action: "unmark" },
+    expect.anything(),
+  );
+  await vi.waitFor(() => {
+    expect(state.viewedPending(0)).toBe(false);
+  });
+});
+
+it("takes back a mark GitHub refuses and opens the file again", async () => {
+  const files = [diffFile("Lib/ast.py", 0), diffFile("Lib/os.py", 10)];
+  const state = await loaded(readyFiles(20, { files, viewed: ["unviewed", "unviewed"] }));
+  core.setFileViewed.mockResolvedValueOnce(refused("Resource not accessible"));
+
+  state.toggleViewed(0);
+
+  expect(state.viewedOf(0)).toBe("viewed");
+  expect(state.collapsed(0)).toBe(true);
+  await vi.waitFor(() => {
+    expect(state.viewedPending(0)).toBe(false);
+  });
+  expect(state.viewedOf(0)).toBe("unviewed");
+  expect(state.collapsed(0)).toBe(false);
+  expect(state.viewedSummary).toEqual({ viewed: 0, total: 2 });
+});
+
+it("scrolls to the header of a file that collapses when its header sat above the viewport", async () => {
+  const files = [diffFile("a.py", 0), diffFile("b.py", 10), diffFile("c.py", 20)];
+  const state = await loaded(readyFiles(30, { files, viewed: ["unviewed", "unviewed", "unviewed"] }));
+  const header = state.layout.headerOf({ kind: "file", file: 1 }) ?? 0;
+
+  state.scrolled(header + 5);
+  state.toggleViewed(1);
+
+  expect(state.collapsed(1)).toBe(true);
+  expect(state.jump).toEqual({ page: { kind: "file", file: 1 } });
+
+  // A header at the top of the viewport stays where it is.
+  state.scrolled(header);
+  state.jump = undefined;
+  state.toggleViewed(2);
+  expect(state.jump).toBeUndefined();
+});
+
+it("toggles the Viewed mark of the file at the top of the viewport", async () => {
+  const files = [diffFile("a.py", 0), diffFile("b.py", 10), diffFile("c.py", 20)];
+  const state = await loaded(readyFiles(30, { files, viewed: ["unviewed", "unviewed", "unviewed"] }));
+  const header = state.layout.headerOf({ kind: "file", file: 1 }) ?? 0;
+  state.scrolled(header + 2);
+
+  state.toggleViewedAtTop();
+
+  expect(core.setFileViewed).toHaveBeenCalledExactlyOnceWith(
+    { repository: "python/cpython", number: 11, path: "b.py", action: "mark" },
+    expect.anything(),
+  );
+});
+
+it("leaves the Viewed mark alone offline or on a Read-only Repository", async () => {
+  const files = [diffFile("Lib/ast.py", 0)];
+  const state = await loaded(readyFiles(20, { files, viewed: ["unviewed"] }));
+
+  state.toggleViewed(0, { read_only: ["token"], connection: "online" });
+  state.toggleViewed(0, { read_only: [], connection: "offline" });
+
+  expect(core.setFileViewed).not.toHaveBeenCalled();
+  expect(state.viewedOf(0)).toBe("unviewed");
+  expect(state.collapsed(0)).toBe(false);
+});
+
+it("leaves a Viewed change alone when the view or file has no known mark", async () => {
+  const fetching = await loaded({ state: "fetching" });
+  expect(fetching.viewedOf(0)).toBeUndefined();
+  expect(fetching.viewedPending(0)).toBe(false);
+  fetching.toggleViewed(0);
+  fetching.toggleViewedAtTop();
+  expect(core.setFileViewed).not.toHaveBeenCalled();
+
+  const noSnapshot = await loaded(ready("abc", 20, [diffFile("Lib/ast.py", 0)]));
+  expect(noSnapshot.viewedOf(99)).toBeUndefined();
+  expect(noSnapshot.viewedPending(99)).toBe(false);
+  noSnapshot.toggleViewed(99);
+  noSnapshot.toggleViewed(0);
+  expect(core.setFileViewed).not.toHaveBeenCalled();
+});
+
+it("keeps an unsent Viewed mark through a newer or equal answer and lets a later one replace it", async () => {
+  const files = [diffFile("Lib/ast.py", 0), diffFile("Lib/os.py", 10)];
+  const state = await loaded(readyFiles(20, { files, viewed: ["unviewed", "unviewed"] }));
+  let answer: (value: unknown) => void = () => {};
+  core.setFileViewed.mockReturnValueOnce(
+    new Promise((resolve) => {
+      answer = resolve;
+    }),
+  );
+
+  state.toggleViewed(0);
+  core.pullRequestFiles.mockResolvedValueOnce(
+    ok(readyFiles(20, { files, viewed: ["unviewed", "unviewed"] })),
+  );
+  await state.ask();
+  expect(state.viewedOf(0)).toBe("viewed");
+
+  let equalAnswer: (value: unknown) => void = () => {};
+  core.pullRequestFiles.mockReturnValueOnce(
+    new Promise((resolve) => {
+      equalAnswer = resolve;
+    }),
+  );
+  const equalAsk = state.ask();
+  answer(ok(null));
+  await vi.waitFor(() => {
+    expect(state.viewedPending(0)).toBe(false);
+  });
+  equalAnswer(ok(readyFiles(20, { files, viewed: ["unviewed", "unviewed"] })));
+  await equalAsk;
+  expect(state.viewedOf(0)).toBe("viewed");
+
+  core.pullRequestFiles.mockResolvedValueOnce(
+    ok(readyFiles(20, { files, viewed: ["unviewed", "unviewed"] })),
+  );
+  await state.ask();
+  expect(state.viewedOf(0)).toBe("unviewed");
+});
+
+it("ignores a Viewed answer that arrives after the diff changed", async () => {
+  const files = [diffFile("Lib/ast.py", 0), diffFile("Lib/os.py", 10)];
+  const state = await loaded(readyFiles(20, { files, viewed: ["unviewed", "unviewed"] }));
+  let answer: (value: unknown) => void = () => {};
+  core.setFileViewed.mockReturnValueOnce(
+    new Promise((resolve) => {
+      answer = resolve;
+    }),
+  );
+
+  state.toggleViewed(0);
+  core.pullRequestFiles.mockResolvedValueOnce(
+    ok(readyFiles(20, { head: "def", files, viewed: ["unviewed", "unviewed"] })),
+  );
+  await state.ask();
+  answer(ok(null));
+  await vi.waitFor(() => {
+    expect(state.viewedPending(0)).toBe(false);
+  });
+  expect(state.viewedOf(0)).toBe("unviewed");
+});
+
+it("drops a refused Viewed change only on the view that sent it", async () => {
+  const files = [diffFile("Lib/ast.py", 0), diffFile("Lib/os.py", 10)];
+
+  const changed = await loaded(readyFiles(20, { files, viewed: ["unviewed", "unviewed"] }));
+  let changedAnswer: (value: unknown) => void = () => {};
+  core.setFileViewed.mockReturnValueOnce(
+    new Promise((resolve) => {
+      changedAnswer = resolve;
+    }),
+  );
+  changed.toggleViewed(0);
+  core.pullRequestFiles.mockResolvedValueOnce(
+    ok(readyFiles(20, { head: "def", files, viewed: ["unviewed", "unviewed"] })),
+  );
+  await changed.ask();
+  changedAnswer(refused("Resource not accessible"));
+  await vi.waitFor(() => {
+    expect(changed.viewedPending(0)).toBe(false);
+  });
+  expect(changed.viewedOf(0)).toBe("unviewed");
+
+  const unready = await loaded(readyFiles(20, { files, viewed: ["unviewed", "unviewed"] }));
+  let unreadyAnswer: (value: unknown) => void = () => {};
+  core.setFileViewed.mockReturnValueOnce(
+    new Promise((resolve) => {
+      unreadyAnswer = resolve;
+    }),
+  );
+  unready.toggleViewed(0);
+  unready.view = { state: "fetching" };
+  unreadyAnswer(refused("Resource not accessible"));
+  await vi.waitFor(() => {
+    expect(unready.viewedPending(0)).toBe(false);
+  });
+
+  const gone = await loaded(readyFiles(20, { files, viewed: ["unviewed", "unviewed"] }));
+  let goneAnswer: (value: unknown) => void = () => {};
+  core.setFileViewed.mockReturnValueOnce(
+    new Promise((resolve) => {
+      goneAnswer = resolve;
+    }),
+  );
+  gone.toggleViewed(0);
+  core.pullRequestFiles.mockResolvedValueOnce(
+    ok(readyFiles(20, { files: [diffFile("Lib/os.py", 10)], viewed: ["unviewed"] })),
+  );
+  await gone.ask();
+  goneAnswer(refused("Resource not accessible"));
+  await vi.waitFor(() => {
+    expect(gone.viewedPending(0)).toBe(false);
+  });
+  expect(gone.viewedOf(0)).toBe("unviewed");
 });
 
 it("keeps a file Changed since viewed open even when it is unchanged since a Stale review", async () => {
@@ -4884,7 +5146,10 @@ it("clears a pending diff pick on navigation away, newer landing, search match, 
   const openBig = async () => {
     const choice = new DiffViewChoice();
     core.pullRequestFiles.mockResolvedValue(
-      ok(ready("abc", bigRows.length, [diffFile("a.py", 0), diffFile("b.py", 2 * CHUNK + 14)])),
+      ok({
+        ...ready("abc", bigRows.length, [diffFile("a.py", 0), diffFile("b.py", 2 * CHUNK + 14)]),
+        viewed: ["unviewed", "unviewed"],
+      }),
     );
     core.pullRequestRows.mockImplementation(({ start }) =>
       Promise.resolve(ok(bigRows.slice(start, start + CHUNK))),
@@ -4969,6 +5234,16 @@ it("clears a pending diff pick on navigation away, newer landing, search match, 
     expect(fifth.files.row(farRow)).toBeDefined();
   });
   expect(fifth.files.picked).toBeUndefined();
+
+  // Marking Viewed collapses the file that holds the pending pick and clears it before its chunk arrives.
+  const sixth = await openBig();
+  const deliver6 = heldRows();
+  await jumpToFar(sixth.files);
+  sixth.files.need(farRow, farRow);
+  sixth.files.toggleViewed(0);
+  deliver6(ok(bigRows.slice(2 * CHUNK, 3 * CHUNK)));
+  await nextTask();
+  expect(sixth.files.picked).toBeUndefined();
 });
 
 it("picks a file view's destination word when its chunk loads, unless superseded by a click or navigation", async () => {

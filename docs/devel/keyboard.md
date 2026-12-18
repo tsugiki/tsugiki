@@ -22,6 +22,7 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
 | Unified ↔ side-by-side | `Ctrl+Alt+U` |
 | All files ↔ one file at a time | `Ctrl+K O`, or the command palette |
 | Open the files unchanged since a Stale review | `Ctrl+K J`, or the command palette |
+| Toggle Viewed on the file at the top of the Files tab's viewport | `Ctrl+K V`, or the command palette |
 | Show or hide the rail's Files | `Ctrl+K F`, or the command palette |
 | Search the PR's code in the rail | `Ctrl+Shift+F`, or the command palette |
 | Next / previous tab in the PR view | `Ctrl+PageDown` / `Ctrl+PageUp` |
@@ -99,6 +100,8 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   and Enter opens the match. These keys belong to the box and the list, so `[keys]` can't remap them.
 - `Ctrl+K J` opens the files of a Stale review's Files tab that the Review left unchanged, as VS Code's
   `Ctrl+K Ctrl+J` unfolds all its regions.
+- `Ctrl+K V`, "Toggle Viewed", marks the file at the top of the Files tab's viewport Viewed, or takes the
+  mark off, as its checkbox does ([review.md](review.md)).
 - `Ctrl+P` opens quick open, which finds the open Repository's Issues and PRs in the database. The user
   types a number, as `123`, `#123` or `gh-123`, or words from a title, and Enter opens the item in the
   Detail pane, on its line in the Issue list if the view on show has one. The PR on show stays on its tab.

@@ -65,6 +65,14 @@ pub enum ToItem {
     UnresolveReviewThread {
         thread: NodeId,
     },
+    /// Marks file `path` of a PR as Viewed.
+    MarkFileAsViewed {
+        path: String,
+    },
+    /// Takes the Viewed mark off file `path` of a PR.
+    UnmarkFileAsViewed {
+        path: String,
+    },
 }
 
 impl ToItem {
@@ -76,6 +84,14 @@ impl ToItem {
             Self::ClosePullRequest => Write::ClosePullRequest { subject },
             Self::ResolveReviewThread { thread } => Write::ResolveReviewThread { thread },
             Self::UnresolveReviewThread { thread } => Write::UnresolveReviewThread { thread },
+            Self::MarkFileAsViewed { path } => Write::MarkFileAsViewed {
+                pull_request: subject,
+                path,
+            },
+            Self::UnmarkFileAsViewed { path } => Write::UnmarkFileAsViewed {
+                pull_request: subject,
+                path,
+            },
         }
     }
 }

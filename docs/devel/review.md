@@ -109,18 +109,29 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   sends nothing to GitHub, so a reopened PR starts each file as before. A jump into a collapsed file
   (`F7`, `F8`, Find in diff, **Go to definition**) opens it, and the rows of a collapsed file aren't
   highlighted until it opens.
-- Each file header shows GitHub's Viewed checkbox at its right end, showing the state and not changing it yet
-  ([#582](https://github.com/tsugiki/tsugiki/issues/582)). GitHub gives each file's state with the PR's
+- Each file header shows GitHub's Viewed checkbox at its right end. A click on it, `Ctrl+K V` or "Toggle
+  Viewed" in the command palette marks the file Viewed on GitHub or takes the mark off
+  ([#582](https://github.com/tsugiki/tsugiki/issues/582),
+  [#583](https://github.com/tsugiki/tsugiki/issues/583)). GitHub gives each file's state with the PR's
   Conversation, up to 100 files a page; further pages are steps of their own, one request each (ADR 0015).
   A snapshot is saved only after its final page, in one transaction, with the head each page names. A head
   that moves between pages discards the partial snapshot and starts over, and a page that fails leaves the
   last complete snapshot in place. A snapshot shows only when its head matches the diff on show; a cache
   with none shows no checkbox, and the Files tab's header shows no count until one arrives. A Viewed file
   starts collapsed, and Changed since viewed starts open unless Generated, with "Changed since viewed" beside
-  its checkbox. The Files tab's header says "N of M viewed", counting every file, Generated files included. On
-  an older diff the checkboxes hold back with the threads. Viewed has no effect on review state, Needs
-  attention, Last seen or New activity. Files matches a mark by the file's path at the PR's head, its new
-  name after a rename, as GitHub does.
+  its checkbox. The Files tab's header says "N of M viewed", Generated files counted with the rest.
+  Ticking a file collapses it at once and sends the mutation behind it, keeping the file's place in the
+  list; if its header sat above the viewport, the tab scrolls it to the top so the next file comes into
+  view. Unticking a file opens it. The chevron opens and collapses without changing the mark. If GitHub
+  refuses, the box unticks, the file opens and the status bar names the reason; a refused mark makes the
+  Repository Read-only and the checkbox follows Read-only, off with "Read-only · change the token on the
+  Account page". Offline the checkbox is off with "Offline · mark it once the connection is back", and
+  nothing is queued. An unknown outcome reads the mark back: if it already changed the write counts as
+  sent, and if not the mark goes once more. If the PR's head moved before the store saves the mark, the old
+  snapshot stays and the status bar says to refresh. On an older diff the checkboxes hold back with the
+  threads. A mark doesn't move Last seen or count as New activity, and Viewed has no effect on review state
+  or Needs attention. Files matches a mark by the file's path at the PR's head, its new name after a rename,
+  as GitHub does.
 - A PR whose user's Review is a **Stale review** still opens on the Conversation tab
   ([#155](https://github.com/tsugiki/tsugiki/issues/155)). Both tabs show one line under the tab bar: "Your
   Review at abc1234 is stale: 3 files changed, 1 only in whitespace", with the commit the Review covered,

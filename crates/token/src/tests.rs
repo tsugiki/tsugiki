@@ -512,6 +512,62 @@ fn thread_resolution_mutations_use_githubs_schema() {
 }
 
 #[test]
+fn viewed_mutations_use_githubs_schema() {
+    let schema: Value = serde_json::from_str(include_str!("tests/close-schema.json")).unwrap();
+    let pull_request = NodeId::new("PR_1".to_owned());
+    let path = "src/lib.rs".to_owned();
+    let selection = Selection {
+        payload: "{ pullRequest { id } }",
+        fragments: "",
+    };
+    for (write, operation, input, field, schema_input) in [
+        (
+            Write::MarkFileAsViewed {
+                pull_request: pull_request.clone(),
+                path: path.clone(),
+            },
+            "MarkFileAsViewed",
+            "MarkFileAsViewedInput",
+            "markFileAsViewed",
+            "markFileViewedInput",
+        ),
+        (
+            Write::UnmarkFileAsViewed {
+                pull_request: pull_request.clone(),
+                path: path.clone(),
+            },
+            "UnmarkFileAsViewed",
+            "UnmarkFileAsViewedInput",
+            "unmarkFileAsViewed",
+            "unmarkFileViewedInput",
+        ),
+    ] {
+        assert_eq!(write.operation(), operation);
+        let variables = write.variables();
+        assert_eq!(
+            variables,
+            serde_json::json!({ "input": { "pullRequestId": pull_request, "path": path } })
+        );
+        for field_name in variables["input"].as_object().unwrap().keys() {
+            assert!(
+                schema[schema_input].get(field_name).is_some(),
+                "{schema_input}.{field_name}"
+            );
+        }
+        assert_eq!(schema[schema_input]["pullRequestId"], "ID!");
+        assert_eq!(schema[schema_input]["path"], "String!");
+        assert_eq!(schema["fileViewedPayload"]["pullRequest"], "PullRequest");
+        assert_eq!(
+            write.query(selection).unwrap(),
+            format!(
+                "mutation {operation}($input: {input}!) {{ {field}(input: $input) \
+                 {{ pullRequest {{ id }} }} }}"
+            )
+        );
+    }
+}
+
+#[test]
 fn a_selection_with_no_fragments_goes_out() {
     let selection = Selection {
         payload: "{ clientMutationId }",

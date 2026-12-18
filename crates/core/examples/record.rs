@@ -56,7 +56,7 @@ fn main() {
     let writes = std::env::args().nth(1);
     if matches!(
         writes.as_deref(),
-        Some("conversation-comment" | "thread-resolution")
+        Some("conversation-comment" | "thread-resolution" | "file-viewed")
     ) {
         let viewer = scout.viewer().expect("ask GitHub who the user is");
         let recorder = Recorder::writes_only(
@@ -73,6 +73,10 @@ fn main() {
             "conversation-comment" => {
                 tsugiki_core::session::write::record_fixture_comment(&github, &db)
                     .expect("post a comment on the write fixture PR");
+            }
+            "file-viewed" => {
+                tsugiki_core::session::write::record_fixture_file_viewed(&github, &db)
+                    .expect("mark and unmark a file Viewed on the write fixture PR");
             }
             _ => {
                 tsugiki_core::session::write::record_fixture_thread_resolution(&github, &db)

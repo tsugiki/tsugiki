@@ -8,8 +8,7 @@ use crate::facts::pull_request_content::{
 };
 use crate::facts::pull_requests::NodeId;
 use crate::github::testing::answer;
-use crate::github::{Selection, Write};
-use crate::read_only::{TokenSeen, WritableRepository};
+use crate::read_only::TokenSeen;
 use crate::token::TokenKind;
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -197,23 +196,16 @@ fn resolve_and_unresolve_save_githubs_answer_and_advance_last_seen() {
         let (initial, permissions, answer_permissions) = states(action);
         let name = format!("thread-{}", operation(action));
         let (folders, _folder) = seeded_thread(&name, initial, permissions, false);
-        let (earlier, flagged, sent_at) = (hours_ago(6), hours_ago(5), hours_ago(2));
-        seed_write_marks(&folders, Some((&[7, 8], earlier)), (&[7, 8], flagged));
+        let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
         let desired = action.resolution();
-        let (script, asked) =
-            Scripted::new(vec![signed_in(), changed(desired, answer_permissions)]);
-        let (board, changes) = changes_board();
-        let session = Session::start(board, Ok(folders), reaching(access(script)), HOURLY);
+        let (session, changes, asked) = write_session(
+            folders,
+            vec![signed_in(), changed(desired, answer_permissions)],
+        );
 
         send(&session, action, sent_at, None).unwrap();
 
-        assert_eq!(
-            changes.recv_timeout(WAIT).unwrap(),
-            Change {
-                repository: gcmon(),
-                items: vec![8],
-            }
-        );
+        expect_written_change(&changes);
         let thread = thread_of(&session);
         let next = match action {
             ThreadAction::Resolve => Some(ThreadAction::Unresolve),
@@ -248,25 +240,19 @@ fn an_unknown_resolve_reads_the_thread_back_and_counts_it_as_sent_when_resolved(
         only_resolve(),
         false,
     );
-    let (earlier, flagged, sent_at) = (hours_ago(6), hours_ago(5), hours_ago(2));
-    seed_write_marks(&folders, Some((&[7, 8], earlier)), (&[7, 8], flagged));
-    let (script, asked) = Scripted::new(vec![
-        signed_in(),
-        Err(Unreachable::WriteOutcomeUnknown),
-        read_back_thread(Resolution::Resolved, only_unresolve()),
-    ]);
-    let (board, changes) = changes_board();
-    let session = Session::start(board, Ok(folders), reaching(access(script)), HOURLY);
+    let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
+    let (session, changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            Err(Unreachable::WriteOutcomeUnknown),
+            read_back_thread(Resolution::Resolved, only_unresolve()),
+        ],
+    );
 
     send(&session, ThreadAction::Resolve, sent_at, None).unwrap();
 
-    assert_eq!(
-        changes.recv_timeout(WAIT).unwrap(),
-        Change {
-            repository: gcmon(),
-            items: vec![8],
-        }
-    );
+    expect_written_change(&changes);
     let thread = thread_of(&session);
     assert_eq!(thread.resolution, Resolution::Resolved);
     assert_eq!(thread.action, Some(ThreadAction::Unresolve));
@@ -341,15 +327,16 @@ fn a_retry_with_an_unknown_outcome_reads_back_once_more_and_stops_when_the_origi
         let name = format!("thread-retry-still-{}", operation(action));
         let (folders, _folder) = seeded_thread(&name, initial, permissions, false);
         let sent_at = hours_ago(2);
-        let (script, asked) = Scripted::new(vec![
-            signed_in(),
-            Err(Unreachable::WriteOutcomeUnknown),
-            read_back_thread(initial, permissions),
-            Err(Unreachable::WriteOutcomeUnknown),
-            read_back_thread(initial, permissions),
-        ]);
-        let (board, changes) = changes_board();
-        let session = Session::start(board, Ok(folders), reaching(access(script)), HOURLY);
+        let (session, changes, asked) = write_session(
+            folders,
+            vec![
+                signed_in(),
+                Err(Unreachable::WriteOutcomeUnknown),
+                read_back_thread(initial, permissions),
+                Err(Unreachable::WriteOutcomeUnknown),
+                read_back_thread(initial, permissions),
+            ],
+        );
 
         let problem = send(&session, action, sent_at, None).unwrap_err();
 
@@ -563,25 +550,9 @@ fn a_pending_thread_resolve_sends_even_when_github_allows_no_resolve() {
 fn thread_writes_respect_read_only_and_missing_thread_gates_and_send_nothing() {
     let (folders, _folder) =
         seeded_thread("thread-read-only", Resolution::Open, only_resolve(), false);
-    let read_only = RepositorySettings {
-        read_only: true,
-        ..RepositorySettings::new(gcmon())
-    };
-    let (script, asked) = Scripted::new(vec![signed_in()]);
-    let connections = Connections::new(
-        access(script),
-        HeardRequests::new().0,
-        listed(vec![read_only]),
-    );
-    let session = Session::start(quiet_board(), Ok(folders.clone()), connections, HOURLY);
+    let (session, asked) = chosen_read_only_session(folders.clone());
     let problem = send(&session, ThreadAction::Resolve, hours_ago(1), None).unwrap_err();
-    assert_eq!(problem.kind, ErrorKind::WriteRefused);
-    assert_eq!(
-        problem.message,
-        "Tsugiki sent nothing, as you chose Read-only in some-maintainer/gcmon's settings."
-    );
-    assert_eq!(asked.recv_timeout(WAIT).unwrap().0, "Viewer");
-    assert!(asked.try_recv().is_err());
+    assert_chosen_read_only_refused(&problem, &asked);
     session.stop(PLENTY);
 
     let store = Store::open(&folders.database()).unwrap();
@@ -634,20 +605,13 @@ fn thread_writes_report_offline_and_no_token_without_reading_back() {
     let (session, asked) = offline_after_viewer(folders);
     let offline = send(&session, ThreadAction::Resolve, hours_ago(1), None).unwrap_err();
     assert_eq!(offline.kind, ErrorKind::Offline);
-    let operations: Vec<_> = asked.try_iter().map(|(operation, _)| operation).collect();
-    assert_eq!(operations, ["Viewer", "ResolveReviewThread"]);
+    assert_eq!(asked_operations(&asked), ["Viewer", "ResolveReviewThread"]);
     assert_eq!(thread_of(&session).resolution, Resolution::Open);
     session.stop(PLENTY);
 
     let (folders, _folder) =
         seeded_thread("thread-no-token", Resolution::Open, only_resolve(), false);
-    let (script, asked) = Scripted::new(Vec::new());
-    let no_token = GitHubAccess {
-        token_from: NO_GH,
-        ..access(script)
-    };
-    let (board, changes) = changes_board();
-    let session = Session::start(board, Ok(folders), reaching(no_token), HOURLY);
+    let (session, changes, asked) = no_token_session(folders);
     let problem = send(&session, ThreadAction::Resolve, hours_ago(1), None).unwrap_err();
     assert_eq!(problem.kind, ErrorKind::NoToken);
     assert_eq!(
@@ -690,18 +654,19 @@ fn an_offline_read_back_waits_for_the_connection_and_suppresses_changes_to_the_t
         false,
     );
     let sent_at = hours_ago(2);
-    let (script, asked) = Scripted::new(vec![
-        signed_in(),
-        Err(Unreachable::WriteOutcomeUnknown),
-        Err(Unreachable::Offline),
-        signed_in(),
-        read_back_thread(Resolution::Resolved, only_unresolve()),
-    ]);
-    let (board, changes) = changes_board();
-    let session = Session::start(board, Ok(folders), reaching(access(script)), HOURLY);
+    let (session, changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            Err(Unreachable::WriteOutcomeUnknown),
+            Err(Unreachable::Offline),
+            signed_in(),
+            read_back_thread(Resolution::Resolved, only_unresolve()),
+        ],
+    );
     let fetching = session.fetching();
     let (checking, told) = mpsc::channel();
-    let sender = thread::spawn(move || {
+    let sender = std::thread::spawn(move || {
         fetching.change_thread(
             (gcmon(), 8),
             (ThreadId::new(THREAD), ThreadAction::Resolve, sent_at),
@@ -781,53 +746,21 @@ fn a_mutation_answer_that_does_not_confirm_the_desired_state_is_read_back() {
 
 #[test]
 fn a_retry_made_read_only_while_the_read_back_waits_sends_nothing() {
-    struct ReadOnlyOnReadBack {
-        inner: Scripted,
-        settings: std::sync::Mutex<crate::latest::LatestWriter<crate::settings::SettingsView>>,
-    }
-    impl Transport for ReadOnlyOnReadBack {
-        fn post(&self, token: &Token, request: &Request<'_>) -> Result<Reply, Unreachable> {
-            if request.operation == "ReadBackThread" {
-                let mut writer = self
-                    .settings
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                writer.set(&listing(vec![RepositorySettings {
-                    read_only: true,
-                    ..RepositorySettings::new(gcmon())
-                }]));
-            }
-            self.inner.post(token, request)
-        }
-
-        fn write(
-            &self,
-            token: &Token,
-            writable: &WritableRepository,
-            sent: (&Write, Selection<'_>),
-        ) -> Result<Reply, Unreachable> {
-            self.inner.write(token, writable, sent)
-        }
-    }
     let (folders, _folder) = seeded_thread(
         "thread-retry-read-only",
         Resolution::Open,
         only_resolve(),
         false,
     );
-    let (script, asked) = Scripted::new(vec![
-        signed_in(),
-        Err(Unreachable::WriteOutcomeUnknown),
-        read_back_thread(Resolution::Open, only_resolve()),
-    ]);
-    let (writer, view) = crate::latest::channel(listing(vec![RepositorySettings::new(gcmon())]));
-    let transport = ReadOnlyOnReadBack {
-        inner: script,
-        settings: std::sync::Mutex::new(writer),
-    };
-    let connections = Connections::new(access(transport), HeardRequests::new().0, view);
-    let (board, changes) = changes_board();
-    let session = Session::start(board, Ok(folders), connections, HOURLY);
+    let (session, changes, asked) = read_only_on_operation_session(
+        folders,
+        vec![
+            signed_in(),
+            Err(Unreachable::WriteOutcomeUnknown),
+            read_back_thread(Resolution::Open, only_resolve()),
+        ],
+        "ReadBackThread",
+    );
 
     let problem = send(&session, ThreadAction::Resolve, hours_ago(1), None).unwrap_err();
 

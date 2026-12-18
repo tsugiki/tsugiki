@@ -59,7 +59,7 @@ use crate::facts::issue_content::{IssueComment, IssueContent};
 use crate::facts::issues::{IssueFacts, IssuePlace, IssueState};
 use crate::facts::patch_ids::{CommitPatches, Findings, LastCheck, ReviewFacts, UncheckedCommit};
 use crate::facts::pull_request_content::{
-    PullRequestContent, ThreadId, ThreadState, ViewedSnapshot,
+    PullRequestContent, ThreadId, ThreadState, Viewed, ViewedSnapshot,
 };
 use crate::facts::pull_requests::{
     MergeObservation, NodeId, PrLinks, PrState, PullRequestFacts, ReviewedCommit,
@@ -715,6 +715,34 @@ impl Store {
             Ok(false) => Err(Error::new(
                 ErrorKind::Conflict,
                 "Tsugiki no longer holds this review thread. Reopen the PR to read it again.",
+            )),
+            Err(problem) => Err(problem),
+        }
+    }
+
+    /// Keeps GitHub's Viewed mark `state` for file `path` of PR `number` at `head`, without moving Last seen
+    /// (#583). Gives a conflict when the store no longer keeps the snapshot of `head`.
+    pub(crate) fn save_file_viewed(
+        &self,
+        (repository, number): (&RepositoryName, u32),
+        (head, path, state): (&CommitSha, &str, Viewed),
+    ) -> Result<(), Error> {
+        let repository = repository.clone();
+        let head = head.clone();
+        let path = path.to_owned();
+        let save = move |connection: &mut Connection| {
+            pull_request_content::update_viewed(
+                connection,
+                (&repository, number),
+                (&head, &path, state),
+            )
+        };
+        let saved = self.call(save)?;
+        match saved.map_err(saying(CANT_WRITE)) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(Error::new(
+                ErrorKind::Conflict,
+                "Tsugiki no longer holds this file's Viewed state at this head. Open the PR again to read it.",
             )),
             Err(problem) => Err(problem),
         }

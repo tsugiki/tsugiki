@@ -3,6 +3,7 @@ import {
   type CloseAction,
   type CloseInput_Deserialize as CloseInput,
   type Error_Serialize,
+  type FileViewedInput,
   type SavedCommentClose_Serialize as SavedCommentClose,
   type SavedUnsent,
   type ThreadAction,
@@ -10,12 +11,14 @@ import {
   type UnsentKey_Deserialize as UnsentKey,
   type UnsentRevision,
   type UnsentState,
+  type ViewedAction,
 } from "$lib/data/bindings";
 import { Channel } from "$lib/data/channel";
 import { ask } from "./answer";
 
 export type {
   CloseAction,
+  FileViewedInput,
   SavedCommentClose,
   SavedUnsent,
   ThreadAction,
@@ -23,6 +26,7 @@ export type {
   UnsentKey,
   UnsentRevision,
   UnsentState,
+  ViewedAction,
 };
 
 /** Saves or clears a composer's Unsent text straight on the Store thread (#394). */
@@ -55,6 +59,11 @@ export function closeItem(input: CloseInput, onChecking: () => void) {
 /** Resolves or unresolves a review thread while keeping the checking callback informed. */
 export function setThreadResolution(input: ThreadResolutionInput, onChecking: () => void) {
   return withWriteCheck((checking) => commands.setThreadResolution(input, checking), onChecking);
+}
+
+/** Marks a file Viewed, or takes the mark off, while keeping the checking callback informed. */
+export function setFileViewed(input: FileViewedInput, onChecking: () => void) {
+  return withWriteCheck((checking) => commands.setFileViewed(input, checking), onChecking);
 }
 
 function withWriteCheck<T>(

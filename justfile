@@ -197,6 +197,10 @@ record-conversation-comment:
 record-thread-resolution:
     npm run record -- thread-resolution
 
+# Mark and unmark a file Viewed on the dedicated test PR, recording both scrubbed responses
+record-file-viewed:
+    npm run record -- file-viewed
+
 # Regenerate the bindings
 bindings:
     npm run bindings

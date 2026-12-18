@@ -8,7 +8,7 @@ use tsugiki_token::{NodeId as TokenNodeId, Write};
 use super::*;
 use crate::error::{Error, ErrorKind};
 use crate::github::issue_content::ADDED_COMMENT;
-use crate::github::pull_request_content::THREAD_STATE;
+use crate::github::pull_request_content::{FILE_VIEWED, THREAD_STATE};
 use crate::github::testing::a_comment;
 use crate::token::WriteScope;
 
@@ -65,6 +65,8 @@ fn recordings_in(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 fn each_recorded_request_passes_the_token_crates_check_for_its_operation() {
     let mut checked = 0;
     let thread = TokenNodeId::new("PRRT_1".to_owned());
+    let pull_request = TokenNodeId::new("PR_1".to_owned());
+    let path = "test-fixture.txt".to_owned();
     let writes = [
         (a_comment(), ADDED_COMMENT),
         (
@@ -74,6 +76,17 @@ fn each_recorded_request_passes_the_token_crates_check_for_its_operation() {
             THREAD_STATE,
         ),
         (Write::UnresolveReviewThread { thread }, THREAD_STATE),
+        (
+            Write::MarkFileAsViewed {
+                pull_request: pull_request.clone(),
+                path: path.clone(),
+            },
+            FILE_VIEWED,
+        ),
+        (
+            Write::UnmarkFileAsViewed { pull_request, path },
+            FILE_VIEWED,
+        ),
     ]
     .map(|(write, selection)| {
         (

@@ -49,6 +49,11 @@ pub enum Asking {
         repository: RepositoryName,
         number: u32,
     },
+    /// A file's Viewed mark of a PR that the user asked to change (#583).
+    Viewed {
+        repository: RepositoryName,
+        number: u32,
+    },
     /// A search typed in the Inbox, which GitHub answers (#465).
     Search { repository: RepositoryName },
     /// Add repository's check of a Repository.

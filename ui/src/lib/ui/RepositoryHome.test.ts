@@ -2202,6 +2202,26 @@ it("unfolds the files unchanged since a Stale review with Ctrl+K J and the palet
   expect(command()).toBeUndefined();
 });
 
+it("toggles Viewed on the file at the top with Ctrl+K V and the palette, on the Files tab", async () => {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+  const toggle = vi.spyOn(PrFilesState.prototype, "toggleViewedAtTop").mockImplementation(() => {});
+  core.pullRequestFiles.mockResolvedValue(ok(readyFiles(0)));
+  const { component, treeRow } = await listing();
+  await fireEvent.click(treeRow);
+  const tab = await screen.findByRole("tab", { name: "Files" });
+  const command = () => paletteRow(component, "toggle_viewed");
+  // The Conversation tab has no diff to toggle a file's Viewed mark in.
+  component.runChord("toggle_viewed", chordEnd());
+  expect(command()).toBeUndefined();
+  await fireEvent.click(tab);
+  await screen.findByRole("region", { name: "Diff" });
+
+  expect(command()?.title).toBe("Toggle Viewed");
+  command()?.run();
+  component.runChord("toggle_viewed", chordEnd());
+  expect(toggle).toHaveBeenCalledTimes(2);
+});
+
 it("opens the search in the diff with Ctrl+F on the Files tab, and gives its box focus again from it", async () => {
   const files = await onFiles();
   await press("f", { ctrlKey: true });

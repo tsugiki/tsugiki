@@ -65,6 +65,8 @@ These are the writes Tsugiki may send:
 | `ClosePullRequest` | [`closePullRequest`](https://docs.github.com/en/graphql/reference/pulls#closepullrequest) | Closes a PR without merging it. |
 | `ResolveReviewThread` | [`resolveReviewThread`](https://docs.github.com/en/graphql/reference/mutations#resolvereviewthread) | Marks a PR's review thread resolved. |
 | `UnresolveReviewThread` | [`unresolveReviewThread`](https://docs.github.com/en/graphql/reference/mutations#unresolvereviewthread) | Marks a PR's review thread unresolved. |
+| `MarkFileAsViewed` | [`markFileAsViewed`](https://docs.github.com/en/graphql/reference/mutations#markfileasviewed) | Marks a file of a PR as Viewed. |
+| `UnmarkFileAsViewed` | [`unmarkFileAsViewed`](https://docs.github.com/en/graphql/reference/mutations#unmarkfileasviewed) | Takes the Viewed mark off a file of a PR. |
 
 ## What Tsugiki asks without a token
 

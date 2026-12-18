@@ -27,6 +27,8 @@ function askingWords(asked: AskingGitHub): string {
       return `close of ${asked.repository}#${String(asked.number)}`;
     case "thread":
       return `thread change on ${asked.repository}#${String(asked.number)}`;
+    case "viewed":
+      return `Viewed change on ${asked.repository}#${String(asked.number)}`;
     case "fetch":
       return `fetch of ${asked.repository}#${String(asked.number)}`;
     case "search":

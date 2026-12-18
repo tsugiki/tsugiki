@@ -61,6 +61,17 @@
   } = $props();
 
   const os = currentOs();
+  /** Whether the Repository's state holds a mark from going to GitHub. */
+  const readOnly = $derived((repositoryState?.read_only.length ?? 0) > 0);
+  const offline = $derived(repositoryState?.connection === "offline");
+  /** The reason the Viewed checkbox can't change the mark now, or nothing while it can. */
+  const viewedTitle = $derived(
+    readOnly
+      ? "Read-only · change the token on the Account page"
+      : offline
+        ? "Offline · mark it once the connection is back"
+        : undefined,
+  );
   /** Rows drawn above and below the visible ones, so a quick scroll doesn't show blanks. */
   const OVERSCAN = 40;
   /** Rows of code that show above a thread, a change or a match the tab moves to. */
@@ -601,7 +612,15 @@
                   >{/if}{@const viewed = diff.viewedOf(file)}{#if viewed !== undefined}<span class="viewed"
                     >{#if viewed === "changed_since_viewed"}<span class="since">Changed since viewed</span
                       >{/if}<label class="viewed-label"
-                      ><input type="checkbox" checked={viewed === "viewed"} disabled />Viewed</label
+                      ><input
+                        type="checkbox"
+                        checked={viewed === "viewed"}
+                        disabled={readOnly || offline || diff.viewedPending(file)}
+                        title={viewedTitle}
+                        onchange={() => {
+                          diff.toggleViewed(file, repositoryState);
+                        }}
+                      />Viewed</label
                     ></span
                   >{/if}
               {/if}

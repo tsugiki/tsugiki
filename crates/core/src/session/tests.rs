@@ -4481,6 +4481,26 @@ fn next_status(heard: &Receiver<Heard>) -> Status {
 }
 
 #[test]
+fn the_status_check_asks_who_is_signed_in_again_on_its_interval() {
+    let (script, asked) = Scripted::new(vec![signed_in(), signed_in(), signed_in()]);
+    let (folders, _folder) = temp_folders("status-refresh");
+    let intervals = Intervals {
+        status: Duration::from_millis(20),
+        ..HOURLY
+    };
+    let session = Session::start(
+        quiet_board(),
+        Ok(folders),
+        reaching(access(script)),
+        intervals,
+    );
+
+    assert_eq!(asked.recv_timeout(PLENTY).unwrap().0, "Viewer");
+    assert_eq!(asked.recv_timeout(PLENTY).unwrap().0, "Viewer");
+    session.stop(PLENTY);
+}
+
+#[test]
 fn a_refresh_while_offline_comes_back_online_before_the_next_status_check() {
     let (access, up, _asked) = outage();
     let (mirrors, wanted) = HeardRequests::new();

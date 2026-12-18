@@ -539,7 +539,7 @@ fn the_files_tab_of_a_moved_head_shows_the_diff_before_and_fetches_the_newer_fir
 
     let files = calls.pr_files();
 
-    let Some(PrFiles::Ready { diff, threads }) = files else {
+    let Some(PrFiles::Ready { diff, threads, .. }) = files else {
         panic!("no diff in {files:?}");
     };
     assert_eq!(diff.head, older);

@@ -148,6 +148,17 @@ erDiagram
         TEXT submission
         INTEGER database_id "nullable"
     }
+    pr_viewed {
+        TEXT repository PK, FK
+        INTEGER number PK, FK
+        TEXT head_sha
+    }
+    pr_viewed_files {
+        TEXT repository PK, FK
+        INTEGER number PK, FK
+        TEXT path PK
+        TEXT state
+    }
     patched_commits {
         TEXT repository PK
         TEXT commit_sha PK
@@ -197,6 +208,8 @@ erDiagram
     pr_reviews }o--|| issue_content : "repository, number"
     review_threads }o--|| pr_reviews : "repository, number, review"
     review_thread_comments }o--|| review_threads : "repository, number, review, thread"
+    pr_viewed }o--|| issue_content : "repository, number"
+    pr_viewed_files }o--|| pr_viewed : "repository, number"
     file_patch_ids }o--|| patched_commits : "repository, commit_sha, target_branch"
 ```
 

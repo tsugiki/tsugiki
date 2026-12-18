@@ -3390,11 +3390,15 @@ export type PrFiles_Deserialize =
 ({ state: "finding_head" }) & { why?: never } | 
 /**  Tsugiki doesn't know the PR's head, and the read of the Conversation that names it failed for `why`. */
 { state: "unread"; why: ItemUnread } | 
-/**  The diff, whose rows the window asks for by number. */
+/**
+ *  The diff, whose rows the window asks for by number, with the threads it shows and each file's Viewed
+ *  mark when the stored snapshot matches its head.
+ */
 {
 	state: "ready",
 } & {
 	threads: DiffThreads_Deserialize,
+	viewed?: Viewed[] | null,
 } & ShownDiff_Deserialize;
 
 /**  What the Files tab shows. */
@@ -3412,11 +3416,15 @@ export type PrFiles_Serialize =
 ({ state: "finding_head" }) & { why?: never } | 
 /**  Tsugiki doesn't know the PR's head, and the read of the Conversation that names it failed for `why`. */
 { state: "unread"; why: ItemUnread } | 
-/**  The diff, whose rows the window asks for by number. */
+/**
+ *  The diff, whose rows the window asks for by number, with the threads it shows and each file's Viewed
+ *  mark when the stored snapshot matches its head.
+ */
 {
 	state: "ready",
 } & {
 	threads: DiffThreads_Serialize,
+	viewed: Viewed[] | null,
 } & ShownDiff_Serialize;
 
 export type PrState = "OPEN" | "CLOSED" | "MERGED";
@@ -5163,6 +5171,15 @@ export type UnsentState =
 not_sent: boolean } | 
 /**  A send for this revision had an uncertain outcome and waits for read-back to confirm or clear it. */
 { kind: "checking"; body: string };
+
+/**  Whether GitHub marks a file of a PR as Viewed, and whether the user has changed it since they marked it. */
+export type Viewed = 
+/**  The user marked the file Viewed, and it hasn't changed since. */
+"viewed" | 
+/**  The user hasn't marked the file Viewed. */
+"unviewed" | 
+/**  The user marked the file Viewed, and it has changed since. */
+"changed_since_viewed";
 
 /**  What a lookup waits for, which the Definition peek says while it waits. */
 export type Waiting = 

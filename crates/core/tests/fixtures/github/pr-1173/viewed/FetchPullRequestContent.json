@@ -1,0 +1,658 @@
+{
+  "body": {
+    "data": {
+      "rateLimit": {
+        "cost": 1,
+        "limit": 5000,
+        "remaining": 4982,
+        "resetAt": "2026-12-18T14:06:10Z",
+        "used": 18
+      },
+      "repository": {
+        "pullRequest": {
+          "baseRefOid": "5d6f83e3e5ca7c76e70a22368e525d4939e6cd7a",
+          "bodyHTML": "<h2 dir=\"auto\">Summary</h2>\n<p dir=\"auto\">This pull request stays open so maintainers can record GitHub mutation responses for Tsugiki's replay<br>\ntests. Its diff contains one fixture file. Test comments may accumulate as maintainers make new recordings.</p>\n<h2 dir=\"auto\">Evidence</h2>\n<p dir=\"auto\">The fixture adds <code class=\"notranslate\">test-fixture.txt</code> and has no application changes.</p>\n<h2 dir=\"auto\">Merge Danger</h2>\n<p dir=\"auto\">Leave this pull request open. It is a target for recordings.</p>",
+          "comments": {
+            "nodes": [
+              {
+                "author": {
+                  "login": "user-0"
+                },
+                "bodyHTML": "\n<h2 dir=\"auto\">Merging this PR will <strong>not alter performance</strong></h2>\n<p dir=\"auto\"><kbd><b>NEW</b></kbd> <sub>This report is also available as an interactive artifact: <a href=\"https://github.com/tsugiki/tsugiki/pull/1173/artifacts/1\" data-hovercard-type=\"pull_request\" data-hovercard-url=\"/tsugiki/tsugiki/pull/1173/hovercard\">open it in the Artifacts tab</a> (turn on <a href=\"https://docs.github.com/en/pull-requests/reference/pull-request-artifacts\">Pull Request Artifacts</a> first).</sub></p>\n<p dir=\"auto\"><code class=\"notranslate\">✅ 1</code> untouched benchmark<br>\n<code class=\"notranslate\">⏩ 25</code> skipped benchmarks<sup><a href=\"#user-content-fn-skipped-d90cbbc139d33cc2fb17de57ae965a4e\" id=\"user-content-fnref-skipped-d90cbbc139d33cc2fb17de57ae965a4e\" data-footnote-ref=\"\" aria-describedby=\"footnote-label\">1</a></sup></p>\n<hr>\n<p dir=\"auto\"><sub>Comparing <code class=\"notranslate\">fixtures/github-write</code> (<a class=\"commit-link\" data-hovercard-type=\"commit\" data-hovercard-url=\"https://github.com/tsugiki/tsugiki/commit/8ca3cddf0d72a1dd64ae9978ab6bad133f24695d/hovercard\" href=\"https://github.com/tsugiki/tsugiki/commit/8ca3cddf0d72a1dd64ae9978ab6bad133f24695d\"><tt>8ca3cdd</tt></a>) with <code class=\"notranslate\">main</code> (<a class=\"commit-link\" data-hovercard-type=\"commit\" data-hovercard-url=\"https://github.com/tsugiki/tsugiki/commit/206ebb28c4f14c99579620d519adcd85bfdc97e4/hovercard\" href=\"https://github.com/tsugiki/tsugiki/commit/206ebb28c4f14c99579620d519adcd85bfdc97e4\"><tt>206ebb2</tt></a>)</sub></p>\n<a href=\"https://app.user-0.io/tsugiki/tsugiki/branches/fixtures%2Fgithub-write?utm_source=github&amp;utm_medium=comment-v2&amp;utm_content=button\" rel=\"nofollow\">\n  <themed-picture data-catalyst-inline=\"true\"><picture>\n    <source media=\"(prefers-color-scheme: dark)\" srcset=\"https://camo.githubusercontent.com/17902bbcf0769838566bb817668b58e82d44380f45e051420d4f24c738d00d54/68747470733a2f2f636f6473706565642e696f2f70722d7265706f72742f6f70656e2d696e2d636f6473706565642d6461726b2e737667\" data-canonical-src=\"https://user-0.io/pr-report/open-in-codspeed-dark.svg\">\n    <source media=\"(prefers-color-scheme: light)\" srcset=\"https://camo.githubusercontent.com/c88af9b6ff09db2b693c12fddc560c9b3682f861915e6d929ea9ddd3314f62ff/68747470733a2f2f636f6473706565642e696f2f70722d7265706f72742f6f70656e2d696e2d636f6473706565642d6c696768742e737667\" data-canonical-src=\"https://user-0.io/pr-report/open-in-codspeed-light.svg\">\n    <img alt=\"Open in user-0\" src=\"https://camo.githubusercontent.com/c88af9b6ff09db2b693c12fddc560c9b3682f861915e6d929ea9ddd3314f62ff/68747470733a2f2f636f6473706565642e696f2f70722d7265706f72742f6f70656e2d696e2d636f6473706565642d6c696768742e737667\" width=\"169\" height=\"32\" data-canonical-src=\"https://user-0.io/pr-report/open-in-codspeed-light.svg\">\n  </picture></themed-picture>\n</a>\n<section data-footnotes=\"\" class=\"footnotes\"><h2 id=\"footnote-label\" class=\"sr-only\" dir=\"auto\">Footnotes</h2>\n<ol dir=\"auto\">\n<li id=\"user-content-fn-skipped-d90cbbc139d33cc2fb17de57ae965a4e\">\n<p dir=\"auto\">25 benchmarks were skipped, so the baseline results were used instead. If they were deleted from the codebase, <a href=\"https://app.user-0.io/tsugiki/tsugiki/branches/fixtures%2Fgithub-write?q=is%3Askipped&amp;utm_source=github&amp;utm_medium=comment-v2&amp;utm_content=archive\">click here and archive them to remove them from the performance reports</a>. <a href=\"#user-content-fnref-skipped-d90cbbc139d33cc2fb17de57ae965a4e\" data-footnote-backref=\"\" aria-label=\"Back to reference 1\" class=\"data-footnote-backref\">↩</a></p>\n</li>\n</ol>\n</section>",
+                "createdAt": "2026-11-29T06:26:40Z",
+                "fullDatabaseId": "7251858014",
+                "isMinimized": false,
+                "minimizedReason": null
+              },
+              {
+                "author": {
+                  "login": "user-1"
+                },
+                "bodyHTML": "<p dir=\"auto\">Conversation write fixture.</p>",
+                "createdAt": "2026-11-29T06:32:28Z",
+                "fullDatabaseId": "7251916634",
+                "isMinimized": false,
+                "minimizedReason": null
+              },
+              {
+                "author": {
+                  "login": "user-2"
+                },
+                "bodyHTML": "<h2 dir=\"auto\"><a href=\"https://app.user-2.io/gh/tsugiki/tsugiki/pull/1173?dropdown=coverage&amp;src=pr&amp;el=h1&amp;utm_medium=referral&amp;utm_source=github&amp;utm_content=comment&amp;utm_campaign=pr+comments&amp;utm_term=tsugiki\" rel=\"nofollow\">user-2</a> Report</h2>\n<p dir=\"auto\">✅ All modified and coverable lines are covered by tests.</p>\n<p dir=\"auto\">📢 Thoughts on this report? <a href=\"https://github.com/user-2/feedback/issues/255\" data-hovercard-type=\"issue\" data-hovercard-url=\"/user-2/feedback/issues/255/hovercard\">Let us know!</a></p>",
+                "createdAt": "2026-11-29T06:33:01Z",
+                "fullDatabaseId": "7251922447",
+                "isMinimized": false,
+                "minimizedReason": null
+              }
+            ],
+            "totalCount": 3
+          },
+          "createdAt": "2026-11-29T06:24:54Z",
+          "files": {
+            "nodes": [
+              {
+                "path": "test-fixture.txt",
+                "viewerViewedState": "VIEWED"
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "MQ",
+              "hasNextPage": false
+            }
+          },
+          "headRefOid": "8ca3cddf0d72a1dd64ae9978ab6bad133f24695d",
+          "id": "PR_kwDOVfKsgM8AAAABSrOHKQ",
+          "lastCommit": {
+            "nodes": [
+              {
+                "commit": {
+                  "messageHeadline": "Change the fixture file after a Viewed mark",
+                  "oid": "8ca3cddf0d72a1dd64ae9978ab6bad133f24695d",
+                  "parents": {
+                    "totalCount": 1
+                  },
+                  "statusCheckRollup": {
+                    "contexts": {
+                      "nodes": [
+                        {
+                          "__typename": "CheckRun",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "workflow": {
+                                "name": "Release"
+                              }
+                            }
+                          },
+                          "completedAt": "2026-12-18T13:10:18Z",
+                          "conclusion": "SKIPPED",
+                          "detailsUrl": "https://github.com/tsugiki/tsugiki/actions/runs/50302091826/job/155158408576",
+                          "name": "check the version",
+                          "startedAt": "2026-12-18T13:10:19Z",
+                          "status": "COMPLETED"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "workflow": {
+                                "name": "Benchmarks"
+                              }
+                            }
+                          },
+                          "completedAt": "2026-12-18T13:12:37Z",
+                          "conclusion": "SUCCESS",
+                          "detailsUrl": "https://github.com/tsugiki/tsugiki/actions/runs/50302091656/job/155158405680",
+                          "name": "benchmarks",
+                          "startedAt": "2026-12-18T13:10:26Z",
+                          "status": "COMPLETED"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "workflow": {
+                                "name": "CI"
+                              }
+                            }
+                          },
+                          "completedAt": "2026-12-18T13:10:34Z",
+                          "conclusion": "SUCCESS",
+                          "detailsUrl": "https://github.com/tsugiki/tsugiki/actions/runs/50302091661/job/155158405877",
+                          "name": "changes",
+                          "startedAt": "2026-12-18T13:10:25Z",
+                          "status": "COMPLETED"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "workflow": {
+                                "name": "CodeQL"
+                              }
+                            }
+                          },
+                          "completedAt": "2026-12-18T13:11:00Z",
+                          "conclusion": "SUCCESS",
+                          "detailsUrl": "https://github.com/tsugiki/tsugiki/actions/runs/50302081595/job/155158383993",
+                          "name": "Analyze (actions)",
+                          "startedAt": "2026-12-18T13:10:23Z",
+                          "status": "COMPLETED"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "workflow": {
+                                "name": "CodeQL"
+                              }
+                            }
+                          },
+                          "completedAt": "2026-12-18T13:11:11Z",
+                          "conclusion": "SUCCESS",
+                          "detailsUrl": "https://github.com/tsugiki/tsugiki/actions/runs/50302081595/job/155158383962",
+                          "name": "Analyze (c-cpp)",
+                          "startedAt": "2026-12-18T13:10:23Z",
+                          "status": "COMPLETED"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "workflow": {
+                                "name": "CodeQL"
+                              }
+                            }
+                          },
+                          "completedAt": "2026-12-18T13:11:46Z",
+                          "conclusion": "SUCCESS",
+                          "detailsUrl": "https://github.com/tsugiki/tsugiki/actions/runs/50302081595/job/155158383466",
+                          "name": "Analyze (javascript-typescript)",
+                          "startedAt": "2026-12-18T13:10:23Z",
+                          "status": "COMPLETED"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "workflow": {
+                                "name": "CodeQL"
+                              }
+                            }
+                          },
+                          "completedAt": "2026-12-18T13:11:07Z",
+                          "conclusion": "SUCCESS",
+                          "detailsUrl": "https://github.com/tsugiki/tsugiki/actions/runs/50302081595/job/155158383976",
+                          "name": "Analyze (python)",
+                          "startedAt": "2026-12-18T13:10:22Z",
+                          "status": "COMPLETED"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "workflow": {
+                                "name": "CodeQL"
+                              }
+                            }
+                          },
+                          "completedAt": "2026-12-18T13:17:38Z",
+                          "conclusion": "SUCCESS",
+                          "detailsUrl": "https://github.com/tsugiki/tsugiki/actions/runs/50302081595/job/155158383775",
+                          "name": "Analyze (rust)",
+                          "startedAt": "2026-12-18T13:10:18Z",
+                          "status": "COMPLETED"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "workflow": {
+                                "name": "Release"
+                              }
+                            }
+                          },
+                          "completedAt": "2026-12-18T13:10:19Z",
+                          "conclusion": "SKIPPED",
+                          "detailsUrl": "https://github.com/tsugiki/tsugiki/actions/runs/50302091826/job/155158410221",
+                          "name": "npm run smoke",
+                          "startedAt": "2026-12-18T13:10:19Z",
+                          "status": "COMPLETED"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "workflow": {
+                                "name": "CI"
+                              }
+                            }
+                          },
+                          "completedAt": "2026-12-18T13:10:52Z",
+                          "conclusion": "SUCCESS",
+                          "detailsUrl": "https://github.com/tsugiki/tsugiki/actions/runs/50302091661/job/155158406066",
+                          "name": "doc-width",
+                          "startedAt": "2026-12-18T13:10:40Z",
+                          "status": "COMPLETED"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "workflow": {
+                                "name": "Release"
+                              }
+                            }
+                          },
+                          "completedAt": "2026-12-18T13:10:19Z",
+                          "conclusion": "SKIPPED",
+                          "detailsUrl": "https://github.com/tsugiki/tsugiki/actions/runs/50302091826/job/155158410058",
+                          "name": "build (${{ matrix.os }})",
+                          "startedAt": "2026-12-18T13:10:19Z",
+                          "status": "COMPLETED"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "workflow": {
+                                "name": "CI"
+                              }
+                            }
+                          },
+                          "completedAt": "2026-12-18T13:10:42Z",
+                          "conclusion": "SUCCESS",
+                          "detailsUrl": "https://github.com/tsugiki/tsugiki/actions/runs/50302091661/job/155158405466",
+                          "name": "pre-commit",
+                          "startedAt": "2026-12-18T13:10:25Z",
+                          "status": "COMPLETED"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "workflow": {
+                                "name": "Release"
+                              }
+                            }
+                          },
+                          "completedAt": "2026-12-18T13:10:19Z",
+                          "conclusion": "SKIPPED",
+                          "detailsUrl": "https://github.com/tsugiki/tsugiki/actions/runs/50302091826/job/155158412885",
+                          "name": "attest the downloads",
+                          "startedAt": "2026-12-18T13:10:19Z",
+                          "status": "COMPLETED"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "workflow": {
+                                "name": "CI"
+                              }
+                            }
+                          },
+                          "completedAt": "2026-12-18T13:10:31Z",
+                          "conclusion": "SUCCESS",
+                          "detailsUrl": "https://github.com/tsugiki/tsugiki/actions/runs/50302091661/job/155158406043",
+                          "name": "release-check",
+                          "startedAt": "2026-12-18T13:10:25Z",
+                          "status": "COMPLETED"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "workflow": {
+                                "name": "Release"
+                              }
+                            }
+                          },
+                          "completedAt": "2026-12-18T13:10:19Z",
+                          "conclusion": "SKIPPED",
+                          "detailsUrl": "https://github.com/tsugiki/tsugiki/actions/runs/50302091826/job/155158412935",
+                          "name": "upload to a draft release",
+                          "startedAt": "2026-12-18T13:10:19Z",
+                          "status": "COMPLETED"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "workflow": {
+                                "name": "CI"
+                              }
+                            }
+                          },
+                          "completedAt": "2026-12-18T13:11:22Z",
+                          "conclusion": "SUCCESS",
+                          "detailsUrl": "https://github.com/tsugiki/tsugiki/actions/runs/50302091661/job/155158553564",
+                          "name": "rustfmt (windows-latest)",
+                          "startedAt": "2026-12-18T13:10:36Z",
+                          "status": "COMPLETED"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "workflow": {
+                                "name": "CI"
+                              }
+                            }
+                          },
+                          "completedAt": "2026-12-18T13:12:29Z",
+                          "conclusion": "SUCCESS",
+                          "detailsUrl": "https://github.com/tsugiki/tsugiki/actions/runs/50302091661/job/155158553610",
+                          "name": "clippy (windows-latest)",
+                          "startedAt": "2026-12-18T13:10:36Z",
+                          "status": "COMPLETED"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "workflow": {
+                                "name": "Release"
+                              }
+                            }
+                          },
+                          "completedAt": "2026-12-18T13:10:19Z",
+                          "conclusion": "SKIPPED",
+                          "detailsUrl": "https://github.com/tsugiki/tsugiki/actions/runs/50302091826/job/155158413256",
+                          "name": "verify the draft's files",
+                          "startedAt": "2026-12-18T13:10:19Z",
+                          "status": "COMPLETED"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "workflow": {
+                                "name": "CI"
+                              }
+                            }
+                          },
+                          "completedAt": "2026-12-18T13:11:00Z",
+                          "conclusion": "SUCCESS",
+                          "detailsUrl": "https://github.com/tsugiki/tsugiki/actions/runs/50302091661/job/155158553671",
+                          "name": "deny",
+                          "startedAt": "2026-12-18T13:10:39Z",
+                          "status": "COMPLETED"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "workflow": {
+                                "name": "CI"
+                              }
+                            }
+                          },
+                          "completedAt": "2026-12-18T13:11:03Z",
+                          "conclusion": "SUCCESS",
+                          "detailsUrl": "https://github.com/tsugiki/tsugiki/actions/runs/50302091661/job/155158553734",
+                          "name": "machete",
+                          "startedAt": "2026-12-18T13:10:40Z",
+                          "status": "COMPLETED"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "workflow": {
+                                "name": "CI"
+                              }
+                            }
+                          },
+                          "completedAt": "2026-12-18T13:10:50Z",
+                          "conclusion": "SUCCESS",
+                          "detailsUrl": "https://github.com/tsugiki/tsugiki/actions/runs/50302091661/job/155158553585",
+                          "name": "dupes",
+                          "startedAt": "2026-12-18T13:10:40Z",
+                          "status": "COMPLETED"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "workflow": {
+                                "name": "CI"
+                              }
+                            }
+                          },
+                          "completedAt": "2026-12-18T13:16:05Z",
+                          "conclusion": "SUCCESS",
+                          "detailsUrl": "https://github.com/tsugiki/tsugiki/actions/runs/50302091661/job/155158553530",
+                          "name": "rust-coverage (windows-latest)",
+                          "startedAt": "2026-12-18T13:10:36Z",
+                          "status": "COMPLETED"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "workflow": {
+                                "name": "CI"
+                              }
+                            }
+                          },
+                          "completedAt": "2026-12-18T13:12:35Z",
+                          "conclusion": "SUCCESS",
+                          "detailsUrl": "https://github.com/tsugiki/tsugiki/actions/runs/50302091661/job/155158553716",
+                          "name": "eslint (windows-latest)",
+                          "startedAt": "2026-12-18T13:10:37Z",
+                          "status": "COMPLETED"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "workflow": {
+                                "name": "CI"
+                              }
+                            }
+                          },
+                          "completedAt": "2026-12-18T13:11:42Z",
+                          "conclusion": "SUCCESS",
+                          "detailsUrl": "https://github.com/tsugiki/tsugiki/actions/runs/50302091661/job/155158553726",
+                          "name": "prettier (windows-latest)",
+                          "startedAt": "2026-12-18T13:10:35Z",
+                          "status": "COMPLETED"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "workflow": {
+                                "name": "CI"
+                              }
+                            }
+                          },
+                          "completedAt": "2026-12-18T13:12:11Z",
+                          "conclusion": "SUCCESS",
+                          "detailsUrl": "https://github.com/tsugiki/tsugiki/actions/runs/50302091661/job/155158553712",
+                          "name": "svelte-check (windows-latest)",
+                          "startedAt": "2026-12-18T13:10:36Z",
+                          "status": "COMPLETED"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "workflow": {
+                                "name": "CI"
+                              }
+                            }
+                          },
+                          "completedAt": "2026-12-18T13:14:42Z",
+                          "conclusion": "SUCCESS",
+                          "detailsUrl": "https://github.com/tsugiki/tsugiki/actions/runs/50302091661/job/155158553860",
+                          "name": "vitest (windows-latest)",
+                          "startedAt": "2026-12-18T13:10:52Z",
+                          "status": "COMPLETED"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "workflow": {
+                                "name": "CI"
+                              }
+                            }
+                          },
+                          "completedAt": "2026-12-18T13:11:52Z",
+                          "conclusion": "SUCCESS",
+                          "detailsUrl": "https://github.com/tsugiki/tsugiki/actions/runs/50302091661/job/155158553739",
+                          "name": "token-deps (windows-latest)",
+                          "startedAt": "2026-12-18T13:10:36Z",
+                          "status": "COMPLETED"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "workflow": {
+                                "name": "CI"
+                              }
+                            }
+                          },
+                          "completedAt": "2026-12-18T13:13:29Z",
+                          "conclusion": "SUCCESS",
+                          "detailsUrl": "https://github.com/tsugiki/tsugiki/actions/runs/50302091661/job/155158553514",
+                          "name": "Playwright chromium (windows-latest)",
+                          "startedAt": "2026-12-18T13:10:36Z",
+                          "status": "COMPLETED"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "workflow": {
+                                "name": "CI"
+                              }
+                            }
+                          },
+                          "completedAt": "2026-12-18T13:13:59Z",
+                          "conclusion": "SUCCESS",
+                          "detailsUrl": "https://github.com/tsugiki/tsugiki/actions/runs/50302091661/job/155158553635",
+                          "name": "Playwright webkit (windows-latest)",
+                          "startedAt": "2026-12-18T13:10:43Z",
+                          "status": "COMPLETED"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "checkSuite": {
+                            "workflowRun": {
+                              "workflow": {
+                                "name": "CI"
+                              }
+                            }
+                          },
+                          "completedAt": null,
+                          "conclusion": null,
+                          "detailsUrl": "https://github.com/tsugiki/tsugiki/actions/runs/50302091661/job/155158553607",
+                          "name": "checks (macos-latest)",
+                          "startedAt": "2026-12-18T13:20:38Z",
+                          "status": "IN_PROGRESS"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "checkSuite": {
+                            "workflowRun": null
+                          },
+                          "completedAt": "2026-12-18T13:12:38Z",
+                          "conclusion": "SUCCESS",
+                          "detailsUrl": "https://app.codspeed.io/tsugiki/tsugiki/branches/fixtures%2Fgithub-write?utm_source=github&utm_medium=check&utm_content=details",
+                          "name": "CodSpeed Performance Analysis",
+                          "startedAt": "2026-12-18T13:12:39Z",
+                          "status": "COMPLETED"
+                        },
+                        {
+                          "__typename": "CheckRun",
+                          "checkSuite": {
+                            "workflowRun": null
+                          },
+                          "completedAt": "2026-12-18T13:10:53Z",
+                          "conclusion": "SUCCESS",
+                          "detailsUrl": "https://github.com/tsugiki/tsugiki/runs/155158710420",
+                          "name": "CodeQL",
+                          "startedAt": "2026-12-18T13:10:50Z",
+                          "status": "COMPLETED"
+                        }
+                      ],
+                      "pageInfo": {
+                        "endCursor": "MzI",
+                        "hasNextPage": false
+                      }
+                    },
+                    "state": "PENDING"
+                  }
+                }
+              }
+            ]
+          },
+          "mergeable": "MERGEABLE",
+          "reviewThreads": {
+            "nodes": [
+              {
+                "comments": {
+                  "nodes": [
+                    {
+                      "author": {
+                        "login": "user-1"
+                      },
+                      "bodyHTML": "<p dir=\"auto\">Review thread for recording thread resolution.</p>",
+                      "bodyText": "Review thread for recording thread resolution.",
+                      "createdAt": "2026-12-18T08:39:08Z",
+                      "diffHunk": "@@ -0,0 +1,2 @@\n+This file gives the GitHub write fixture a known diff.\n+Tsugiki maintainers use the open pull request to record responses for replay tests.",
+                      "fullDatabaseId": "4975004088",
+                      "isMinimized": false,
+                      "minimizedReason": null,
+                      "pullRequestReview": {
+                        "id": "PRR_kwDOVfKsgM8AAAABfegkkw"
+                      }
+                    }
+                  ],
+                  "totalCount": 1
+                },
+                "diffSide": "RIGHT",
+                "id": "PRRT_kwDOVfKsgM7GBalG",
+                "isOutdated": false,
+                "isResolved": false,
+                "line": 2,
+                "originalLine": 2,
+                "path": "test-fixture.txt",
+                "subjectType": "LINE",
+                "viewerCanResolve": true,
+                "viewerCanUnresolve": false
+              }
+            ]
+          },
+          "reviews": {
+            "nodes": [
+              {
+                "author": {
+                  "login": "user-1"
+                },
+                "bodyHTML": "",
+                "commit": {
+                  "oid": "9f3062fb6e2d14dabbb375a98fc4aff8fb67225e"
+                },
+                "fullDatabaseId": "6407333011",
+                "id": "PRR_kwDOVfKsgM8AAAABfegkkw",
+                "isMinimized": false,
+                "minimizedReason": null,
+                "state": "COMMENTED",
+                "submittedAt": "2026-12-18T08:39:08Z"
+              }
+            ],
+            "totalCount": 1
+          },
+          "updatedAt": "2026-12-18T13:12:40Z"
+        }
+      }
+    }
+  },
+  "query": "query FetchPullRequestContent($owner: String!, $name: String!, $number: Int!, $withChecks: Boolean!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { id bodyHTML createdAt comments(last: 30) { totalCount nodes { ...ConversationComment } } updatedAt baseRefOid headRefOid mergeable reviews(last: 100) { totalCount nodes { id fullDatabaseId author { login } state submittedAt bodyHTML isMinimized minimizedReason commit { oid } } } reviewThreads(last: 100) { nodes { ...ThreadState path line originalLine diffSide subjectType isOutdated comments(first: 100) { totalCount nodes { fullDatabaseId pullRequestReview { id } author { login } createdAt bodyHTML bodyText isMinimized minimizedReason diffHunk } } } } files(first: 100) { pageInfo { hasNextPage endCursor } nodes { path viewerViewedState } } lastCommit: commits(last: 1) @include(if: $withChecks) { nodes { commit { oid messageHeadline parents { totalCount } statusCheckRollup { state contexts(first: 100) { pageInfo { hasNextPage endCursor } nodes { __typename ... on CheckRun { name status conclusion detailsUrl startedAt completedAt checkSuite { workflowRun { workflow { name } } } } ... on StatusContext { context state targetUrl createdAt } } } } } } } } } rateLimit { cost limit used remaining resetAt } } fragment ConversationComment on IssueComment { fullDatabaseId author { login } createdAt bodyHTML isMinimized minimizedReason } fragment ThreadState on PullRequestReviewThread { id isResolved viewerCanResolve viewerCanUnresolve }",
+  "reset": 1797602770,
+  "status": 200
+}

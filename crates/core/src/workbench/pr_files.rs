@@ -17,7 +17,7 @@ use crate::diff::{
 use crate::error::{Error, ErrorKind};
 use crate::facts::CommitSha;
 pub use crate::facts::pull_request_content::CodeRow;
-use crate::facts::pull_request_content::Side;
+use crate::facts::pull_request_content::{Side, Viewed};
 use crate::facts::pull_requests::{HeadInMirror, PrHead, PrState, PullRequestFacts};
 use crate::folders::Folders;
 use crate::highlight::Span;
@@ -91,10 +91,11 @@ pub enum FilesRead {
         older: Option<OlderDiff>,
     },
     /// The diff at the PR's head, which the Mirror holds, with the threads of the PR's Conversation that
-    /// count their lines in it.
+    /// count their lines in it, and the Viewed mark of each file when the stored snapshot is for it.
     Held {
         diff: ShownDiff,
         threads: Vec<DiffThread>,
+        viewed: Option<Vec<Viewed>>,
     },
 }
 
@@ -137,14 +138,32 @@ impl DiffSources<'_> {
         };
         let start = start(&pr);
         let target = Against::Branch(&pr.target_branch, &start);
+        let viewed = self.reader.pull_request_viewed(repository, number)?;
         let held = |open: &OpenDiff| {
             let threads: Vec<DiffThread> = (content.as_ref())
                 .filter(|content| content.head.as_ref() == Some(&open.pr.head))
                 .map(|content| threads::place(&open.diff, content.threads()))
                 .unwrap_or_default();
+            let viewed = viewed
+                .as_ref()
+                .filter(|snapshot| snapshot.head == open.pr.head)
+                .map(|snapshot| {
+                    open.diff
+                        .files()
+                        .iter()
+                        .map(|file| {
+                            snapshot
+                                .files
+                                .get(&file.path)
+                                .copied()
+                                .unwrap_or(Viewed::Unviewed)
+                        })
+                        .collect()
+                });
             FilesRead::Held {
                 diff: shown(open, &threads::notes(open.diff.files(), &threads)),
                 threads,
+                viewed,
             }
         };
         // The diff on show is in the mirror, so asking git again would only cost a moment.

@@ -9,7 +9,9 @@ use crate::facts::pull_requests::{PullRequestFacts, ReviewedCommit};
 use crate::login::Login;
 use crate::repository::RepositoryName;
 use crate::store::Store;
-use crate::store::testing::{OpenStore, World, at_second, database_before, temp_database};
+use crate::store::testing::{
+    OpenStore, World, at_second, database_before, refuse_bad_viewed_file, temp_database,
+};
 use crate::testing::{cpython, pr_facts, sha};
 
 #[test]
@@ -442,6 +444,83 @@ fn saving_a_thread_reports_a_store_write_failure() {
         .unwrap_err();
     assert_eq!(problem.kind, crate::error::ErrorKind::Internal);
     assert_eq!(problem.message, "Tsugiki can't write to its database");
+    db.close();
+}
+
+#[test]
+fn a_viewed_snapshot_replaces_the_last_whole_and_reads_back_by_path() {
+    let db = OpenStore::new("viewed-snapshot");
+    let content = with_reviews(vec![]);
+    db.store
+        .save_pull_request_content(&cpython(), 1, (content, at_second(0)))
+        .unwrap();
+    assert_eq!(db.reader.pull_request_viewed(&cpython(), 1).unwrap(), None);
+    let first = ViewedSnapshot {
+        head: sha("aaaaaaa"),
+        files: BTreeMap::from([
+            ("Lib/ast.py".to_owned(), Viewed::Viewed),
+            ("Lib/os.py".to_owned(), Viewed::Unviewed),
+        ]),
+    };
+    db.store
+        .save_pull_request_viewed(&cpython(), 1, first.clone())
+        .unwrap();
+    assert_eq!(
+        db.reader.pull_request_viewed(&cpython(), 1).unwrap(),
+        Some(first)
+    );
+
+    let second = ViewedSnapshot {
+        head: sha("bbbbbbb"),
+        files: BTreeMap::from([
+            ("Lib/news.txt".to_owned(), Viewed::ChangedSinceViewed),
+            ("Lib/os.py".to_owned(), Viewed::Viewed),
+        ]),
+    };
+    db.store
+        .save_pull_request_viewed(&cpython(), 1, second.clone())
+        .unwrap();
+    assert_eq!(
+        db.reader.pull_request_viewed(&cpython(), 1).unwrap(),
+        Some(second)
+    );
+    db.close();
+}
+
+#[test]
+fn a_failed_viewed_snapshot_save_leaves_the_last_complete_snapshot_in_place() {
+    let db = OpenStore::new("viewed-rollback");
+    let content = with_reviews(vec![]);
+    db.store
+        .save_pull_request_content(&cpython(), 1, (content, at_second(0)))
+        .unwrap();
+    let kept = ViewedSnapshot {
+        head: sha("aaaaaaa"),
+        files: BTreeMap::from([("Lib/ast.py".to_owned(), Viewed::Viewed)]),
+    };
+    db.store
+        .save_pull_request_viewed(&cpython(), 1, kept.clone())
+        .unwrap();
+    refuse_bad_viewed_file(&db.store);
+    let broken = ViewedSnapshot {
+        head: sha("bbbbbbb"),
+        files: BTreeMap::from([
+            ("Lib/os.py".to_owned(), Viewed::Unviewed),
+            ("bad.py".to_owned(), Viewed::Viewed),
+        ]),
+    };
+
+    let problem = db
+        .store
+        .save_pull_request_viewed(&cpython(), 1, broken)
+        .unwrap_err();
+
+    assert_eq!(problem.kind, crate::error::ErrorKind::Internal);
+    assert_eq!(
+        db.reader.pull_request_viewed(&cpython(), 1).unwrap(),
+        Some(kept),
+        "the transaction rolled back the delete and partial inserts"
+    );
     db.close();
 }
 

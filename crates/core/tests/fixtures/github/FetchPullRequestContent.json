@@ -117,6 +117,30 @@
             "totalCount": 10
           },
           "createdAt": "2026-06-26T18:36:12Z",
+          "files": {
+            "nodes": [
+              {
+                "path": "Doc/whatsnew/3.16.rst",
+                "viewerViewedState": "UNVIEWED"
+              },
+              {
+                "path": "Lib/test/test_call.py",
+                "viewerViewedState": "UNVIEWED"
+              },
+              {
+                "path": "Misc/NEWS.d/next/Core_and_Builtins/2026-06-26-20-37-22.gh-issue-152315.iVS7u5.rst",
+                "viewerViewedState": "UNVIEWED"
+              },
+              {
+                "path": "Python/ceval.c",
+                "viewerViewedState": "UNVIEWED"
+              }
+            ],
+            "pageInfo": {
+              "endCursor": "NA",
+              "hasNextPage": false
+            }
+          },
           "headRefOid": "a4c2623368acdf75d3c088f2f84c3ddc6d78c75e",
           "id": "PR_kwDOBN0Z8c6recorded",
           "reviewThreads": {
@@ -1588,7 +1612,7 @@
       }
     }
   },
-  "query": "query FetchPullRequestContent($owner: String!, $name: String!, $number: Int!, $withChecks: Boolean!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { id bodyHTML createdAt comments(last: 30) { totalCount nodes { ...ConversationComment } } updatedAt baseRefOid headRefOid mergeable reviews(last: 100) { totalCount nodes { id fullDatabaseId author { login } state submittedAt bodyHTML isMinimized minimizedReason commit { oid } } } reviewThreads(last: 100) { nodes { ...ThreadState path line originalLine diffSide subjectType isOutdated comments(first: 100) { totalCount nodes { fullDatabaseId pullRequestReview { id } author { login } createdAt bodyHTML bodyText isMinimized minimizedReason diffHunk } } } } lastCommit: commits(last: 1) @include(if: $withChecks) { nodes { commit { oid messageHeadline parents { totalCount } statusCheckRollup { state contexts(first: 100) { pageInfo { hasNextPage endCursor } nodes { __typename ... on CheckRun { name status conclusion detailsUrl startedAt completedAt checkSuite { workflowRun { workflow { name } } } } ... on StatusContext { context state targetUrl createdAt } } } } } } } } } rateLimit { cost limit used remaining resetAt } } fragment ConversationComment on IssueComment { fullDatabaseId author { login } createdAt bodyHTML isMinimized minimizedReason } fragment ThreadState on PullRequestReviewThread { id isResolved viewerCanResolve viewerCanUnresolve }",
+  "query": "query FetchPullRequestContent($owner: String!, $name: String!, $number: Int!, $withChecks: Boolean!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { id bodyHTML createdAt comments(last: 30) { totalCount nodes { ...ConversationComment } } updatedAt baseRefOid headRefOid mergeable reviews(last: 100) { totalCount nodes { id fullDatabaseId author { login } state submittedAt bodyHTML isMinimized minimizedReason commit { oid } } } reviewThreads(last: 100) { nodes { ...ThreadState path line originalLine diffSide subjectType isOutdated comments(first: 100) { totalCount nodes { fullDatabaseId pullRequestReview { id } author { login } createdAt bodyHTML bodyText isMinimized minimizedReason diffHunk } } } } files(first: 100) { pageInfo { hasNextPage endCursor } nodes { path viewerViewedState } } lastCommit: commits(last: 1) @include(if: $withChecks) { nodes { commit { oid messageHeadline parents { totalCount } statusCheckRollup { state contexts(first: 100) { pageInfo { hasNextPage endCursor } nodes { __typename ... on CheckRun { name status conclusion detailsUrl startedAt completedAt checkSuite { workflowRun { workflow { name } } } } ... on StatusContext { context state targetUrl createdAt } } } } } } } } } rateLimit { cost limit used remaining resetAt } } fragment ConversationComment on IssueComment { fullDatabaseId author { login } createdAt bodyHTML isMinimized minimizedReason } fragment ThreadState on PullRequestReviewThread { id isResolved viewerCanResolve viewerCanUnresolve }",
   "reset": 1795066145,
   "status": 200
 }

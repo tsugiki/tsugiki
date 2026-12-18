@@ -58,7 +58,9 @@ use crate::facts::inbox_search::InboxSearch;
 use crate::facts::issue_content::{IssueComment, IssueContent};
 use crate::facts::issues::{IssueFacts, IssuePlace, IssueState};
 use crate::facts::patch_ids::{CommitPatches, Findings, LastCheck, ReviewFacts, UncheckedCommit};
-use crate::facts::pull_request_content::{PullRequestContent, ThreadId, ThreadState};
+use crate::facts::pull_request_content::{
+    PullRequestContent, ThreadId, ThreadState, ViewedSnapshot,
+};
 use crate::facts::pull_requests::{
     MergeObservation, NodeId, PrLinks, PrState, PullRequestFacts, ReviewedCommit,
 };
@@ -859,6 +861,20 @@ impl Store {
                 number,
                 (&content, updated_at, &merge),
             )
+        })?;
+        saved.map_err(saying(CANT_WRITE))
+    }
+
+    /// Replaces PR `number`'s Viewed snapshot with `snapshot` in one transaction (#582).
+    pub fn save_pull_request_viewed(
+        &self,
+        repository: &RepositoryName,
+        number: u32,
+        snapshot: ViewedSnapshot,
+    ) -> Result<(), Error> {
+        let repository = repository.clone();
+        let saved = self.call(move |connection| {
+            pull_request_content::save_viewed(connection, &repository, number, &snapshot)
         })?;
         saved.map_err(saying(CANT_WRITE))
     }
@@ -1664,6 +1680,19 @@ impl StoreReader {
             };
             Ok(Some((pr, snapshot.pull_request_content(number)?)))
         })
+    }
+
+    /// PR `number`'s Viewed snapshot, once Tsugiki has fetched every page of it (#582).
+    pub fn pull_request_viewed(
+        &self,
+        repository: &RepositoryName,
+        number: u32,
+    ) -> Result<Option<ViewedSnapshot>, Error> {
+        let repository = repository.clone();
+        let read = self.call(move |connection| {
+            pull_request_content::read_viewed(connection, &repository, number)
+        })?;
+        read.map_err(saying(CANT_READ))
     }
 
     /// PR `number`'s detailed checks, once Tsugiki has read them for its current head (#1256).

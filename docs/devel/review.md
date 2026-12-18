@@ -70,8 +70,7 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
     case, with the folders they sit in unfolded. ↓ in the box goes to the tree, where ↑ ↓ move through
     the rows, ← folds a folder or goes to the folder above, → unfolds it or goes into it, and Enter opens a
     file or flips a folder. Past 300 files every folder starts folded, and the tree draws only the rows on
-    screen. The folds and the filter stay while the PR's view lasts. Viewed, as GitHub marks a file, comes
-    with [#582](https://github.com/tsugiki/tsugiki/issues/582).
+    screen. The folds and the filter stay while the PR's view lasts.
   - Search ([#686](https://github.com/tsugiki/tsugiki/issues/686)) searches the PR's code at the head of
     the diff the Files tab shows, as the core's text search does ([definitions.md](definitions.md)).
     `Ctrl+Shift+F` and "View: Search in the Rail" open the rail on it with the focus in its query box,
@@ -110,6 +109,18 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   sends nothing to GitHub, so a reopened PR starts each file as before. A jump into a collapsed file
   (`F7`, `F8`, Find in diff, **Go to definition**) opens it, and the rows of a collapsed file aren't
   highlighted until it opens.
+- Each file header shows GitHub's Viewed checkbox at its right end, showing the state and not changing it yet
+  ([#582](https://github.com/tsugiki/tsugiki/issues/582)). GitHub gives each file's state with the PR's
+  Conversation, up to 100 files a page; further pages are steps of their own, one request each (ADR 0015).
+  A snapshot is saved only after its final page, in one transaction, with the head each page names. A head
+  that moves between pages discards the partial snapshot and starts over, and a page that fails leaves the
+  last complete snapshot in place. A snapshot shows only when its head matches the diff on show; a cache
+  with none shows no checkbox, and the Files tab's header shows no count until one arrives. A Viewed file
+  starts collapsed, and Changed since viewed starts open unless Generated, with "Changed since viewed" beside
+  its checkbox. The Files tab's header says "N of M viewed", counting every file, Generated files included. On
+  an older diff the checkboxes hold back with the threads. Viewed has no effect on review state, Needs
+  attention, Last seen or New activity. Files matches a mark by the file's path at the PR's head, its new
+  name after a rename, as GitHub does.
 - A PR whose user's Review is a **Stale review** still opens on the Conversation tab
   ([#155](https://github.com/tsugiki/tsugiki/issues/155)). Both tabs show one line under the tab bar: "Your
   Review at abc1234 is stale: 3 files changed, 1 only in whitespace", with the commit the Review covered,
@@ -131,7 +142,8 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
     nothing and collapses only Generated files.
 - A PR whose commits the mirror doesn't hold yet says "Fetching the PR's commits…" until they arrive. When
   the PR has moved on since the mirror's copy, the older diff stays readable under "Showing abc1234 · fetching
-  the newer def5678", with the threads held back and counted, since their lines belong to the newer commit.
+  the newer def5678", with the threads held back and counted, since their lines belong to the newer commit,
+  and the Viewed checkboxes held back with them.
   The newer diff then takes its place at the same file. A fetch that fails says so, keeps the older diff and
   offers Try again.
 - Offline, the mirror holds back git, so the Files tab shows what the mirror holds and says what waits for

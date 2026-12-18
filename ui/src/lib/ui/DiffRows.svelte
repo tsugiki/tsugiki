@@ -1,8 +1,10 @@
 <!-- The rows of a PR's diff, drawn only near what the tab shows, below its NEWS entries. Every row has the
      same height, so a row's place follows from where it shows, and the core sends the rows in chunks as they
      come near (ADR 0001). A collapsed file shows only its header (#181, #581), which says whether the file
-     changed since the user's Stale review, or only in whitespace (#387). A hunk's row offers to
-     show the lines its gap leaves out, and the row after a file's last hunk the lines after it (#182).
+     changed since the user's Stale review, or only in whitespace (#387), and whether GitHub marks it Viewed,
+     with "Changed since viewed" beside its checkbox when it changed after the mark (#582). A hunk's row
+     offers to show the lines its gap leaves out, and the row after a file's last hunk the lines after it
+     (#182).
      Side by side, a line of context shows on both sides, and a change shows its removed rows on the left
      beside its added ones on the right (#183). A review thread takes as many rows' places under its line
      as it is tall, and the tab measures it once drawn (#184); side by side, it stays in the column of its
@@ -596,6 +598,11 @@
                     >Changed since your Review</span
                   >{:else if diff.sinceReview(file) === "whitespace_only"}<span class="since"
                     >Whitespace only</span
+                  >{/if}{@const viewed = diff.viewedOf(file)}{#if viewed !== undefined}<span class="viewed"
+                    >{#if viewed === "changed_since_viewed"}<span class="since">Changed since viewed</span
+                      >{/if}<label class="viewed-label"
+                      ><input type="checkbox" checked={viewed === "viewed"} disabled />Viewed</label
+                    ></span
                   >{/if}
               {/if}
             {:else if row?.kind === "hunk"}
@@ -795,6 +802,27 @@
   .since {
     font-weight: normal;
     color: var(--danger);
+  }
+
+  /* The file's Viewed checkbox sits at the header's right end, showing GitHub's state without changing it. */
+  .viewed {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    padding-right: 8px;
+    margin-left: auto;
+    font-weight: normal;
+    color: var(--fg-muted);
+  }
+
+  .viewed-label {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+  }
+
+  .viewed-label input {
+    margin: 0;
   }
 
   /* A file's header opens and closes it, and looks like the text around it. */

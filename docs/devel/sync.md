@@ -28,6 +28,11 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
     shows the last known checks for the current head while Offline. A rerun on the same head replaces them;
     a push that moves the head drops the old head's checks until the new head's arrive. A read-ahead that
     only wants the Conversation skips the checks.
+  - A PR's Conversation read also reads the first page of its Viewed files, and a PR with more than 100
+    files reads each further page as a step of its own
+    ([#582](https://github.com/tsugiki/tsugiki/issues/582)). The complete snapshot replaces the last in one
+    transaction with the head every page named; a head that moves between pages restarts it, and a failed
+    page leaves the last complete snapshot readable.
   - A merged or closed PR is fetched once, and then only when a refresh's poll sees its `updatedAt` move,
     so a comment on it, such as a Bot's that a backport failed, still arrives. The poll saves each changed
     Issue the database holds, whatever its state.

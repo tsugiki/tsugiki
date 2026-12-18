@@ -122,6 +122,11 @@ section's file in [devel/](devel/) says how it behaves. Read the files a ticket 
 
 - The whole PR as one list, unified or side by side, with hidden lines on demand, any file collapsible to its
   header, Generated files collapsed from the start, and the NEWS entries on top.
+- Each file header shows GitHub's Viewed checkbox at its right end, showing the state and not changing it
+  yet. A Viewed file starts collapsed, and a file Changed since viewed starts open unless it is Generated,
+  with "Changed since viewed" beside its checkbox. The Files tab's header counts Viewed files, every file
+  included. On an older diff the checkboxes hold back with the threads. Viewed has no effect on review
+  state, Needs attention, Last seen or New activity.
 - One file at a time, as an option beside the whole list.
 - A rail on the right of both tabs, with tabs of its own, each opened by its button and key. Its Files tab,
   which the Files button and `Ctrl+K F` open, holds the tree of the PR's files. Its Search tab, on

@@ -1,17 +1,28 @@
 //! The GitHub thread's own turns: what it does with a typed search's answer (#465).
 
+use std::cell::RefCell;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::mpsc;
 use std::time::Duration;
 
+use serde_json::{Value, json};
+
 use super::*;
+use crate::facts::CommitSha;
 use crate::facts::checks::{Check, CheckOutcome, PrChecks};
+use crate::facts::pull_request_content::{Viewed, ViewedSnapshot};
 use crate::facts::pull_requests::CiState;
 use crate::github::pull_request_content::ChecksRead;
-use crate::github::testing::{RATE_LIMIT, Scripted, filter_page, github};
+use crate::github::testing::{
+    RATE_LIMIT, Scripted, files_page, filter_page, github, pull_request_missing,
+    viewed_conversation, viewed_snapshot,
+};
+use crate::github::{Reply, Request, Transport, Unreachable};
 use crate::mirror::HeardRequests;
 use crate::status::testing::quiet_board;
-use crate::store::testing::OpenStore;
+use crate::store::testing::{OpenStore, refuse_bad_viewed_file};
 use crate::testing::{cpython, cpython_settings, listed};
+use crate::token::Token;
 
 /// An hour between each of the thread's questions, so only the search it is handed runs.
 const AN_HOUR: Duration = Duration::from_secs(3600);
@@ -910,6 +921,493 @@ fn online_write_drains_pending_read_backs_first() {
 }
 
 #[test]
+fn a_prs_later_viewed_pages_run_as_turns_and_save_only_the_complete_snapshot() {
+    let db = OpenStore::new("github-thread-viewed");
+    let item = Item {
+        repository: cpython(),
+        number: 7,
+    };
+    let head = "1111111111111111111111111111111111111111";
+    let first = viewed_conversation(head, &[("a.py", "VIEWED")], Some("c1"));
+    let second = files_page(
+        head,
+        json!([{ "path": "b.py", "viewerViewedState": "DISMISSED" }]),
+        Some("c2"),
+        RATE_LIMIT,
+    );
+    let third = files_page(
+        head,
+        json!([{ "path": "c.py", "viewerViewedState": "UNVIEWED" }]),
+        None,
+        RATE_LIMIT,
+    );
+    let (script, asked) = Scripted::new(vec![first, second, third]);
+    let github = github(script);
+    let (_to_github, incoming) = mpsc::channel();
+    let fetching = Fetching::new(
+        mpsc::channel().0,
+        HeardRequests::new().0,
+        Headless::default(),
+    );
+    let (refreshes, _done) = Refreshes::new(
+        Intervals {
+            status: AN_HOUR,
+            repository: AN_HOUR,
+            on_screen: AN_HOUR,
+        },
+        incoming,
+        fetching,
+        listed(vec![cpython_settings()]),
+    );
+    let mut board = quiet_board();
+    let mut syncs = Syncs::default();
+    let fetched = Fetched::PullRequest(item);
+    {
+        let read = Reading {
+            github: &github,
+            queue: &refreshes,
+            syncs: &syncs,
+        };
+        read_conversation(&mut board, &db.store, &read, &fetched).unwrap();
+    }
+
+    assert_eq!(
+        db.reader.pull_request_viewed(&cpython(), 7).unwrap(),
+        None,
+        "a partial first page isn't saved"
+    );
+    let due = Due::starting_at(Instant::now(), refreshes.intervals);
+    let turn = refreshes.next_turn(&github, &mut syncs, due);
+    let Turn::ViewedPage(job) = turn else {
+        panic!("expected a Viewed page turn, got {turn:?}");
+    };
+    {
+        let read = Reading {
+            github: &github,
+            queue: &refreshes,
+            syncs: &syncs,
+        };
+        read_viewed_page(&mut board, &db.store, &read, job).unwrap();
+    }
+    assert_eq!(
+        db.reader.pull_request_viewed(&cpython(), 7).unwrap(),
+        None,
+        "a middle page keeps the snapshot open"
+    );
+    let turn = refreshes.next_turn(&github, &mut syncs, due);
+    let Turn::ViewedPage(job) = turn else {
+        panic!("expected a second Viewed page turn, got {turn:?}");
+    };
+    let read = Reading {
+        github: &github,
+        queue: &refreshes,
+        syncs: &syncs,
+    };
+    read_viewed_page(&mut board, &db.store, &read, job).unwrap();
+
+    assert_eq!(
+        db.reader.pull_request_viewed(&cpython(), 7).unwrap(),
+        Some(viewed_snapshot(
+            head,
+            &[
+                ("a.py", Viewed::Viewed),
+                ("b.py", Viewed::ChangedSinceViewed),
+                ("c.py", Viewed::Unviewed),
+            ]
+        ))
+    );
+    let asked: Vec<(String, Value)> = asked.try_iter().collect();
+    assert_eq!(asked[0].0, "FetchPullRequestContent");
+    assert_eq!(asked[1].0, "FetchPullRequestFiles");
+    assert_eq!(asked[1].1["after"], json!("c1"));
+    assert_eq!(asked[2].0, "FetchPullRequestFiles");
+    assert_eq!(asked[2].1["after"], json!("c2"));
+    db.close();
+}
+
+#[test]
+fn a_later_viewed_page_that_fails_leaves_the_last_complete_snapshot_readable() {
+    let db = OpenStore::new("github-thread-viewed-fails");
+    let item = Item {
+        repository: cpython(),
+        number: 7,
+    };
+    let head = "1111111111111111111111111111111111111111";
+    let old = ViewedSnapshot {
+        head: CommitSha::parse(head).unwrap(),
+        files: BTreeMap::from([("a.py".to_owned(), Viewed::Viewed)]),
+    };
+    db.store
+        .save_pull_request_content(
+            &cpython(),
+            7,
+            (
+                crate::workbench::pr_view::testing::reviewed(),
+                OffsetDateTime::UNIX_EPOCH,
+            ),
+        )
+        .unwrap();
+    db.store
+        .save_pull_request_viewed(&cpython(), 7, old.clone())
+        .unwrap();
+    let first = viewed_conversation(head, &[("a.py", "UNVIEWED")], Some("c1"));
+    let failing = pull_request_missing();
+    let (script, _asked) = Scripted::new(vec![first, failing]);
+    let github = github(script);
+    let (_to_github, incoming) = mpsc::channel();
+    let fetching = Fetching::new(
+        mpsc::channel().0,
+        HeardRequests::new().0,
+        Headless::default(),
+    );
+    let (refreshes, _done) = Refreshes::new(
+        Intervals {
+            status: AN_HOUR,
+            repository: AN_HOUR,
+            on_screen: AN_HOUR,
+        },
+        incoming,
+        fetching,
+        listed(vec![cpython_settings()]),
+    );
+    let mut board = quiet_board();
+    let mut syncs = Syncs::default();
+    let fetched = Fetched::PullRequest(item);
+    {
+        let read = Reading {
+            github: &github,
+            queue: &refreshes,
+            syncs: &syncs,
+        };
+        read_conversation(&mut board, &db.store, &read, &fetched).unwrap();
+    }
+    let due = Due::starting_at(Instant::now(), refreshes.intervals);
+    let turn = refreshes.next_turn(&github, &mut syncs, due);
+    let Turn::ViewedPage(job) = turn else {
+        panic!("expected a Viewed page turn, got {turn:?}");
+    };
+    let read = Reading {
+        github: &github,
+        queue: &refreshes,
+        syncs: &syncs,
+    };
+    read_viewed_page(&mut board, &db.store, &read, job).unwrap();
+
+    assert_eq!(
+        db.reader.pull_request_viewed(&cpython(), 7).unwrap(),
+        Some(old)
+    );
+    assert!(refreshes.pending_viewed.borrow().is_empty());
+    db.close();
+}
+
+#[test]
+fn a_newer_read_replaces_a_pending_viewed_walk_and_a_complete_one_forgets_it() {
+    let db = OpenStore::new("github-thread-viewed-replace");
+    let item = Item {
+        repository: cpython(),
+        number: 7,
+    };
+    let head = "1111111111111111111111111111111111111111";
+    let first = viewed_conversation(head, &[("a.py", "VIEWED")], Some("c1"));
+    let second = viewed_conversation(head, &[("b.py", "UNVIEWED")], Some("c2"));
+    let complete = viewed_conversation(head, &[("c.py", "DISMISSED")], None);
+    let (script, _asked) = Scripted::new(vec![first, second, complete]);
+    let github = github(script);
+    let (_to_github, incoming) = mpsc::channel();
+    let fetching = Fetching::new(
+        mpsc::channel().0,
+        HeardRequests::new().0,
+        Headless::default(),
+    );
+    let (refreshes, _done) = Refreshes::new(
+        Intervals {
+            status: AN_HOUR,
+            repository: AN_HOUR,
+            on_screen: AN_HOUR,
+        },
+        incoming,
+        fetching,
+        listed(vec![cpython_settings()]),
+    );
+    let mut board = quiet_board();
+    let syncs = Syncs::default();
+    let fetched = Fetched::PullRequest(item);
+    let read = Reading {
+        github: &github,
+        queue: &refreshes,
+        syncs: &syncs,
+    };
+
+    read_conversation(&mut board, &db.store, &read, &fetched).unwrap();
+    assert_eq!(refreshes.pending_viewed.borrow().len(), 1);
+    read_conversation(&mut board, &db.store, &read, &fetched).unwrap();
+    assert_eq!(refreshes.pending_viewed.borrow().len(), 1);
+    assert_eq!(
+        db.reader.pull_request_viewed(&cpython(), 7).unwrap(),
+        None,
+        "a partial read saves no snapshot"
+    );
+    read_conversation(&mut board, &db.store, &read, &fetched).unwrap();
+
+    assert!(refreshes.pending_viewed.borrow().is_empty());
+    assert_eq!(
+        db.reader.pull_request_viewed(&cpython(), 7).unwrap(),
+        Some(ViewedSnapshot {
+            head: CommitSha::parse(head).unwrap(),
+            files: BTreeMap::from([("c.py".to_owned(), Viewed::ChangedSinceViewed)]),
+        })
+    );
+    db.close();
+}
+
+#[test]
+fn a_failed_conversation_save_keeps_the_pending_viewed_walk() {
+    let db = OpenStore::new("github-thread-viewed-save-failed-keeps-walk");
+    let item = Item {
+        repository: cpython(),
+        number: 7,
+    };
+    let head = "1111111111111111111111111111111111111111";
+    let first = viewed_conversation(head, &[("a.py", "VIEWED")], Some("c1"));
+    let failing = viewed_conversation(head, &[("bad.py", "VIEWED")], None);
+    let (script, _asked) = Scripted::new(vec![first, failing]);
+    let github = github(script);
+    let (_to_github, incoming) = mpsc::channel();
+    let fetching = Fetching::new(
+        mpsc::channel().0,
+        HeardRequests::new().0,
+        Headless::default(),
+    );
+    let (refreshes, _done) = Refreshes::new(
+        Intervals {
+            status: AN_HOUR,
+            repository: AN_HOUR,
+            on_screen: AN_HOUR,
+        },
+        incoming,
+        fetching,
+        listed(vec![cpython_settings()]),
+    );
+    let mut board = quiet_board();
+    let syncs = Syncs::default();
+    let fetched = Fetched::PullRequest(item);
+    let read = Reading {
+        github: &github,
+        queue: &refreshes,
+        syncs: &syncs,
+    };
+    read_conversation(&mut board, &db.store, &read, &fetched).unwrap();
+    assert_eq!(refreshes.pending_viewed.borrow().len(), 1);
+    refuse_bad_viewed_file(&db.store);
+
+    read_conversation(&mut board, &db.store, &read, &fetched).unwrap();
+
+    assert_eq!(
+        refreshes.pending_viewed.borrow().len(),
+        1,
+        "a store failure doesn't drop the earlier walk"
+    );
+    assert_eq!(db.reader.pull_request_viewed(&cpython(), 7).unwrap(), None);
+    db.close();
+}
+
+#[test]
+fn a_repeated_viewed_cursor_stops_without_saving() {
+    let db = OpenStore::new("github-thread-viewed-cursor");
+    let item = Item {
+        repository: cpython(),
+        number: 7,
+    };
+    let head = "1111111111111111111111111111111111111111";
+    let first = viewed_conversation(head, &[("a.py", "VIEWED")], Some("c1"));
+    let repeated = files_page(
+        head,
+        json!([{ "path": "b.py", "viewerViewedState": "UNVIEWED" }]),
+        Some("c1"),
+        RATE_LIMIT,
+    );
+    let (script, _asked) = Scripted::new(vec![first, repeated]);
+    let github = github(script);
+    let (_to_github, incoming) = mpsc::channel();
+    let fetching = Fetching::new(
+        mpsc::channel().0,
+        HeardRequests::new().0,
+        Headless::default(),
+    );
+    let (refreshes, _done) = Refreshes::new(
+        Intervals {
+            status: AN_HOUR,
+            repository: AN_HOUR,
+            on_screen: AN_HOUR,
+        },
+        incoming,
+        fetching,
+        listed(vec![cpython_settings()]),
+    );
+    let mut board = quiet_board();
+    let mut syncs = Syncs::default();
+    let fetched = Fetched::PullRequest(item);
+    {
+        let read = Reading {
+            github: &github,
+            queue: &refreshes,
+            syncs: &syncs,
+        };
+        read_conversation(&mut board, &db.store, &read, &fetched).unwrap();
+    }
+    let due = Due::starting_at(Instant::now(), refreshes.intervals);
+    let turn = refreshes.next_turn(&github, &mut syncs, due);
+    let Turn::ViewedPage(job) = turn else {
+        panic!("expected a Viewed page turn, got {turn:?}");
+    };
+    let read = Reading {
+        github: &github,
+        queue: &refreshes,
+        syncs: &syncs,
+    };
+    read_viewed_page(&mut board, &db.store, &read, job).unwrap();
+
+    assert!(refreshes.pending_viewed.borrow().is_empty());
+    assert_eq!(db.reader.pull_request_viewed(&cpython(), 7).unwrap(), None);
+    db.close();
+}
+
+#[test]
+fn a_viewed_snapshot_the_store_cannot_save_is_reported() {
+    let db = OpenStore::new("github-thread-viewed-save-fails");
+    let item = Item {
+        repository: cpython(),
+        number: 7,
+    };
+    let head = "1111111111111111111111111111111111111111";
+    let first = viewed_conversation(head, &[("a.py", "VIEWED")], Some("c1"));
+    let second = files_page(
+        head,
+        json!([{ "path": "bad.py", "viewerViewedState": "VIEWED" }]),
+        None,
+        RATE_LIMIT,
+    );
+    let (script, _asked) = Scripted::new(vec![first, second]);
+    let github = github(script);
+    let (_to_github, incoming) = mpsc::channel();
+    let fetching = Fetching::new(
+        mpsc::channel().0,
+        HeardRequests::new().0,
+        Headless::default(),
+    );
+    let (refreshes, _done) = Refreshes::new(
+        Intervals {
+            status: AN_HOUR,
+            repository: AN_HOUR,
+            on_screen: AN_HOUR,
+        },
+        incoming,
+        fetching,
+        listed(vec![cpython_settings()]),
+    );
+    let mut board = quiet_board();
+    let mut syncs = Syncs::default();
+    let fetched = Fetched::PullRequest(item);
+    {
+        let read = Reading {
+            github: &github,
+            queue: &refreshes,
+            syncs: &syncs,
+        };
+        read_conversation(&mut board, &db.store, &read, &fetched).unwrap();
+    }
+    refuse_bad_viewed_file(&db.store);
+    let due = Due::starting_at(Instant::now(), refreshes.intervals);
+    let turn = refreshes.next_turn(&github, &mut syncs, due);
+    let Turn::ViewedPage(job) = turn else {
+        panic!("expected a Viewed page turn, got {turn:?}");
+    };
+    let read = Reading {
+        github: &github,
+        queue: &refreshes,
+        syncs: &syncs,
+    };
+    read_viewed_page(&mut board, &db.store, &read, job).unwrap();
+
+    assert_eq!(db.reader.pull_request_viewed(&cpython(), 7).unwrap(), None);
+    db.close();
+}
+
+#[test]
+fn a_viewed_page_that_fails_for_all_of_github_reports_the_problem_and_stops() {
+    let db = OpenStore::new("github-thread-viewed-offline");
+    let item = Item {
+        repository: cpython(),
+        number: 7,
+    };
+    let head = "1111111111111111111111111111111111111111";
+    let first = viewed_conversation(head, &[("a.py", "VIEWED")], Some("c1"));
+    let (to_github, incoming) = mpsc::channel();
+    let transport = RepliesThenStop {
+        replies: RefCell::new(VecDeque::from([first, Err(Unreachable::Offline)])),
+        stop: to_github,
+    };
+    let github = github(transport);
+    let read = github.pull_request_content(&cpython(), 7).unwrap();
+    let ViewedRead::Partial(walk) = read.viewed else {
+        panic!("no first page walk: {:?}", read.viewed);
+    };
+    let fetching = Fetching::new(
+        mpsc::channel().0,
+        HeardRequests::new().0,
+        Headless::default(),
+    );
+    let (refreshes, _done) = Refreshes::new(
+        Intervals {
+            status: AN_HOUR,
+            repository: AN_HOUR,
+            on_screen: AN_HOUR,
+        },
+        incoming,
+        fetching,
+        listed(vec![cpython_settings()]),
+    );
+    refreshes
+        .pending_viewed
+        .borrow_mut()
+        .push_back(ViewedJob { item, walk });
+    let mut board = quiet_board();
+    let connected = Connected {
+        github,
+        syncs: Syncs::default(),
+    };
+
+    run_watch(&mut board, (&db.store, &db.reader), &refreshes, connected);
+
+    assert!(matches!(board.status().account, Account::Offline));
+    assert!(refreshes.pending_viewed.borrow().is_empty());
+    db.close();
+}
+
+#[derive(Debug)]
+struct RepliesThenStop {
+    replies: RefCell<VecDeque<Result<Reply, Unreachable>>>,
+    stop: mpsc::Sender<GitHubMessage>,
+}
+
+impl Transport for RepliesThenStop {
+    fn post(&self, _: &Token, _: &Request<'_>) -> Result<Reply, Unreachable> {
+        let reply = self
+            .replies
+            .borrow_mut()
+            .pop_front()
+            .expect("a reply for each request");
+        if self.replies.borrow().is_empty() {
+            self.stop
+                .send(GitHubMessage::Stop)
+                .map_err(|_closed| Unreachable::Offline)?;
+        }
+        reply
+    }
+}
+
+#[test]
 fn keeping_a_prs_conversation_also_keeps_its_checks() {
     let db = OpenStore::new("github-thread-checks");
     let item = Item {
@@ -941,21 +1439,31 @@ fn keeping_a_prs_conversation_also_keeps_its_checks() {
                 OffsetDateTime::UNIX_EPOCH,
                 MergeObservation::default(),
                 checks,
+                ViewedRead::Unknown,
             ))),
         )
     };
 
-    assert!(keep(&mut board, ChecksRead::Known(checks.clone())).is_some());
+    assert!(!matches!(
+        keep(&mut board, ChecksRead::Known(checks.clone())),
+        Kept::Failed
+    ));
     assert_eq!(
         db.reader.pull_request_checks(&cpython(), 7).unwrap(),
         Some(checks.clone())
     );
-    assert!(keep(&mut board, ChecksRead::NotAsked).is_some());
+    assert!(!matches!(
+        keep(&mut board, ChecksRead::NotAsked),
+        Kept::Failed
+    ));
     assert_eq!(
         db.reader.pull_request_checks(&cpython(), 7).unwrap(),
         Some(checks.clone())
     );
-    assert!(keep(&mut board, ChecksRead::Unavailable).is_some());
+    assert!(!matches!(
+        keep(&mut board, ChecksRead::Unavailable),
+        Kept::Failed
+    ));
     assert_eq!(db.reader.pull_request_checks(&cpython(), 7).unwrap(), None);
     db.close();
 }

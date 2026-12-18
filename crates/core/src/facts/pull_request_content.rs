@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use time::OffsetDateTime;
 
+use std::collections::BTreeMap;
+
 use crate::facts::CommitSha;
 use crate::facts::issue_content::{Comment, HiddenReason, IssueContent};
 use crate::facts::pull_requests::{NodeId, ReviewState};
@@ -301,6 +303,25 @@ impl ThreadLine {
         let held = u32::try_from(self.comments.len()).unwrap_or(u32::MAX);
         (self.replies + 1).saturating_sub(held)
     }
+}
+
+/// Whether GitHub marks a file of a PR as Viewed, and whether the user has changed it since they marked it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum Viewed {
+    /// The user marked the file Viewed, and it hasn't changed since.
+    Viewed,
+    /// The user hasn't marked the file Viewed.
+    Unviewed,
+    /// The user marked the file Viewed, and it has changed since.
+    ChangedSinceViewed,
+}
+
+/// The Viewed marks of every file of a PR at one head, by the file's path at that head.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ViewedSnapshot {
+    pub head: CommitSha,
+    pub files: BTreeMap<String, Viewed>,
 }
 
 /// Whether someone marked a thread resolved.

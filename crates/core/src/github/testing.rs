@@ -11,6 +11,8 @@ use tsugiki_token::testing::{gh_alone, gh_prints};
 
 use super::item::alias;
 use super::*;
+use crate::facts::CommitSha;
+use crate::facts::pull_request_content::{Viewed, ViewedSnapshot};
 use crate::facts::pull_requests::NodeId;
 use crate::read_only::WritableRepository;
 use crate::token::GhOutput;
@@ -272,6 +274,62 @@ pub fn pr_content(changes: &Value) -> Value {
         "headRefOid": "0123abc",
     });
     changed(pull_request, changes)
+}
+
+/// A Viewed snapshot at `head` with `files`, each a path and its state (#582).
+pub fn viewed_snapshot(head: &str, files: &[(&str, Viewed)]) -> ViewedSnapshot {
+    ViewedSnapshot {
+        head: CommitSha::parse(head).unwrap(),
+        files: files
+            .iter()
+            .map(|(path, state)| ((*path).to_owned(), *state))
+            .collect(),
+    }
+}
+
+/// GitHub's answer to a read of PR `number`'s files at `head`, with `nodes` and the cursor `next` of the
+/// page after it (#582).
+pub fn files_page(
+    head: &str,
+    nodes: Value,
+    next: Option<&str>,
+    rate: &str,
+) -> Result<Reply, Unreachable> {
+    answer(
+        json!({ "repository": { "pullRequest": {
+            "headRefOid": head,
+            "files": { "pageInfo": page_info(next), "nodes": nodes },
+        } } }),
+        rate,
+    )
+}
+
+/// GitHub's answer to `FetchPullRequestContent` for a PR at `head` whose first files page holds `files`,
+/// each a path and its `viewerViewedState`, and whose next files page has the cursor `next` (#582).
+pub fn viewed_conversation(
+    head: &str,
+    files: &[(&str, &str)],
+    next: Option<&str>,
+) -> Result<Reply, Unreachable> {
+    let nodes: Vec<Value> = files
+        .iter()
+        .map(|(path, state)| json!({ "path": path, "viewerViewedState": state }))
+        .collect();
+    pull_request_answer(
+        pr_content(&json!({
+            "headRefOid": head,
+            "files": { "pageInfo": page_info(next), "nodes": nodes },
+        })),
+        RATE_LIMIT,
+    )
+}
+
+/// GitHub's answer to a files read when the PR is missing.
+pub fn pull_request_missing() -> Result<Reply, Unreachable> {
+    not_found(
+        json!({ "repository": { "pullRequest": Value::Null } }),
+        json!(["repository", "pullRequest"]),
+    )
 }
 
 /// GitHub's answer to a question about one PR, such as `FetchPullRequestContent`, with the PR

@@ -210,16 +210,15 @@ pub(super) fn read_viewed(
                   WHERE repository = :repository AND number = :number ORDER BY path";
     let mut statement = connection.prepare(select)?;
     let mut files = BTreeMap::new();
-    for read in statement.query_map(asked, |row| {
-        Ok((
-            row.get::<_, String>("path")?,
-            row.get::<_, Viewed>("state")?,
-        ))
-    })? {
+    for read in statement.query_map(asked, viewed_file_in)? {
         let (path, state) = read?;
         let _ = files.insert(path, state);
     }
     Ok(Some(ViewedSnapshot { head, files }))
+}
+
+fn viewed_file_in(row: &Row<'_>) -> rusqlite::Result<(String, Viewed)> {
+    Ok((row.get("path")?, row.get("state")?))
 }
 
 /// Replaces what's kept of PR `number` with `content`, read when GitHub's `updatedAt` for it was

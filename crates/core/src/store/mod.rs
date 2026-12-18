@@ -873,9 +873,10 @@ impl Store {
         snapshot: ViewedSnapshot,
     ) -> Result<(), Error> {
         let repository = repository.clone();
-        let saved = self.call(move |connection| {
+        let save = move |connection: &mut Connection| {
             pull_request_content::save_viewed(connection, &repository, number, &snapshot)
-        })?;
+        };
+        let saved = self.call(save)?;
         saved.map_err(saying(CANT_WRITE))
     }
 
@@ -1689,9 +1690,10 @@ impl StoreReader {
         number: u32,
     ) -> Result<Option<ViewedSnapshot>, Error> {
         let repository = repository.clone();
-        let read = self.call(move |connection| {
+        let read = move |connection: &mut Connection| {
             pull_request_content::read_viewed(connection, &repository, number)
-        })?;
+        };
+        let read = self.call(read)?;
         read.map_err(saying(CANT_READ))
     }
 

@@ -462,6 +462,76 @@ it("starts a Generated file collapsed to its header, and collapses or opens any 
   expect(first.getAttribute("aria-expanded")).toBe("false");
 });
 
+it("shows a Viewed checkbox in each file header and counts Viewed files in the header", async () => {
+  const plain = { change: { kind: "lines" as const, added: 0, removed: 0 }, columns: 8 };
+  const files = [
+    diffFile("news.txt", 0, plain),
+    diffFile("logo.png", 5, { ...plain, generated: true }),
+    diffFile("ast.py", 7, plain),
+  ];
+  await shown(
+    readyFiles(rows.length, {
+      files,
+      viewed: ["viewed", "viewed", "unviewed"],
+    }),
+  );
+
+  await vi.waitFor(() => {
+    expect(lines()[0]).toBe("▸notes.txt → news.txt+1 −1Viewed");
+  });
+  const boxes = screen.getAllByRole("checkbox");
+  expect(boxes.map((box) => (box as HTMLInputElement).checked)).toEqual([true, true, false]);
+  expect(boxes.every((box) => (box as HTMLInputElement).disabled)).toBe(true);
+  expect(screen.getByText("2 of 3 viewed")).toBeTruthy();
+  expect(boxes.map((box) => box.closest(".row")?.textContent)).toEqual([
+    "▸notes.txt → news.txt+1 −1Viewed",
+    "▸logo.pngbinaryGeneratedViewed",
+    "▾ast.py+0 −0Viewed",
+  ]);
+});
+
+it("leaves a Generated file that changed since viewed collapsed and labels it", async () => {
+  const plain = { change: { kind: "lines" as const, added: 0, removed: 0 }, columns: 8 };
+  const files = [
+    diffFile("news.txt", 0, plain),
+    diffFile("logo.png", 5, { ...plain, generated: true }),
+    diffFile("ast.py", 7, plain),
+  ];
+  await shown(
+    readyFiles(rows.length, {
+      files,
+      viewed: ["unviewed", "changed_since_viewed", "unviewed"],
+    }),
+  );
+
+  await vi.waitFor(() => {
+    expect(lines()[0]).toBe("▾notes.txt → news.txt+1 −1Viewed");
+  });
+  const logo = screen.getByRole("button", { name: "▸logo.png" }).closest(".row");
+  expect(logo?.textContent).toBe("▸logo.pngbinaryGeneratedChanged since viewedViewed");
+  const boxes = within(logo as HTMLElement).getAllByRole("checkbox");
+  expect(boxes.map((box) => (box as HTMLInputElement).checked)).toEqual([false]);
+  expect(screen.getByText("0 of 3 viewed")).toBeTruthy();
+});
+
+it("shows no Viewed checkboxes or count while the snapshot is unknown or held back", async () => {
+  const files = [diffFile("news.txt", 0), diffFile("logo.png", 5), diffFile("ast.py", 7)];
+  await shown(ready(rows.length, { files }));
+  expect(screen.queryAllByRole("checkbox")).toEqual([]);
+  expect(screen.queryByText(/viewed$/)).toBeNull();
+
+  cleanup();
+  await shown(
+    readyFiles(rows.length, {
+      files,
+      viewed: ["viewed", "viewed", "unviewed"],
+      threads: { kind: "held_back", newer: "def5678def", count: 0 },
+    }),
+  );
+  expect(screen.queryAllByRole("checkbox")).toEqual([]);
+  expect(screen.queryByText(/viewed$/)).toBeNull();
+});
+
 it("says in their headers which files changed since a Stale review, and starts the rest folded", async () => {
   const plain = { change: { kind: "lines" as const, added: 0, removed: 0 }, columns: 8 };
   const files = [

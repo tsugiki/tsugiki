@@ -212,6 +212,7 @@ export const readyFiles = (rows: number, more: Partial<Omit<ReadyFiles, "state">
   rows,
   news: [],
   threads: { kind: "shown", threads: [] },
+  viewed: null,
   ...more,
 });
 

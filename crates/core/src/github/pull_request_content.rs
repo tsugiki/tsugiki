@@ -1,7 +1,7 @@
 //! A PR's Conversation: its description and recent comments, and its Reviews with a line for each thread a
 //! Review started (#156). Files shows the threads themselves under their code (#184).
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Deserializer};
 use serde_json::json;
@@ -10,6 +10,7 @@ use time::OffsetDateTime;
 use super::checks::{self, DetailedLastCommitWire};
 use super::issue_content::{IssueWire, MinimizedWire, Thread, big_int};
 use super::pull_requests::{Nodes, Person, RateLimit};
+use super::refresh::PageInfo;
 use super::{GitHub, RATE_LIMIT_FIELDS, Request, Selection};
 use crate::error::{Error, ErrorKind};
 use crate::facts::CommitSha;
@@ -18,7 +19,7 @@ use crate::facts::issue_content::Comment;
 use crate::facts::pull_request_content::{
     Anchor, DiffHunk, Opening, PullRequestContent, Resolution, Review, ReviewId, Side, Subject,
     Submission, ThreadComment, ThreadCommentId, ThreadId, ThreadLine, ThreadPermissions,
-    ThreadState,
+    ThreadState, Viewed, ViewedSnapshot,
 };
 use crate::facts::pull_requests::{MergeObservation, MergeableState, ReviewState};
 use crate::repository::RepositoryName;
@@ -33,10 +34,11 @@ pub(crate) const THREAD_STATE: Selection<'static> = Selection {
     fragments: THREAD_STATE_FRAGMENT,
 };
 
-/// The Reviews and threads the Conversation reads beside the comments. The last 100 Reviews and the last 100
-/// threads, with the first 100 comments of each, cost GitHub about 104 requests: one point (ADR 0015). GitHub
-/// counts a request for each thread's comments, however many it gives. Each reply in a thread is a Review of
-/// its own on GitHub, so a busy PR needs all 100 to hold the Reviews worth showing.
+/// The Reviews, threads, and first page of files the Conversation reads beside the comments. The last 100
+/// Reviews and the last 100 threads, with the first 100 comments of each, cost GitHub about 104 requests:
+/// one point (ADR 0015). GitHub counts a request for each thread's comments, however many it gives. Each
+/// reply in a thread is a Review of its own on GitHub, so a busy PR needs all 100 to hold the Reviews worth
+/// showing. A PR with more than 100 files reads its further pages as steps of their own.
 pub(super) const REVIEW_FIELDS: &str = " updatedAt baseRefOid headRefOid mergeable \
      reviews(last: 100) { totalCount nodes { id \
      fullDatabaseId author { login } state submittedAt bodyHTML \
@@ -45,7 +47,8 @@ pub(super) const REVIEW_FIELDS: &str = " updatedAt baseRefOid headRefOid mergeab
      diffSide subjectType isOutdated comments(first: 100) { \
      totalCount nodes { fullDatabaseId pullRequestReview { id } \
      author { login } createdAt bodyHTML bodyText isMinimized \
-     minimizedReason diffHunk } } } }";
+     minimizedReason diffHunk } } } } \
+     files(first: 100) { pageInfo { hasNextPage endCursor } nodes { path viewerViewedState } }";
 
 /// The longest start of a thread's first comment that Tsugiki keeps. The line cuts it again to fit the
 /// pane.
@@ -180,6 +183,176 @@ struct ThreadsWire {
     nodes: Vec<Option<ThreadWire>>,
 }
 
+/// GitHub's `viewerViewedState` of a file of a PR.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+enum ViewedStateWire {
+    Viewed,
+    Unviewed,
+    /// The user marked the file Viewed, and it has changed since.
+    Dismissed,
+}
+
+impl From<ViewedStateWire> for Viewed {
+    fn from(state: ViewedStateWire) -> Self {
+        match state {
+            ViewedStateWire::Viewed => Self::Viewed,
+            ViewedStateWire::Unviewed => Self::Unviewed,
+            ViewedStateWire::Dismissed => Self::ChangedSinceViewed,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FileWire {
+    path: String,
+    viewer_viewed_state: ViewedStateWire,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FilesWire {
+    page_info: PageInfo,
+    nodes: Vec<Option<FileWire>>,
+}
+
+/// The Viewed state of each file in `nodes`, by its path.
+fn viewed_files(nodes: Vec<Option<FileWire>>) -> BTreeMap<String, Viewed> {
+    nodes
+        .into_iter()
+        .flatten()
+        .map(|file| (file.path, Viewed::from(file.viewer_viewed_state)))
+        .collect()
+}
+
+/// What a Conversation read learned of the PR's Viewed files (#582).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ViewedRead {
+    /// The read didn't ask for Viewed marks, or GitHub gave no usable head.
+    Unknown,
+    /// Every file page of one head was read.
+    Complete(ViewedSnapshot),
+    /// The first page was read, and more pages remain.
+    Partial(ViewedWalk),
+}
+
+/// A snapshot of a PR's Viewed files being built across pages at one head.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ViewedWalk {
+    head: CommitSha,
+    files: BTreeMap<String, Viewed>,
+    after: Option<String>,
+    seen: HashSet<String>,
+}
+
+/// The next request of a [`ViewedWalk`], or the end of one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ViewedStep {
+    /// Read another page at `after`, or the first page at the snapshot's head when it has no cursor.
+    More(ViewedWalk),
+    /// Every page was read, and the snapshot is complete.
+    Done(ViewedSnapshot),
+}
+
+/// What advancing a [`ViewedWalk`] by one page gave.
+enum Advance {
+    More(ViewedWalk),
+    Done(ViewedSnapshot),
+    /// GitHub gave the same cursor twice, so the walk stopped without a snapshot.
+    Stopped,
+}
+
+/// A page of a PR's files as GitHub gave it, with the PR's head at that read.
+#[derive(Debug)]
+pub(crate) struct ViewedPage {
+    head: CommitSha,
+    files: BTreeMap<String, Viewed>,
+    next: Option<String>,
+}
+
+impl ViewedWalk {
+    /// Reads this walk's next page from GitHub and advances it by that answer (#582). Gives `None` when
+    /// GitHub won't give this PR another page or repeats a cursor, which the log says.
+    pub(crate) fn read_next(
+        &self,
+        github: &GitHub,
+        repository: &RepositoryName,
+        number: u32,
+    ) -> Result<Option<ViewedStep>, Error> {
+        let after = self.after.clone();
+        let page = match github.pull_request_files_page(repository, number, after.as_deref()) {
+            Ok(page) => page,
+            Err(problem) if !problem.kind.speaks_for_all_of_github() => {
+                log::warn!(
+                    "GitHub wouldn't give PR #{number}'s Viewed files: {}",
+                    problem.message
+                );
+                return Ok(None);
+            }
+            Err(problem) => return Err(problem),
+        };
+        match self.advance(page) {
+            Advance::More(walk) => Ok(Some(ViewedStep::More(walk))),
+            Advance::Done(snapshot) => Ok(Some(ViewedStep::Done(snapshot))),
+            Advance::Stopped => {
+                log::warn!("GitHub gave PR #{number} the same Viewed files cursor twice");
+                Ok(None)
+            }
+        }
+    }
+
+    fn advance(&self, page: ViewedPage) -> Advance {
+        if page.head != self.head {
+            return Advance::More(Self {
+                head: page.head,
+                files: BTreeMap::new(),
+                after: None,
+                seen: HashSet::new(),
+            });
+        }
+        let mut files = self.files.clone();
+        files.extend(page.files);
+        let Some(cursor) = page.next else {
+            return Advance::Done(ViewedSnapshot {
+                head: self.head.clone(),
+                files,
+            });
+        };
+        let mut seen = self.seen.clone();
+        if !seen.insert(cursor.clone()) {
+            return Advance::Stopped;
+        }
+        Advance::More(Self {
+            head: self.head.clone(),
+            files,
+            after: Some(cursor),
+            seen,
+        })
+    }
+}
+
+/// What first `files` page of a PR at `head` says of its Viewed files.
+fn first_viewed(head: &str, files: Option<FilesWire>) -> ViewedRead {
+    let Some(files) = files else {
+        return ViewedRead::Unknown;
+    };
+    let Some(head) = CommitSha::parse(head) else {
+        return ViewedRead::Unknown;
+    };
+    let FilesWire { page_info, nodes } = files;
+    let files = viewed_files(nodes);
+    match page_info.next() {
+        None => ViewedRead::Complete(ViewedSnapshot { head, files }),
+        Some(cursor) => ViewedRead::Partial(ViewedWalk {
+            head,
+            files,
+            after: Some(cursor.clone()),
+            seen: HashSet::from([cursor]),
+        }),
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct PullRequestWire {
@@ -194,6 +367,8 @@ pub(super) struct PullRequestWire {
     mergeable: Option<MergeableState>,
     reviews: ReviewsWire,
     review_threads: ThreadsWire,
+    #[serde(default)]
+    files: Option<FilesWire>,
     #[serde(default)]
     last_commit: Option<Nodes<DetailedLastCommitWire>>,
 }
@@ -361,6 +536,8 @@ pub struct PullRequestRead {
     pub merge: MergeObservation,
     /// The PR head's checks, or why the read has none.
     pub checks: ChecksRead,
+    /// What the read learned of which files GitHub has as Viewed (#582).
+    pub viewed: ViewedRead,
     pub rate_limit: RateLimit,
 }
 
@@ -459,6 +636,7 @@ impl GitHub {
         let (mut wire, mut rate_limit): (PullRequestWire, RateLimit) =
             self.conversation(thread, repository, number)?;
         let updated_at = wire.updated_at;
+        let viewed = first_viewed(&wire.head_ref_oid, wire.files.take());
         let merge = MergeObservation {
             head: CommitSha::parse(&wire.head_ref_oid),
             base: wire.base_ref_oid.as_deref().and_then(CommitSha::parse),
@@ -487,7 +665,60 @@ impl GitHub {
             content: wire.into(),
             merge,
             checks,
+            viewed,
             rate_limit,
+        })
+    }
+
+    /// The next page of PR `number`'s files after `after`, or its first page when `after` is nothing.
+    pub(crate) fn pull_request_files_page(
+        &self,
+        repository: &RepositoryName,
+        number: u32,
+        after: Option<&str>,
+    ) -> Result<ViewedPage, Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Holder {
+            pull_request: Option<PageWire>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct PageWire {
+            head_ref_oid: String,
+            files: FilesWire,
+        }
+        #[derive(Deserialize)]
+        struct Data {
+            repository: Holder,
+        }
+        let Data { repository: holder } = self.query(&Request {
+            operation: FETCH_PULL_REQUEST_FILES,
+            query: files_page_query().into(),
+            variables: json!({
+                "owner": repository.owner(),
+                "name": repository.name(),
+                "number": number,
+                "after": after,
+            }),
+        })?;
+        let Some(pull_request) = holder.pull_request else {
+            return Err(Error::new(
+                ErrorKind::NotFound,
+                &format!("GitHub has no PR #{number} in {repository}."),
+            ));
+        };
+        let Some(head) = CommitSha::parse(&pull_request.head_ref_oid) else {
+            return Err(Error::new(
+                ErrorKind::QueryRefused,
+                "GitHub returned no valid head of the PR's files.",
+            ));
+        };
+        let FilesWire { page_info, nodes } = pull_request.files;
+        Ok(ViewedPage {
+            head,
+            files: viewed_files(nodes),
+            next: page_info.next(),
         })
     }
 
@@ -531,6 +762,19 @@ impl GitHub {
         }
         Some(read.checks)
     }
+}
+
+/// The operation that reads a further page of a PR's files (#582).
+const FETCH_PULL_REQUEST_FILES: &str = "FetchPullRequestFiles";
+
+/// Reads one page of PR `number`'s files after `after`, with the PR's head at that read.
+fn files_page_query() -> String {
+    format!(
+        "query {FETCH_PULL_REQUEST_FILES}($owner: String!, $name: String!, $number: Int!, $after: String) {{ \
+         repository(owner: $owner, name: $name) {{ pullRequest(number: $number) {{ headRefOid \
+         files(first: 100, after: $after) {{ pageInfo {{ hasNextPage endCursor }} \
+         nodes {{ path viewerViewedState }} }} }} }} {RATE_LIMIT_FIELDS} }}"
+    )
 }
 
 /// The repository, head and first page that reading a PR's remaining check pages needs, with where to put

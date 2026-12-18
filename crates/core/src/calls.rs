@@ -20,7 +20,7 @@ use crate::disk::FolderSize;
 use crate::error::{Error, ErrorKind};
 use crate::facts::CommitSha;
 use crate::facts::activity::{ActionHistory, ActionHistoryPage, ItemKey, ShowMuted};
-use crate::facts::pull_request_content::{ThreadAction, ThreadId};
+use crate::facts::pull_request_content::{ThreadAction, ThreadId, Viewed};
 use crate::facts::pull_requests::HeadInMirror;
 use crate::facts::unsent::{COMMENT_BODY_MAX_BYTES, UnsentKey, UnsentRevision};
 pub use crate::fetching::{
@@ -810,11 +810,13 @@ pub enum PrFiles {
     },
     /// Tsugiki doesn't know the PR's head, and the read of the Conversation that names it failed for `why`.
     Unread { why: ItemUnread },
-    /// The diff, whose rows the window asks for by number.
+    /// The diff, whose rows the window asks for by number, with the threads it shows and each file's Viewed
+    /// mark when the stored snapshot matches its head.
     Ready {
         #[serde(flatten)]
         diff: ShownDiff,
         threads: DiffThreads,
+        viewed: Option<Vec<Viewed>>,
     },
 }
 
@@ -936,25 +938,38 @@ impl PullRequestWork<'_> {
                     count: threads,
                     fetch,
                 };
-                self.ready(repository, diff, threads)
+                self.ready(repository, diff, (threads, None))
             }
-            FilesRead::Held { diff, threads } => {
+            FilesRead::Held {
+                diff,
+                threads,
+                viewed,
+            } => {
                 fetching.pull_request_opened(repository.clone(), number, HeadInMirror::Held);
-                self.ready(repository, diff, DiffThreads::Shown { threads })
+                self.ready(repository, diff, (DiffThreads::Shown { threads }, viewed))
             }
         })
     }
 
     /// The diff on show is the PR on screen: its Lookup checkout moves to the diff's ends, where text search
     /// looks for them, and ty opens its Python files.
-    fn ready(&self, repository: &RepositoryName, diff: ShownDiff, threads: DiffThreads) -> PrFiles {
+    fn ready(
+        &self,
+        repository: &RepositoryName,
+        diff: ShownDiff,
+        (threads, viewed): (DiffThreads, Option<Vec<Viewed>>),
+    ) -> PrFiles {
         let at = LookupAt {
             base: diff.base.clone(),
             head: diff.head.clone(),
         };
         self.fetching.look_up(repository.clone(), at.clone());
         self.definitions.opened(repository.clone(), at, &diff.files);
-        PrFiles::Ready { diff, threads }
+        PrFiles::Ready {
+            diff,
+            threads,
+            viewed,
+        }
     }
 }
 

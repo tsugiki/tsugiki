@@ -13,8 +13,9 @@
 // doesn't make the tab ask, so a ref GitHub leaves where it is starts no loop of fetches. The tab shows all
 // the files one under the other, or one file at a time, as `[diff] files` opens every PR and the user
 // switches the PR on show (#605). While the user's Review is a Stale review, each file says whether it
-// changed since, and those it left unchanged start collapsed too (#387). A click or a double-click picks a
-// word on a line of code, for Go to definition (#437).
+// changed since, and those it left unchanged start collapsed too (#387). A file GitHub marks as Viewed
+// starts collapsed, and shows its Viewed state in its header (#582). A click or a double-click picks a word
+// on a line of code, for Go to definition (#437).
 import { untrack } from "svelte";
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { Channel } from "$lib/data/channel";
@@ -45,6 +46,7 @@ import {
   type PrFiles_Serialize,
   type Span,
   type Unfetched,
+  type Viewed,
   type Waiting,
   type YourReview,
 } from "$lib/data/bindings";
@@ -1106,14 +1108,45 @@ export class PrFilesState {
     });
   }
 
-  /** Whether the file at `file` among the diff's files shows only its header: a Generated file starts so,
-   * and so does one unchanged since the user's Stale review (#387). The rest start open, and the user's
-   * toggle sets either until the PR opens again. */
+  /** Whether the file at `file` among the diff's files shows only its header: a Generated file starts so, and
+   * so does one GitHub marks as Viewed, and one unchanged since the user's Stale review (#387, #582). A file
+   * Changed since viewed starts open unless Generated. The rest start open, and the user's toggle sets either
+   * until the PR opens again. */
   collapsed(file: number): boolean {
     const view = this.view;
     const shown = view?.state === "ready" ? view.files[file] : undefined;
     if (shown === undefined) return false;
-    return this.#chosen.get(file) ?? (shown.generated || this.sinceReview(file) === "unchanged");
+    const chosen = this.#chosen.get(file);
+    if (chosen !== undefined) return chosen;
+    if (shown.generated) return true;
+    const viewed = this.viewedOf(file);
+    if (viewed === "viewed") return true;
+    if (viewed === "changed_since_viewed") return false;
+    return this.sinceReview(file) === "unchanged";
+  }
+
+  /** GitHub's Viewed state of the file at `file` among the diff's files, when the stored snapshot matches
+   * the diff's head (#582). Nothing while Tsugiki has no complete snapshot for that head. */
+  viewedOf(file: number): Viewed | undefined {
+    const view = this.view;
+    return view?.state === "ready" && this.heldBack === undefined
+      ? (view.viewed?.[file] ?? undefined)
+      : undefined;
+  }
+
+  /** How many files of the diff GitHub marks as Viewed, of how many there are, when the stored snapshot
+   * matches the diff's head (#582). Counts every file, Generated files included. */
+  get viewedSummary(): { viewed: number; total: number } | undefined {
+    const view = this.view;
+    if (
+      view?.state !== "ready" ||
+      this.heldBack !== undefined ||
+      view.viewed === null ||
+      view.viewed === undefined
+    )
+      return undefined;
+    const viewed = view.viewed.filter((state) => state === "viewed").length;
+    return { viewed, total: view.files.length };
   }
 
   /** Collapses the file at `file` to its header, or opens it. */

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use tsugiki_test_git::{git, run_git};
@@ -6,7 +7,7 @@ use super::testing::World;
 use super::*;
 use crate::diff::testing::Mirrored;
 use crate::diff::{MirrorDiff, TreeRow};
-use crate::facts::pull_request_content::{Side, Subject, ThreadCommentId};
+use crate::facts::pull_request_content::{Side, Subject, ThreadCommentId, Viewed, ViewedSnapshot};
 
 impl World {
     /// What the Mirror holds of PR 7's head, as opening the PR finds.
@@ -84,6 +85,77 @@ fn a_pr_stored_with_no_head_takes_the_one_its_conversation_names() {
     };
     assert_eq!((diff.head, diff.base), (mirrored.head.clone(), whole.base));
     assert_eq!(world.head_in_mirror(), Some(HeadInMirror::Held));
+    world.finish();
+}
+
+#[test]
+fn a_viewed_snapshot_matches_files_by_their_path_at_the_head_only_for_that_head() {
+    let world = World::new("viewed");
+    let mirrored = Mirrored::new("pr-files-viewed");
+    let head = mirrored.head.clone();
+    world.mirrors(&mirrored);
+    world.has_pr(Some(head.clone()), "main");
+    world.has_conversation(Some(head.clone()));
+    let files = BTreeMap::from([
+        ("Doc/news.txt".to_owned(), Viewed::Viewed),
+        ("Doc/notes.txt".to_owned(), Viewed::Unviewed),
+        ("Lib/ast.py".to_owned(), Viewed::ChangedSinceViewed),
+    ]);
+    world
+        .view
+        .db
+        .store
+        .save_pull_request_viewed(
+            &world.repository(),
+            7,
+            ViewedSnapshot {
+                head: head.clone(),
+                files,
+            },
+        )
+        .unwrap();
+
+    let read = world.read().unwrap();
+    let FilesRead::Held { diff, viewed, .. } = read else {
+        panic!("no diff in {read:?}");
+    };
+    let viewed = viewed.unwrap();
+    assert_eq!(viewed.len(), diff.files.len());
+    let state = |path: &str| {
+        let at = diff
+            .files
+            .iter()
+            .position(|file| file.path == path)
+            .unwrap_or_else(|| panic!("no file at {path}"));
+        viewed[at]
+    };
+    assert_eq!(
+        state("Doc/news.txt"),
+        Viewed::Viewed,
+        "a renamed file matches its new path, not its old one"
+    );
+    assert_eq!(state("Lib/ast.py"), Viewed::ChangedSinceViewed);
+    assert_eq!(
+        state("Tools/run.sh"),
+        Viewed::Unviewed,
+        "a file missing from the snapshot is unviewed"
+    );
+
+    let other = ViewedSnapshot {
+        head: elsewhere().commit,
+        files: BTreeMap::from([("Doc/news.txt".to_owned(), Viewed::Viewed)]),
+    };
+    world
+        .view
+        .db
+        .store
+        .save_pull_request_viewed(&world.repository(), 7, other)
+        .unwrap();
+    let read = world.read().unwrap();
+    let FilesRead::Held { viewed, .. } = read else {
+        panic!("no diff in {read:?}");
+    };
+    assert_eq!(viewed, None, "a snapshot of another head is held back");
     world.finish();
 }
 
@@ -321,6 +393,7 @@ fn a_head_in_the_mirror_shows_its_files_and_each_chunk_of_rows() {
             news: read.news,
         },
         threads: Vec::new(),
+        viewed: None,
     };
     assert_eq!(files, expected);
     assert_eq!(rows, whole.rows(0..3));
@@ -584,6 +657,7 @@ fn a_pr_moved_to_another_branch_shows_its_diff_against_that_branch() {
             news: Vec::new(),
         },
         threads: Vec::new(),
+        viewed: None,
     };
     assert_ne!(before, Some(expected.clone()));
     assert_eq!(world.read(), Some(expected));
@@ -618,6 +692,7 @@ fn ready(head: CommitSha, read: MirrorDiff) -> FilesRead {
             news: read.news,
         },
         threads: Vec::new(),
+        viewed: None,
     }
 }
 

@@ -13,7 +13,7 @@ use crate::facts::CommitSha;
 use crate::facts::issue_content::Comment;
 use crate::facts::pull_request_content::{
     DiffHunk, Opening, PullRequestContent, Review, Side, Subject, ThreadComment, ThreadId,
-    ThreadLine, ThreadPermissions, ThreadState,
+    ThreadLine, ThreadPermissions, ThreadState, Viewed, ViewedSnapshot,
 };
 use crate::facts::pull_requests::{MergeObservation, PrHead, ReviewState, ReviewedCommit};
 use crate::repository::RepositoryName;
@@ -116,6 +116,110 @@ pub(super) const THREAD_PERMISSIONS: &str = "
     ALTER TABLE review_threads ADD COLUMN can_resolve INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE review_threads ADD COLUMN can_unresolve INTEGER NOT NULL DEFAULT 0;
 ";
+
+/// The Viewed marks of each file of a PR at one head, which GitHub gives (#582). A complete snapshot keeps
+/// its head beside the state of each path at that head; a PR read before this has none until the next read.
+pub(super) const VIEWED_FILES: &str = "
+    CREATE TABLE pr_viewed (
+        repository TEXT NOT NULL COLLATE NOCASE,
+        number INTEGER NOT NULL,
+        head_sha TEXT NOT NULL,
+        PRIMARY KEY (repository, number),
+        FOREIGN KEY (repository, number) REFERENCES issue_content (repository, number)
+    ) WITHOUT ROWID;
+    CREATE TABLE pr_viewed_files (
+        repository TEXT NOT NULL COLLATE NOCASE,
+        number INTEGER NOT NULL,
+        path TEXT NOT NULL,
+        state TEXT NOT NULL,
+        PRIMARY KEY (repository, number, path),
+        FOREIGN KEY (repository, number) REFERENCES pr_viewed (repository, number)
+    ) WITHOUT ROWID;
+";
+
+/// Replaces PR `number`'s Viewed snapshot with `snapshot` in one transaction, and clears the read-ahead
+/// this snapshot finishes. Leaves the last snapshot as it was if the transaction fails.
+pub(super) fn save_viewed(
+    connection: &mut Connection,
+    repository: &RepositoryName,
+    number: u32,
+    snapshot: &ViewedSnapshot,
+) -> rusqlite::Result<()> {
+    let transaction = connection.transaction()?;
+    let asked = named_params! { ":repository": repository, ":number": number };
+    transaction
+        .execute(
+            "DELETE FROM pr_viewed_files WHERE repository = :repository AND number = :number",
+            asked,
+        )
+        .map(drop)?;
+    transaction
+        .execute(
+            "DELETE FROM pr_viewed WHERE repository = :repository AND number = :number",
+            asked,
+        )
+        .map(drop)?;
+    transaction
+        .execute(
+            "INSERT INTO pr_viewed (repository, number, head_sha)
+             VALUES (:repository, :number, :head_sha)",
+            named_params! {
+                ":repository": repository,
+                ":number": number,
+                ":head_sha": snapshot.head,
+            },
+        )
+        .map(drop)?;
+    for (path, state) in &snapshot.files {
+        transaction
+            .execute(
+                "INSERT INTO pr_viewed_files (repository, number, path, state)
+                 VALUES (:repository, :number, :path, :state)",
+                named_params! {
+                    ":repository": repository,
+                    ":number": number,
+                    ":path": path,
+                    ":state": *state,
+                },
+            )
+            .map(drop)?;
+    }
+    sync_state::forget_read_ahead_of(&transaction, repository, number)?;
+    transaction.commit()
+}
+
+/// The Viewed snapshot kept for PR `number`, once Tsugiki has fetched every page of it. Nothing, for a PR
+/// whose snapshot isn't there yet.
+pub(super) fn read_viewed(
+    connection: &Connection,
+    repository: &RepositoryName,
+    number: u32,
+) -> rusqlite::Result<Option<ViewedSnapshot>> {
+    let asked = named_params! { ":repository": repository, ":number": number };
+    let head: Option<CommitSha> = connection
+        .query_row(
+            "SELECT head_sha FROM pr_viewed WHERE repository = :repository AND number = :number",
+            asked,
+            |row| row.get("head_sha"),
+        )
+        .optional()?;
+    let Some(head) = head else {
+        return Ok(None);
+    };
+    let select = "SELECT path, state FROM pr_viewed_files \
+                  WHERE repository = :repository AND number = :number ORDER BY path";
+    let mut statement = connection.prepare(select)?;
+    let mut files = BTreeMap::new();
+    for read in statement.query_map(asked, viewed_file_in)? {
+        let (path, state) = read?;
+        let _ = files.insert(path, state);
+    }
+    Ok(Some(ViewedSnapshot { head, files }))
+}
+
+fn viewed_file_in(row: &Row<'_>) -> rusqlite::Result<(String, Viewed)> {
+    Ok((row.get("path")?, row.get("state")?))
+}
 
 /// Replaces what's kept of PR `number` with `content`, read when GitHub's `updatedAt` for it was
 /// `updated_at`, and applies its mergeability observation `merge`, in one transaction.

@@ -162,6 +162,10 @@
       {#if files.notice !== undefined}
         <span class="notice" role="status">{files.notice}</span>
       {/if}
+      {#if files.viewedSummary !== undefined}
+        {@const summary = files.viewedSummary}
+        <span class="count">{`${String(summary.viewed)} of ${String(summary.total)} viewed`}</span>
+      {/if}
       <div class="switch" role="group" aria-label="Files">
         {@render segment("all", "All files")}{@render segment("one", "One file")}
       </div>

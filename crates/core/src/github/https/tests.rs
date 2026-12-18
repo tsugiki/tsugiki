@@ -44,6 +44,23 @@ fn a_graphql_body_holds_the_query_and_its_variables() {
     );
 }
 
+/// The recording files under `dir`, including those in a folder for one PR's separate recordings.
+fn recordings_in(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut files: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .flat_map(|path| {
+            if path.is_dir() {
+                recordings_in(&path)
+            } else {
+                vec![path]
+            }
+        })
+        .collect();
+    files.sort();
+    files
+}
+
 #[test]
 fn each_recorded_request_passes_the_token_crates_check_for_its_operation() {
     let mut checked = 0;
@@ -64,8 +81,7 @@ fn each_recorded_request_passes_the_token_crates_check_for_its_operation() {
             write.query(selection).unwrap(),
         )
     });
-    for entry in std::fs::read_dir(crate::testing::recordings()).unwrap() {
-        let path = entry.unwrap().path();
+    for path in recordings_in(&crate::testing::recordings()) {
         let recording: Value =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let query = recording["query"].as_str().unwrap();

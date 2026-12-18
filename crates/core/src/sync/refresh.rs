@@ -19,6 +19,7 @@ use crate::facts::issues::IssueFacts;
 use crate::facts::pull_requests::{NodeId, PrState, PullRequestFacts};
 use crate::filters::FilterQuery;
 use crate::github::filters::{FilterHit, FilterPage};
+use crate::github::pull_request_content::{ViewedRead, ViewedStep, ViewedWalk};
 use crate::github::pull_requests::PrFetch;
 use crate::github::refresh::{ChangedPr, Etag, ListCheck, ListPlace, PollRequest};
 use crate::links::{BackportKind, MergeCommits, backport_of};
@@ -670,6 +671,11 @@ pub(super) fn read_ahead(
     repository: &RepositorySettings,
 ) -> Result<Moved, Error> {
     let wanted = to_read_ahead(link, repository)?;
+    if let Some((number, walk)) = ahead.viewed.take()
+        && wanted.contains(&number)
+    {
+        return read_viewed_page(link, ahead, number, walk);
+    }
     let Some(number) = wanted.difference(&ahead.tried).next().copied() else {
         return Ok((Step::Finished, None));
     };
@@ -678,11 +684,31 @@ pub(super) fn read_ahead(
         .pull_request_conversation(link.repository, number)
     {
         Ok(read) => {
+            let crate::github::pull_request_content::PullRequestRead {
+                content,
+                updated_at,
+                merge,
+                viewed,
+                ..
+            } = read;
             drop(link.store.save_pull_request_read(
                 link.repository,
                 number,
-                (read.content, read.updated_at, read.merge),
+                (content, updated_at, merge),
             )?);
+            match viewed {
+                ViewedRead::Complete(snapshot) => {
+                    link.store
+                        .save_pull_request_viewed(link.repository, number, snapshot)?;
+                }
+                ViewedRead::Partial(walk) => {
+                    // Hold the debt until the walk finishes, so a later step checks the rules again and a
+                    // PR view that read the PR meanwhile takes over its walk.
+                    link.store.owe_read_ahead(link.repository, vec![number])?;
+                    ahead.viewed = Some((number, walk));
+                }
+                ViewedRead::Unknown => {}
+            }
             Step::Saved {
                 touched: vec![number],
             }
@@ -698,6 +724,40 @@ pub(super) fn read_ahead(
     };
     ahead.tried.extend([number]);
     Ok((step, None))
+}
+
+/// Reads one further page of PR `number`'s Viewed files (#582). A page that fails leaves the last complete
+/// snapshot readable, and the walk stops. A head that moved starts over at the new head.
+fn read_viewed_page(
+    link: &Link<'_>,
+    ahead: &mut Ahead,
+    number: u32,
+    walk: ViewedWalk,
+) -> Result<Moved, Error> {
+    let step = match walk.read_next(link.github, link.repository, number) {
+        Ok(Some(step)) => step,
+        Ok(None) => return Ok((Step::Searched, None)),
+        Err(problem) => {
+            ahead.viewed = Some((number, walk));
+            return Err(problem);
+        }
+    };
+    match step {
+        ViewedStep::More(walk) => {
+            ahead.viewed = Some((number, walk));
+            Ok((Step::Searched, None))
+        }
+        ViewedStep::Done(snapshot) => {
+            link.store
+                .save_pull_request_viewed(link.repository, number, snapshot)?;
+            Ok((
+                Step::Saved {
+                    touched: vec![number],
+                },
+                None,
+            ))
+        }
+    }
 }
 
 #[cfg(test)]

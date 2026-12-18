@@ -636,6 +636,85 @@ it("starts a Generated file collapsed, asks for none of its rows, and opens it o
   expect(files.collapsed(1)).toBe(true);
 });
 
+it("starts Viewed files collapsed, opens Changed since viewed, and summarizes the Viewed files", async () => {
+  const files = [
+    diffFile("Lib/ast.py", 0),
+    diffFile("Lib/os.py", 10),
+    diffFile("Python/generated_cases.c.h", 20, { generated: true }),
+    diffFile("Lib/news.py", 30),
+  ];
+  const answer = readyFiles(60, {
+    head: "abc",
+    base: "base",
+    files,
+    viewed: ["viewed", "changed_since_viewed", "changed_since_viewed", "unviewed"],
+  });
+  const state = await loaded(answer);
+
+  expect([0, 1, 2, 3].map((at) => state.collapsed(at))).toEqual([true, false, true, false]);
+  expect([0, 1, 2, 3].map((at) => state.viewedOf(at))).toEqual([
+    "viewed",
+    "changed_since_viewed",
+    "changed_since_viewed",
+    "unviewed",
+  ]);
+  expect(state.viewedSummary).toEqual({ viewed: 1, total: 4 });
+
+  state.toggle(0);
+  expect(state.collapsed(0)).toBe(false);
+  state.toggle(1);
+  expect(state.collapsed(1)).toBe(true);
+});
+
+it("counts a Generated file GitHub marks Viewed, and leaves Viewed unknown while held back", async () => {
+  const files = [diffFile("Lib/ast.py", 0, { generated: true }), diffFile("Lib/os.py", 10)];
+  const state = await loaded(
+    readyFiles(20, { head: "abc", base: "base", files, viewed: ["viewed", "unviewed"] }),
+  );
+  expect(state.viewedSummary).toEqual({ viewed: 1, total: 2 });
+  expect(state.collapsed(0)).toBe(true);
+
+  const olderFiles = [diffFile("Lib/ast.py", 0), diffFile("Lib/os.py", 10)];
+  const older = await loaded(
+    readyFiles(20, {
+      head: "abc",
+      base: "base",
+      files: olderFiles,
+      viewed: ["viewed", "unviewed"],
+      threads: { kind: "held_back", newer: "def", count: 0 },
+    }),
+  );
+  expect(older.viewedOf(0)).toBeUndefined();
+  expect(older.viewedSummary).toBeUndefined();
+  expect(older.collapsed(0)).toBe(false);
+  expect(older.collapsed(1)).toBe(false);
+});
+
+it("leaves Viewed unknown for a cache without a snapshot", async () => {
+  const state = await loaded(ready("abc", 20, [diffFile("Lib/ast.py", 0)]));
+
+  expect(state.viewedOf(0)).toBeUndefined();
+  expect(state.viewedSummary).toBeUndefined();
+  expect(state.collapsed(0)).toBe(false);
+});
+
+it("keeps a file Changed since viewed open even when it is unchanged since a Stale review", async () => {
+  const files = [
+    diffFile("Lib/ast.py", 0),
+    diffFile("Lib/os.py", 10),
+    diffFile("Python/generated_cases.c.h", 20, { generated: true }),
+  ];
+  const answer = readyFiles(30, {
+    head: "abc",
+    base: "base",
+    files,
+    viewed: ["changed_since_viewed", "unviewed", "changed_since_viewed"],
+  });
+  const state = await reviewed(answer, staleReview());
+
+  expect([0, 1, 2].map((at) => state.collapsed(at))).toEqual([false, true, true]);
+});
+
 it("collapses any file on a toggle, names it when asking for spans, and opens it on another", async () => {
   const files = await loaded(withGenerated("abc"));
 

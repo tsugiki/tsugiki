@@ -30,7 +30,7 @@ use crate::github::close::{Close, CloseFacts};
 use crate::github::in_flight::{self, AnnounceInFlight, Asking};
 use crate::github::issue_content::CommentMatch;
 use crate::github::item::Numbered;
-use crate::github::pull_request_content::ChecksRead;
+use crate::github::pull_request_content::{ChecksRead, ViewedRead, ViewedStep, ViewedWalk};
 use crate::github::{GitHub, GitHubAccess};
 use crate::latest::{self, LatestReader, LatestWriter};
 use crate::login::Login;
@@ -235,6 +235,16 @@ pub(super) struct Refreshes {
     /// against.
     pub(super) refreshes_done: Cell<u64>,
     pub(super) done_copy: RefCell<LatestWriter<u64>>,
+    /// Each PR whose first page of Viewed files named more pages, which the thread reads one page a turn
+    /// (#582).
+    pub(super) pending_viewed: RefCell<VecDeque<ViewedJob>>,
+}
+
+/// A PR whose Viewed files are still being read, with the walk that reads its next page.
+#[derive(Debug)]
+pub(super) struct ViewedJob {
+    item: Item,
+    walk: ViewedWalk,
 }
 
 /// The current automatic Workbench refresh window for the open Repository, sharing the monotonic deadline
@@ -288,6 +298,8 @@ pub(super) enum Turn {
     Opened(RepositoryName),
     /// An Issue or a PR on screen needs its conversation read from GitHub.
     Fetch(Fetched),
+    /// A PR's Viewed snapshot named more pages, and the thread reads its next page (#582).
+    ViewedPage(ViewedJob),
     /// The user asked for an Issue or a PR the database lacks, and waits for what the fetch found.
     FetchUnstored(Item, Sender<ItemFetch>),
     /// The user typed a search in the Inbox's box, which GitHub answers (#465).
@@ -334,8 +346,24 @@ impl Refreshes {
             filled: RefCell::new(HashSet::new()),
             refreshes_done: Cell::new(0),
             done_copy: RefCell::new(done_copy),
+            pending_viewed: RefCell::new(VecDeque::new()),
         };
         (refreshes, copy)
+    }
+
+    /// Queues `walk`, the next pages of PR `item`'s Viewed snapshot, replacing any walk of the same PR that
+    /// an earlier read left.
+    fn queue_viewed(&self, item: Item, walk: ViewedWalk) {
+        let mut pending = self.pending_viewed.borrow_mut();
+        pending.retain(|job| !job.item.is(&item));
+        pending.push_back(ViewedJob { item, walk });
+    }
+
+    /// Drops any pending walk of PR `item`, which a complete or newer read replaced.
+    fn forget_viewed(&self, item: &Item) {
+        self.pending_viewed
+            .borrow_mut()
+            .retain(|job| !job.item.is(item));
     }
 
     /// Whether the Inbox's placeholder `number` of `repository` has already been answered, so no request is
@@ -554,7 +582,8 @@ impl Refreshes {
         loop {
             let hour_check = hour_check(github);
             let reread = self.on_screen.borrow().wake();
-            let wake = [syncs.ready_at(), hour_check, reread]
+            let viewed = (!self.pending_viewed.borrow().is_empty()).then(Instant::now);
+            let wake = [syncs.ready_at(), hour_check, reread, viewed]
                 .into_iter()
                 .flatten()
                 .fold(next_refresh, Ord::min);
@@ -637,6 +666,9 @@ impl Refreshes {
                 self.headless.forget(item);
             }
             return Turn::Fetch(read);
+        }
+        if let Some(job) = self.pending_viewed.borrow_mut().pop_front() {
+            return Turn::ViewedPage(job);
         }
         if now >= due.repository.due {
             return Turn::RefreshRepository;
@@ -1830,6 +1862,17 @@ fn run_watch(
                 // A failed read waits its minute too, or the thread would ask GitHub again at once.
                 (refreshes.on_screen.borrow_mut()).read(fetched.item(), Instant::now());
             }
+            Turn::ViewedPage(job) => {
+                let read = Reading {
+                    github: &github,
+                    queue: refreshes,
+                    syncs: &syncs,
+                };
+                if let Err(problem) = read_viewed_page(board, store, &read, job) {
+                    syncs.after_fetch_failure(&problem, due.status);
+                    tell_problem(board, problem, store);
+                }
+            }
             Turn::FetchUnstored(item, reply) => {
                 let read = Reading {
                     github: &github,
@@ -2260,14 +2303,15 @@ fn hand_over_heads(fetching: &Fetching, syncs: &Syncs, saved: &Change) {
 /// An Issue's or a PR's content, as GitHub answered.
 enum Content {
     Issue(IssueContent),
-    /// A PR's, GitHub's `updatedAt` for it at the read, its commit pair / `mergeable` observation, and its
-    /// head's checks when the read asked for them.
+    /// A PR's, GitHub's `updatedAt` for it at the read, its commit pair / `mergeable` observation, its
+    /// head's checks when the read asked for them, and what it learned of its Viewed files.
     PullRequest(
         Box<(
             PullRequestContent,
             OffsetDateTime,
             MergeObservation,
             ChecksRead,
+            ViewedRead,
         )>,
     ),
 }
@@ -2369,14 +2413,45 @@ pub(super) fn read_conversation(
         }
     };
     let change = match keep_conversation(board, store, item, content) {
-        None => return Ok(()),
-        Some(Kept::Issue(change)) => change,
-        Some(Kept::PullRequest(change, saved)) => {
+        Kept::Failed => return Ok(()),
+        Kept::Issue(change) => change,
+        Kept::PullRequest(change, saved, partial) => {
+            match partial {
+                Some(walk) => read.queue.queue_viewed(item.clone(), walk),
+                None => read.queue.forget_viewed(item),
+            }
             hand_over_head(read, item, &saved);
             change
         }
     };
     board.changed(&change);
+    Ok(())
+}
+
+/// Reads PR `job.item`'s next page of Viewed files (#582). A page that fails leaves the last complete
+/// snapshot readable. A head that moved starts the walk over at the new head.
+fn read_viewed_page(
+    board: &mut StatusBoard,
+    store: &Store,
+    read: &Reading<'_>,
+    job: ViewedJob,
+) -> Result<(), Error> {
+    let ViewedJob { item, walk } = job;
+    let Some(step) = walk.read_next(read.github, &item.repository, item.number)? else {
+        return Ok(());
+    };
+    match step {
+        ViewedStep::More(walk) => read.queue.queue_viewed(item, walk),
+        ViewedStep::Done(snapshot) => {
+            match store.save_pull_request_viewed(&item.repository, item.number, snapshot) {
+                Ok(()) => board.changed(&Change {
+                    repository: item.repository,
+                    items: vec![item.number],
+                }),
+                Err(problem) => board.problem(problem),
+            }
+        }
+    }
     Ok(())
 }
 
@@ -2422,11 +2497,13 @@ fn hand_over_head(read: &Reading<'_>, item: &Item, saved: &ConversationSaved) {
 }
 
 /// What a read of a conversation kept: the change the window hears, and for a PR what keeping it did
-/// beside it.
+/// beside it, with any Viewed walk its first page left to finish.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Kept {
     Issue(Change),
-    PullRequest(Change, ConversationSaved),
+    PullRequest(Change, ConversationSaved, Option<ViewedWalk>),
+    /// The store couldn't keep it, which the status bar shows.
+    Failed,
 }
 
 /// What an Issue or a PR says, as GitHub answered `fetched`, or why the read failed for this item alone, as
@@ -2455,6 +2532,7 @@ fn ask_github(
                     read.updated_at,
                     read.merge,
                     read.checks,
+                    read.viewed,
                 )))
             });
             ("PR", read)
@@ -2484,14 +2562,14 @@ fn ask_github(
     Ok(Ok(content))
 }
 
-/// Keeps `content`, what `item` says, and gives what that kept, or nothing when the store can't keep it,
-/// which the status bar shows.
+/// Keeps `content`, what `item` says, and gives what that kept, or why the store can't keep it, which the
+/// status bar shows.
 fn keep_conversation(
     board: &mut StatusBoard,
     store: &Store,
     item: &Item,
     content: Content,
-) -> Option<Kept> {
+) -> Kept {
     let Item { repository, number } = item;
     let change = Change {
         repository: repository.clone(),
@@ -2502,7 +2580,7 @@ fn keep_conversation(
             (store.save_issue_content(repository, *number, content)).map(|()| Kept::Issue(change))
         }
         Content::PullRequest(read) => {
-            let (content, updated_at, merge, checks) = *read;
+            let (content, updated_at, merge, checks, viewed) = *read;
             store
                 .save_pull_request_read(repository, *number, (content, updated_at, merge))
                 .and_then(|saved| {
@@ -2515,15 +2593,23 @@ fn keep_conversation(
                         }
                         ChecksRead::NotAsked => Ok(()),
                     };
-                    saved_checks.map(|()| Kept::PullRequest(change, saved))
+                    let saved_viewed = match viewed {
+                        ViewedRead::Complete(snapshot) => {
+                            store.save_pull_request_viewed(repository, *number, snapshot)?;
+                            None
+                        }
+                        ViewedRead::Partial(walk) => Some(walk),
+                        ViewedRead::Unknown => None,
+                    };
+                    saved_checks.map(|()| Kept::PullRequest(change, saved, saved_viewed))
                 })
         }
     };
     match kept {
-        Ok(kept) => Some(kept),
+        Ok(kept) => kept,
         Err(problem) => {
             board.problem(problem);
-            None
+            Kept::Failed
         }
     }
 }

@@ -8,7 +8,7 @@ use crate::facts::issue_content::HiddenReason;
 use crate::facts::pull_request_content::{CodeRow, ThreadAction, ThreadPermissions, ThreadState};
 use crate::github::replay::Replayer;
 use crate::github::testing::{
-    RATE_LIMIT, Scripted, answer, github, pr_content, pull_request_answer,
+    RATE_LIMIT, Scripted, answer, files_page, github, page_info, pr_content, pull_request_answer,
 };
 use crate::login::Login;
 use crate::testing::{cpython, moment};
@@ -464,12 +464,13 @@ fn a_conversation_asks_for_pages_that_cost_about_a_point() {
         "reviewThreads(last: 100)",
         "comments(first: 100)",
         "contexts(first: 100)",
+        "files(first: 100)",
     ] {
         assert!(query.contains(page), "{query}");
     }
     assert_eq!(
         query.matches("(last: ").count() + query.matches("(first: ").count(),
-        6,
+        7,
         "{query}"
     );
     for thread in [Thread::PullRequest, Thread::PullRequestConversation] {
@@ -540,6 +541,241 @@ fn a_recorded_pr_reads_as_its_reviews_and_their_threads() {
         }
     }
     insta::assert_snapshot!(outline);
+}
+
+/// A Conversation with these Viewed `files` at `head`, as GitHub answers it.
+fn with_files(head: &str, files: Value, next: Option<&str>) -> Value {
+    pr_content(&json!({
+        "headRefOid": head,
+        "files": { "pageInfo": page_info(next), "nodes": files },
+    }))
+}
+
+/// The nodes of a Viewed files page for `states`, each a path and GitHub's `viewerViewedState`.
+fn viewed(states: &[(&str, &str)]) -> Value {
+    let nodes: Vec<Value> = states
+        .iter()
+        .map(|(path, state)| json!({ "path": path, "viewerViewedState": state }))
+        .collect();
+    json!(nodes)
+}
+
+#[test]
+fn viewed_files_parse_to_the_three_states_at_the_prs_head() {
+    let head = "1111111111111111111111111111111111111111";
+    let pr = with_files(
+        head,
+        viewed(&[
+            ("Lib/ast.py", "VIEWED"),
+            ("Lib/os.py", "UNVIEWED"),
+            ("Lib/news.txt", "DISMISSED"),
+        ]),
+        None,
+    );
+    let (script, _asked) = Scripted::new(vec![pull_request_answer(pr, RATE_LIMIT)]);
+
+    let read = github(script).pull_request_content(&cpython(), 7).unwrap();
+
+    assert_eq!(
+        read.viewed,
+        ViewedRead::Complete(ViewedSnapshot {
+            head: CommitSha::parse(head).unwrap(),
+            files: BTreeMap::from([
+                ("Lib/ast.py".to_owned(), Viewed::Viewed),
+                ("Lib/news.txt".to_owned(), Viewed::ChangedSinceViewed),
+                ("Lib/os.py".to_owned(), Viewed::Unviewed),
+            ]),
+        })
+    );
+}
+
+#[test]
+fn a_conversation_without_a_files_page_leaves_viewed_unknown() {
+    let pr = pr_content(&json!({}));
+    let (script, _asked) = Scripted::new(vec![pull_request_answer(pr, RATE_LIMIT)]);
+
+    let read = github(script).pull_request_content(&cpython(), 7).unwrap();
+
+    assert_eq!(read.viewed, ViewedRead::Unknown);
+}
+
+#[test]
+fn a_files_page_with_no_valid_head_leaves_viewed_unknown() {
+    let pr = with_files("not-a-sha", viewed(&[("a.py", "VIEWED")]), None);
+    let (script, _asked) = Scripted::new(vec![pull_request_answer(pr, RATE_LIMIT)]);
+
+    let read = github(script).pull_request_content(&cpython(), 7).unwrap();
+
+    assert_eq!(read.viewed, ViewedRead::Unknown);
+}
+
+#[test]
+fn a_files_page_whose_head_is_no_commit_is_refused() {
+    let (script, _asked) =
+        Scripted::new(vec![files_page("not-a-sha", json!([]), None, RATE_LIMIT)]);
+    let github = github(script);
+
+    let problem = github
+        .pull_request_files_page(&cpython(), 7, Some("c1"))
+        .unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::QueryRefused);
+}
+
+#[test]
+fn a_pr_with_more_than_one_page_of_files_reads_each_page_as_a_step_of_its_own() {
+    let head = "1111111111111111111111111111111111111111";
+    let first = with_files(head, viewed(&[("a.py", "VIEWED")]), Some("c1"));
+    let (script, asked) = Scripted::new(vec![
+        pull_request_answer(first, RATE_LIMIT),
+        files_page(
+            head,
+            viewed(&[("b.py", "UNVIEWED")]),
+            Some("c2"),
+            RATE_LIMIT,
+        ),
+        files_page(head, viewed(&[("c.py", "DISMISSED")]), None, RATE_LIMIT),
+    ]);
+    let github = github(script);
+
+    let read = github.pull_request_content(&cpython(), 7).unwrap();
+    let ViewedRead::Partial(walk) = read.viewed else {
+        panic!(
+            "a first page with a next cursor leaves a walk: {:?}",
+            read.viewed
+        );
+    };
+    let Some(ViewedStep::More(walk)) = walk.read_next(&github, &cpython(), 7).unwrap() else {
+        panic!("the second page isn't the last");
+    };
+    let Some(ViewedStep::Done(snapshot)) = walk.read_next(&github, &cpython(), 7).unwrap() else {
+        panic!("the third page is the last");
+    };
+
+    assert_eq!(
+        snapshot,
+        ViewedSnapshot {
+            head: CommitSha::parse(head).unwrap(),
+            files: BTreeMap::from([
+                ("a.py".to_owned(), Viewed::Viewed),
+                ("b.py".to_owned(), Viewed::Unviewed),
+                ("c.py".to_owned(), Viewed::ChangedSinceViewed),
+            ]),
+        }
+    );
+    let asked: Vec<(String, Value)> = asked.try_iter().collect();
+    assert_eq!(
+        asked
+            .iter()
+            .map(|(operation, _)| operation.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "FetchPullRequestContent",
+            "FetchPullRequestFiles",
+            "FetchPullRequestFiles"
+        ]
+    );
+    assert_eq!(asked[1].1["after"], json!("c1"));
+    assert_eq!(asked[2].1["after"], json!("c2"));
+}
+
+#[test]
+fn a_head_that_moves_between_file_pages_discards_the_partial_snapshot_and_starts_over() {
+    let old = "1111111111111111111111111111111111111111";
+    let new = "2222222222222222222222222222222222222222";
+    let first = with_files(old, viewed(&[("a.py", "VIEWED")]), Some("c1"));
+    let (script, asked) = Scripted::new(vec![
+        pull_request_answer(first, RATE_LIMIT),
+        // The next page names the moved head, so its files aren't part of the old head's snapshot.
+        files_page(
+            new,
+            viewed(&[("moved.py", "VIEWED")]),
+            Some("c2"),
+            RATE_LIMIT,
+        ),
+        files_page(
+            new,
+            viewed(&[("a.py", "UNVIEWED"), ("b.py", "DISMISSED")]),
+            None,
+            RATE_LIMIT,
+        ),
+    ]);
+    let github = github(script);
+
+    let read = github.pull_request_content(&cpython(), 7).unwrap();
+    let ViewedRead::Partial(walk) = read.viewed else {
+        panic!("no first page walk");
+    };
+    let Some(ViewedStep::More(walk)) = walk.read_next(&github, &cpython(), 7).unwrap() else {
+        panic!("a moved head restarts the walk");
+    };
+    let Some(ViewedStep::Done(snapshot)) = walk.read_next(&github, &cpython(), 7).unwrap() else {
+        panic!("the restarted walk finishes");
+    };
+
+    assert_eq!(
+        snapshot,
+        ViewedSnapshot {
+            head: CommitSha::parse(new).unwrap(),
+            files: BTreeMap::from([
+                ("a.py".to_owned(), Viewed::Unviewed),
+                ("b.py".to_owned(), Viewed::ChangedSinceViewed),
+            ]),
+        }
+    );
+    let asked: Vec<(String, Value)> = asked.try_iter().collect();
+    assert_eq!(asked[2].0, "FetchPullRequestFiles");
+    assert_eq!(asked[2].1["after"], Value::Null);
+}
+
+#[test]
+fn the_same_file_cursor_twice_stops_the_walk() {
+    let head = "1111111111111111111111111111111111111111";
+    let first = with_files(head, viewed(&[("a.py", "VIEWED")]), Some("c1"));
+    let (script, _asked) = Scripted::new(vec![
+        pull_request_answer(first, RATE_LIMIT),
+        files_page(head, viewed(&[("b.py", "VIEWED")]), Some("c1"), RATE_LIMIT),
+    ]);
+    let github = github(script);
+
+    let read = github.pull_request_content(&cpython(), 7).unwrap();
+    let ViewedRead::Partial(walk) = read.viewed else {
+        panic!("no first page walk");
+    };
+
+    assert_eq!(walk.read_next(&github, &cpython(), 7).unwrap(), None);
+}
+
+#[test]
+fn recordings_of_the_fixture_pr_read_each_viewed_state() {
+    let repository = RepositoryName::parse("tsugiki/tsugiki").unwrap();
+    for (state, expected) in [
+        ("viewed", Viewed::Viewed),
+        ("unviewed", Viewed::Unviewed),
+        ("changed", Viewed::ChangedSinceViewed),
+    ] {
+        let dir = crate::testing::recordings().join("pr-1173").join(state);
+        let github = github(Replayer::new(dir));
+
+        let read = github.pull_request_content(&repository, 1173).unwrap();
+
+        let ViewedRead::Complete(snapshot) = read.viewed else {
+            panic!(
+                "{state} recording has no complete snapshot: {:?}",
+                read.viewed
+            );
+        };
+        assert_eq!(
+            snapshot.files,
+            BTreeMap::from([("test-fixture.txt".to_owned(), expected)]),
+            "{state}"
+        );
+        assert_eq!(
+            snapshot.head,
+            read.content.head.clone().unwrap(),
+            "the snapshot's head is the recorded head"
+        );
+    }
 }
 
 #[test]

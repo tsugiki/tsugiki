@@ -14,7 +14,7 @@ use crate::facts::issues::IssueState;
 use crate::facts::labels::Label;
 use crate::facts::patch_ids::PatchId;
 use crate::facts::pull_request_content::{
-    Anchor, Resolution, ReviewId, Side, Submission, ThreadCommentId,
+    Anchor, Resolution, ReviewId, Side, Submission, ThreadCommentId, Viewed,
 };
 use crate::facts::pull_requests::{CiState, Mergeable, NodeId, PrState, ReviewState};
 use crate::facts::unsent::{CloseAction, UnsentPlace, UnsentRevision};
@@ -454,6 +454,12 @@ text_column!(ReviewState {
     Approved => "APPROVED",
     ChangesRequested => "CHANGES_REQUESTED",
     Dismissed => "DISMISSED",
+});
+
+text_column!(Viewed {
+    Viewed => "viewed",
+    Unviewed => "unviewed",
+    ChangedSinceViewed => "changed_since_viewed",
 });
 
 text_column!(Mergeable {

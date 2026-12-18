@@ -5,12 +5,14 @@ use crate::facts::activity::{Activity, ActivityKind, ItemKey, PutAway};
 use crate::facts::filters::FilterProblem;
 use crate::facts::issues::IssueState;
 use crate::facts::labels::Label;
+use crate::facts::pull_request_content::{Viewed, ViewedSnapshot};
 use crate::facts::pull_requests::{CiState, ReviewState};
 use crate::fetching::Marked;
 use crate::filters::{Filter, OnWorkbench};
 use crate::github::testing::{
-    answer, dated, erring, filter_page, github, not_found, page_info, pr_content,
-    pull_request_answer, replied, reply_ok, signed_in_as,
+    answer, dated, erring, files_page, filter_page, github, not_found, page_info, pr_content,
+    pull_request_answer, pull_request_missing, replied, reply_ok, signed_in_as,
+    viewed_conversation, viewed_snapshot,
 };
 use crate::github::{ConditionalGet, ConditionalReply, Reply, Request, Transport, Unreachable};
 use crate::repository::{OpenItems, RepositoryName};
@@ -1365,6 +1367,331 @@ fn a_filter_switched_on_while_a_refresh_reads_ahead_has_it_read_what_the_switch_
         ]
     );
     assert_eq!(reviews_held(&harness, 3), Some(vec![ReviewState::Approved]));
+    harness.finish();
+}
+
+#[test]
+fn a_refresh_reads_a_later_page_of_viewed_files_as_a_step_of_its_own() {
+    let head = "2222222222222222222222222222222222222222";
+    let first = viewed_conversation(head, &[("a.py", "VIEWED")], Some("c1"));
+    let harness = after_a_sync(
+        "viewed-pages",
+        vec![
+            quiet_poll(),
+            first,
+            files_page(
+                head,
+                json!([{ "path": "b.py", "viewerViewedState": "DISMISSED" }]),
+                Some("c2"),
+                RATE_LIMIT,
+            ),
+            files_page(
+                head,
+                json!([{ "path": "c.py", "viewerViewedState": "UNVIEWED" }]),
+                None,
+                RATE_LIMIT,
+            ),
+        ],
+    );
+    holding_pr(&harness, &strangers_pr(2, LONG_BEFORE));
+    stored_filter(&harness, "a", &[2]);
+    harness
+        .db
+        .store
+        .owe_read_ahead(&cpython(), vec![2])
+        .unwrap();
+    let mut syncs = refreshing(filtering(&["a"]));
+
+    let changes = run(&mut syncs, &harness);
+
+    assert_eq!(
+        harness.operations(),
+        [
+            "RefreshRepository",
+            "FetchPullRequestContent",
+            "FetchPullRequestFiles",
+            "FetchPullRequestFiles"
+        ]
+    );
+    assert_eq!(
+        changes.len(),
+        2,
+        "the Conversation and the snapshot save: {changes:?}"
+    );
+    assert_eq!(
+        harness
+            .db
+            .reader
+            .pull_request_viewed(&cpython(), 2)
+            .unwrap(),
+        Some(viewed_snapshot(
+            head,
+            &[
+                ("a.py", Viewed::Viewed),
+                ("b.py", Viewed::ChangedSinceViewed),
+                ("c.py", Viewed::Unviewed),
+            ]
+        ))
+    );
+    harness.finish();
+}
+
+#[test]
+fn a_later_viewed_page_that_fails_leaves_the_last_complete_snapshot_readable() {
+    let head = "2222222222222222222222222222222222222222";
+    let old = ViewedSnapshot {
+        head: crate::facts::CommitSha::parse(head).unwrap(),
+        files: BTreeMap::from([("a.py".to_owned(), Viewed::Viewed)]),
+    };
+    let first = viewed_conversation(head, &[("a.py", "UNVIEWED")], Some("c1"));
+    let failing = pull_request_missing();
+    let harness = after_a_sync("viewed-page-fails", vec![quiet_poll(), first, failing]);
+    holding_pr(&harness, &strangers_pr(2, LONG_BEFORE));
+    stored_filter(&harness, "a", &[2]);
+    harness
+        .db
+        .store
+        .save_pull_request_content(
+            &cpython(),
+            2,
+            (
+                crate::workbench::pr_view::testing::reviewed(),
+                OffsetDateTime::UNIX_EPOCH,
+            ),
+        )
+        .unwrap();
+    harness
+        .db
+        .store
+        .save_pull_request_viewed(&cpython(), 2, old.clone())
+        .unwrap();
+    harness
+        .db
+        .store
+        .owe_read_ahead(&cpython(), vec![2])
+        .unwrap();
+    let mut syncs = refreshing(filtering(&["a"]));
+
+    drop(run(&mut syncs, &harness));
+
+    assert_eq!(
+        harness.operations(),
+        [
+            "RefreshRepository",
+            "FetchPullRequestContent",
+            "FetchPullRequestFiles"
+        ]
+    );
+    assert_eq!(
+        harness
+            .db
+            .reader
+            .pull_request_viewed(&cpython(), 2)
+            .unwrap(),
+        Some(old),
+        "the partial page wasn't saved"
+    );
+    harness.finish();
+}
+
+#[test]
+fn a_refresh_saves_a_viewed_snapshot_the_first_page_completed() {
+    let head = "2222222222222222222222222222222222222222";
+    let complete = viewed_conversation(head, &[("a.py", "VIEWED")], None);
+    let harness = after_a_sync("viewed-complete", vec![quiet_poll(), complete]);
+    holding_pr(&harness, &strangers_pr(2, LONG_BEFORE));
+    stored_filter(&harness, "a", &[2]);
+    harness
+        .db
+        .store
+        .owe_read_ahead(&cpython(), vec![2])
+        .unwrap();
+    let mut syncs = refreshing(filtering(&["a"]));
+
+    let changes = run(&mut syncs, &harness);
+
+    assert_eq!(
+        harness.operations(),
+        ["RefreshRepository", "FetchPullRequestContent"]
+    );
+    assert_eq!(changes.len(), 1, "one Conversation save: {changes:?}");
+    assert_eq!(
+        harness
+            .db
+            .reader
+            .pull_request_viewed(&cpython(), 2)
+            .unwrap(),
+        Some(ViewedSnapshot {
+            head: crate::facts::CommitSha::parse(head).unwrap(),
+            files: BTreeMap::from([("a.py".to_owned(), Viewed::Viewed)]),
+        })
+    );
+    harness.finish();
+}
+
+#[test]
+fn a_repeated_viewed_cursor_stops_the_walk_without_a_snapshot() {
+    let head = "2222222222222222222222222222222222222222";
+    let first = viewed_conversation(head, &[("a.py", "VIEWED")], Some("c1"));
+    let repeated = files_page(
+        head,
+        json!([{ "path": "b.py", "viewerViewedState": "UNVIEWED" }]),
+        Some("c1"),
+        RATE_LIMIT,
+    );
+    let harness = after_a_sync("viewed-cursor", vec![quiet_poll(), first, repeated]);
+    holding_pr(&harness, &strangers_pr(2, LONG_BEFORE));
+    stored_filter(&harness, "a", &[2]);
+    harness
+        .db
+        .store
+        .owe_read_ahead(&cpython(), vec![2])
+        .unwrap();
+    let mut syncs = refreshing(filtering(&["a"]));
+
+    let changes = run(&mut syncs, &harness);
+
+    assert_eq!(
+        harness.operations(),
+        [
+            "RefreshRepository",
+            "FetchPullRequestContent",
+            "FetchPullRequestFiles"
+        ]
+    );
+    assert_eq!(changes.len(), 1, "only the Conversation saved: {changes:?}");
+    assert_eq!(
+        harness
+            .db
+            .reader
+            .pull_request_viewed(&cpython(), 2)
+            .unwrap(),
+        None
+    );
+    harness.finish();
+}
+
+#[test]
+fn a_viewed_page_that_fails_for_all_of_github_fails_the_sync_and_retries() {
+    let head = "2222222222222222222222222222222222222222";
+    let first = viewed_conversation(head, &[("a.py", "VIEWED")], Some("c1"));
+    let next_page = files_page(
+        head,
+        json!([{ "path": "b.py", "viewerViewedState": "DISMISSED" }]),
+        None,
+        RATE_LIMIT,
+    );
+    let harness = after_a_sync(
+        "viewed-offline",
+        vec![quiet_poll(), first, Err(Unreachable::Offline), next_page],
+    );
+    holding_pr(&harness, &strangers_pr(2, LONG_BEFORE));
+    stored_filter(&harness, "a", &[2]);
+    harness
+        .db
+        .store
+        .owe_read_ahead(&cpython(), vec![2])
+        .unwrap();
+    let mut syncs = refreshing(filtering(&["a"]));
+
+    let mut failure = None;
+    while syncs.ready_at().is_some() {
+        if let Err(problem) = syncs.step(&harness.github, &harness.db.store) {
+            failure = Some(problem.problem);
+            break;
+        }
+    }
+
+    let problem = failure.expect("the offline error fails the sync");
+    assert_eq!(problem.kind, ErrorKind::Offline);
+    assert_eq!(
+        harness
+            .db
+            .reader
+            .pull_request_viewed(&cpython(), 2)
+            .unwrap(),
+        None
+    );
+
+    drop(run(&mut syncs, &harness));
+
+    assert_eq!(
+        harness
+            .db
+            .reader
+            .pull_request_viewed(&cpython(), 2)
+            .unwrap(),
+        Some(viewed_snapshot(
+            head,
+            &[
+                ("a.py", Viewed::Viewed),
+                ("b.py", Viewed::ChangedSinceViewed),
+            ]
+        )),
+        "the retry finishes the walk"
+    );
+    harness.finish();
+}
+
+#[test]
+fn a_pr_view_read_takes_over_a_pending_viewed_walk_before_its_next_page() {
+    let head = "2222222222222222222222222222222222222222";
+    let first = viewed_conversation(head, &[("a.py", "VIEWED")], Some("c1"));
+    let next_page = files_page(
+        head,
+        json!([{ "path": "b.py", "viewerViewedState": "UNVIEWED" }]),
+        None,
+        RATE_LIMIT,
+    );
+    let harness = after_a_sync("viewed-takeover", vec![quiet_poll(), first, next_page]);
+    holding_pr(&harness, &strangers_pr(2, LONG_BEFORE));
+    stored_filter(&harness, "a", &[2]);
+    harness
+        .db
+        .store
+        .owe_read_ahead(&cpython(), vec![2])
+        .unwrap();
+    let mut syncs = refreshing(filtering(&["a"]));
+
+    let mut asked = Vec::new();
+    while !asked
+        .iter()
+        .any(|operation| operation == "FetchPullRequestContent")
+    {
+        drop(syncs.step(&harness.github, &harness.db.store).unwrap());
+        asked.extend(harness.operations());
+    }
+    harness
+        .db
+        .store
+        .save_pull_request_content(
+            &cpython(),
+            2,
+            (
+                crate::workbench::pr_view::testing::reviewed(),
+                OffsetDateTime::UNIX_EPOCH,
+            ),
+        )
+        .unwrap();
+    let taken = viewed_snapshot(head, &[("taken.py", Viewed::Viewed)]);
+    harness
+        .db
+        .store
+        .save_pull_request_viewed(&cpython(), 2, taken.clone())
+        .unwrap();
+
+    drop(run(&mut syncs, &harness));
+
+    assert_eq!(harness.operations(), Vec::<String>::new());
+    assert_eq!(
+        harness
+            .db
+            .reader
+            .pull_request_viewed(&cpython(), 2)
+            .unwrap(),
+        Some(taken),
+        "the PR view's snapshot stays"
+    );
     harness.finish();
 }
 

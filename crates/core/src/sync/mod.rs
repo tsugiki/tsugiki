@@ -31,6 +31,7 @@ use crate::facts::pull_requests::{NodeId, PullRequestFacts};
 use crate::filters::FilterQuery;
 use crate::github::GitHub;
 use crate::github::in_flight;
+use crate::github::pull_request_content::ViewedWalk;
 use crate::github::pull_requests::PrFetch;
 use crate::links::{possible_numbers, possible_origin};
 use crate::login::Login;
@@ -138,6 +139,9 @@ struct Ahead {
     /// That's the queue's bookkeeping, not a rule: it keeps a PR whose Conversation GitHub wouldn't give
     /// from being asked for again and again.
     tried: BTreeSet<u32>,
+    /// A PR whose first page of Viewed files named more pages, with the walk that reads them one step at a
+    /// time (#582).
+    viewed: Option<(u32, ViewedWalk)>,
 }
 
 /// The phases a first sync goes through, and so the ones it can stop in and come back to (ADR 0015). A

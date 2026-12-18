@@ -2083,6 +2083,8 @@ fn a_304_still_runs_a_filter_that_has_never_searched() {
     drop(run(&mut syncs, &harness));
 
     assert_eq!(facts(&harness).filters.len(), 1);
+    // The whole search can lag behind the list's tag, so the next refresh polls and narrows it.
+    assert_eq!(check_after_a_refresh(&harness), ChangeCheck::Untagged);
     harness.finish();
 }
 
@@ -2185,6 +2187,42 @@ fn a_recent_closure_rechecks_the_filter_on_the_next_refresh_even_when_the_list_s
 }
 
 #[test]
+fn a_recent_closure_defers_the_poll_for_a_filter_that_has_not_searched_yet() {
+    let start = OffsetDateTime::now_utc().replace_nanosecond(0).unwrap();
+    let closed_at = start - time::Duration::minutes(1);
+    let later = start + time::Duration::minutes(3);
+    let closed = rfc3339(closed_at);
+    let (harness, tags) = small_repository(
+        "small-recent-close-new-filter",
+        vec![check_reply(200, Some("\"first\""))],
+        vec![
+            dated(signed_in_as("reviewer"), start),
+            dated(
+                polled_with_open(
+                    10,
+                    &list(&[issue_in(1, &closed, "CLOSED")], None),
+                    &list(&[], None),
+                    &[],
+                ),
+                later,
+            ),
+            searched(&[], None),
+            no_cross_references(RATE_LIMIT),
+        ],
+    );
+    drop(harness.github.viewer().unwrap());
+    synced(&harness, ChangeCheck::Tagged(Etag::new("\"old\"")));
+    holding_issue(&harness, 1, LONG_BEFORE);
+    let mut syncs = refreshing(filtering(&["a"]));
+
+    drop(run(&mut syncs, &harness));
+
+    assert_eq!(check_after_a_refresh(&harness), ChangeCheck::Untagged);
+    assert_eq!(tags.recv().unwrap().as_deref(), Some("\"old\""));
+    harness.finish();
+}
+
+#[test]
 fn a_recent_merge_rechecks_the_filter_on_the_next_refresh_even_when_the_list_stays_same() {
     let start = OffsetDateTime::now_utc().replace_nanosecond(0).unwrap();
     let merged_at = start - time::Duration::minutes(1);
@@ -2245,13 +2283,14 @@ fn a_recent_merge_rechecks_the_filter_on_the_next_refresh_even_when_the_list_sta
 
 #[test]
 fn a_poll_with_nothing_deferred_keeps_its_tag_and_the_next_304_still_probes() {
+    let settled = rfc3339(OffsetDateTime::now_utc() - time::Duration::minutes(5));
     let (harness, tags) = small_repository(
         "small-settled-then-304",
         vec![check_reply(200, Some("\"tag\"")), check_reply(304, None)],
         vec![
             polled_with_open(
                 10,
-                &list(&[issue_node(1, AFTER_IT)], None),
+                &list(&[issue_node(1, &settled)], None),
                 &list(&[], None),
                 &[search(&[], None)],
             ),

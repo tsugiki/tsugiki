@@ -21,6 +21,7 @@ vi.mock("$lib/data/bindings", () => ({
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  remapKeys({});
 });
 
 /** The handler that goes back to a crumb, for the tests that don't. */
@@ -44,8 +45,46 @@ it("counts the seconds a lookup waits for ty's answer, and stops once it answers
 
   await shown.rerender({ peek: looking({ state: "answered", answer: { state: "found", hits: [] } }) });
   await tick();
-  expect(body()).toBe("No definition of eggs");
+  expect(body()).toBe("No definition of eggs. Ctrl+Shift+F searches for it.");
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it("says why rust-analyzer found nothing in a Rust file, and how to search for the name", () => {
+  render(DefinitionPeek, {
+    peek: {
+      ...looking({ state: "answered", answer: { state: "found", hits: [] } }),
+      path: "src/lib.rs",
+    },
+    onclose: () => {},
+    onhit: () => {},
+    onopen: () => {},
+    ...following,
+  });
+  expect(
+    screen.getByText(
+      "No definition of eggs. Ctrl+Shift+F searches for it. rust-analyzer doesn't expand proc macros.",
+    ),
+  ).toBeDefined();
+});
+
+it("names the Search action's remapped key, or the palette command while it has none", async () => {
+  remapKeys({ search_in_rail: "ctrl+f9" });
+  render(DefinitionPeek, {
+    peek: looking({ state: "answered", answer: { state: "found", hits: [] } }),
+    onclose: () => {},
+    onhit: () => {},
+    onopen: () => {},
+    ...following,
+  });
+  const text = () => screen.getByText(/^No definition of eggs/).textContent;
+  const remapped = text();
+  remapKeys({ search_in_rail: "" });
+  await tick();
+
+  expect([remapped, text()]).toEqual([
+    "No definition of eggs. Ctrl+F9 searches for it.",
+    "No definition of eggs. The command palette's View: Search in the Rail searches for it.",
+  ]);
 });
 
 it("asks for the server's row in Settings › Advanced from a line that says to set it up", async () => {
@@ -107,7 +146,7 @@ it("shows a line under the header while clangd indexes, and takes it away once i
 
   expect(before).not.toBeNull();
   expect(screen.queryByText(line)).toBeNull();
-  expect(screen.getByText("No definition of eggs")).toBeDefined();
+  expect(screen.getByText("No definition of eggs. Ctrl+Shift+F searches for it.")).toBeDefined();
 });
 
 const hits = [hitIn("Lib/a.py", 3), hitIn("Lib/b.py", 9), hitIn("Lib/c.py", 12)];

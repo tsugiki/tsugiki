@@ -43,6 +43,7 @@ export const looking = (lookup: Peek["lookup"]): Peek => ({
   at: { kind: "row", row: 2 },
   layout: "inline",
   symbol: "eggs",
+  path: "Lib/eggs.py",
   side: "head",
   commit: "abcdef123",
   column: null,

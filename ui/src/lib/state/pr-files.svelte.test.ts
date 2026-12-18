@@ -16,6 +16,7 @@ import {
 } from "./pr-files.svelte";
 import { FileView, type DiffSpot, type HistoryMove, type HistoryPlace } from "./file-view.svelte";
 import type { HitCode } from "./hit-code.svelte";
+import { remapKeys } from "./keymap.svelte";
 import { PanesState } from "./panes.svelte";
 import { PEEK_ID, PEEK_ROWS, type IndexNews, type Peek } from "./peek";
 import type { YourReview } from "./workbench.svelte";
@@ -197,6 +198,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  remapKeys({});
 });
 
 it("shows a chunk's rows with their spans when the spans come in time, and times one jump", async () => {
@@ -3237,11 +3239,51 @@ it("says it searches while it looks, and for a moment that it found no definitio
   vi.advanceTimersByTime(NOTICE_MS);
 
   expect(searching).toBe("Searching for the definition of width…");
-  expect(nothing).toBe("No definition of width at base.");
+  expect(nothing).toBe("No definition of width at base. Ctrl+Shift+F searches for it.");
   expect(files.notice).toBeUndefined();
   expect(files.peek).toBeUndefined();
   expect(core.pullRequestRow).not.toHaveBeenCalled();
   expect(core.cancelDefinitions.mock.calls).toEqual([[ticketOf(0)]]);
+});
+
+it("says why a lookup found nothing in Rust, and keeps the line twice as long", async () => {
+  core.definitions.mockResolvedValue(hitsFound());
+  core.pullRequestRows.mockResolvedValue(ok(picking));
+  const files = await loaded(ready("abc", picking.length, [diffFile("src/lib.rs", 0)]));
+  files.need(0, picking.length - 1);
+  await vi.waitFor(() => {
+    expect(files.row(4)).toBeDefined();
+  });
+  files.pickWord({ kind: "row", row: 3 }, null, 13, false);
+  vi.useFakeTimers();
+
+  await files.goToDefinition();
+  const said = files.notice;
+  vi.advanceTimersByTime(7999);
+  const kept = files.notice;
+  vi.advanceTimersByTime(1);
+
+  expect([said, kept, files.notice]).toEqual([
+    "No definition of width at base. Ctrl+Shift+F searches for it. rust-analyzer doesn't expand proc macros.",
+    said,
+    undefined,
+  ]);
+});
+
+it("names the Search action's remapped key on the line over the diff, or the palette command", async () => {
+  core.definitions.mockResolvedValue(hitsFound());
+  const files = await pickable();
+  files.pickWord({ kind: "row", row: 3 }, null, 13, false);
+  remapKeys({ search_in_rail: "ctrl+f9" });
+  await files.goToDefinition();
+  const remapped = files.notice;
+  remapKeys({ search_in_rail: "" });
+  await files.goToDefinition();
+
+  expect([remapped, files.notice]).toEqual([
+    "No definition of width at base. Ctrl+F9 searches for it.",
+    "No definition of width at base. The command palette's View: Search in the Rail searches for it.",
+  ]);
 });
 
 it("closes a peek on another word as it searches, and stops when the peek's Escape closes", async () => {
@@ -3408,6 +3450,7 @@ it("looks up a word picked in the peek's code at the hit's commit, and names the
     at: { kind: "row", row: 2 },
     layout: "inline",
     symbol: "width",
+    path: "Lib/shapes.py",
     side: "base",
     commit: "base",
     // The hit is at the base, but the peek's line is at the head, so it stays in the right column.

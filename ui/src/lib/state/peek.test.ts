@@ -1,8 +1,13 @@
-import { expect, it } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import type { Hit, ServerName } from "$lib/data/bindings";
 import { hitIn, looking, showing } from "$lib/testing/state";
 import type { LaidThread, ThreadAnchor } from "./diff-layout";
-import { PEEK_ID, PEEK_ROWS, peekPlaces, peekWords, withPeek, type Peek } from "./peek";
+import { remapKeys } from "./keymap.svelte";
+import { noDefinitionMs, PEEK_ID, PEEK_ROWS, peekPlaces, peekWords, withPeek, type Peek } from "./peek";
+
+afterEach(() => {
+  remapKeys({});
+});
 
 const laid = <At extends ThreadAnchor>(id: string, at: At) => ({ id, at, places: 3 });
 const ids = (threads: LaidThread[]) => threads.map((thread) => thread.id);
@@ -83,6 +88,30 @@ it("says a lookup was cancelled, in a peek with words only", () => {
   const cancelled = looking({ state: "answered", answer: { state: "cancelled" } });
 
   expect(peekWords(cancelled).body).toBe("The lookup was cancelled");
+});
+
+it("says how to search when nothing was defined, and why in Rust", () => {
+  const nothing = looking({ state: "answered", answer: { state: "found", hits: [] } });
+  const body = (path: string) => peekWords({ ...nothing, path }).body;
+
+  expect([body("Lib/eggs.py"), body("src/lib.rs")]).toEqual([
+    "No definition of eggs. Ctrl+Shift+F searches for it.",
+    "No definition of eggs. Ctrl+Shift+F searches for it. rust-analyzer doesn't expand proc macros.",
+  ]);
+  expect([noDefinitionMs("Lib/eggs.py"), noDefinitionMs("src/lib.rs")]).toEqual([4000, 8000]);
+});
+
+it("names the Search action's remapped key, or the palette command while it has none", () => {
+  const nothing = looking({ state: "answered", answer: { state: "found", hits: [] } });
+  remapKeys({ search_in_rail: "ctrl+f9" });
+  const remapped = peekWords(nothing).body;
+  remapKeys({ search_in_rail: "" });
+  const unbound = peekWords(nothing).body;
+
+  expect([remapped, unbound]).toEqual([
+    "No definition of eggs. Ctrl+F9 searches for it.",
+    "No definition of eggs. The command palette's View: Search in the Rail searches for it.",
+  ]);
 });
 
 it("names the hit the peek shows in its header, and counts it among the hits", () => {

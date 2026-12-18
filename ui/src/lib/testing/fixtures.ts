@@ -304,6 +304,7 @@ export const diffThread = (
   id,
   at: typeof at === "number" ? { kind: "row", row: at, side: "RIGHT" } : at,
   resolution,
+  action: null,
   comments: Array.from({ length: comments }, () => reviewComment()),
   later_comments: 0,
 });

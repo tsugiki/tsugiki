@@ -195,6 +195,11 @@ save the closed item and clear any follow-up close row, applying the sync's arch
 the change. The read-back queue checks an unconfirmed or interrupted close against the item's state and, for
 duplicates, the canonical Issue's ID before offering Retry close.
 
+Resolving or unresolving a review thread uses the same write queue. The mutation names the thread's node ID,
+and the Store saves the thread's resolution and permissions before announcing the change to both views. An
+unknown outcome reads the thread back by node ID, retries once when the original resolution remains, and
+suppresses another change to that thread while the read-back is pending.
+
 ## Where the data lives
 
 - **What GitHub says**, and the user's own state such as Last seen, is in one SQLite file, `tsugiki.db`

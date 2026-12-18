@@ -1,0 +1,17 @@
+{
+  "body": {
+    "data": {
+      "unresolveReviewThread": {
+        "thread": {
+          "id": "PRRT_kwDOVfKsgM7GBalG",
+          "isResolved": false,
+          "viewerCanResolve": true,
+          "viewerCanUnresolve": false
+        }
+      }
+    }
+  },
+  "query": "mutation UnresolveReviewThread($input: UnresolveReviewThreadInput!) { unresolveReviewThread(input: $input) { thread { ...ThreadState } } } fragment ThreadState on PullRequestReviewThread { id isResolved viewerCanResolve viewerCanUnresolve }",
+  "reset": 1797584424,
+  "status": 200
+}

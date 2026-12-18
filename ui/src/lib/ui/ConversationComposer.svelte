@@ -32,7 +32,7 @@
   } from "$lib/state/item-write";
   import { readOnlyWords, type RepositoryState } from "$lib/state/repository-state.svelte";
   import CloseItem from "./CloseItem.svelte";
-  import WriteRefusal from "./WriteRefusal.svelte";
+  import WriteAlert from "./WriteAlert.svelte";
 
   let {
     repository,
@@ -305,12 +305,7 @@
           {#if readOnly && fallbackProblem !== undefined}
             <span role="alert">{fallbackProblem}</span>
           {:else if status.kind === "refused" || status.kind === "uncertain"}
-            <span role="alert">
-              <WriteRefusal
-                message={status.message}
-                resetsAt={status.kind === "refused" ? status.resetsAt : null}
-              />
-            </span>
+            <WriteAlert {status} />
           {/if}
           {#if !readOnly && offline}
             <span role="status">Offline · send it once the connection is back</span>

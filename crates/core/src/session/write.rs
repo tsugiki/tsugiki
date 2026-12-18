@@ -10,12 +10,14 @@ use time::OffsetDateTime;
 use crate::error::{Error, ErrorKind};
 use crate::facts::issue_content::IssueComment;
 use crate::facts::issues::IssueState;
+use crate::facts::pull_request_content::{ThreadAction, ThreadId, ThreadState};
 use crate::facts::pull_requests::{NodeId, PrState};
 use crate::facts::unsent::{CloseAction, UnsentRevision};
 use crate::fetching::Item;
 use crate::github::close::{Close, CloseAnswer, CloseFacts};
 use crate::github::in_flight::Asking;
 use crate::github::issue_content::{ADDED_COMMENT, AddedComment};
+use crate::github::pull_request_content::{THREAD_STATE, ThreadAnswer};
 use crate::github::{GitHub, IssueCloseReason, Selection, ToItem, WriteError};
 use crate::latest::LatestReader;
 use crate::read_only::{ReadOnly, Unwritable, WritableRepository};
@@ -161,7 +163,9 @@ fn reject_closed(
     write: &ToItem,
 ) -> Result<(), Error> {
     let target = match write {
-        ToItem::AddComment { .. } => return Ok(()),
+        ToItem::AddComment { .. }
+        | ToItem::ResolveReviewThread { .. }
+        | ToItem::UnresolveReviewThread { .. } => return Ok(()),
         ToItem::CloseIssue(_) => CloseTargetKind::Issue,
         ToItem::ClosePullRequest => CloseTargetKind::PullRequest,
     };
@@ -349,6 +353,81 @@ pub(super) fn close_item(
     })
 }
 
+/// The state the store last confirmed for review thread `thread` of `item`, or why Tsugiki can't send a
+/// change to it.
+pub(super) fn thread_state(
+    reader: &StoreReader,
+    item: &Item,
+    thread: &ThreadId,
+) -> Result<ThreadState, Error> {
+    reader
+        .thread_state(&item.repository, item.number, thread)?
+        .ok_or_else(|| {
+            Error::new(
+                ErrorKind::Conflict,
+                "Tsugiki hasn't read this review thread from GitHub yet. Open the PR again, and try once \
+                 it has.",
+            )
+        })
+}
+
+/// Resolves or unresolves review thread `thread` of `item`, and gives GitHub's state once it answers with the
+/// desired resolution. An answer that doesn't confirm the change is unconfirmed, so the caller reads the
+/// thread back (#399).
+pub(super) fn change_thread(
+    env: &mut WriteEnv<'_>,
+    item: &Item,
+    thread: &ThreadId,
+    action: ThreadAction,
+) -> Result<ThreadState, SendFailure> {
+    let _confirmed = thread_state(env.reader, item, thread).map_err(SendFailure::BeforeSend)?;
+    let node = thread.node().clone();
+    let item_write = ItemWrite {
+        repository: item.repository.clone(),
+        number: item.number,
+        write: match action {
+            ThreadAction::Resolve => ToItem::ResolveReviewThread { thread: node },
+            ThreadAction::Unresolve => ToItem::UnresolveReviewThread { thread: node },
+        },
+        selection: THREAD_STATE,
+    };
+    let asked = Asking::Thread {
+        repository: item.repository.clone(),
+        number: item.number,
+    };
+    let sent = env.github.asking(asked, || {
+        send_with::<ThreadAnswer>(env, item_write, |_, _| Ok(()), |_, _| {})
+    })?;
+    match sent.answer.state() {
+        Ok(state) if state.id == *thread && state.resolution == action.resolution() => Ok(state),
+        Ok(_) | Err(_) => Err(SendFailure::Unconfirmed {
+            subject: sent.subject,
+            began: sent.began,
+        }),
+    }
+}
+
+/// Saves GitHub's state of a review thread, and advances Last seen on its PR to `seen_at` (#379, #399).
+pub(super) fn save_thread(
+    store: &Store,
+    item: &Item,
+    state: &ThreadState,
+    seen_at: OffsetDateTime,
+) -> Result<(), Error> {
+    store
+        .save_thread_resolution((&item.repository, item.number), state, seen_at)
+        .map_err(|problem| {
+            Error::new(
+                problem.kind,
+                &format!(
+                    "GitHub accepted the change, but Tsugiki couldn't save it. {}",
+                    problem.message
+                ),
+            )
+        })
+}
+
+/// Saves or clears a composer's Unsent text at `revision` (#394).
 pub(super) fn save_comment(
     store: &Store,
     item: &Item,
@@ -435,6 +514,69 @@ pub fn record_fixture_comment(github: &GitHub, path: &std::path::Path) -> Result
                 )
             })
         });
+    open.close();
+    store.close();
+    result
+}
+
+/// Records both review thread mutations through the live write path on the repository's dedicated fixture
+/// PR, one after the other, and returns the thread to its starting resolution once both succeed.
+#[cfg(any(test, feature = "testing"))]
+pub fn record_fixture_thread_resolution(
+    github: &GitHub,
+    path: &std::path::Path,
+) -> Result<(), Error> {
+    const FIXTURE_PR: u32 = 1173;
+    let repository = RepositoryName::parse("tsugiki/tsugiki")?;
+    let item = Item {
+        repository,
+        number: FIXTURE_PR,
+    };
+    let read = github.pull_request_content(&item.repository, item.number)?;
+    let (thread, first) = read
+        .content
+        .reviews
+        .iter()
+        .flat_map(|review| &review.threads)
+        .chain(&read.content.pending)
+        .find_map(|thread| thread.action.map(|action| (thread.id.clone(), action)))
+        .ok_or_else(|| {
+            Error::new(
+                ErrorKind::Conflict,
+                "The fixture PR has no review thread the user may change.",
+            )
+        })?;
+    let second = match first {
+        ThreadAction::Resolve => ThreadAction::Unresolve,
+        ThreadAction::Unresolve => ThreadAction::Resolve,
+    };
+    let store = Store::open(path)?;
+    let (to_open, reader) = crate::store::reader();
+    let open = to_open.open(path)?;
+    let settings = crate::testing::listed(Vec::new());
+    let mut board = StatusBoard::quiet();
+    let saved = store
+        .save_pull_request_read(
+            &item.repository,
+            item.number,
+            (read.content, read.updated_at, read.merge),
+        )
+        .map(|_| ());
+    let result = saved.and_then(|()| {
+        let mut env = WriteEnv {
+            github,
+            settings: &settings,
+            store: &store,
+            reader: &reader,
+            board: &mut board,
+        };
+        for action in [first, second] {
+            let state =
+                change_thread(&mut env, &item, &thread, action).map_err(SendFailure::problem)?;
+            save_thread(&store, &item, &state, OffsetDateTime::now_utc())?;
+        }
+        Ok(())
+    });
     open.close();
     store.close();
     result

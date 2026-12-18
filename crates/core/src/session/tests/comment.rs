@@ -233,8 +233,7 @@ fn a_comment_accepted_by_github_without_a_store_commit_cannot_be_retried() {
 #[test]
 fn a_connection_refused_before_the_send_does_not_read_back() {
     let (folders, _folder) = seeded_for_writes("comment-connection-refused");
-    let (script, asked) = Scripted::new(vec![signed_in(), Err(Unreachable::Offline)]);
-    let session = Session::start(quiet_board(), Ok(folders), reaching(access(script)), HOURLY);
+    let (session, asked) = offline_after_viewer(folders);
 
     let problem = session
         .fetching()

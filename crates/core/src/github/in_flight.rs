@@ -44,6 +44,11 @@ pub enum Asking {
         repository: RepositoryName,
         number: u32,
     },
+    /// A review thread of a PR that the user asked to resolve or unresolve (#399).
+    Thread {
+        repository: RepositoryName,
+        number: u32,
+    },
     /// A search typed in the Inbox, which GitHub answers (#465).
     Search { repository: RepositoryName },
     /// Add repository's check of a Repository.

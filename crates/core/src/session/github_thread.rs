@@ -15,7 +15,7 @@ use time::OffsetDateTime;
 
 use crate::error::{Error, ErrorKind};
 use crate::facts::issue_content::IssueContent;
-use crate::facts::pull_request_content::PullRequestContent;
+use crate::facts::pull_request_content::{PullRequestContent, ThreadAction, ThreadId, ThreadState};
 use crate::facts::pull_requests::{MergeObservation, NodeId};
 use crate::facts::unsent::{
     CloseAction, PendingClosePhase, PendingCommentCheck, PendingCommentClose, UnsentKey,
@@ -522,6 +522,9 @@ impl Refreshes {
                             WriteAction::Close(_) => {
                                 "Tsugiki needs a GitHub token to close an item."
                             }
+                            WriteAction::Thread { .. } => {
+                                "Tsugiki needs a GitHub token to change a review thread."
+                            }
                         },
                     )),
                 ),
@@ -743,6 +746,15 @@ enum ReadBack {
         /// Present when this close belongs to a Comment and close flow (#397).
         comment_close: Option<CloseAction>,
     },
+    /// A review thread whose resolve or unresolve may have reached GitHub (#399). A read-back that does
+    /// not find the desired resolution finds the original one, since a thread is either resolved or open.
+    Thread {
+        thread: ThreadId,
+        action: ThreadAction,
+        /// Whether the write has already been sent a second time after a read-back confirmed the original
+        /// state.
+        retried: bool,
+    },
 }
 
 struct PendingFollowUpClose {
@@ -751,9 +763,14 @@ struct PendingFollowUpClose {
     sent_at: OffsetDateTime,
 }
 
-struct CheckOutcome {
-    result: Result<(), Error>,
-    follow_up: Option<PendingFollowUpClose>,
+enum CheckOutcome {
+    Done {
+        result: Result<(), Error>,
+        follow_up: Option<PendingFollowUpClose>,
+    },
+    /// The read-back confirmed the original state, and the retry's outcome is unknown. Read back once more,
+    /// and stop retrying when that finds the original state still there.
+    Again(ReadBack),
 }
 
 impl PendingWrite {
@@ -761,6 +778,7 @@ impl PendingWrite {
         &self,
         parts: ThreadParts<'_>,
         context: &WriteContext<'_>,
+        reader: &StoreReader,
     ) -> Result<CheckOutcome, Error> {
         let ThreadParts {
             board,
@@ -802,7 +820,7 @@ impl PendingWrite {
                         } else {
                             None
                         };
-                        CheckOutcome { result, follow_up }
+                        CheckOutcome::Done { result, follow_up }
                     }
                     None => {
                         let key = UnsentKey::conversation(item.repository.clone(), item.number);
@@ -811,7 +829,7 @@ impl PendingWrite {
                             store.finish_unmatched_comment_check(key, *revision),
                         );
                         board.changed(&written_item(item));
-                        CheckOutcome {
+                        CheckOutcome::Done {
                             result: Err(Error::new(ErrorKind::WriteRefused, "Not sent")),
                             follow_up: None,
                         }
@@ -861,10 +879,81 @@ impl PendingWrite {
                         ))
                     }
                 });
-                Ok(CheckOutcome {
+                Ok(CheckOutcome::Done {
                     result,
                     follow_up: None,
                 })
+            }
+            ReadBack::Thread {
+                thread,
+                action,
+                retried,
+            } => {
+                let found = github.asking(thread_request(item), || github.read_back_thread(thread));
+                let state = match found {
+                    Ok(state) => state,
+                    Err(problem) if final_read_back(&problem) => {
+                        return Ok(CheckOutcome::Done {
+                            result: Err(problem),
+                            follow_up: None,
+                        });
+                    }
+                    Err(problem) => return Err(problem),
+                };
+                let desired = action.resolution();
+                if state.resolution == desired {
+                    let result = keep_thread(board, store, (item, &state, self.sent_at));
+                    return Ok(CheckOutcome::Done {
+                        result,
+                        follow_up: None,
+                    });
+                }
+                if *retried {
+                    let message = match action {
+                        ThreadAction::Resolve => {
+                            "GitHub reports that this review thread is still unresolved."
+                        }
+                        ThreadAction::Unresolve => {
+                            "GitHub reports that this review thread is still resolved."
+                        }
+                    };
+                    return Ok(CheckOutcome::Done {
+                        result: Err(Error::new(ErrorKind::WriteRefused, message)),
+                        follow_up: None,
+                    });
+                }
+                let mut env = write::WriteEnv {
+                    github,
+                    settings: &context.refreshes.settings,
+                    store,
+                    reader,
+                    board,
+                };
+                match github.asking(thread_request(item), || {
+                    write::change_thread(&mut env, item, thread, *action)
+                }) {
+                    Ok(state) => {
+                        let result = keep_thread(env.board, store, (item, &state, self.sent_at));
+                        Ok(CheckOutcome::Done {
+                            result,
+                            follow_up: None,
+                        })
+                    }
+                    Err(write::SendFailure::Unconfirmed { .. }) => {
+                        Ok(CheckOutcome::Again(ReadBack::Thread {
+                            thread: thread.clone(),
+                            action: *action,
+                            retried: true,
+                        }))
+                    }
+                    Err(
+                        write::SendFailure::BeforeSend(problem)
+                        | write::SendFailure::Refused(problem),
+                    ) => Ok(CheckOutcome::Done {
+                        result: Err(problem),
+                        follow_up: None,
+                    }),
+                }
             }
         }
     }
@@ -964,15 +1053,22 @@ impl ReadBackQueue {
         context: WriteContext<'_>,
         (reader, ask): (&StoreReader, WriteAsk),
     ) {
-        let conflicts = self.writes.iter().any(|check| {
-            let same_kind = matches!(
-                (&check.read_back, &ask.action),
+        let conflicts = self
+            .writes
+            .iter()
+            .any(|check| match (&check.read_back, &ask.action) {
                 (ReadBack::Comment { .. }, WriteAction::Comment { .. })
-                    | (ReadBack::Close { .. }, WriteAction::Close(_))
-            );
-            same_kind && check.item.is(&ask.item)
-        }) || (matches!(&ask.action, WriteAction::Close(_))
-            && self.follow_ups.iter().any(|next| next.item.is(&ask.item)));
+                | (ReadBack::Close { .. }, WriteAction::Close(_)) => check.item.is(&ask.item),
+                (
+                    ReadBack::Thread {
+                        thread: pending, ..
+                    },
+                    WriteAction::Thread { thread: asked, .. },
+                ) => check.item.is(&ask.item) && pending == asked,
+                _ => false,
+            })
+            || (matches!(&ask.action, WriteAction::Close(_))
+                && self.follow_ups.iter().any(|next| next.item.is(&ask.item)));
         if conflicts {
             answer(&ask.wait.reply, Err(Error::write_outcome_unknown()));
             return;
@@ -1001,6 +1097,7 @@ impl ReadBackQueue {
                     syncs: context.syncs,
                     status_due: context.status_due,
                 },
+                reader,
             ) {}
         }
         if let Some(check) = send_write(parts, context, (reader, ask)) {
@@ -1017,6 +1114,7 @@ impl ReadBackQueue {
             github,
         }: ThreadParts<'_>,
         context: WriteContext<'_>,
+        reader: &StoreReader,
     ) -> bool {
         let Some(mut check) = self.writes.pop_front() else {
             return false;
@@ -1038,12 +1136,22 @@ impl ReadBackQueue {
                 github,
             },
             &context,
+            reader,
         ) {
-            Ok(outcome) => {
-                check.finish(outcome.result);
-                if let Some(follow_up) = outcome.follow_up {
+            Ok(CheckOutcome::Done { result, follow_up }) => {
+                check.finish(result);
+                if let Some(follow_up) = follow_up {
                     self.follow_ups.push_back(follow_up);
                 }
+                board.hour_points(github.hour_points());
+                board.points_back(github.points_back());
+                self.retry_at = None;
+                true
+            }
+            Ok(CheckOutcome::Again(read_back)) => {
+                check.read_back = read_back;
+                check.checking();
+                self.writes.push_front(check);
                 board.hour_points(github.hour_points());
                 board.points_back(github.points_back());
                 self.retry_at = None;
@@ -1101,6 +1209,7 @@ impl ReadBackQueue {
                 syncs,
                 status_due,
             },
+            reader,
         ) || self.continue_next_close(
             ThreadParts {
                 board,
@@ -1299,6 +1408,62 @@ fn close_request(item: &Item) -> Asking {
     }
 }
 
+fn thread_request(item: &Item) -> Asking {
+    Asking::Thread {
+        repository: item.repository.clone(),
+        number: item.number,
+    }
+}
+
+/// Whether a read-back error settles the check as unreadable, leaving the displayed resolution as it was
+/// (#399), instead of waiting for another try.
+fn final_read_back(problem: &Error) -> bool {
+    matches!(
+        problem.kind,
+        ErrorKind::NotFound | ErrorKind::QueryRefused | ErrorKind::Conflict
+    )
+}
+
+fn keep_thread(
+    board: &mut StatusBoard,
+    store: &Store,
+    (item, state, seen_at): (&Item, &ThreadState, OffsetDateTime),
+) -> Result<(), Error> {
+    write::save_thread(store, item, state, seen_at)?;
+    board.changed(&written_item(item));
+    Ok(())
+}
+
+fn send_thread(
+    ThreadParts {
+        board,
+        store,
+        github,
+    }: ThreadParts<'_>,
+    context: &WriteContext<'_>,
+    reader: &StoreReader,
+    (item, thread, action, sent_at): (&Item, &ThreadId, ThreadAction, OffsetDateTime),
+) -> Result<Option<ReadBack>, Error> {
+    let mut env = write::WriteEnv {
+        github,
+        settings: &context.refreshes.settings,
+        store,
+        reader,
+        board,
+    };
+    match write::change_thread(&mut env, item, thread, action) {
+        Ok(state) => keep_thread(env.board, store, (item, &state, sent_at)).map(|()| None),
+        Err(write::SendFailure::Unconfirmed { .. }) => Ok(Some(ReadBack::Thread {
+            thread: thread.clone(),
+            action,
+            retried: false,
+        })),
+        Err(write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem)) => {
+            Err(problem)
+        }
+    }
+}
+
 fn send_close_action(
     ThreadParts {
         board,
@@ -1483,6 +1648,16 @@ fn send_write(
                 (&item, action, sent_at, tracked_comment_close),
             )
         }
+        WriteAction::Thread { thread, action } => send_thread(
+            ThreadParts {
+                board,
+                store,
+                github,
+            },
+            &context,
+            reader,
+            (&item, &thread, action, sent_at),
+        ),
     };
     match result {
         Ok(Some(read_back)) => {

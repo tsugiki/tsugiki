@@ -132,6 +132,8 @@ erDiagram
         TEXT resolution
         TEXT anchor
         TEXT diff_hunk "nullable"
+        INTEGER can_resolve
+        INTEGER can_unresolve
     }
     review_thread_comments {
         TEXT repository PK, FK

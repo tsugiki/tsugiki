@@ -1,9 +1,14 @@
-import { fireEvent, render, screen } from "@testing-library/svelte";
+import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { expect, it, vi } from "vitest";
 import type { DiffThread } from "$lib/state/pr-files.svelte";
-import { diffThread, reviewComment } from "$lib/testing/fixtures";
+import { setThreadResolution } from "$lib/state/item-write";
+import { diffThread, done, reviewComment } from "$lib/testing/fixtures";
 import { stampOf } from "./time";
 import ReviewThread from "./ReviewThread.svelte";
+
+vi.mock("$lib/state/item-write", () => ({ setThreadResolution: vi.fn() }));
+
+const resolve = vi.mocked(setThreadResolution);
 
 const NOW = new Date("2026-11-04T12:00:00Z");
 
@@ -192,4 +197,56 @@ it("marks a draft from the user's Pending review as theirs", () => {
   expect(screen.getByText("Pending, yours").getAttribute("title")).toBe(
     "Only you see it until you submit your review on github.com.",
   );
+});
+
+it("offers the action on a thread without folding it", async () => {
+  resolve.mockReset();
+  resolve.mockResolvedValueOnce(done);
+  const ontoggle = vi.fn();
+  const onlink = vi.fn();
+  const onperson = vi.fn();
+  render(ReviewThread, {
+    thread: thread({ action: "resolve" }),
+    folded: false,
+    now: NOW,
+    ontoggle,
+    onlink,
+    onperson,
+    repository: "owner/project",
+    number: 11,
+  });
+
+  await fireEvent.click(screen.getByRole("button", { name: "Resolve" }));
+
+  expect(ontoggle).not.toHaveBeenCalled();
+  expect(resolve).toHaveBeenCalledExactlyOnceWith(
+    { repository: "owner/project", number: 11, thread: "T1", action: "resolve" },
+    expect.any(Function),
+  );
+  await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Resolved."));
+});
+
+it("hides a thread's action on a Read-only Repository and disables it Offline", async () => {
+  const ontoggle = vi.fn();
+  const onlink = vi.fn();
+  const onperson = vi.fn();
+  const props = {
+    thread: thread({ action: "resolve" }),
+    folded: false,
+    now: NOW,
+    ontoggle,
+    onlink,
+    onperson,
+    repository: "owner/project",
+    number: 11,
+  };
+  const { rerender } = render(ReviewThread, {
+    ...props,
+    repositoryState: { read_only: ["chosen"], connection: "online" },
+  });
+  expect(screen.queryByRole("button", { name: "Resolve" })).toBeNull();
+
+  await rerender({ ...props, repositoryState: { read_only: [], connection: "offline" } });
+  const button = screen.getByRole<HTMLButtonElement>("button", { name: "Resolve" });
+  expect(button.disabled).toBe(true);
 });

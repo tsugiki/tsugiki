@@ -7,7 +7,7 @@ use time::OffsetDateTime;
 
 use crate::facts::CommitSha;
 use crate::facts::issue_content::{Comment, HiddenReason, IssueContent};
-use crate::facts::pull_requests::ReviewState;
+use crate::facts::pull_requests::{NodeId, ReviewState};
 use crate::login::Login;
 
 /// A PR's description, its recent comments, and its Reviews.
@@ -42,17 +42,37 @@ impl PullRequestContent {
 }
 
 /// GitHub's id of a review thread, which a thread's line in the Conversation names to open it in Files.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct ThreadId(String);
+pub struct ThreadId(NodeId);
+
+impl Type for ThreadId {
+    fn definition(types: &mut specta::Types) -> specta::datatype::DataType {
+        <String as Type>::definition(types)
+    }
+}
 
 impl ThreadId {
-    pub fn new(id: &str) -> Self {
-        Self(id.to_owned())
+    /// The thread whose node ID is `node`.
+    pub fn from_node(node: NodeId) -> Self {
+        Self(node)
+    }
+
+    /// GitHub's node ID of the thread, which a write names it by.
+    pub fn node(&self) -> &NodeId {
+        &self.0
     }
 
     pub fn as_str(&self) -> &str {
-        &self.0
+        self.0.as_str()
+    }
+}
+
+#[cfg(any(test, feature = "testing"))]
+impl ThreadId {
+    /// The thread whose ID GitHub spells `id`.
+    pub fn new(id: &str) -> Self {
+        Self(NodeId::new(id.to_owned()))
     }
 }
 
@@ -152,6 +172,12 @@ pub struct ThreadLine {
     pub replies: u32,
     pub resolution: Resolution,
     pub anchor: Anchor,
+    /// The action the viewer may take on this thread, if any.
+    pub action: Option<ThreadAction>,
+    /// GitHub's permission flags, which an updated resolution keeps beside it.
+    #[serde(skip)]
+    #[specta(skip)]
+    pub permissions: ThreadPermissions,
     /// Its first 100 comments, oldest first, which Files shows under the code. The window reads them with
     /// the diff, not with the Conversation.
     #[serde(skip)]
@@ -291,6 +317,67 @@ pub enum Resolution {
 pub enum Anchor {
     Current,
     Outdated,
+}
+
+/// An action the viewer may take on a review thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ThreadAction {
+    Resolve,
+    Unresolve,
+}
+
+impl ThreadAction {
+    /// The resolution this action gives the thread.
+    pub const fn resolution(self) -> Resolution {
+        match self {
+            Self::Resolve => Resolution::Resolved,
+            Self::Unresolve => Resolution::Open,
+        }
+    }
+}
+
+/// Whether GitHub says the viewer may resolve or unresolve a review thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "GitHub grants Resolve and Unresolve separately, and all four combinations are valid"
+)]
+pub struct ThreadPermissions {
+    #[serde(rename = "viewerCanResolve", default)]
+    pub can_resolve: bool,
+    #[serde(rename = "viewerCanUnresolve", default)]
+    pub can_unresolve: bool,
+}
+
+impl ThreadPermissions {
+    /// The action the viewer may take on a submitted thread with `resolution`.
+    pub const fn action(self, resolution: Resolution) -> Option<ThreadAction> {
+        match resolution {
+            Resolution::Open if self.can_resolve => Some(ThreadAction::Resolve),
+            Resolution::Open => None,
+            Resolution::Resolved if self.can_unresolve => Some(ThreadAction::Unresolve),
+            Resolution::Resolved => None,
+        }
+    }
+
+    /// The action the viewer may take on a thread in the user's Pending review. Such a thread can be
+    /// resolved even though GitHub reports `viewerCanResolve` false for it (#373).
+    pub const fn pending_action(self, resolution: Resolution) -> Option<ThreadAction> {
+        match resolution {
+            Resolution::Open => Some(ThreadAction::Resolve),
+            Resolution::Resolved => self.action(resolution),
+        }
+    }
+}
+
+/// A review thread's state as GitHub answers it, to save after a mutation or read back after an unknown
+/// outcome.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadState {
+    pub id: ThreadId,
+    pub resolution: Resolution,
+    pub permissions: ThreadPermissions,
 }
 
 /// The start of a thread's line: the first words of its first comment, or the reason that comment is hidden.

@@ -5,6 +5,8 @@ import {
   type Error_Serialize,
   type SavedCommentClose_Serialize as SavedCommentClose,
   type SavedUnsent,
+  type ThreadAction,
+  type ThreadResolutionInput,
   type UnsentKey_Deserialize as UnsentKey,
   type UnsentRevision,
   type UnsentState,
@@ -12,7 +14,16 @@ import {
 import { Channel } from "$lib/data/channel";
 import { ask } from "./answer";
 
-export type { CloseAction, SavedCommentClose, SavedUnsent, UnsentKey, UnsentRevision, UnsentState };
+export type {
+  CloseAction,
+  SavedCommentClose,
+  SavedUnsent,
+  ThreadAction,
+  ThreadResolutionInput,
+  UnsentKey,
+  UnsentRevision,
+  UnsentState,
+};
 
 /** Saves or clears a composer's Unsent text straight on the Store thread (#394). */
 export function saveUnsentText(key: UnsentKey, body: string | null, revision: UnsentRevision) {
@@ -39,6 +50,11 @@ export function postComment(
 /** Closes the selected item and passes on any wait to confirm GitHub's answer. */
 export function closeItem(input: CloseInput, onChecking: () => void) {
   return withWriteCheck((checking) => commands.closeOnGithub(input, checking), onChecking);
+}
+
+/** Resolves or unresolves a review thread while keeping the checking callback informed. */
+export function setThreadResolution(input: ThreadResolutionInput, onChecking: () => void) {
+  return withWriteCheck((checking) => commands.setThreadResolution(input, checking), onChecking);
 }
 
 function withWriteCheck<T>(

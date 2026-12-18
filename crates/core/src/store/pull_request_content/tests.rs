@@ -1,7 +1,10 @@
 use time::OffsetDateTime;
 
 use super::*;
-use crate::facts::issue_content::IssueContent;
+use crate::facts::issue_content::{Comment, IssueContent};
+use crate::facts::pull_request_content::{
+    Anchor, Resolution, Submission, ThreadAction, ThreadState,
+};
 use crate::facts::pull_requests::{PullRequestFacts, ReviewedCommit};
 use crate::login::Login;
 use crate::repository::RepositoryName;
@@ -40,6 +43,11 @@ fn a_conversation_kept_before_the_migration_has_no_numbers_until_the_next_read()
     let thread = &kept.reviews[0].threads[0];
     assert_eq!(thread.comments.len(), 1);
     assert_eq!(thread.comments[0].id, None);
+    assert_eq!(
+        (thread.permissions, thread.action),
+        (ThreadPermissions::default(), None),
+        "a thread kept before the permissions migration reads as one the viewer may not change"
+    );
 }
 
 /// A Review by `author` of the commit `commit`, `hours` after 1970.
@@ -306,4 +314,212 @@ fn the_newer_reads_head_stays_whichever_saves_first() {
         )
     );
     assert_eq!(after_both(First::Conversation, (20, 10)), (moved, bbb, ccc));
+}
+
+/// A thread whose first comment says "Why?", with `resolution` and `permissions` as given.
+fn thread(id: &str, resolution: Resolution, permissions: ThreadPermissions) -> ThreadLine {
+    ThreadLine {
+        id: ThreadId::new(id),
+        path: "Lib/ast.py".to_owned(),
+        opening: Opening::Words {
+            words: "Why?".to_owned(),
+        },
+        replies: 0,
+        resolution,
+        anchor: Anchor::Current,
+        action: permissions.action(resolution),
+        permissions,
+        subject: Subject::File,
+        comments: vec![ThreadComment {
+            id: None,
+            comment: Comment {
+                author: Some(Login::new("some-reviewer")),
+                created_at: at_second(0),
+                body_html: "<p>Why?</p>".to_owned(),
+                hidden: None,
+            },
+            submission: Submission::Submitted,
+        }],
+        hunk: None,
+    }
+}
+
+fn with_threads(threads: Vec<ThreadLine>, pending: Vec<ThreadLine>) -> PullRequestContent {
+    let mut content = with_reviews(vec![Review {
+        id: None,
+        author: Some(Login::new("some-reviewer")),
+        state: ReviewState::Commented,
+        commit: Some(sha("ccccccc")),
+        submitted_at: at_second(0),
+        body_html: String::new(),
+        hidden: None,
+        threads,
+    }]);
+    content.pending = pending;
+    content
+}
+
+#[test]
+fn a_saved_thread_keeps_its_permissions_and_reads_the_action_they_allow() {
+    let db = OpenStore::new("thread-permissions");
+    let both = ThreadPermissions {
+        can_resolve: true,
+        can_unresolve: true,
+    };
+    let content = with_threads(vec![thread("T1", Resolution::Open, both)], vec![]);
+    db.store
+        .save_pull_request_content(&cpython(), 1, (content, at_second(0)))
+        .unwrap();
+
+    let read = db
+        .reader
+        .pull_request_content(&cpython(), 1)
+        .unwrap()
+        .unwrap();
+    let saved = &read.reviews[0].threads[0];
+    assert_eq!(saved.permissions, both);
+    assert_eq!(saved.action, Some(ThreadAction::Resolve));
+    assert_eq!(
+        db.reader
+            .thread_state(&cpython(), 1, &ThreadId::new("T1"))
+            .unwrap(),
+        Some(ThreadState {
+            id: ThreadId::new("T1"),
+            resolution: Resolution::Open,
+            permissions: both,
+        })
+    );
+
+    let updated = ThreadState {
+        id: ThreadId::new("T1"),
+        resolution: Resolution::Resolved,
+        permissions: ThreadPermissions {
+            can_resolve: false,
+            can_unresolve: true,
+        },
+    };
+    db.store
+        .save_thread_resolution((&cpython(), 1), &updated, at_second(60))
+        .unwrap();
+
+    let read = db
+        .reader
+        .pull_request_content(&cpython(), 1)
+        .unwrap()
+        .unwrap();
+    let thread = &read.reviews[0].threads[0];
+    assert_eq!(thread.resolution, Resolution::Resolved);
+    assert_eq!(thread.permissions, updated.permissions);
+    assert_eq!(thread.action, Some(ThreadAction::Unresolve));
+    assert_eq!(
+        db.reader
+            .thread_state(&cpython(), 1, &ThreadId::new("T1"))
+            .unwrap(),
+        Some(updated)
+    );
+    db.close();
+}
+
+#[test]
+fn saving_a_thread_reports_a_store_write_failure() {
+    let db = OpenStore::new("thread-save-failed");
+    let content = with_threads(
+        vec![thread("T1", Resolution::Open, ThreadPermissions::default())],
+        vec![],
+    );
+    db.store
+        .save_pull_request_content(&cpython(), 1, (content, at_second(0)))
+        .unwrap();
+    crate::store::testing::refuse_thread_updates(&db.store);
+    let updated = ThreadState {
+        id: ThreadId::new("T1"),
+        resolution: Resolution::Resolved,
+        permissions: ThreadPermissions::default(),
+    };
+    let problem = db
+        .store
+        .save_thread_resolution((&cpython(), 1), &updated, at_second(60))
+        .unwrap_err();
+    assert_eq!(problem.kind, crate::error::ErrorKind::Internal);
+    assert_eq!(problem.message, "Tsugiki can't write to its database");
+    db.close();
+}
+
+#[test]
+fn a_pending_thread_can_be_resolved_without_viewer_can_resolve() {
+    let db = OpenStore::new("thread-pending-action");
+    let none = ThreadPermissions::default();
+    let content = with_threads(vec![], vec![thread("T1", Resolution::Open, none)]);
+    db.store
+        .save_pull_request_content(&cpython(), 1, (content, at_second(0)))
+        .unwrap();
+
+    let read = db
+        .reader
+        .pull_request_content(&cpython(), 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.pending[0].action, Some(ThreadAction::Resolve));
+    db.close();
+}
+
+#[test]
+fn saving_a_thread_advances_last_seen_and_clears_marked_unseen_only_when_held() {
+    let db = OpenStore::new("thread-last-seen");
+    let content = with_threads(
+        vec![thread("T1", Resolution::Open, ThreadPermissions::default())],
+        vec![],
+    );
+    db.store
+        .save_pull_request_content(&cpython(), 1, (content, at_second(0)))
+        .unwrap();
+    db.store
+        .mark_seen(
+            &cpython(),
+            crate::store::Seeing {
+                numbers: vec![1],
+                up_to: Some(at_second(10)),
+                findings: vec![],
+            },
+        )
+        .unwrap();
+    db.store
+        .mark_unseen(&cpython(), crate::store::Flagging::on(1), at_second(20))
+        .unwrap();
+    let updated = ThreadState {
+        id: ThreadId::new("T1"),
+        resolution: Resolution::Resolved,
+        permissions: ThreadPermissions {
+            can_resolve: false,
+            can_unresolve: true,
+        },
+    };
+    db.store
+        .save_thread_resolution((&cpython(), 1), &updated, at_second(60))
+        .unwrap();
+
+    let activity = db.reader.work_facts(&cpython()).unwrap().activity;
+    assert_eq!(
+        (
+            activity.last_seen.get(&1),
+            activity.marked_unseen.contains_key(&1)
+        ),
+        (Some(&at_second(60)), false)
+    );
+
+    let missing = db
+        .store
+        .save_thread_resolution(
+            (&cpython(), 1),
+            &ThreadState {
+                id: ThreadId::new("T2"),
+                ..updated
+            },
+            at_second(90),
+        )
+        .unwrap_err();
+    assert_eq!(missing.kind, crate::error::ErrorKind::Conflict);
+    let activity = db.reader.work_facts(&cpython()).unwrap().activity;
+    assert_eq!(activity.last_seen.get(&1), Some(&at_second(60)));
+    db.close();
 }

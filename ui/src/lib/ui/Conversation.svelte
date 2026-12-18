@@ -10,10 +10,12 @@
     Reference,
   } from "$lib/state/issue-view.svelte";
   import type { PullRequestContent, Review, ReviewState, ThreadLine } from "$lib/state/pr-view.svelte";
+  import type { RepositoryState } from "$lib/state/repository-state.svelte";
   import { REASONS } from "./hidden";
   import { followLink, linkTitle } from "./link-tooltip";
   import PersonLink from "./PersonLink.svelte";
   import RenderedHtml from "./RenderedHtml.svelte";
+  import ThreadAction from "./ThreadAction.svelte";
   import { stampOf } from "./time";
   import { ago } from "./workbench-row";
 
@@ -25,6 +27,9 @@
     onlink,
     onthread,
     onperson = () => {},
+    repository,
+    number,
+    repositoryState,
   }: {
     content: IssueContent | PullRequestContent;
     now: Date;
@@ -32,6 +37,9 @@
     onthread?: (id: string) => void;
     /** Fills the Inbox's search box with the search for a clicked name (#472). */
     onperson?: (login: string) => void;
+    repository?: string | undefined;
+    number?: number | undefined;
+    repositoryState?: RepositoryState | undefined;
   } = $props();
 
   // `key` is unique on this screen. `id` names the comment or Review through a read that brings more, which
@@ -228,7 +236,7 @@
           <div class="body">{@render body(entry.id, entry.review.body_html, entry.review.hidden)}</div>
         {/if}
         <ul class="threads">
-          {#each entry.review.threads as thread, position (position)}
+          {#each entry.review.threads as thread, position (`${thread.id}:${String(position)}`)}
             <li>
               {#if onthread}
                 <button class="place" onclick={() => onthread(thread.id)}><code>{place(thread)}</code></button
@@ -250,6 +258,13 @@
               {#if thread.anchor === "outdated"}
                 <span class="chip">Outdated</span>
               {/if}
+              <ThreadAction
+                {repository}
+                {number}
+                thread={thread.id}
+                action={thread.action}
+                {repositoryState}
+              />
             </li>
           {/each}
         </ul>
@@ -355,6 +370,12 @@
   .threads li > span {
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  /* The thread's action keeps its width, as the chips do. */
+  .threads li > :global(.thread-action) {
+    flex: none;
+    overflow: visible;
   }
 
   .place,

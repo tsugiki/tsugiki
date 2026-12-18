@@ -16,6 +16,7 @@ import {
   type PrFiles,
 } from "$lib/state/pr-files.svelte";
 import type { YourReview } from "$lib/state/workbench.svelte";
+import { setThreadResolution } from "$lib/state/item-write";
 import {
   diffFile,
   diffThread,
@@ -82,6 +83,8 @@ vi.mock("$lib/data/channel", () => ({
     onmessage = () => {};
   },
 }));
+
+vi.mock("$lib/state/item-write", () => ({ setThreadResolution: vi.fn() }));
 
 vi.mock("$lib/state/mirror-source", () => ({
   pickClone: vi.fn(),
@@ -3244,4 +3247,19 @@ describe("keyboard caret navigation (#1240)", () => {
     expect(scrollBy.mock.calls).toEqual([[{ top: 40 }], [{ top: -40 }]]);
     expect(files.caret).toBeUndefined();
   });
+});
+
+it("offers a thread's action in Files and sends its node ID to its Repository and PR", async () => {
+  const resolve = vi.mocked(setThreadResolution);
+  resolve.mockReset();
+  resolve.mockResolvedValueOnce(done);
+  const threads = [{ ...diffThread("T1", 2), action: "resolve" as const }];
+
+  await shown(ready(rows.length, { threads }));
+  await fireEvent.click(screen.getByRole("button", { name: "Resolve" }));
+
+  expect(resolve).toHaveBeenCalledExactlyOnceWith(
+    { repository: "python/cpython", number: 11, thread: "T1", action: "resolve" },
+    expect.any(Function),
+  );
 });

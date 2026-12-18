@@ -4,22 +4,34 @@
 use std::collections::HashSet;
 
 use serde::{Deserialize, Deserializer};
+use serde_json::json;
 use time::OffsetDateTime;
 
-use super::GitHub;
 use super::checks::{self, DetailedLastCommitWire};
 use super::issue_content::{IssueWire, MinimizedWire, Thread, big_int};
 use super::pull_requests::{Nodes, Person, RateLimit};
-use crate::error::Error;
+use super::{GitHub, RATE_LIMIT_FIELDS, Request, Selection};
+use crate::error::{Error, ErrorKind};
 use crate::facts::CommitSha;
 use crate::facts::checks::PrChecks;
 use crate::facts::issue_content::Comment;
 use crate::facts::pull_request_content::{
     Anchor, DiffHunk, Opening, PullRequestContent, Resolution, Review, ReviewId, Side, Subject,
-    Submission, ThreadComment, ThreadCommentId, ThreadId, ThreadLine,
+    Submission, ThreadComment, ThreadCommentId, ThreadId, ThreadLine, ThreadPermissions,
+    ThreadState,
 };
 use crate::facts::pull_requests::{MergeObservation, MergeableState, ReviewState};
 use crate::repository::RepositoryName;
+
+/// The review thread fields a read and the resolve and unresolve mutations both select.
+pub(crate) const THREAD_STATE_FRAGMENT: &str = "fragment ThreadState on PullRequestReviewThread { id isResolved viewerCanResolve \
+     viewerCanUnresolve }";
+
+/// The payload and fragment of a mutation that changes a review thread's resolution.
+pub(crate) const THREAD_STATE: Selection<'static> = Selection {
+    payload: "{ thread { ...ThreadState } }",
+    fragments: THREAD_STATE_FRAGMENT,
+};
 
 /// The Reviews and threads the Conversation reads beside the comments. The last 100 Reviews and the last 100
 /// threads, with the first 100 comments of each, cost GitHub about 104 requests: one point (ADR 0015). GitHub
@@ -29,8 +41,8 @@ pub(super) const REVIEW_FIELDS: &str = " updatedAt baseRefOid headRefOid mergeab
      reviews(last: 100) { totalCount nodes { id \
      fullDatabaseId author { login } state submittedAt bodyHTML \
      isMinimized minimizedReason commit { oid } } } \
-     reviewThreads(last: 100) { nodes { id path line originalLine \
-     diffSide subjectType isResolved isOutdated comments(first: 100) { \
+     reviewThreads(last: 100) { nodes { ...ThreadState path line originalLine \
+     diffSide subjectType isOutdated comments(first: 100) { \
      totalCount nodes { fullDatabaseId pullRequestReview { id } \
      author { login } createdAt bodyHTML bodyText isMinimized \
      minimizedReason diffHunk } } } }";
@@ -130,15 +142,34 @@ struct ThreadCommentsWire {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ThreadWire {
+struct ThreadStateWire {
     id: ThreadId,
+    #[serde(rename = "isResolved", deserialize_with = "resolution")]
+    resolution: Resolution,
+    #[serde(flatten)]
+    permissions: ThreadPermissions,
+}
+
+impl ThreadStateWire {
+    fn state(self) -> ThreadState {
+        ThreadState {
+            id: self.id,
+            resolution: self.resolution,
+            permissions: self.permissions,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ThreadWire {
+    #[serde(flatten)]
+    state: ThreadStateWire,
     path: String,
     line: Option<u32>,
     original_line: Option<u32>,
     diff_side: Side,
     subject_type: SubjectType,
-    #[serde(rename = "isResolved", deserialize_with = "resolution")]
-    resolution: Resolution,
     #[serde(rename = "isOutdated", deserialize_with = "anchor")]
     anchor: Anchor,
     comments: ThreadCommentsWire,
@@ -177,8 +208,21 @@ impl ThreadWire {
     /// The id of the Review that started it, and the thread. Nothing, for a thread with no first comment.
     /// A comment of the user's Pending review, `pending`, is a draft, which the replies don't count.
     fn into_line(self, pending: Option<&ReviewNodeId>) -> Option<(ReviewNodeId, ThreadLine)> {
-        let total = self.comments.total_count;
-        let comments: Vec<ThreadCommentWire> = self.comments.nodes.into_iter().flatten().collect();
+        let ThreadWire {
+            state,
+            path,
+            line,
+            original_line,
+            diff_side,
+            subject_type,
+            anchor,
+            comments,
+        } = self;
+        let id = state.id.clone();
+        let resolution = state.resolution;
+        let permissions = state.permissions;
+        let total = comments.total_count;
+        let comments: Vec<ThreadCommentWire> = comments.nodes.into_iter().flatten().collect();
         let first = comments.first()?;
         let review = first.pull_request_review.as_ref()?.id.clone();
         let opening = match first.minimized.reason() {
@@ -187,12 +231,12 @@ impl ThreadWire {
                 words: first_words(&first.body_text),
             },
         };
-        let (subject, hunk) = match self.subject_type {
+        let (subject, hunk) = match subject_type {
             SubjectType::Line => (
                 Subject::Line {
-                    side: self.diff_side,
-                    line: self.line,
-                    original: self.original_line,
+                    side: diff_side,
+                    line,
+                    original: original_line,
                 },
                 DiffHunk::parse(&first.diff_hunk),
             ),
@@ -225,12 +269,14 @@ impl ThreadWire {
         let drafts = u32::try_from(drafts.count()).unwrap_or(u32::MAX);
         let replies = total.saturating_sub(1).saturating_sub(drafts);
         let thread = ThreadLine {
-            id: self.id,
-            path: self.path,
+            id,
+            path,
             opening,
             replies,
-            resolution: self.resolution,
-            anchor: self.anchor,
+            resolution,
+            anchor,
+            action: permissions.action(resolution),
+            permissions,
             subject,
             comments,
             hunk,
@@ -255,7 +301,10 @@ impl From<PullRequestWire> for PullRequestContent {
             .filter_map(|thread| thread.into_line(pending.as_ref()))
             .collect();
         let drafts = threads.extract_if(.., |(id, _)| Some(&*id) == pending.as_ref());
-        let drafts: Vec<ThreadLine> = drafts.map(|(_, thread)| thread).collect();
+        let mut drafts: Vec<ThreadLine> = drafts.map(|(_, thread)| thread).collect();
+        for thread in &mut drafts {
+            thread.action = thread.permissions.pending_action(thread.resolution);
+        }
         let held = u32::try_from(read.len()).unwrap_or(u32::MAX);
         let mut reviews: Vec<Review> = read
             .into_iter()
@@ -315,7 +364,74 @@ pub struct PullRequestRead {
     pub rate_limit: RateLimit,
 }
 
+/// GitHub's answer to a mutation that resolves or unresolves a review thread.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ThreadAnswer {
+    resolve_review_thread: Option<ThreadPayload>,
+    unresolve_review_thread: Option<ThreadPayload>,
+}
+
+#[derive(Deserialize)]
+struct ThreadPayload {
+    thread: Option<ThreadStateWire>,
+}
+
+impl ThreadAnswer {
+    pub(crate) fn state(self) -> Result<ThreadState, Error> {
+        self.resolve_review_thread
+            .and_then(|payload| payload.thread)
+            .or_else(|| {
+                self.unresolve_review_thread
+                    .and_then(|payload| payload.thread)
+            })
+            .map(ThreadStateWire::state)
+            .ok_or_else(|| Error::new(ErrorKind::QueryRefused, "GitHub returned no review thread."))
+    }
+}
+
 impl GitHub {
+    /// Reads review thread `thread`'s state by its node ID, after a write whose outcome was unknown (#399).
+    pub(crate) fn read_back_thread(&self, thread: &ThreadId) -> Result<ThreadState, Error> {
+        #[derive(Deserialize)]
+        struct Data {
+            node: Option<ThreadNode>,
+        }
+        #[derive(Deserialize)]
+        #[serde(tag = "__typename")]
+        enum ThreadNode {
+            PullRequestReviewThread(ThreadStateWire),
+            #[serde(other)]
+            Other,
+        }
+        let query = format!(
+            "query ReadBackThread($id: ID!) {{ node(id: $id) {{ __typename ... on \
+             PullRequestReviewThread {{ ...ThreadState }} }} {RATE_LIMIT_FIELDS} }} \
+             {THREAD_STATE_FRAGMENT}"
+        );
+        let data: Data = self.query(&Request {
+            operation: "ReadBackThread",
+            query: query.into(),
+            variables: json!({ "id": thread.node() }),
+        })?;
+        match data.node {
+            Some(ThreadNode::PullRequestReviewThread(state)) => {
+                let state = state.state();
+                if &state.id != thread {
+                    return Err(Error::new(
+                        ErrorKind::QueryRefused,
+                        "GitHub returned another review thread.",
+                    ));
+                }
+                Ok(state)
+            }
+            _ => Err(Error::new(
+                ErrorKind::NotFound,
+                "GitHub no longer returns this review thread.",
+            )),
+        }
+    }
+
     /// PR `number`'s Conversation: its description, recent comments, Reviews and its head's checks.
     pub fn pull_request_content(
         &self,

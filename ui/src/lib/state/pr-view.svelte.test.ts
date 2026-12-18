@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { commands, events, type FailedRead } from "$lib/data/bindings";
-import { diffFile, done, ok, readyFiles, workbenchRow } from "$lib/testing/fixtures";
+import { diffFile, diffThread, done, ok, readyFiles, workbenchRow } from "$lib/testing/fixtures";
 import { PanesState } from "./panes.svelte";
 import { PrViewState, type PrView } from "./pr-view.svelte";
 
@@ -224,6 +224,79 @@ describe("PrViewState", () => {
 
     expect(state.tab).toBe("files");
     expect(reveal).toHaveBeenCalledExactlyOnceWith("T1");
+  });
+
+  it("asks both the Conversation and Files view again after one store change", async () => {
+    vi.mocked(commands.mirrorStates).mockResolvedValue([]);
+    vi.mocked(commands.mirrorsHeld).mockResolvedValue(false);
+    const content = (resolution: "open" | "resolved", action: "resolve" | "unresolve"): PrView => ({
+      ...view,
+      content: {
+        body_html: "",
+        comments: [],
+        earlier_comments: 0,
+        events: [],
+        earlier_events: 0,
+        opened_at: null,
+        reviews: [
+          {
+            id: null,
+            author: null,
+            state: "COMMENTED",
+            commit: null,
+            submitted_at: "2026-11-04T10:00:00Z",
+            body_html: "",
+            hidden: null,
+            threads: [
+              {
+                id: "T1",
+                path: "Lib/ast.py",
+                subject: { kind: "line", side: "RIGHT", line: 12, original: 12 },
+                opening: { kind: "words", words: "Why?" },
+                replies: 0,
+                resolution,
+                anchor: "current",
+                action,
+              },
+            ],
+          },
+        ],
+        earlier_reviews: 0,
+      },
+    });
+    const files = (resolution: "open" | "resolved", action: "resolve" | "unresolve") =>
+      ok(
+        readyFiles(6, {
+          files: [diffFile("Lib/ast.py", 0)],
+          threads: {
+            kind: "shown",
+            threads: [{ ...diffThread("T1", { kind: "row", row: 2, side: "RIGHT" }), resolution, action }],
+          },
+        }),
+      );
+    vi.mocked(commands.pullRequest).mockResolvedValue(ok(content("open", "resolve")));
+    vi.mocked(commands.pullRequestFiles).mockResolvedValue(files("open", "resolve"));
+    const state = new PrViewState("python/cpython", 11, undefined, new PanesState());
+    await state.load();
+    state.tab = "files";
+    await vi.waitFor(() => expect(state.files.threads[0]?.resolution).toBe("open"));
+    const views = vi.mocked(commands.pullRequest).mock.calls.length;
+    const diffs = vi.mocked(commands.pullRequestFiles).mock.calls.length;
+    vi.mocked(commands.pullRequest).mockResolvedValue(ok(content("resolved", "unresolve")));
+    vi.mocked(commands.pullRequestFiles).mockResolvedValue(files("resolved", "unresolve"));
+
+    for (const [handler] of vi.mocked(events.changed.listen).mock.calls) {
+      handler({ payload: { repository: "python/cpython", items: [11] } } as never);
+    }
+
+    await vi.waitFor(() => expect(vi.mocked(commands.pullRequest).mock.calls.length).toBeGreaterThan(views));
+    await vi.waitFor(() =>
+      expect(vi.mocked(commands.pullRequestFiles).mock.calls.length).toBeGreaterThan(diffs),
+    );
+    await vi.waitFor(() => expect(state.view?.content?.reviews[0]?.threads[0]?.resolution).toBe("resolved"));
+    await vi.waitFor(() => expect(state.files.threads[0]?.resolution).toBe("resolved"));
+    expect(state.files.threads[0]?.action).toBe("unresolve");
+    state.stop();
   });
 
   it("opens the Files tab at the files changed since the Stale review the PR view read", async () => {

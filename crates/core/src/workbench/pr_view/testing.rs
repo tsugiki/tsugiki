@@ -4,7 +4,7 @@ use crate::facts::CommitSha;
 use crate::facts::issue_content::{Comment, CommentId, HiddenReason, IssueComment, IssueContent};
 use crate::facts::pull_request_content::{
     Anchor, DiffHunk, Opening, PullRequestContent, Resolution, Review, ReviewId, Side, Subject,
-    Submission, ThreadComment, ThreadCommentId, ThreadId, ThreadLine,
+    Submission, ThreadComment, ThreadCommentId, ThreadId, ThreadLine, ThreadPermissions,
 };
 use crate::facts::pull_requests::ReviewState;
 use crate::login::Login;
@@ -23,6 +23,8 @@ pub(crate) fn reviewed() -> PullRequestContent {
         } else {
             Anchor::Current
         },
+        action: None,
+        permissions: ThreadPermissions::default(),
         subject: Subject::Line {
             side: Side::Right,
             line,

@@ -223,6 +223,7 @@ const threaded = async (page: Page, at: DiffThread["at"], words: string) => {
     replies: 0,
     resolution: "open",
     anchor: "current",
+    action: null,
   } as const;
   const reviewed: PrView = {
     ...view,

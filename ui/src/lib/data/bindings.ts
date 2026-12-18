@@ -378,6 +378,11 @@ export const commands = {
 	/**  Closes an Issue or PR and waits for GitHub and the Store off the window's thread. */
 	closeOnGithub: (input: CloseInput_Deserialize, checking: Channel<boolean>) => typedError<null, Error_Serialize>(__TAURI_INVOKE("close_on_github", { input, checking })),
 	/**
+	 *  Resolves or unresolves a review thread on a PR and waits for GitHub and the Store off the window's
+	 *  thread (#399).
+	 */
+	setThreadResolution: (input: ThreadResolutionInput, checking: Channel<boolean>) => typedError<null, Error_Serialize>(__TAURI_INVOKE("set_thread_resolution", { input, checking })),
+	/**
 	 *  Where the picked word is defined, which the Definition peek shows (#438). It waits on ty, which reads the
 	 *  Lookup checkout, and on ty's start if it hasn't started, and never on GitHub, so it works offline at any
 	 *  commit the mirror holds. It cancels the lookup running, if one is. `waiting` hears what it waits for:
@@ -800,6 +805,8 @@ export type Asking =
 { kind: "comment"; repository: RepositoryName; number: number } | 
 /**  An Issue or PR the user asked to close. */
 { kind: "close"; repository: RepositoryName; number: number } | 
+/**  A review thread of a PR that the user asked to resolve or unresolve (#399). */
+{ kind: "thread"; repository: RepositoryName; number: number } | 
 /**  A search typed in the Inbox, which GitHub answers (#465). */
 { kind: "search"; repository: RepositoryName } | 
 /**  Add repository's check of a Repository. */
@@ -1303,10 +1310,15 @@ export type DiffThread = DiffThread_Serialize | DiffThread_Deserialize;
 
 /**  A review thread, and where Files shows it. */
 export type DiffThread_Deserialize = {
-	id: ThreadId,
+	id: string,
 	at: Placement_Deserialize,
 	/**  Resolved also when GitHub hides each of its comments, which leaves nothing in it to answer. */
 	resolution: Resolution,
+	/**
+	 *  The action the viewer may take on this thread, if any. A thread whose comments are all hidden still
+	 *  shows as resolved here, while its action is GitHub's.
+	 */
+	action?: ThreadAction | null,
 	/**  Its first 100 comments, oldest first, with the user's drafts among them. */
 	comments: ThreadComment_Deserialize[],
 	/**  The count of later comments that only GitHub holds. */
@@ -1315,10 +1327,15 @@ export type DiffThread_Deserialize = {
 
 /**  A review thread, and where Files shows it. */
 export type DiffThread_Serialize = {
-	id: ThreadId,
+	id: string,
 	at: Placement_Serialize,
 	/**  Resolved also when GitHub hides each of its comments, which leaves nothing in it to answer. */
 	resolution: Resolution,
+	/**
+	 *  The action the viewer may take on this thread, if any. A thread whose comments are all hidden still
+	 *  shows as resolved here, while its action is GitHub's.
+	 */
+	action: ThreadAction | null,
 	/**  Its first 100 comments, oldest first, with the user's drafts among them. */
 	comments: ThreadComment_Serialize[],
 	/**  The count of later comments that only GitHub holds. */
@@ -4791,6 +4808,9 @@ export type Themes = {
 	problems: string[],
 };
 
+/**  An action the viewer may take on a review thread. */
+export type ThreadAction = "resolve" | "unresolve";
+
 /**
  *  The code a thread was written against, from the hunk GitHub stored with it: its rows, the last of them
  *  the thread's line, and the spans that highlight each row.
@@ -4823,16 +4843,13 @@ export type ThreadComment_Serialize = {
 	submission: Submission,
 } & Comment_Serialize;
 
-/**  GitHub's id of a review thread, which a thread's line in the Conversation names to open it in Files. */
-export type ThreadId = string;
-
 /**  One thread a Review started: a line of the Conversation, and the comments Files shows under the code. */
 export type ThreadLine = ThreadLine_Serialize | ThreadLine_Deserialize;
 
 /**  One thread a Review started: a line of the Conversation, and the comments Files shows under the code. */
 export type ThreadLine_Deserialize = {
 	/**  The thread, which a click on the line opens in Files. */
-	id: ThreadId,
+	id: string,
 	/**  The file, as GitHub names it. */
 	path: string,
 	/**  The whole file, or the line it is on and the line it began on. */
@@ -4842,12 +4859,14 @@ export type ThreadLine_Deserialize = {
 	replies: number,
 	resolution: Resolution,
 	anchor: Anchor,
+	/**  The action the viewer may take on this thread, if any. */
+	action?: ThreadAction | null,
 };
 
 /**  One thread a Review started: a line of the Conversation, and the comments Files shows under the code. */
 export type ThreadLine_Serialize = {
 	/**  The thread, which a click on the line opens in Files. */
-	id: ThreadId,
+	id: string,
 	/**  The file, as GitHub names it. */
 	path: string,
 	/**  The whole file, or the line it is on and the line it began on. */
@@ -4857,6 +4876,15 @@ export type ThreadLine_Serialize = {
 	replies: number,
 	resolution: Resolution,
 	anchor: Anchor,
+	/**  The action the viewer may take on this thread, if any. */
+	action: ThreadAction | null,
+};
+
+export type ThreadResolutionInput = {
+	repository: RepositoryName,
+	number: number,
+	thread: string,
+	action: ThreadAction,
 };
 
 /**
@@ -5097,7 +5125,7 @@ export type UnsentPlace_Deserialize =
 /**  An Issue's or PR's Conversation comment box. */
 { kind: "conversation"; number: number } | 
 /**  A reply to an existing review thread. */
-{ kind: "reply"; thread: ThreadId } | 
+{ kind: "reply"; thread: string } | 
 /**  A new review thread placed on a line or line range of a diff at `head`. */
 { kind: "new_thread"; path: string; side: Side; line: number; start_line?: number | null; head: string } | 
 /**  An edit in progress on a draft comment in the user's Pending review. */
@@ -5110,7 +5138,7 @@ export type UnsentPlace_Serialize =
 /**  An Issue's or PR's Conversation comment box. */
 { kind: "conversation"; number: number } | 
 /**  A reply to an existing review thread. */
-{ kind: "reply"; thread: ThreadId } | 
+{ kind: "reply"; thread: string } | 
 /**  A new review thread placed on a line or line range of a diff at `head`. */
 { kind: "new_thread"; path: string; side: Side; line: number; start_line: number | null; head: string } | 
 /**  An edit in progress on a draft comment in the user's Pending review. */

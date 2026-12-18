@@ -11,7 +11,7 @@ use tsugiki_core::facts::CommitSha;
 use tsugiki_core::facts::issue_content::{Comment, IssueContent};
 use tsugiki_core::facts::pull_request_content::{
     Anchor, DiffHunk, Opening, PullRequestContent, Resolution, Review, Side, Subject, Submission,
-    ThreadComment, ThreadId, ThreadLine,
+    ThreadComment, ThreadId, ThreadLine, ThreadPermissions,
 };
 use tsugiki_core::facts::pull_requests::{PullRequestFacts, ReviewState};
 use tsugiki_core::github::replay::Replayer;
@@ -480,6 +480,41 @@ fn a_conversation_write_goes_to_the_session_and_back_with_its_error() {
     assert_eq!(bad_rev.unwrap_err()["kind"], "query_refused");
     assert_eq!(close.unwrap_err()["kind"], "conflict");
     assert_eq!(close_with_time.unwrap_err()["kind"], "conflict");
+}
+
+#[test]
+fn a_thread_resolution_goes_to_the_session_and_back_with_its_error() {
+    let (folders, _root) = temp_folders("wired-thread-resolution");
+    let wired = Wired::start(Ok(folders), no_network());
+
+    let resolve = wired.ask(
+        "set_thread_resolution",
+        json!({
+            "input": {
+                "repository": CPYTHON,
+                "number": 12,
+                "thread": "PRRT_1",
+                "action": "resolve"
+            },
+            "checking": "__CHANNEL__:13"
+        }),
+    );
+    let unresolve = wired.ask(
+        "set_thread_resolution",
+        json!({
+            "input": {
+                "repository": CPYTHON,
+                "number": 12,
+                "thread": "PRRT_1",
+                "action": "unresolve"
+            },
+            "checking": "__CHANNEL__:14"
+        }),
+    );
+    drop(wired.stop());
+
+    assert_eq!(resolve.unwrap_err()["kind"], "conflict");
+    assert_eq!(unresolve.unwrap_err()["kind"], "conflict");
 }
 
 #[test]
@@ -3000,6 +3035,8 @@ fn conversation_of_pr_1(head: &str) -> PullRequestContent {
         } else {
             Anchor::Outdated
         },
+        action: None,
+        permissions: ThreadPermissions::default(),
         comments: vec![ThreadComment {
             id: None,
             comment: Comment {

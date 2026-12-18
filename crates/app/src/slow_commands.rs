@@ -22,6 +22,7 @@ use tsugiki_core::definitions::{Answer, Index, ServerName, SymbolOccurrence, Wai
 use tsugiki_core::diff::{DiffRow, HeadLine};
 use tsugiki_core::error::{Error, ErrorKind};
 use tsugiki_core::facts::activity::{ActionHistory, ActionHistoryPage, ShowMuted};
+use tsugiki_core::facts::pull_request_content::{ThreadAction, ThreadId};
 use tsugiki_core::facts::unsent::{UnsentKey, UnsentRevision};
 use tsugiki_core::filters::{FilterName, FilterQuery};
 use tsugiki_core::highlight::Span;
@@ -162,6 +163,35 @@ pub(crate) async fn close_on_github(
         calls.close_on_github(
             (input.repository, input.number),
             (input.action, submitted_at),
+            Some(tell_checking(checking)),
+        )
+    })
+    .await
+}
+
+#[derive(serde::Deserialize, specta::Type)]
+pub(crate) struct ThreadResolutionInput {
+    repository: RepositoryName,
+    number: u32,
+    thread: ThreadId,
+    action: ThreadAction,
+}
+
+/// Resolves or unresolves a review thread on a PR and waits for GitHub and the Store off the window's
+/// thread (#399).
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn set_thread_resolution(
+    input: ThreadResolutionInput,
+    checking: Channel<bool>,
+    calls: State<'_, Calls>,
+) -> Result<(), Error> {
+    let submitted_at = SubmittedAt::now();
+    let calls = calls.inner().clone();
+    check_aside(move || {
+        calls.set_thread_resolution(
+            (input.repository, input.number),
+            (input.thread, input.action, submitted_at),
             Some(tell_checking(checking)),
         )
     })

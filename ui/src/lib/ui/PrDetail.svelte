@@ -366,6 +366,9 @@
               content={view.content}
               {now}
               {onperson}
+              {repository}
+              number={pr.number}
+              {repositoryState}
               onlink={(address) => void links.openLink(address)}
               onthread={(id) => {
                 pr.openThread(id);
@@ -387,7 +390,13 @@
             <p class="byline">{PR_UNREAD[pr.failedRead ?? "reading"]}</p>
           {/if}
         {:else}
-          <FilesTab {onperson} files={pr.files} {now} onlink={(address) => void links.openLink(address)} />
+          <FilesTab
+            {onperson}
+            files={pr.files}
+            {now}
+            onlink={(address) => void links.openLink(address)}
+            {repositoryState}
+          />
         {/if}
       </div>
       {#if railed}

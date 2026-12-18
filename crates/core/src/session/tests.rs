@@ -70,6 +70,7 @@ mod in_flight;
 mod no_token;
 mod rate_limit;
 mod recovery;
+mod resolution;
 
 fn seeded_for_writes(name: &str) -> (Folders, TempPath) {
     let (folders, folder) = temp_folders(name);
@@ -134,6 +135,34 @@ fn seed_write_marks(
 
 fn gcmon_activity(session: &Session) -> crate::facts::activity::ActivityFacts {
     session.reader().work_facts(&gcmon()).unwrap().activity
+}
+
+/// The fixture's two items' write marks: #8's Last seen and whether it is still Marked unseen, then #7's.
+fn gcmon_write_marks(
+    session: &Session,
+) -> (
+    Option<OffsetDateTime>,
+    bool,
+    Option<OffsetDateTime>,
+    Option<OffsetDateTime>,
+) {
+    let activity = gcmon_activity(session);
+    (
+        activity.last_seen.get(&8).copied(),
+        activity.marked_unseen.contains_key(&8),
+        activity.last_seen.get(&7).copied(),
+        activity.marked_unseen.get(&7).copied(),
+    )
+}
+
+/// A session over `folders` that answers the Viewer lookup and then fails GitHub calls with
+/// `Unreachable::Offline`, and the operations asked of it.
+fn offline_after_viewer(folders: Folders) -> (Session, Receiver<(String, Value)>) {
+    let (script, asked) = Scripted::new(vec![signed_in(), Err(Unreachable::Offline)]);
+    (
+        Session::start(quiet_board(), Ok(folders), reaching(access(script)), HOURLY),
+        asked,
+    )
 }
 
 fn access(transport: impl Transport + 'static) -> GitHubAccess {
@@ -4449,6 +4478,26 @@ fn next_status(heard: &Receiver<Heard>) -> Status {
             return status;
         }
     }
+}
+
+#[test]
+fn the_status_check_asks_who_is_signed_in_again_on_its_interval() {
+    let (script, asked) = Scripted::new(vec![signed_in(), signed_in(), signed_in()]);
+    let (folders, _folder) = temp_folders("status-refresh");
+    let intervals = Intervals {
+        status: Duration::from_millis(20),
+        ..HOURLY
+    };
+    let session = Session::start(
+        quiet_board(),
+        Ok(folders),
+        reaching(access(script)),
+        intervals,
+    );
+
+    assert_eq!(asked.recv_timeout(PLENTY).unwrap().0, "Viewer");
+    assert_eq!(asked.recv_timeout(PLENTY).unwrap().0, "Viewer");
+    session.stop(PLENTY);
 }
 
 #[test]

@@ -6,8 +6,10 @@
 <script lang="ts">
   import { SvelteSet } from "svelte/reactivity";
   import { CODE_ROWS, type DiffThread } from "$lib/state/pr-files.svelte";
+  import type { RepositoryState } from "$lib/state/repository-state.svelte";
   import { REASONS } from "./hidden";
   import RenderedHtml from "./RenderedHtml.svelte";
+  import ThreadAction from "./ThreadAction.svelte";
   import ThreadCode from "./ThreadCode.svelte";
   import { stampOf } from "./time";
   import { ago, commentCount } from "./workbench-row";
@@ -20,6 +22,9 @@
     ontoggle,
     onlink,
     onperson,
+    repository,
+    number,
+    repositoryState,
   }: {
     thread: DiffThread;
     folded: boolean;
@@ -28,6 +33,9 @@
     onlink: (address: string) => void;
     /** Fills the Inbox's search box with the search for a clicked name (#472). */
     onperson: (login: string) => void;
+    repository?: string | undefined;
+    number?: number | undefined;
+    repositoryState?: RepositoryState | undefined;
   } = $props();
 
   /** The hidden comments the user opened, by their place in the thread. */
@@ -67,7 +75,14 @@
     <span class="chevron">{folded ? "▸" : "▾"}</span>
   </button>{#if first}<PersonLink login={first} onopen={onperson} />{:else}deleted user{/if}<span
     >{` · ${commentCount(count)}`}</span
-  >{#each marks as mark, at (at)}{#if mark !== undefined}<span class="chip">{mark}</span>{/if}{/each}
+  >{#each marks as mark, at (at)}{#if mark !== undefined}<span class="chip">{mark}</span
+      >{/if}{/each}<ThreadAction
+    {repository}
+    {number}
+    thread={thread.id}
+    action={thread.action}
+    {repositoryState}
+  />
 </div>
 {#if !folded}
   {#if code !== null}
@@ -160,6 +175,15 @@
   /* The marks follow the count with the room the line's parts had between them. */
   .head .chip {
     margin-left: 6px;
+  }
+
+  /* The action stays above the chevron's cover, so a click on it doesn't fold the thread. */
+  .head > :global(.thread-action) {
+    position: relative;
+    z-index: 1;
+    margin-left: auto;
+    padding-left: 8px;
+    text-decoration: none;
   }
 
   /* The theme's attention colour, for a draft only the user sees. */

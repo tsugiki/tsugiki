@@ -3,10 +3,12 @@ use std::borrow::Cow;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 use tsugiki_token::testing::refusal;
+use tsugiki_token::{NodeId as TokenNodeId, Write};
 
 use super::*;
 use crate::error::{Error, ErrorKind};
 use crate::github::issue_content::ADDED_COMMENT;
+use crate::github::pull_request_content::THREAD_STATE;
 use crate::github::testing::a_comment;
 use crate::token::WriteScope;
 
@@ -45,18 +47,33 @@ fn a_graphql_body_holds_the_query_and_its_variables() {
 #[test]
 fn each_recorded_request_passes_the_token_crates_check_for_its_operation() {
     let mut checked = 0;
-    let write = a_comment();
-    let write_file = format!("{}.json", write.operation());
+    let thread = TokenNodeId::new("PRRT_1".to_owned());
+    let writes = [
+        (a_comment(), ADDED_COMMENT),
+        (
+            Write::ResolveReviewThread {
+                thread: thread.clone(),
+            },
+            THREAD_STATE,
+        ),
+        (Write::UnresolveReviewThread { thread }, THREAD_STATE),
+    ]
+    .map(|(write, selection)| {
+        (
+            format!("{}.json", write.operation()),
+            write.query(selection).unwrap(),
+        )
+    });
     for entry in std::fs::read_dir(crate::testing::recordings()).unwrap() {
         let path = entry.unwrap().path();
         let recording: Value =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let query = recording["query"].as_str().unwrap();
-        if path
-            .file_name()
-            .is_some_and(|name| name == write_file.as_str())
+        if let Some((_, expected)) = writes
+            .iter()
+            .find(|(name, _)| path.file_name().is_some_and(|file| file == name.as_str()))
         {
-            assert_eq!(query, write.query(ADDED_COMMENT).unwrap());
+            assert_eq!(query, expected);
         } else {
             let request = Request {
                 operation: "Recorded",

@@ -7,13 +7,13 @@ use rusqlite::{OptionalExtension, Row, Transaction, named_params};
 use time::OffsetDateTime;
 
 use super::Connection;
-use super::columns::UnixTime;
-use super::{issue_content, pull_requests, sync_state};
+use super::columns::{NodeColumn, UnixTime};
+use super::{activity, issue_content, pull_requests, sync_state};
 use crate::facts::CommitSha;
 use crate::facts::issue_content::Comment;
 use crate::facts::pull_request_content::{
     DiffHunk, Opening, PullRequestContent, Review, Side, Subject, ThreadComment, ThreadId,
-    ThreadLine,
+    ThreadLine, ThreadPermissions, ThreadState,
 };
 use crate::facts::pull_requests::{MergeObservation, PrHead, ReviewState, ReviewedCommit};
 use crate::repository::RepositoryName;
@@ -108,6 +108,13 @@ pub(super) const DATABASE_IDS: &str = "
     ALTER TABLE issue_comments ADD COLUMN database_id INTEGER;
     ALTER TABLE pr_reviews ADD COLUMN database_id INTEGER;
     ALTER TABLE review_thread_comments ADD COLUMN database_id INTEGER;
+";
+
+/// GitHub's permission flags for each thread, which resolving or unresolving updates with its resolution
+/// (#399). Threads read before this get no action until the next read.
+pub(super) const THREAD_PERMISSIONS: &str = "
+    ALTER TABLE review_threads ADD COLUMN can_resolve INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE review_threads ADD COLUMN can_unresolve INTEGER NOT NULL DEFAULT 0;
 ";
 
 /// Replaces what's kept of PR `number` with `content`, read when GitHub's `updatedAt` for it was
@@ -328,9 +335,11 @@ fn save_thread(
     };
     transaction.execute(
         "INSERT INTO review_threads (repository, number, review, position, node_id, path, side, line,
-                                     original_line, words, hidden, replies, resolution, anchor, diff_hunk)
+                                     original_line, words, hidden, replies, resolution, anchor, diff_hunk,
+                                     can_resolve, can_unresolve)
          VALUES (:repository, :number, :review, :position, :node_id, :path, :side, :line, :original,
-                 :words, :hidden, :replies, :resolution, :anchor, :diff_hunk)",
+                 :words, :hidden, :replies, :resolution, :anchor, :diff_hunk, :can_resolve,
+                 :can_unresolve)",
         named_params! {
             ":repository": repository,
             ":number": number,
@@ -347,6 +356,8 @@ fn save_thread(
             ":resolution": thread.resolution,
             ":anchor": thread.anchor,
             ":diff_hunk": thread.hunk.as_ref().map(DiffHunk::as_str),
+            ":can_resolve": thread.permissions.can_resolve,
+            ":can_unresolve": thread.permissions.can_unresolve,
         },
     ).map(drop)?;
     for (
@@ -411,13 +422,21 @@ fn thread_in(row: &Row<'_>) -> rusqlite::Result<((u32, u32), ThreadLine)> {
             original: row.get("original_line")?,
         },
     };
+    let NodeColumn(node) = row.get("node_id")?;
+    let resolution = row.get("resolution")?;
+    let permissions = ThreadPermissions {
+        can_resolve: row.get("can_resolve")?,
+        can_unresolve: row.get("can_unresolve")?,
+    };
     let thread = ThreadLine {
-        id: ThreadId::new(row.get_ref("node_id")?.as_str()?),
+        id: ThreadId::from_node(node),
         path: row.get("path")?,
         opening,
         replies: row.get("replies")?,
-        resolution: row.get("resolution")?,
+        resolution,
         anchor: row.get("anchor")?,
+        action: permissions.action(resolution),
+        permissions,
         subject,
         comments: Vec::new(),
         hunk: row
@@ -470,7 +489,7 @@ const SELECT_REVIEWS: &str =
 
 const SELECT_THREADS: &str =
     "SELECT review, position, node_id, path, side, line, original_line, words, hidden, replies, resolution,
-            anchor, diff_hunk FROM review_threads
+            anchor, diff_hunk, can_resolve, can_unresolve FROM review_threads
      WHERE repository = :repository AND number = :number ORDER BY review, position";
 
 const SELECT_COMMENTS: &str =
@@ -515,6 +534,9 @@ pub(super) fn read(
             reviews.push(review);
         }
     }
+    for thread in &mut pending {
+        thread.action = thread.permissions.pending_action(thread.resolution);
+    }
     Ok(Some(PullRequestContent {
         conversation,
         reviews,
@@ -553,6 +575,68 @@ fn reviewed_in(row: &Row<'_>) -> rusqlite::Result<ReviewedCommit> {
         number: row.get("number")?,
         commit: row.get("commit_sha")?,
     })
+}
+
+/// The store's last confirmed state of review thread `thread` of PR `number`: its resolution and
+/// permissions. Nothing, if it doesn't hold the thread.
+pub(super) fn thread_state(
+    connection: &Connection,
+    repository: &RepositoryName,
+    number: u32,
+    thread: &ThreadId,
+) -> rusqlite::Result<Option<ThreadState>> {
+    connection
+        .query_row(
+            "SELECT node_id, resolution, can_resolve, can_unresolve FROM review_threads
+             WHERE repository = :repository AND number = :number AND node_id = :node_id",
+            named_params! {
+                ":repository": repository,
+                ":number": number,
+                ":node_id": thread.as_str(),
+            },
+            |row| {
+                let NodeColumn(id) = row.get("node_id")?;
+                Ok(ThreadState {
+                    id: ThreadId::from_node(id),
+                    resolution: row.get("resolution")?,
+                    permissions: ThreadPermissions {
+                        can_resolve: row.get("can_resolve")?,
+                        can_unresolve: row.get("can_unresolve")?,
+                    },
+                })
+            },
+        )
+        .optional()
+}
+
+/// Saves `state` as thread `state.id`'s resolution and permissions of PR `number`, and advances Last seen on
+/// the PR to `seen_at` while clearing Marked unseen (#379, #399). Gives whether the store held the thread.
+pub(super) fn update_thread(
+    connection: &mut Connection,
+    (repository, number): (&RepositoryName, u32),
+    state: &ThreadState,
+    seen_at: OffsetDateTime,
+) -> rusqlite::Result<bool> {
+    let transaction = connection.transaction()?;
+    let changed = transaction.execute(
+        "UPDATE review_threads SET resolution = :resolution, can_resolve = :can_resolve,
+                can_unresolve = :can_unresolve
+         WHERE repository = :repository AND number = :number AND node_id = :node_id",
+        named_params! {
+            ":repository": repository,
+            ":number": number,
+            ":node_id": state.id.as_str(),
+            ":resolution": state.resolution,
+            ":can_resolve": state.permissions.can_resolve,
+            ":can_unresolve": state.permissions.can_unresolve,
+        },
+    )?;
+    if changed == 0 {
+        return Ok(false);
+    }
+    activity::seen_by_write_in(&transaction, repository, number, seen_at)?;
+    transaction.commit()?;
+    Ok(true)
 }
 
 #[cfg(test)]

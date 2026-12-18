@@ -495,15 +495,9 @@ fn closing_a_pr_moves_last_seen_on_that_pr_alone_and_keeps_a_later_last_seen() {
         )
         .unwrap();
 
-    let activity = gcmon_activity(&session);
     assert_eq!(
-        (
-            activity.last_seen.get(&8),
-            activity.marked_unseen.contains_key(&8),
-            activity.last_seen.get(&7),
-            activity.marked_unseen.get(&7),
-        ),
-        (Some(&later), false, None, Some(&flagged))
+        gcmon_write_marks(&session),
+        (Some(later), false, None, Some(flagged))
     );
     session.stop(PLENTY);
 }

@@ -357,9 +357,16 @@ fn checked_read(body: &str) -> Result<String, NotARead> {
 /// GitHub's ID for a node, such as an Issue or a PR, which a read asks for it by and a write names it by.
 /// Only tests can build one from text: elsewhere one comes from parsing JSON, such as GitHub's answer or what
 /// the Store saved. It reaches a query or a mutation only as a variable, so no ID can change their text.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct NodeId(String);
+
+impl NodeId {
+    /// The text GitHub's ID holds, as the store keeps it.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
 
 #[cfg(any(test, feature = "testing"))]
 impl NodeId {
@@ -383,6 +390,10 @@ pub enum Write {
     },
     /// Closes a PR without merging it.
     ClosePullRequest { subject: NodeId },
+    /// Resolves a review thread.
+    ResolveReviewThread { thread: NodeId },
+    /// Unresolves a review thread.
+    UnresolveReviewThread { thread: NodeId },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -416,6 +427,16 @@ const CLOSE_PULL_REQUEST: Mutation = Mutation {
     operation: "ClosePullRequest",
     input: "ClosePullRequestInput",
     field: "closePullRequest",
+};
+const RESOLVE_REVIEW_THREAD: Mutation = Mutation {
+    operation: "ResolveReviewThread",
+    input: "ResolveReviewThreadInput",
+    field: "resolveReviewThread",
+};
+const UNRESOLVE_REVIEW_THREAD: Mutation = Mutation {
+    operation: "UnresolveReviewThread",
+    input: "UnresolveReviewThreadInput",
+    field: "unresolveReviewThread",
 };
 
 impl Write {
@@ -454,6 +475,9 @@ impl Write {
             Self::ClosePullRequest { subject } => {
                 serde_json::json!({ "input": { "pullRequestId": subject } })
             }
+            Self::ResolveReviewThread { thread } | Self::UnresolveReviewThread { thread } => {
+                serde_json::json!({ "input": { "threadId": thread } })
+            }
         }
     }
 
@@ -470,6 +494,8 @@ impl Write {
             Self::AddComment { .. } => &ADD_COMMENT,
             Self::CloseIssue { .. } => &CLOSE_ISSUE,
             Self::ClosePullRequest { .. } => &CLOSE_PULL_REQUEST,
+            Self::ResolveReviewThread { .. } => &RESOLVE_REVIEW_THREAD,
+            Self::UnresolveReviewThread { .. } => &UNRESOLVE_REVIEW_THREAD,
         }
     }
 }

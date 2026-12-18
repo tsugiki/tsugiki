@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::facts::issue_content::IssueContent;
+use crate::facts::pull_request_content::{Resolution, ThreadId, ThreadPermissions, ThreadState};
 use crate::facts::pull_requests::NodeId;
 use crate::github::testing::{
     COMMENT_ID, RATE_LIMIT, Scripted, answer, fine_grained_token, github, pr_content,
@@ -211,6 +212,152 @@ fn the_fixture_recorder_reports_an_unconfirmed_or_refused_write() {
     ]);
     let result = record_fixture_comment(&github(refused), &folder.join("refused.db"));
     assert_eq!(result.unwrap_err().kind, ErrorKind::WriteRefused);
+}
+
+/// A PR content answer with one thread on `test-fixture.txt` in `resolution`.
+fn fixture_pr(resolution: Resolution) -> Value {
+    let resolved = resolution == Resolution::Resolved;
+    let thread = json!({
+        "id": "PRRT_fixture",
+        "path": "test-fixture.txt",
+        "line": 1,
+        "originalLine": 1,
+        "diffSide": "RIGHT",
+        "subjectType": "LINE",
+        "isResolved": resolved,
+        "viewerCanResolve": !resolved,
+        "viewerCanUnresolve": resolved,
+        "isOutdated": false,
+        "comments": {
+            "totalCount": 1,
+            "nodes": [{
+                "pullRequestReview": { "id": "R1" },
+                "author": { "login": "octocat" },
+                "createdAt": "2026-11-01T09:00:00Z",
+                "bodyHTML": "<p>Hello</p>",
+                "bodyText": "Hello",
+                "isMinimized": false,
+                "minimizedReason": null,
+                "diffHunk": "@@ -0,0 +1 @@\n+Hello",
+            }],
+        },
+    });
+    pr_content(&json!({
+        "reviews": {
+            "totalCount": 1,
+            "nodes": [{
+                "id": "R1",
+                "author": { "login": "octocat" },
+                "state": "COMMENTED",
+                "submittedAt": "2026-11-01T09:00:00Z",
+                "bodyHTML": "<p>Notes</p>",
+                "isMinimized": false,
+                "minimizedReason": null,
+                "commit": { "oid": "0123abcdef" },
+            }],
+        },
+        "reviewThreads": { "nodes": [thread] },
+    }))
+}
+
+fn thread_answer(resolution: Resolution) -> Result<Reply, Unreachable> {
+    let resolved = resolution == Resolution::Resolved;
+    let key = if resolved {
+        "resolveReviewThread"
+    } else {
+        "unresolveReviewThread"
+    };
+    answer(
+        json!({ key: { "thread": {
+            "id": "PRRT_fixture",
+            "isResolved": resolved,
+            "viewerCanResolve": !resolved,
+            "viewerCanUnresolve": resolved,
+        } } }),
+        RATE_LIMIT,
+    )
+}
+
+#[test]
+fn the_recording_path_resolves_and_unresolves_a_fixture_thread() {
+    for (initial, first, second) in [
+        (
+            Resolution::Open,
+            "ResolveReviewThread",
+            "UnresolveReviewThread",
+        ),
+        (
+            Resolution::Resolved,
+            "UnresolveReviewThread",
+            "ResolveReviewThread",
+        ),
+    ] {
+        let folder = crate::testing::temp_path(&format!("record-fixture-thread-{first}"));
+        std::fs::create_dir_all(&folder).unwrap();
+        let starts_resolved = initial == Resolution::Resolved;
+        let after_first = if starts_resolved {
+            Resolution::Open
+        } else {
+            Resolution::Resolved
+        };
+        let (transport, asked) = Scripted::new(vec![
+            pull_request_answer(fixture_pr(initial), RATE_LIMIT),
+            thread_answer(after_first),
+            thread_answer(initial),
+        ]);
+        record_fixture_thread_resolution(&github(transport), &folder.join("store.db")).unwrap();
+        let (read, variables) = asked.recv().unwrap();
+        assert_eq!(read, "FetchPullRequestContent");
+        assert_eq!(variables["number"], 1173);
+        for expected in [first, second] {
+            assert_eq!(
+                asked.recv().unwrap(),
+                (
+                    expected.to_owned(),
+                    json!({ "input": { "threadId": "PRRT_fixture" } })
+                )
+            );
+        }
+    }
+}
+
+#[test]
+fn the_thread_recorder_reports_a_fixture_with_no_changeable_thread() {
+    let folder = crate::testing::temp_path("record-fixture-no-thread");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (transport, _) = Scripted::new(vec![pull_request_answer(
+        pr_content(&json!({})),
+        RATE_LIMIT,
+    )]);
+    let problem =
+        record_fixture_thread_resolution(&github(transport), &folder.join("store.db")).unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::Conflict);
+    assert!(problem.message.contains("no review thread"));
+}
+
+#[test]
+fn saving_a_review_thread_the_store_no_longer_holds_says_what_happened() {
+    let db = has_read_both("thread-save-missing");
+    let state = ThreadState {
+        id: ThreadId::new("PRRT_missing"),
+        resolution: Resolution::Resolved,
+        permissions: ThreadPermissions {
+            can_resolve: false,
+            can_unresolve: true,
+        },
+    };
+    let item = Item {
+        repository: cpython(),
+        number: 7,
+    };
+    let problem = save_thread(&db.store, &item, &state, OffsetDateTime::now_utc()).unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::Conflict);
+    assert_eq!(
+        problem.message,
+        "GitHub accepted the change, but Tsugiki couldn't save it. Tsugiki no longer holds this \
+         review thread. Reopen the PR to read it again."
+    );
+    db.close();
 }
 
 fn permission_refusal(kind: &str, expires: Option<OffsetDateTime>) -> Result<Reply, Unreachable> {

@@ -2,7 +2,7 @@ use time::OffsetDateTime;
 
 use super::*;
 use crate::facts::issue_content::{Comment, HiddenReason};
-use crate::facts::pull_request_content::{Opening, Submission};
+use crate::facts::pull_request_content::{Opening, Submission, ThreadPermissions};
 use crate::highlight::Highlight;
 
 /// `Lib/ast.py` with one line changed, and `Lib/old.py` renamed to `Lib/new.py` with a line added.
@@ -67,6 +67,8 @@ fn thread(id: &str, path: &str, side: Side, line: u32) -> ThreadLine {
         replies: 0,
         resolution: Resolution::Open,
         anchor: Anchor::Current,
+        action: None,
+        permissions: ThreadPermissions::default(),
         subject: Subject::Line {
             side,
             line: Some(line),

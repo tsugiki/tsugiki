@@ -28,6 +28,7 @@
     type Span,
   } from "$lib/state/pr-files.svelte";
   import { PEEK_ID, ROW } from "$lib/state/peek";
+  import type { RepositoryState } from "$lib/state/repository-state.svelte";
   import ChangeCounts from "./ChangeCounts.svelte";
   import CodePieces from "./CodePieces.svelte";
   import { SCROLL_STEP } from "./focus";
@@ -45,6 +46,7 @@
     now,
     onlink,
     onperson,
+    repositoryState,
   }: {
     diff: PrFilesState;
     files: DiffFile[];
@@ -53,6 +55,7 @@
     onlink: (address: string) => void;
     /** Fills the Inbox's search box with the search for a clicked name (#472). */
     onperson: (login: string) => void;
+    repositoryState?: RepositoryState | undefined;
   } = $props();
 
   const os = currentOs();
@@ -673,6 +676,9 @@
             }}
             {onlink}
             {onperson}
+            repository={diff.repository}
+            number={diff.number}
+            {repositoryState}
           />
         </div>
       {/if}

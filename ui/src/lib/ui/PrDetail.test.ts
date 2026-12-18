@@ -444,6 +444,7 @@ it("opens a thread's place in the Files tab", async () => {
     replies: 0,
     resolution: "open" as const,
     anchor: "current" as const,
+    action: null,
   };
   const reviews = view.content?.reviews.map((review) => ({ ...review, threads: [thread] })) ?? [];
   const content = view.content === null ? null : { ...view.content, reviews };
@@ -623,6 +624,50 @@ it("fills the Inbox's search box from a thread's author in the Files tab", async
   for (const author of authors) await fireEvent.click(author);
 
   expect(onperson.mock.calls).toEqual([["some-reviewer"], ["some-reviewer"]]);
+});
+
+it("passes the Repository state to a thread's action in both the Conversation and Files tabs", async () => {
+  const thread = {
+    id: "T1",
+    path: "Lib/ast.py",
+    subject: { kind: "line" as const, side: "RIGHT" as const, line: 12, original: 12 },
+    opening: { kind: "words" as const, words: "Why?" },
+    replies: 0,
+    resolution: "open" as const,
+    anchor: "current" as const,
+    action: "resolve" as const,
+  };
+  const content =
+    view.content === null
+      ? null
+      : {
+          ...view.content,
+          reviews: view.content.reviews.map((review) => ({ ...review, threads: [thread] })),
+        };
+  const rows: DiffRow[] = [
+    { kind: "file", path: "Lib/ast.py", old_path: null, change: { kind: "lines", added: 0, removed: 0 } },
+    { kind: "hunk", text: "@@ -1,2 +1,2 @@" },
+    { kind: "context", old: 1, new: 1, text: "a" },
+  ];
+  core.pullRequestFiles.mockResolvedValue(
+    ok(
+      readyFiles(rows.length, {
+        files: [diffFile("Lib/ast.py", 0, { change: { kind: "lines", added: 0, removed: 0 }, columns: 8 })],
+        threads: {
+          kind: "shown",
+          threads: [{ ...diffThread("T1", { kind: "row", row: 2, side: "RIGHT" }), action: "resolve" }],
+        },
+      }),
+    ),
+  );
+  core.pullRequestRows.mockResolvedValue(ok(rows));
+  const repositoryState = { read_only: ["token" as const], connection: "online" as const };
+  await shown({ ...view, content }, 10, vi.fn(), vi.fn(), new PanesState(), { repositoryState });
+
+  expect(screen.queryByRole("button", { name: "Resolve" })).toBeNull();
+  await fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+  expect(await screen.findByRole("group", { name: "Review thread" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Resolve" })).toBeNull();
 });
 
 it("says so for a PR Tsugiki doesn't hold", async () => {

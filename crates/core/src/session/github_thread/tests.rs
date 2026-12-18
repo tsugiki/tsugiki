@@ -444,9 +444,13 @@ fn pending_comment_checks_skip_other_places_and_report_store_errors() {
                 syncs: &mut syncs,
                 status_due: Instant::now(),
             },
+            &db.reader,
         )
         .unwrap();
-    assert_eq!(checked.result.unwrap_err().message, "Not sent");
+    let super::CheckOutcome::Done { result, .. } = checked else {
+        panic!("the comment check should finish");
+    };
+    assert_eq!(result.unwrap_err().message, "Not sent");
     db.close();
 }
 

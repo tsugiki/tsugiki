@@ -5,9 +5,11 @@ use serde_json::{Value, json};
 use super::*;
 use crate::error::ErrorKind;
 use crate::facts::issue_content::HiddenReason;
-use crate::facts::pull_request_content::CodeRow;
+use crate::facts::pull_request_content::{CodeRow, ThreadAction, ThreadPermissions, ThreadState};
 use crate::github::replay::Replayer;
-use crate::github::testing::{RATE_LIMIT, Scripted, github, pr_content, pull_request_answer};
+use crate::github::testing::{
+    RATE_LIMIT, Scripted, answer, github, pr_content, pull_request_answer,
+};
 use crate::login::Login;
 use crate::testing::{cpython, moment};
 
@@ -134,6 +136,8 @@ fn reviews_read_oldest_first_each_with_the_threads_it_started() {
                 replies: 2,
                 resolution: Resolution::Open,
                 anchor: Anchor::Current,
+                action: None,
+                permissions: ThreadPermissions::default(),
                 subject: Subject::Line {
                     side: Side::Right,
                     line: Some(12),
@@ -151,6 +155,8 @@ fn reviews_read_oldest_first_each_with_the_threads_it_started() {
                 replies: 0,
                 resolution: Resolution::Open,
                 anchor: Anchor::Current,
+                action: None,
+                permissions: ThreadPermissions::default(),
                 subject: Subject::Line {
                     side: Side::Right,
                     line: Some(40),
@@ -466,6 +472,11 @@ fn a_conversation_asks_for_pages_that_cost_about_a_point() {
         6,
         "{query}"
     );
+    for thread in [Thread::PullRequest, Thread::PullRequestConversation] {
+        let query = thread.query();
+        assert!(query.contains("...ThreadState"), "{query}");
+        assert!(query.contains(THREAD_STATE_FRAGMENT), "{query}");
+    }
 }
 
 /// A recorded CPython PR, as the Conversation lists it: each Review, then a line for each of its threads.
@@ -599,4 +610,200 @@ fn a_pr_content_read_carries_base_head_and_mergeable() {
             mergeable: None,
         }
     );
+}
+
+#[test]
+fn recorded_thread_mutation_answers_read_the_changed_thread() {
+    for (file, resolution, can_resolve, can_unresolve) in [
+        (
+            "ResolveReviewThread.json",
+            Resolution::Resolved,
+            false,
+            true,
+        ),
+        ("UnresolveReviewThread.json", Resolution::Open, true, false),
+    ] {
+        let text = std::fs::read_to_string(crate::testing::recordings().join(file)).unwrap();
+        let recording: Value = serde_json::from_str(&text).unwrap();
+        let answer: ThreadAnswer =
+            serde_json::from_value(recording["body"]["data"].clone()).unwrap();
+        let state = answer.state().unwrap();
+        assert!(!state.id.as_str().is_empty());
+        assert_eq!(state.resolution, resolution, "{file}");
+        assert_eq!(
+            state.permissions,
+            ThreadPermissions {
+                can_resolve,
+                can_unresolve,
+            },
+            "{file}"
+        );
+    }
+}
+
+#[test]
+fn a_thread_carries_the_action_github_allows() {
+    let mut open = thread("R1", 12, "Why?", 1);
+    open["viewerCanResolve"] = json!(true);
+    let mut resolved = thread("R1", 13, "Done", 1);
+    resolved["isResolved"] = json!(true);
+    resolved["viewerCanUnresolve"] = json!(true);
+    let neither = thread("R1", 14, "Quiet", 1);
+    let mut locked = thread("R1", 15, "Locked", 1);
+    locked["isResolved"] = json!(true);
+    let started = review("R1", "COMMENTED", "2026-11-04T10:00:00Z", "");
+
+    let content = read(
+        json!([]),
+        (1, json!([started])),
+        json!([open, resolved, neither, locked]),
+    );
+
+    let threads = &content.reviews[0].threads;
+    assert_eq!(
+        threads
+            .iter()
+            .map(|thread| thread.action)
+            .collect::<Vec<_>>(),
+        [
+            Some(ThreadAction::Resolve),
+            Some(ThreadAction::Unresolve),
+            None,
+            None
+        ]
+    );
+    assert_eq!(
+        threads[0].permissions,
+        ThreadPermissions {
+            can_resolve: true,
+            can_unresolve: false,
+        }
+    );
+    assert_eq!(
+        threads[1].permissions,
+        ThreadPermissions {
+            can_resolve: false,
+            can_unresolve: true,
+        }
+    );
+    assert_eq!(threads[2].permissions, ThreadPermissions::default());
+}
+
+#[test]
+fn the_users_pending_thread_can_be_resolved_even_when_github_allows_no_resolve() {
+    let mut pending = review("R2", "PENDING", "", "");
+    pending["submittedAt"] = Value::Null;
+    let draft = thread("R2", 9, "A draft", 1);
+    let mut done = thread("R2", 10, "A resolved draft", 1);
+    done["isResolved"] = json!(true);
+    let content = read(
+        json!([]),
+        (
+            2,
+            json!([
+                review("R1", "COMMENTED", "2026-11-04T10:00:00Z", ""),
+                pending
+            ]),
+        ),
+        json!([draft, done]),
+    );
+
+    let actions: Vec<_> = content.pending.iter().map(|thread| thread.action).collect();
+    assert_eq!(actions, [Some(ThreadAction::Resolve), None]);
+}
+
+#[test]
+fn a_thread_mutation_answer_reads_the_changed_thread_or_refuses_an_empty_one() {
+    let state = |key: &str, resolved: bool| {
+        let answer: ThreadAnswer = serde_json::from_value(json!({
+            key: { "thread": {
+                "id": "T1",
+                "isResolved": resolved,
+                "viewerCanResolve": !resolved,
+                "viewerCanUnresolve": resolved,
+            } }
+        }))
+        .unwrap();
+        answer.state()
+    };
+    let resolved = |resolution, can_resolve, can_unresolve| ThreadState {
+        id: ThreadId::new("T1"),
+        resolution,
+        permissions: ThreadPermissions {
+            can_resolve,
+            can_unresolve,
+        },
+    };
+    assert_eq!(
+        state("resolveReviewThread", true).unwrap(),
+        resolved(Resolution::Resolved, false, true)
+    );
+    assert_eq!(
+        state("unresolveReviewThread", false).unwrap(),
+        resolved(Resolution::Open, true, false)
+    );
+
+    let empty: ThreadAnswer =
+        serde_json::from_value(json!({ "resolveReviewThread": { "thread": null } })).unwrap();
+    assert_eq!(empty.state().unwrap_err().kind, ErrorKind::QueryRefused);
+}
+
+#[test]
+fn reading_back_a_thread_asks_for_it_by_node_id_and_checks_its_identity() {
+    let thread = ThreadId::new("T1");
+    let (script, asked) = Scripted::new(vec![answer(
+        json!({ "node": {
+            "__typename": "PullRequestReviewThread",
+            "id": "T1",
+            "isResolved": false,
+            "viewerCanResolve": true,
+            "viewerCanUnresolve": false,
+        } }),
+        RATE_LIMIT,
+    )]);
+    let state = github(script).read_back_thread(&thread).unwrap();
+    assert_eq!(
+        state,
+        ThreadState {
+            id: ThreadId::new("T1"),
+            resolution: Resolution::Open,
+            permissions: ThreadPermissions {
+                can_resolve: true,
+                can_unresolve: false,
+            },
+        }
+    );
+    assert_eq!(
+        asked.recv().unwrap(),
+        ("ReadBackThread".to_owned(), json!({ "id": "T1" }))
+    );
+
+    let another = github(answered_thread("T2"))
+        .read_back_thread(&thread)
+        .unwrap_err();
+    assert_eq!(another.kind, ErrorKind::QueryRefused);
+    for node in [json!({ "__typename": "Issue", "id": "I_1" }), Value::Null] {
+        let problem = github(answered_node(node))
+            .read_back_thread(&thread)
+            .unwrap_err();
+        assert_eq!(problem.kind, ErrorKind::NotFound);
+    }
+}
+
+fn answered_thread(id: &str) -> crate::github::testing::Scripted {
+    github_for_node(json!({
+        "__typename": "PullRequestReviewThread",
+        "id": id,
+        "isResolved": true,
+        "viewerCanResolve": false,
+        "viewerCanUnresolve": true,
+    }))
+}
+
+fn answered_node(node: Value) -> crate::github::testing::Scripted {
+    github_for_node(node)
+}
+
+fn github_for_node(node: Value) -> crate::github::testing::Scripted {
+    Scripted::new(vec![answer(json!({ "node": node }), RATE_LIMIT)]).0
 }

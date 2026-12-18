@@ -1,9 +1,15 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { expect, it, vi } from "vitest";
 import type { IssueContent, IssueEvent } from "$lib/state/issue-view.svelte";
+import { setThreadResolution } from "$lib/state/item-write";
 import type { PullRequestContent, Review, ThreadLine } from "$lib/state/pr-view.svelte";
+import { done } from "$lib/testing/fixtures";
 import Conversation from "./Conversation.svelte";
 import { stampOf } from "./time";
+
+vi.mock("$lib/state/item-write", () => ({ setThreadResolution: vi.fn() }));
+
+const resolve = vi.mocked(setThreadResolution);
 
 const NOW = new Date("2026-11-04T12:00:00Z");
 
@@ -15,6 +21,7 @@ const thread = (changes: Partial<ThreadLine>): ThreadLine => ({
   replies: 0,
   resolution: "open",
   anchor: "current",
+  action: null,
   ...changes,
 });
 
@@ -609,4 +616,32 @@ it("keeps a hidden comment open through a read that brings a newer comment", asy
   expect(screen.queryByText("Buy now")).toBeNull();
   await rerender({ content: reviewed([], { comments: [offTopic, spam] }) });
   expect(screen.getByText("Unrelated")).toBeTruthy();
+});
+
+it("resolves a thread from the Conversation and shows the refreshed store state", async () => {
+  resolve.mockReset();
+  resolve.mockResolvedValueOnce(done);
+  const content = reviewed([review({ threads: [thread({ action: "resolve" })] })]);
+  const props = {
+    content,
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+  };
+  const { rerender } = render(Conversation, props);
+
+  await fireEvent.click(screen.getByRole("button", { name: "Resolve" }));
+  expect(resolve).toHaveBeenCalledExactlyOnceWith(
+    { repository: "owner/project", number: 11, thread: "T1", action: "resolve" },
+    expect.any(Function),
+  );
+  await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Resolved."));
+
+  await rerender({
+    ...props,
+    content: reviewed([review({ threads: [thread({ resolution: "resolved", action: "unresolve" })] })]),
+  });
+  expect(screen.getByText("Resolved")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Unresolve" })).toBeTruthy();
 });

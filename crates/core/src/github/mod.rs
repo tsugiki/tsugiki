@@ -46,7 +46,9 @@ use tsugiki_token::NodeId;
 pub use tsugiki_token::{IssueCloseReason, RestPath, Selection, Write};
 
 /// A write to an Issue or a PR, short of the item's ID, which [`Write`] names it by. The client takes the ID
-/// from the [`WritableRepository`] the write goes to, so no write can name another Repository's item.
+/// from the [`WritableRepository`] the write goes to, so no write can name another Repository's item. A
+/// review thread's write names the thread by its own node ID instead, which the store's content of the item
+/// holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToItem {
     /// A comment on an Issue, or on a PR's Conversation.
@@ -55,6 +57,14 @@ pub enum ToItem {
     },
     CloseIssue(IssueCloseReason),
     ClosePullRequest,
+    /// Resolves a PR's review thread `thread`.
+    ResolveReviewThread {
+        thread: NodeId,
+    },
+    /// Unresolves a PR's review thread `thread`.
+    UnresolveReviewThread {
+        thread: NodeId,
+    },
 }
 
 impl ToItem {
@@ -64,6 +74,8 @@ impl ToItem {
             Self::AddComment { body } => Write::AddComment { subject, body },
             Self::CloseIssue(reason) => Write::CloseIssue { subject, reason },
             Self::ClosePullRequest => Write::ClosePullRequest { subject },
+            Self::ResolveReviewThread { thread } => Write::ResolveReviewThread { thread },
+            Self::UnresolveReviewThread { thread } => Write::UnresolveReviewThread { thread },
         }
     }
 }

@@ -12,6 +12,7 @@
      that it found nothing (#444). A definition in a file the PR doesn't change opens the file view over the
      tab (#453). A split Definition peek shows below the diff, which stays where it was (#459). -->
 <script lang="ts">
+  import type { RepositoryState } from "$lib/state/repository-state.svelte";
   import type { FilesMode, Page, PrFilesState, Unfetched } from "$lib/state/pr-files.svelte";
   import DiffRows from "./DiffRows.svelte";
   import FileView from "./FileView.svelte";
@@ -27,12 +28,14 @@
     now,
     onlink,
     onperson,
+    repositoryState,
   }: {
     files: PrFilesState;
     now: Date;
     onlink: (address: string) => void;
     /** Fills the Inbox's search box with the search for a clicked name (#472). */
     onperson: (login: string) => void;
+    repositoryState?: RepositoryState | undefined;
   } = $props();
 
   /** A commit's short name, as GitHub shows it. */
@@ -168,7 +171,15 @@
     {/if}
     <SplitPeek {files} peek={files.peekOn(undefined, "split")}>
       <div class="diff">
-        <DiffRows diff={files} files={files.view.files} news={files.view.news} {now} {onlink} {onperson} />
+        <DiffRows
+          diff={files}
+          files={files.view.files}
+          news={files.view.news}
+          {now}
+          {onlink}
+          {onperson}
+          {repositoryState}
+        />
       </div>
     </SplitPeek>
   {/if}

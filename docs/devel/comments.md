@@ -56,6 +56,19 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   unresolved read-back leaves the mark unchanged, and a later Last seen stays. For Comment and close, each
   confirmed step saves with the original submission time; if the close fails, the accepted comment still
   updates Last seen, and Retry close applies its own submission time once accepted.
+- A review thread offers Resolve or Unresolve as GitHub's viewer permissions allow, read with the thread and
+  shown in both the Files tab and the Conversation. A thread of the user's own Pending review offers Resolve
+  even when GitHub reports `viewerCanResolve` false for it. The action is hidden in a **Read-only** Repository
+  and disabled while **Offline**, and the core checks both again before sending. Resolve and Unresolve update
+  the thread's resolution and permissions in the Store, announce one change to both views, and advance
+  **Last seen** and clear **Marked unseen** on that PR alone at the original submission time. A refused write
+  or a read-back GitHub can't read leaves the thread's displayed resolution at its last confirmed value.
+- An unknown outcome for a review thread mutation makes Tsugiki read the thread's state back by its node ID
+  ahead of other writes. If the thread already has the desired resolution, Tsugiki counts the change as sent
+  and saves it. If the thread is still in its original resolution, Tsugiki retries the mutation once; if the
+  retry's outcome is also unknown, Tsugiki reads the thread back once more and stops retrying. While that
+  read-back waits, further changes to that thread are refused; Offline, a rate limit or a transient
+  read failure holds the check until GitHub or the write gate allows it.
 - Comments can cover a single line or a range of lines within one hunk. They go into the user's GitHub
   **Pending review**, which is then submitted as Approve, Request changes, or Comment.
 - The user can reply to threads, resolve and unresolve them, post `suggestion` blocks, and leave comments on

@@ -8,5 +8,7 @@
   "issuePayload": { "issue": "Issue" },
   "issueReadBack": { "stateReason": "IssueStateReason", "duplicateOf": "Issue" },
   "pullRequestInput": { "pullRequestId": "ID!" },
-  "pullRequestPayload": { "pullRequest": "PullRequest" }
+  "pullRequestPayload": { "pullRequest": "PullRequest" },
+  "resolveThreadInput": { "threadId": "ID!" },
+  "unresolveThreadInput": { "threadId": "ID!" }
 }

@@ -253,6 +253,17 @@ pub(crate) fn refuse_sending_close(store: &Store) {
     refusing.unwrap().unwrap();
 }
 
+/// Has `store` refuse each review thread resolution update, as a full disk would.
+#[cfg(test)]
+pub(crate) fn refuse_thread_updates(store: &Store) {
+    let refusing = store.call(|connection| {
+        connection.execute_batch(
+            "CREATE TRIGGER refuse_thread_update BEFORE UPDATE ON review_threads BEGIN SELECT RAISE(ABORT, 'full'); END;",
+        )
+    });
+    refusing.unwrap().unwrap();
+}
+
 /// Each fix `store` keeps, as its Repository, its PR and the Issue the PR fixes, in that order.
 pub(crate) fn kept_fixes(store: &Store) -> Vec<(String, u32, u32)> {
     let found = store.call(|connection| -> rusqlite::Result<Vec<(String, u32, u32)>> {

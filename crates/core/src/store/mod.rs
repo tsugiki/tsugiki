@@ -58,7 +58,7 @@ use crate::facts::inbox_search::InboxSearch;
 use crate::facts::issue_content::{IssueComment, IssueContent};
 use crate::facts::issues::{IssueFacts, IssuePlace, IssueState};
 use crate::facts::patch_ids::{CommitPatches, Findings, LastCheck, ReviewFacts, UncheckedCommit};
-use crate::facts::pull_request_content::PullRequestContent;
+use crate::facts::pull_request_content::{PullRequestContent, ThreadId, ThreadState};
 use crate::facts::pull_requests::{
     MergeObservation, NodeId, PrLinks, PrState, PullRequestFacts, ReviewedCommit,
 };
@@ -692,6 +692,30 @@ impl Store {
             save_close_result_in(connection, &repository, &item, (seen_at, &close_row))
         };
         self.call(save)?.map_err(saying(CANT_WRITE))
+    }
+
+    /// Keeps GitHub's state of review thread `state.id` of PR `number`, and advances Last seen to `seen_at`
+    /// while clearing Marked unseen, in one transaction (#379, #399).
+    pub(crate) fn save_thread_resolution(
+        &self,
+        (repository, number): (&RepositoryName, u32),
+        state: &ThreadState,
+        seen_at: OffsetDateTime,
+    ) -> Result<(), Error> {
+        let repository = repository.clone();
+        let state = state.clone();
+        let save = move |connection: &mut Connection| {
+            pull_request_content::update_thread(connection, (&repository, number), &state, seen_at)
+        };
+        let saved = self.call(save)?;
+        match saved.map_err(saying(CANT_WRITE)) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(Error::new(
+                ErrorKind::Conflict,
+                "Tsugiki no longer holds this review thread. Reopen the PR to read it again.",
+            )),
+            Err(problem) => Err(problem),
+        }
     }
 
     /// Saves or clears a composer's Unsent text at `revision` (#394).
@@ -1680,6 +1704,23 @@ impl StoreReader {
         let read =
             self.call(move |connection| issue_content::node_id(connection, &repository, number))?;
         read.map_err(saying(CANT_READ))
+    }
+
+    /// Review thread `thread`'s resolution and permissions of PR `number`, as the store last confirmed them.
+    /// Nothing, if the store doesn't hold the thread.
+    pub(crate) fn thread_state(
+        &self,
+        repository: &RepositoryName,
+        number: u32,
+        thread: &ThreadId,
+    ) -> Result<Option<ThreadState>, Error> {
+        let repository = repository.clone();
+        let thread = thread.clone();
+        let read = move |connection: &mut Connection| {
+            pull_request_content::thread_state(connection, &repository, number, &thread)
+        };
+        let state = self.call(read)?;
+        state.map_err(saying(CANT_READ))
     }
 
     /// The number, title, state and last update of each Issue and PR of `repository`, in no order.

@@ -8,7 +8,7 @@ use crate::facts::issue_content::Comment;
 use crate::facts::issues::IssueState;
 use crate::facts::pull_request_content::{
     Anchor, DiffHunk, Opening, Resolution, Review, ReviewId, Side, Subject, Submission,
-    ThreadComment, ThreadCommentId, ThreadId, ThreadLine,
+    ThreadAction, ThreadComment, ThreadCommentId, ThreadId, ThreadLine, ThreadPermissions,
 };
 use crate::facts::pull_requests::{CiState, LatestReview, OffDefault, PrState, ReviewState};
 use crate::testing::{cpython, issue_facts, pr_facts};
@@ -292,6 +292,8 @@ fn view_statements(connection: &mut Connection) -> Vec<String> {
             replies: 0,
             resolution: Resolution::Open,
             anchor: Anchor::Current,
+            action: None,
+            permissions: ThreadPermissions::default(),
             subject: Subject::File,
             comments: vec![ThreadComment {
                 id: Some(ThreadCommentId::new(4_224_108_382)),
@@ -316,6 +318,8 @@ fn view_statements(connection: &mut Connection) -> Vec<String> {
         replies: 0,
         resolution: Resolution::Open,
         anchor: Anchor::Current,
+        action: Some(ThreadAction::Resolve),
+        permissions: ThreadPermissions::default(),
         subject: Subject::Line {
             side: Side::Right,
             line: Some(2),
@@ -555,7 +559,7 @@ fn a_row_for_an_item_the_store_doesnt_hold_is_refused() {
             "INSERT INTO issue_comments VALUES ('python/cpython', 7, 0, 'someone', 0, '<p>Hi</p>', NULL, 1)",
             "INSERT INTO pr_reviews VALUES ('python/cpython', 1, 0, 'someone', 'APPROVED', NULL, 0, '', NULL, 1)",
             "INSERT INTO review_threads VALUES ('python/cpython', 1, 0, 0, 'T1', 'a.py', 1, 'RIGHT', 1, 'Hm', NULL, 0,
-                                                'open', 'current', NULL)",
+                                                'open', 'current', NULL, 0, 0)",
             "INSERT INTO review_thread_comments VALUES ('python/cpython', 1, 0, 0, 0, 'someone', 0, '<p>Hm</p>', NULL,
                                                         'submitted', 1)",
         ];

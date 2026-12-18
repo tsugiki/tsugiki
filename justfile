@@ -193,6 +193,10 @@ stale-bindings:
 record-conversation-comment:
     npm run record -- conversation-comment
 
+# Resolve and unresolve one thread on the dedicated test PR, recording both scrubbed responses
+record-thread-resolution:
+    npm run record -- thread-resolution
+
 # Regenerate the bindings
 bindings:
     npm run bindings

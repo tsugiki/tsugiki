@@ -465,6 +465,53 @@ fn close_mutations_use_githubs_close_schema() {
 }
 
 #[test]
+fn thread_resolution_mutations_use_githubs_schema() {
+    let schema: Value = serde_json::from_str(include_str!("tests/close-schema.json")).unwrap();
+    let thread = NodeId::new("PRRT_1".to_owned());
+    let selection = Selection {
+        payload: "{ thread { id isResolved viewerCanResolve viewerCanUnresolve } }",
+        fragments: "fragment ThreadState on PullRequestReviewThread { id isResolved viewerCanResolve \
+                    viewerCanUnresolve }",
+    };
+    for (write, operation, input, field, schema_input) in [
+        (
+            Write::ResolveReviewThread {
+                thread: thread.clone(),
+            },
+            "ResolveReviewThread",
+            "ResolveReviewThreadInput",
+            "resolveReviewThread",
+            "resolveThreadInput",
+        ),
+        (
+            Write::UnresolveReviewThread {
+                thread: thread.clone(),
+            },
+            "UnresolveReviewThread",
+            "UnresolveReviewThreadInput",
+            "unresolveReviewThread",
+            "unresolveThreadInput",
+        ),
+    ] {
+        assert_eq!(write.operation(), operation);
+        assert_eq!(
+            write.variables(),
+            serde_json::json!({ "input": { "threadId": thread } })
+        );
+        assert_eq!(schema[schema_input]["threadId"], "ID!");
+        assert_eq!(
+            write.query(selection).unwrap(),
+            format!(
+                "mutation {operation}($input: {input}!) {{ {field}(input: $input) \
+                 {{ thread {{ id isResolved viewerCanResolve viewerCanUnresolve }} }} }} \
+                 fragment ThreadState on PullRequestReviewThread {{ id isResolved viewerCanResolve \
+                 viewerCanUnresolve }}"
+            )
+        );
+    }
+}
+
+#[test]
 fn a_selection_with_no_fragments_goes_out() {
     let selection = Selection {
         payload: "{ clientMutationId }",

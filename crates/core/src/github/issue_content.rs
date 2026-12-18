@@ -101,10 +101,11 @@ impl Thread {
             Self::PullRequest | Self::PullRequestConversation => format!(
                 "query {}($owner: String!, $name: String!, $number: Int!, $withChecks: Boolean!) {{ \
                  repository(owner: $owner, name: $name) {{ {}(number: $number) {{ {CONVERSATION_FIELDS}{} }} }} \
-                 {RATE_LIMIT_FIELDS} }} {COMMENT_FRAGMENT}",
+                 {RATE_LIMIT_FIELDS} }} {COMMENT_FRAGMENT} {}",
                 self.operation(),
                 self.field(),
                 self.more_fields(),
+                super::pull_request_content::THREAD_STATE_FRAGMENT,
             ),
         }
     }

@@ -1,9 +1,14 @@
 import { expect, it, vi } from "vitest";
 import { commands } from "$lib/data/bindings";
-import { closeItem, postComment, saveUnsentText } from "./item-write";
+import { closeItem, postComment, saveUnsentText, setThreadResolution } from "./item-write";
 
 vi.mock("$lib/data/bindings", () => ({
-  commands: { saveUnsentText: vi.fn(), postComment: vi.fn(), closeOnGithub: vi.fn() },
+  commands: {
+    saveUnsentText: vi.fn(),
+    postComment: vi.fn(),
+    closeOnGithub: vi.fn(),
+    setThreadResolution: vi.fn(),
+  },
 }));
 vi.mock("$lib/data/channel", () => ({ Channel: class {} }));
 
@@ -43,6 +48,19 @@ it("passes on the close and the wait for read-back", async () => {
   } as const;
   expect(await closeItem(input, onChecking)).toEqual({ status: "ok", data: null });
   expect(commands.closeOnGithub).toHaveBeenCalledExactlyOnceWith(input, expect.anything());
+  expect(onChecking).toHaveBeenCalledOnce();
+});
+
+it("passes on a thread change and the wait for read-back", async () => {
+  const onChecking = vi.fn();
+  const input = { repository: "owner/project", number: 42, thread: "PRRT_1", action: "resolve" } as const;
+  vi.mocked(commands.setThreadResolution).mockImplementationOnce(async (_input, checking) => {
+    checking.onmessage(true);
+    return { status: "ok", data: null };
+  });
+
+  expect(await setThreadResolution(input, onChecking)).toEqual({ status: "ok", data: null });
+  expect(commands.setThreadResolution).toHaveBeenCalledExactlyOnceWith(input, expect.anything());
   expect(onChecking).toHaveBeenCalledOnce();
 });
 

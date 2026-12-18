@@ -7,8 +7,8 @@ use specta::Type;
 
 use crate::diff::{Diff, DiffFile, DiffRow, FileNotes};
 use crate::facts::pull_request_content::{
-    Anchor, CodeRow, DiffHunk, Resolution, Side, Subject, Submission, ThreadComment, ThreadId,
-    ThreadLine,
+    Anchor, CodeRow, DiffHunk, Resolution, Side, Subject, Submission, ThreadAction, ThreadComment,
+    ThreadId, ThreadLine,
 };
 use crate::highlight::{Language, Parsed, Span};
 
@@ -19,6 +19,9 @@ pub struct DiffThread {
     pub at: Placement,
     /// Resolved also when GitHub hides each of its comments, which leaves nothing in it to answer.
     pub resolution: Resolution,
+    /// The action the viewer may take on this thread, if any. A thread whose comments are all hidden still
+    /// shows as resolved here, while its action is GitHub's.
+    pub action: Option<ThreadAction>,
     /// Its first 100 comments, oldest first, with the user's drafts among them.
     pub comments: Vec<ThreadComment>,
     /// The count of later comments that only GitHub holds.
@@ -88,6 +91,7 @@ pub(super) fn place<'a>(
                 } else {
                     thread.resolution
                 },
+                action: thread.action,
                 comments: thread.comments.clone(),
                 later_comments: thread.later_comments(),
             };

@@ -18,7 +18,7 @@ use crate::repository_settings::RepositorySettings;
 use crate::session::keep_mark;
 use crate::settings::ListOrder;
 use crate::status::Change;
-use crate::store::testing::{pinned, pins_to_read, seeing};
+use crate::store::testing::{OpenStore, pinned, pins_to_read, seeing, store_before_filter_rebuild};
 use crate::store::{Archiving, Muting, Store};
 use crate::sync::recovery::{Scenario, recovers_from_each_failure};
 use crate::sync::testing::{
@@ -1194,15 +1194,18 @@ fn with_nobody_signed_in_nothing_counts_as_the_users() {
     harness.finish();
 }
 
-fn stored_filter(harness: &Harness, text: &str, numbers: &[u32]) {
-    let results = crate::facts::filters::FilterResults {
+fn filter_results(numbers: &[u32]) -> crate::facts::filters::FilterResults {
+    crate::facts::filters::FilterResults {
         numbers: numbers.iter().copied().collect(),
         problem: None,
-    };
+    }
+}
+
+fn stored_filter(harness: &Harness, text: &str, numbers: &[u32]) {
     harness
         .db
         .store
-        .save_filter_results(&cpython(), &query(text), results)
+        .save_filter_results(&cpython(), &query(text), filter_results(numbers))
         .unwrap();
 }
 
@@ -1950,10 +1953,16 @@ struct SmallRepository {
     checks: RefCell<VecDeque<ConditionalReply>>,
     posts: RefCell<VecDeque<Result<Reply, Unreachable>>>,
     tags: Sender<Option<String>>,
+    asked: Sender<(String, Value)>,
 }
 
 impl Transport for SmallRepository {
-    fn post(&self, _: &Token, _: &Request<'_>) -> Result<Reply, Unreachable> {
+    fn post(&self, _: &Token, request: &Request<'_>) -> Result<Reply, Unreachable> {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "a test that has dropped the receiver doesn't check what was asked"
+        )]
+        let _ = (self.asked).send((request.operation.to_owned(), request.variables.clone()));
         self.posts
             .borrow_mut()
             .pop_front()
@@ -1978,13 +1987,24 @@ fn small_repository(
     checks: Vec<ConditionalReply>,
     posts: Vec<Result<Reply, Unreachable>>,
 ) -> (Harness, mpsc::Receiver<Option<String>>) {
+    let db = OpenStore::new(&format!("sync-{name}"));
+    small_repository_over(db, checks, posts)
+}
+
+fn small_repository_over(
+    db: OpenStore,
+    checks: Vec<ConditionalReply>,
+    posts: Vec<Result<Reply, Unreachable>>,
+) -> (Harness, mpsc::Receiver<Option<String>>) {
     let (tags, asked) = mpsc::channel();
+    let (posts_asked, operations) = mpsc::channel();
     let transport = SmallRepository {
         checks: RefCell::new(checks.into()),
         posts: RefCell::new(posts.into()),
         tags,
+        asked: posts_asked,
     };
-    let harness = Harness::answering(name, Box::new(transport));
+    let harness = Harness::answering_over(db, Box::new(transport), operations);
     harness.db.store.remember_login(&me()).unwrap();
     (harness, asked)
 }
@@ -2086,6 +2106,117 @@ fn a_304_still_runs_a_filter_that_has_never_searched() {
     // The whole search can lag behind the list's tag, so the next refresh polls and narrows it.
     assert_eq!(check_after_a_refresh(&harness), ChangeCheck::Untagged);
     harness.finish();
+}
+
+#[test]
+fn an_upgraded_search_runs_whole_even_after_a_304_and_replaces_its_matches() {
+    let db = store_before_filter_rebuild("upgrade-filter-304", |store| {
+        store
+            .save_filter_results(
+                &cpython(),
+                &query("is:issue is:open"),
+                filter_results(&[1, 2]),
+            )
+            .unwrap();
+    });
+    let (harness, tags) = small_repository_over(
+        db,
+        vec![check_reply(304, None)],
+        vec![
+            searched(&[issue_hit(4)], None),
+            issues(&[4], RATE_LIMIT),
+            no_cross_references(RATE_LIMIT),
+        ],
+    );
+    let cached = &facts(&harness).filters[&query("is:issue is:open")];
+    assert_eq!(cached.numbers, BTreeSet::from([1, 2]));
+    synced(&harness, ChangeCheck::Tagged(Etag::new("\"same\"")));
+    let mut off = filtering(&["is:issue is:open"]);
+    off.filters[0].on_workbench = OnWorkbench::Off;
+    let mut syncs = refreshing(off);
+
+    drop(run(&mut syncs, &harness));
+
+    let asked: Vec<(String, Value)> = harness.asked.try_iter().collect();
+    let searches: Vec<&(String, Value)> = asked
+        .iter()
+        .filter(|(operation, _)| operation == "SearchFilter")
+        .collect();
+    assert_eq!(searches.len(), 1, "{asked:?}");
+    assert_eq!(
+        searches[0].1["query"],
+        "repo:python/cpython (is:issue is:open)"
+    );
+    let results = &facts(&harness).filters[&query("is:issue is:open")];
+    assert_eq!(results.numbers, BTreeSet::from([4]));
+    assert_eq!(tags.recv().unwrap().as_deref(), Some("\"same\""));
+    assert_eq!(check_after_a_refresh(&harness), ChangeCheck::Untagged);
+    harness.finish();
+}
+
+#[test]
+fn a_refused_upgrade_search_keeps_its_matches_and_mark_until_a_refresh_succeeds() {
+    let db = store_before_filter_rebuild("upgrade-filter-refused", |store| {
+        store
+            .save_filter_results(&cpython(), &query("a"), filter_results(&[1, 9]))
+            .unwrap();
+    });
+    let replies = vec![
+        quiet_poll(),
+        reply_ok(r#"{"errors":[{"message":"Bad search"}]}"#),
+        quiet_poll(),
+        searched(&[], None),
+        polled(&list(&[], None), &list(&[], None), &[search(&[], None)]),
+    ];
+    let harness = Harness::over_db(db, replies);
+    synced(&harness, ChangeCheck::Skipped);
+
+    let mut syncs = refreshing(filtering(&["a"]));
+    drop(run(&mut syncs, &harness));
+    let first_asked: Vec<(String, Value)> = harness.asked.try_iter().collect();
+    let failed = facts(&harness);
+    let marked = harness.db.store.filter_rebuilds(&cpython()).unwrap();
+
+    let mut syncs = refreshing(filtering(&["a"]));
+    drop(run(&mut syncs, &harness));
+    let second_asked: Vec<(String, Value)> = harness.asked.try_iter().collect();
+    let succeeded = facts(&harness);
+    let cleared = harness.db.store.filter_rebuilds(&cpython()).unwrap();
+
+    let mut syncs = refreshing(filtering(&["a"]));
+    drop(run(&mut syncs, &harness));
+    let third_asked: Vec<(String, Value)> = harness.asked.try_iter().collect();
+    harness.finish();
+
+    assert_eq!(failed.filters[&query("a")].numbers, BTreeSet::from([1, 9]));
+    assert_eq!(
+        failed.filters[&query("a")].problem,
+        Some(FilterProblem::Refused("GitHub said: Bad search".to_owned()))
+    );
+    assert_eq!(marked, BTreeSet::from([query("a")]));
+    assert_eq!(first_asked[0].0, "RefreshRepository");
+    assert_eq!(first_asked[0].1.get("filter0"), None);
+    assert_eq!(first_asked[1].0, "SearchFilter");
+    assert_eq!(first_asked[1].1["query"], "repo:python/cpython (a)");
+
+    assert_eq!(succeeded.filters[&query("a")].numbers, BTreeSet::new());
+    assert_eq!(succeeded.filters[&query("a")].problem, None);
+    assert_eq!(cleared, BTreeSet::new());
+    assert_eq!(second_asked[0].1.get("filter0"), None);
+    assert_eq!(second_asked[1].0, "SearchFilter");
+    assert_eq!(second_asked[1].1["query"], "repo:python/cpython (a)");
+
+    assert_eq!(third_asked[0].0, "RefreshRepository");
+    let narrowed = third_asked[0].1["filter0"].as_str().unwrap();
+    assert!(
+        narrowed.starts_with("repo:python/cpython (a) updated:>="),
+        "{narrowed}"
+    );
+    assert!(
+        !third_asked
+            .iter()
+            .any(|(operation, _)| operation == "SearchFilter")
+    );
 }
 
 #[test]

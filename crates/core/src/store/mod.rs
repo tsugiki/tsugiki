@@ -377,6 +377,16 @@ impl Store {
         read.map_err(saying(CANT_READ))
     }
 
+    /// The searches of `repository` that are due for one whole search (#1264).
+    pub fn filter_rebuilds(
+        &self,
+        repository: &RepositoryName,
+    ) -> Result<BTreeSet<FilterQuery>, Error> {
+        let repository = repository.clone();
+        let read = self.call(move |connection| filters::rebuilds(connection, &repository))?;
+        read.map_err(saying(CANT_READ))
+    }
+
     /// The facts behind the Workbench of `repository`, as this writer last saved them.
     pub fn work_facts(&self, repository: &RepositoryName) -> Result<WorkFacts, Error> {
         let repository = repository.clone();

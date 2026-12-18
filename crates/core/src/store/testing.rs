@@ -330,6 +330,20 @@ impl OpenStore {
     }
 }
 
+/// A store opened at the newest schema after `seed` ran on a database at the age before the Filter rebuild
+/// migration, which opening it runs (#1264).
+pub(crate) fn store_before_filter_rebuild(name: &str, seed: impl FnOnce(&Store)) -> OpenStore {
+    let (path, folder) = temp_database(name);
+    let before = MIGRATIONS
+        .iter()
+        .position(|step| step.sql == super::filters::REBUILD)
+        .unwrap();
+    let old = open_with(&path, &MIGRATIONS[..before]).unwrap();
+    seed(&old);
+    old.close();
+    OpenStore::of(path, folder)
+}
+
 impl StoreReader {
     /// What Issue `number` says, once Tsugiki has read it, as the Issue view reads it.
     pub(crate) fn issue_content(

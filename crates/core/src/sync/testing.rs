@@ -169,13 +169,7 @@ pub(super) struct Harness {
 
 impl Harness {
     pub(super) fn new(name: &str, replies: Vec<Result<Reply, Unreachable>>) -> Self {
-        let (script, asked) = Scripted::new(replies);
-        let db = OpenStore::new(&format!("sync-{name}"));
-        Self {
-            github: github(EmptyWindow(script)),
-            db,
-            asked,
-        }
+        Self::over_db(OpenStore::new(&format!("sync-{name}")), replies)
     }
 
     /// A harness whose replies include the first sync's window, for a large Repository.
@@ -199,6 +193,29 @@ impl Harness {
         let mut harness = Self::new(name, Vec::new());
         harness.github = GitHub::new(transport, token());
         harness
+    }
+
+    /// A harness over `db`, whose GitHub answers `replies`.
+    pub(super) fn over_db(db: OpenStore, replies: Vec<Result<Reply, Unreachable>>) -> Self {
+        let (script, asked) = Scripted::new(replies);
+        Self {
+            github: github(EmptyWindow(script)),
+            db,
+            asked,
+        }
+    }
+
+    /// A harness over `db`, whose GitHub is `transport`, recording what's asked on `asked`.
+    pub(super) fn answering_over(
+        db: OpenStore,
+        transport: Box<dyn Transport>,
+        asked: Receiver<(String, Value)>,
+    ) -> Self {
+        Self {
+            github: GitHub::new(transport, token()),
+            db,
+            asked,
+        }
     }
 
     pub(super) fn numbers(&self) -> Vec<u32> {

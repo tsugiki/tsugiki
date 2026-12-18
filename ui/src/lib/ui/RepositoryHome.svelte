@@ -36,7 +36,7 @@
   import type { ChangedFiles } from "$lib/state/quick-open.svelte";
   import type { RepositoryState } from "$lib/state/repository-state.svelte";
   import type { TextSearchState } from "$lib/state/text-search.svelte";
-  import { RAIL_ORDER, RAIL_TABS, type RailTabId } from "$lib/state/rail.svelte";
+  import { RAIL_ORDER, RAIL_TABS, railCommandTitle, type RailTabId } from "$lib/state/rail.svelte";
   import { Visits } from "$lib/state/visits.svelte";
   import { SvelteMap } from "svelte/reactivity";
   import {
@@ -1235,7 +1235,7 @@
     ...Object.fromEntries(
       RAIL_ORDER.map((id): [Action, () => PaletteName] => [
         RAIL_TABS[id].action,
-        () => ({ title: `View: ${RAIL_TABS[id].name} in the Rail` }),
+        () => ({ title: railCommandTitle(id) }),
       ]),
     ),
     toggle_files_mode: () => ({

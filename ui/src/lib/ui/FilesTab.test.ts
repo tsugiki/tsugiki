@@ -1691,7 +1691,9 @@ it("says Go to definition found nothing beside the toggle", async () => {
   await files.goToDefinition();
   await tick();
 
-  expect(screen.getByText("No definition of Notes at abc.").getAttribute("role")).toBe("status");
+  expect(
+    screen.getByText("No definition of Notes at abc. Ctrl+Shift+F searches for it.").getAttribute("role"),
+  ).toBe("status");
 });
 
 it("opens a file the PR doesn't change read-only at the hit's commit, and Back returns to the diff where it was", async () => {
@@ -1911,7 +1913,9 @@ it("says in the file view's header what Go to definition does there, and that it
   await files.goToDefinition();
   await tick();
 
-  expect(within(view).getByRole("status").textContent).toBe("No definition of line at base.");
+  expect(within(view).getByRole("status").textContent).toBe(
+    "No definition of line at base. Ctrl+Shift+F searches for it.",
+  );
 });
 
 it("opens the peek under the file view's line, pushing the lines after it down, and closes it before the view", async () => {
@@ -2613,7 +2617,10 @@ it("says when a lookup found no definition, at the base for a removed line, or w
   await clickAt(codeOf(3), 2);
   await files.peekDefinition();
   await tick();
-  expect(peekText()).toEqual(["old at base · the PR's base ✕", "No definition of old"]);
+  expect(peekText()).toEqual([
+    "old at base · the PR's base ✕",
+    "No definition of old. Ctrl+Shift+F searches for it.",
+  ]);
   await clickAt(codeOf(4), 2);
   await files.peekDefinition();
   await tick();
@@ -2767,7 +2774,10 @@ describe("the split Definition peek", () => {
     await files.peekDefinition();
     await tick();
 
-    expect(peekText()).toEqual(["new at abc · the PR's head ✕", "No definition of new"]);
+    expect(peekText()).toEqual([
+      "new at abc · the PR's head ✕",
+      "No definition of new. Ctrl+Shift+F searches for it.",
+    ]);
     expect(under()?.style.height).toBe("40px");
     expect(screen.queryByRole("separator", { name: "Definition peek height" })).toBeNull();
   });

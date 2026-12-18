@@ -213,6 +213,48 @@ export function keyOf(action: Action, os: Os = currentOs()): string | null {
   return keymap.keyOf(action, os);
 }
 
+const MAC_NAMES: Readonly<Record<string, string>> = { ctrl: "Cmd", alt: "Option" };
+const KEY_NAMES: Readonly<Record<string, string>> = {
+  arrowleft: "←",
+  arrowright: "→",
+  arrowup: "↑",
+  arrowdown: "↓",
+  pagedown: "PageDown",
+  pageup: "PageUp",
+};
+
+/** A binding as the user reads it: "ctrl+alt+b" is "Ctrl+Alt+B", or "Cmd+Option+B" on macOS,
+ * "alt+arrowleft" is "Alt+←", and "alt+pagedown" is "Alt+PageDown". */
+export function keyLabel(name: string, os: Os): string {
+  return name
+    .split("+")
+    .map(
+      (part) =>
+        (os === "mac" ? MAC_NAMES[part] : undefined) ??
+        KEY_NAMES[part] ??
+        part.charAt(0).toUpperCase() + part.slice(1),
+    )
+    .join("+");
+}
+
+/** A chord as the user reads it: "ctrl+k o" is "Ctrl+K O", or "Cmd+K O" on macOS. */
+function chordLabel(chord: string, os: Os): string {
+  const [first, second] = chord.split(" ") as [string, string];
+  return `${keyLabel(first, os)} ${keyLabel(second, os)}`;
+}
+
+/** The key of `action` as the user reads it, such as "Ctrl+K O" for All Files or One File at a Time, or null
+ * while the user has left it with no key. */
+export function actionLabel(action: Action, os: Os): string | null {
+  const key = keyOf(action, os);
+  return key === null ? null : bindingLabel(key, os);
+}
+
+/** A key of one press or a chord as the user reads it: "ctrl+k o" is "Ctrl+K O", and "f7" is "F7". */
+export function bindingLabel(key: string, os: Os): string {
+  return isChord(key) ? chordLabel(key, os) : keyLabel(key, os);
+}
+
 /** Whether `name`, a press as `keyName` names it, starts a chord on `os`. */
 export function isChordStart(name: string, os: Os = currentOs()): boolean {
   return keymap.isChordStart(name, os);

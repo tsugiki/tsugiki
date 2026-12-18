@@ -39,6 +39,11 @@ export function railTabLabel({ name, count }: RailTab): string {
   return count === undefined ? name : `${name} · ${String(count)}`;
 }
 
+/** The command palette's title for the command that opens the rail on `id`: "View: Search in the Rail". */
+export function railCommandTitle(id: RailTabId): string {
+  return `View: ${RAIL_TABS[id].name} in the Rail`;
+}
+
 /** The row at `index` among the rows of a tab's list, held within them: the first before them, the last past
  * them, as the cursor moves. */
 export const rowWithin = <T>(rows: readonly T[], index: number): T | undefined =>

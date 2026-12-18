@@ -77,6 +77,8 @@ import { type Answer as CommandAnswer, ask } from "./answer";
 import { hud, type Jump, type JumpTimer } from "./hud.svelte";
 import type { PanesState } from "./panes.svelte";
 import {
+  noDefinitionMs,
+  noDefinitionWords,
   PEEK_ID,
   peekPlaces,
   withPeek,
@@ -235,14 +237,22 @@ function askedIn(
   column: Column = null,
 ): Asked {
   return {
-    peek: { at, symbol: pick.word, side: place.side, commit: place.commit, column, ...(trail && { trail }) },
+    peek: {
+      at,
+      symbol: pick.word,
+      path: place.path,
+      side: place.side,
+      commit: place.commit,
+      column,
+      ...(trail && { trail }),
+    },
     path: place.path,
     line: pick.line,
     column: pick.start,
   };
 }
 
-/** How long Go to definition says it found nothing. */
+/** The time a notice over the diff stays, unless the notice says otherwise. */
 export const NOTICE_MS = 4000;
 
 export { SPANS_WAIT } from "./spans-wait";
@@ -1699,7 +1709,10 @@ export class PrFilesState {
     const hits = hitsOf(peek);
     if (hits?.length === 0) {
       this.going = false;
-      this.#say(`No definition of ${peek.symbol} at ${peek.commit.slice(0, 7)}.`, NOTICE_MS);
+      this.#say(
+        `No definition of ${peek.symbol} at ${peek.commit.slice(0, 7)}. ${noDefinitionWords(peek.path)}`,
+        noDefinitionMs(peek.path),
+      );
       this.#unwatch(lookup);
       return;
     }
@@ -2106,6 +2119,7 @@ export class PrFilesState {
       peek: {
         at: pick.at,
         symbol: pick.word,
+        path: pathOf(file, pick.side),
         side: pick.side,
         commit,
         // A word picked in the unified view has no half of the row, so the peek takes its line's commit's
@@ -2271,6 +2285,7 @@ export class PrFilesState {
       at: peek.at,
       layout: peek.layout,
       symbol: peek.symbol,
+      path: peek.path,
       side: peek.side,
       commit: peek.commit,
       column: peek.column,

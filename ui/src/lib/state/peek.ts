@@ -6,7 +6,10 @@ import type { Answer, DiffPeek, Hit, Index_Deserialize, ServerName, Waiting } fr
 import type { LaidThread } from "./diff-layout";
 import type { ViewLine } from "./file-view.svelte";
 import type { HitCode } from "./hit-code.svelte";
+import { actionLabel } from "./keymap.svelte";
+import { currentOs } from "./os";
 import type { PickedLine, Column, Side } from "./pick";
+import { RAIL_TABS, railCommandTitle } from "./rail.svelte";
 import { problemWords, SERVERS } from "./server-words";
 
 /** What a lookup found: nothing yet, the server's answer, or why it failed. While it looks, the core says
@@ -60,6 +63,32 @@ export interface PeekWords {
   indexing?: string;
 }
 
+/** Whether `path` is a Rust file, whose lookups find nothing inside a proc macro's input. */
+function isRustFile(path: string): boolean {
+  return path.endsWith(".rs");
+}
+
+/** The sentence that says how to search for a name as text: the Search in the Rail action's key in force,
+ * or the palette command that runs it while it has no key. */
+function searchWords(): string {
+  const key = actionLabel(RAIL_TABS.search.action, currentOs());
+  return key === null
+    ? `The command palette's ${railCommandTitle("search")} searches for it.`
+    : `${key} searches for it.`;
+}
+
+/** The sentences after "No definition of X": how to search for the name as text, and in a `.rs` file why
+ * rust-analyzer may have found nothing. */
+export function noDefinitionWords(path: string): string {
+  return isRustFile(path) ? `${searchWords()} rust-analyzer doesn't expand proc macros.` : searchWords();
+}
+
+/** The time the line over the diff keeps a no-definition notice: 8 seconds in a `.rs` file, so the user can
+ * read both sentences, and 4 in another file. */
+export function noDefinitionMs(path: string): number {
+  return isRustFile(path) ? 8000 : 4000;
+}
+
 /** The line the peek shows while the server that answered builds its index: the answer may be a
  * declaration. */
 function indexingWords(indexing: Indexing): string {
@@ -93,7 +122,13 @@ export function peekWords(peek: Peek, now = Date.now()): PeekWords {
   const indexing = peek.indexing && { indexing: indexingWords(peek.indexing) };
   const shown = peek.code?.index ?? 0;
   const hit = answer.hits[shown];
-  if (hit === undefined) return { commit: asked, body: `No definition of ${peek.symbol}`, ...indexing };
+  if (hit === undefined) {
+    return {
+      commit: asked,
+      body: `No definition of ${peek.symbol}. ${noDefinitionWords(peek.path)}`,
+      ...indexing,
+    };
+  }
   const place = hit.place;
   return {
     found: { hits: answer.hits, shown, hit },
@@ -114,6 +149,9 @@ export interface Peek {
   at: PickedLine | ViewLine;
   layout: PeekLayout;
   symbol: string;
+  /** The file the word was picked in at the lookup's side: a Rust file says why rust-analyzer may find
+   * nothing. */
+  path: string;
   side: Side;
   commit: string;
   /** The column of the side-by-side view the peek stays in: the half the word was picked in, or, for a word
@@ -133,7 +171,7 @@ export interface Peek {
  * a peek that shows a hit's code has a word picked to follow, so each crumb has hits and the code of the one
  * it showed. It has no line that says its server indexes: the core watches the index for the newest lookup
  * alone, so nothing would update that line or take it away. */
-export type Crumb = Pick<Peek, "at" | "layout" | "symbol" | "side" | "commit" | "column"> & {
+export type Crumb = Pick<Peek, "at" | "layout" | "symbol" | "path" | "side" | "commit" | "column"> & {
   lookup: { state: "answered"; answer: Extract<Answer, { state: "found" }> };
   code: HitCode;
 };

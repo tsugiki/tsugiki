@@ -46,9 +46,10 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   Go to definition opens that file read-only at the same commit in the Detail pane. A successful jump records
   its source and destination in the Detail pane's history, so `Alt+←` and `Alt+→` step back and forward
   through definitions.
-- The peek shows the server's answer, or "No definition of X". While clangd builds its index, a definition
-  in another file lands on its declaration in a header: the peek shows it with a progress line, and the
-  core asks again once the index is done if the peek is still open.
+- The peek shows the server's answer, or "No definition of X" followed by how to search for the name as text:
+  the Search in the Rail action's key, or the command palette's View: Search in the Rail while it has none.
+  While clangd builds its index, a definition in another file lands on its declaration in a header: the peek
+  shows it with a progress line, and the core asks again once the index is done if the peek is still open.
 - The user supplies each server, picks its binary in Settings, and Tsugiki keeps the path in `machine.toml`.
   Tsugiki checks a server when its path is set, names the versions we tested, and warns about another
   version but still uses it. A server's problem shows in its row in Settings with its log, and in the peek in
@@ -185,11 +186,11 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   highlight, or whose spans fail, shows plain.
 - LSP counts a line's columns in UTF-16 code units, and so does the webview, so the picked word's column
   goes to ty as it is, and a hit's column comes back the same way.
-- With no hit the peek says "No definition of X", and with no ty set up "Set up ty to go to definitions in
-  Python". A lookup in a file of another language says Tsugiki can't go to definitions in it yet. A ty that
-  can't start, or stops while it answers, says why in the peek, in the words of its row in Settings, and
-  the next lookup starts a new one. The line that says to set ty up, or what went wrong with it, ends with
-  Open Settings › Advanced, which opens the dialog at ty's row.
+- With no hit the peek says "No definition of X" and how to search for the name as text, and with no ty set
+  up "Set up ty to go to definitions in Python". A lookup in a file of another language says Tsugiki can't
+  go to definitions in it yet. A ty that can't start, or stops while it answers, says why in the peek, in the
+  words of its row in Settings, and the next lookup starts a new one. The line that says to set ty up, or
+  what went wrong with it, ends with Open Settings › Advanced, which opens the dialog at ty's row.
 - ty reads the checkout and the Mirror, so a lookup works offline at any commit the Mirror holds.
 
 ## Go to definition in Python
@@ -224,7 +225,9 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   alone (#1238). The line over the diff says it searches until they come, and Esc stops it then too. If they
   don't come, as the read failed or the file ends before the line, it opens the peek on the hit instead, and
   Open there says "No line of the diff shows path:line." for 4 seconds.
-- With no hit, the line over the diff says "No definition of X at abc1234." for 4 seconds.
+- With no hit, the line over the diff says "No definition of X at abc1234." and how to search for the name as
+  text: the Search in the Rail action's key, or the command palette's View: Search in the Rail while it has
+  none. It stays for 4 seconds, and for 8 in a `.rs` file.
 - A single hit in a file the PR doesn't change opens the file view: that
   file, read-only, over the Files tab, at the hit's commit. So does a file the PR only renames, or whose
   mode alone changes, as the diff shows none of its lines. The window tells these files from the diff's
@@ -312,6 +315,10 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   runs no `cargo check` or diagnostics. Cargo works offline, so it downloads nothing, and resolves the
   dependencies its cache holds. A dependency it lacks leaves lookups in the workspace and the standard
   library working.
+- A name inside a proc macro's input, such as one in `collect_commands![...]`, finds nothing: rust-analyzer
+  links a name in a macro call only through the expansion, and a lookup builds no proc macro. With no hit in
+  a `.rs` file, the line over the diff and the peek also say "rust-analyzer doesn't expand proc macros.",
+  and the line stays 8 seconds so the user can read both sentences.
 - What rust-analyzer starts runs with the toolchain rust-analyzer is in: `RUSTUP_TOOLCHAIN`, `CARGO` and
   `RUSTC` name it, whatever toolchain the checkout's `rust-toolchain.toml` names, and `RUSTUP_AUTO_INSTALL=0`
   stops rustup installing one. An empty `RUSTC_WRAPPER` beats a wrapper the checkout's `.cargo/config.toml`

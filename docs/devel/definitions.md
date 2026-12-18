@@ -55,7 +55,9 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   version but still uses it. A server's problem shows in its row in Settings with its log, and in the peek in
   place of "No definition of X". Without a server for the file's language, the peek says how to set one up.
 - ty and clangd start when a PR that touches their language opens, and rust-analyzer on the first lookup in
-  Rust. Each stops after 30 minutes idle, which `machine.toml` can change (see "When a server stops").
+  Rust. A server a lookup started before its PR opened gets the PR's changed files when the PR opens: ty
+  and clangd replace it then, unless a lookup still runs on it, and rust-analyzer replaces it on its next
+  lookup. Each stops after 30 minutes idle, which `machine.toml` can change (see "When a server stops").
 - Text search is a separate action, on ripgrep's crates, over the Lookup checkout and the PR's files, with
   match case, whole word and Rust's regex syntax. It waits while the checkout moves.
 
@@ -96,7 +98,7 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   head text, and one it deletes isn't open, so ty reads the base's from the checkout. A removed line of a
   renamed file asks at its old path, which the checkout holds at the base, and its new path keeps its head
   text either way.
-- The Files tab reads its PR again on each change, and only a PR at other commits starts ty again. A ty
+- The Files tab reads its PR again on each change, and a PR at other commits starts ty again. A ty
   that failed to start, or a checkout that failed to move, waits for the next lookup to try again.
 - The peek opens as soon as the user asks and says what the lookup waits for: "Starting ty…" while ty
   starts, then "Asking ty for the definition of X…", with the seconds once they pass one. The core says

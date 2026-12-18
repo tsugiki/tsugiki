@@ -140,6 +140,9 @@ pub(super) struct LanguageServer {
     version: Option<String>,
     folder: PathBuf,
     at: LookupAt,
+    /// The paths at the head of the files the PR changes that this server was started with, in its
+    /// language.
+    changed: Vec<String>,
     /// The language of the files it opens.
     language: Language,
     open: Vec<Open>,
@@ -400,6 +403,7 @@ impl LanguageServer {
             version,
             folder,
             at,
+            changed: changed.to_vec(),
             language: setup.language,
             open,
             visited,
@@ -429,6 +433,17 @@ impl LanguageServer {
     /// The PR whose checkout this server reads.
     pub(super) fn at(&self) -> &LookupAt {
         &self.at
+    }
+
+    /// Whether this server reads `at`'s checkout with `changed` open, the PR's files in its language.
+    pub(super) fn serves(&self, at: &LookupAt, changed: &[String]) -> bool {
+        self.at == *at && self.changed.as_slice() == changed
+    }
+
+    /// The paths at the head of the files the PR changes that this server was started with, in its
+    /// language.
+    pub(super) fn changed(&self) -> &[String] {
+        &self.changed
     }
 
     /// Which side's text the open files hold.

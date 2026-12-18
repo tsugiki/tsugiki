@@ -1057,7 +1057,17 @@ impl Owner {
         let Some(program) = self.program(*name).cloned() else {
             return;
         };
-        let replaces = (self.servers.get(key)).is_some_and(|server| *server.at() != pr.at);
+        let changed = pr.changed_for(*name);
+        let replaces =
+            (self.servers.get(key)).is_some_and(|server| !server.serves(&pr.at, &changed));
+        // A lookup running on a server at these commits finishes on it; the next lookup replaces the
+        // server with the PR's changed files open.
+        if replaces
+            && self.asks(key)
+            && (self.servers.get(key)).is_some_and(|server| *server.at() == pr.at)
+        {
+            return;
+        }
         let checkout = (&self.sources.checkout, &self.own);
         let started = ready(&mut self.servers, checkout, (key, pr), (&program, &|_| {}));
         match started.map(|server| server.version()) {
@@ -1070,7 +1080,7 @@ impl Owner {
             }
         }
         // The old server stopped, unless the checkout wasn't at `pr` yet, whether or not the new one started.
-        let stopped = (self.servers.get(key)).is_none_or(|server| *server.at() == pr.at);
+        let stopped = (self.servers.get(key)).is_none_or(|server| server.serves(&pr.at, &changed));
         if replaces && stopped {
             if self.asks(key) {
                 self.cancel_running();
@@ -1136,15 +1146,18 @@ impl Owner {
         let Some(program) = self.program(*name).cloned() else {
             return Ok(Sent::Answered(Answer::NotSetUp { server: *name }));
         };
-        let unknown = Pr {
-            at: lookup.at.clone(),
-            changed: Vec::new(),
+        let pr = match (self.prs.get(repository)).filter(|pr| pr.at == lookup.at) {
+            Some(pr) => pr.clone(),
+            // A lookup whose PR isn't known at its commits keeps a server running at them, with the
+            // changed files that server opened.
+            None => Pr {
+                at: lookup.at.clone(),
+                changed: (self.servers.get(key))
+                    .filter(|server| *server.at() == lookup.at)
+                    .map_or_else(Vec::new, |server| server.changed().to_vec()),
+            },
         };
-        let pr = (self.prs.get(repository))
-            .filter(|pr| pr.at == lookup.at)
-            .cloned()
-            .unwrap_or(unknown);
-        let starts = !self.runs(key, &pr.at);
+        let starts = !self.serves(key, &pr);
         let checkout = (&self.sources.checkout, &self.own);
         let waiting: &dyn Fn(Waiting) = &asker.waiting;
         let start = (program.as_path(), waiting);
@@ -1405,9 +1418,13 @@ impl Owner {
     ) -> Option<(Key, Pending<Vec<DocumentHighlight>>)> {
         let name = ServerName::of(&lookup.path)?;
         let key = (lookup.repository.clone(), name);
+        let changed = (self.prs.get(&lookup.repository))
+            .filter(|pr| pr.at == lookup.at)
+            .map(|pr| pr.changed_for(name));
         let pending_definition = self.asks(&key);
         let server = self.servers.get_mut(&key)?;
         if *server.at() != lookup.at
+            || changed.is_some_and(|changed| !server.serves(&lookup.at, &changed))
             || !server.supports_document_highlight()
             || (pending_definition && server.showing() != lookup.side)
         {
@@ -1551,9 +1568,10 @@ impl Owner {
             || (self.watching.as_ref()).is_some_and(|watch| watch.server == *key)
     }
 
-    /// Whether the server `key` names reads `at`'s checkout.
-    fn runs(&self, key: &Key, at: &LookupAt) -> bool {
-        (self.servers.get(key)).is_some_and(|server| server.at() == at)
+    /// Whether the server `key` names reads `pr`: its checkout with the PR's changed files open.
+    fn serves(&self, key: &Key, pr: &Pr) -> bool {
+        let changed = pr.changed_for(key.1);
+        (self.servers.get(key)).is_some_and(|server| server.serves(&pr.at, &changed))
     }
 }
 
@@ -1610,8 +1628,9 @@ fn ready<'a>(
     (program, waiting): (&Path, &dyn Fn(Waiting)),
 ) -> Result<&'a mut LanguageServer, NotReady> {
     let (repository, name) = key;
+    let changed = pr.changed_for(*name);
     let server = match servers.remove(key) {
-        Some(running) if *running.at() == pr.at => running,
+        Some(running) if running.serves(&pr.at, &changed) => running,
         old => {
             let Some(checkout) = checkout(repository).filter(|checkout| checkout.at == pr.at)
             else {
@@ -1629,7 +1648,6 @@ fn ready<'a>(
             if let Some(old) = old {
                 old.stop();
             }
-            let changed = pr.changed_for(*name);
             LanguageServer::start(*name, program, (checkout, &changed), news(own, key))?
         }
     };

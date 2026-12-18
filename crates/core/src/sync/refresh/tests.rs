@@ -2154,13 +2154,40 @@ fn an_upgraded_search_runs_whole_even_after_a_304_and_replaces_its_matches() {
     harness.finish();
 }
 
-#[test]
-fn a_refused_upgrade_search_keeps_its_matches_and_mark_until_a_refresh_succeeds() {
+fn upgrade_search_harness(replies: Vec<Result<Reply, Unreachable>>) -> Harness {
     let db = store_before_filter_rebuild("upgrade-filter-refused", |store| {
         store
             .save_filter_results(&cpython(), &query("a"), filter_results(&[1, 9]))
             .unwrap();
     });
+    let harness = Harness::over_db(db, replies);
+    synced(&harness, ChangeCheck::Skipped);
+    harness
+}
+
+fn assert_full_upgrade_search(asked: &[(String, Value)]) {
+    assert_eq!(asked[0].0, "RefreshRepository");
+    assert_eq!(asked[0].1.get("filter0"), None);
+    assert_eq!(asked[1].0, "SearchFilter");
+    assert_eq!(asked[1].1["query"], "repo:python/cpython (a)");
+}
+
+fn assert_narrowed_upgrade_refresh(asked: &[(String, Value)]) {
+    assert_eq!(asked[0].0, "RefreshRepository");
+    let narrowed = asked[0].1["filter0"].as_str().unwrap();
+    assert!(
+        narrowed.starts_with("repo:python/cpython (a) updated:>="),
+        "{narrowed}"
+    );
+    assert!(
+        !asked
+            .iter()
+            .any(|(operation, _)| operation == "SearchFilter")
+    );
+}
+
+#[test]
+fn a_refused_upgrade_search_keeps_its_matches_and_mark_until_a_refresh_succeeds() {
     let replies = vec![
         quiet_poll(),
         reply_ok(r#"{"errors":[{"message":"Bad search"}]}"#),
@@ -2168,8 +2195,7 @@ fn a_refused_upgrade_search_keeps_its_matches_and_mark_until_a_refresh_succeeds(
         searched(&[], None),
         polled(&list(&[], None), &list(&[], None), &[search(&[], None)]),
     ];
-    let harness = Harness::over_db(db, replies);
-    synced(&harness, ChangeCheck::Skipped);
+    let harness = upgrade_search_harness(replies);
 
     let mut syncs = refreshing(filtering(&["a"]));
     drop(run(&mut syncs, &harness));
@@ -2194,29 +2220,14 @@ fn a_refused_upgrade_search_keeps_its_matches_and_mark_until_a_refresh_succeeds(
         Some(FilterProblem::Refused("GitHub said: Bad search".to_owned()))
     );
     assert_eq!(marked, BTreeSet::from([query("a")]));
-    assert_eq!(first_asked[0].0, "RefreshRepository");
-    assert_eq!(first_asked[0].1.get("filter0"), None);
-    assert_eq!(first_asked[1].0, "SearchFilter");
-    assert_eq!(first_asked[1].1["query"], "repo:python/cpython (a)");
+    assert_full_upgrade_search(&first_asked);
 
     assert_eq!(succeeded.filters[&query("a")].numbers, BTreeSet::new());
     assert_eq!(succeeded.filters[&query("a")].problem, None);
     assert_eq!(cleared, BTreeSet::new());
-    assert_eq!(second_asked[0].1.get("filter0"), None);
-    assert_eq!(second_asked[1].0, "SearchFilter");
-    assert_eq!(second_asked[1].1["query"], "repo:python/cpython (a)");
+    assert_full_upgrade_search(&second_asked);
 
-    assert_eq!(third_asked[0].0, "RefreshRepository");
-    let narrowed = third_asked[0].1["filter0"].as_str().unwrap();
-    assert!(
-        narrowed.starts_with("repo:python/cpython (a) updated:>="),
-        "{narrowed}"
-    );
-    assert!(
-        !third_asked
-            .iter()
-            .any(|(operation, _)| operation == "SearchFilter")
-    );
+    assert_narrowed_upgrade_refresh(&third_asked);
 }
 
 #[test]

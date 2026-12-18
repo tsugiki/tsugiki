@@ -215,14 +215,13 @@ pub(super) fn rebuilds(
     connection: &Connection,
     repository: &RepositoryName,
 ) -> rusqlite::Result<BTreeSet<FilterQuery>> {
-    let mut searches = connection.prepare(
-        "SELECT query FROM filter_searches WHERE repository = :repository AND rebuild = 1",
-    )?;
-    let rows = searches.query_map(named_params! { ":repository": repository }, |row| {
-        row.get("query")
-    })?;
+    let mut searches = connection.prepare(REBUILDS)?;
+    let rows = searches.query_map(named_params! { ":repository": repository }, search_query_in)?;
     rows.collect()
 }
+
+const REBUILDS: &str =
+    "SELECT query FROM filter_searches WHERE repository = :repository AND rebuild = 1";
 
 /// Each search of `repository`, with its results.
 pub(super) fn read_all(
@@ -264,6 +263,10 @@ fn match_in(row: &Row<'_>) -> rusqlite::Result<(FilterQuery, u32)> {
 
 fn problem_in(row: &Row<'_>) -> rusqlite::Result<(FilterQuery, String)> {
     Ok((row.get("query")?, row.get("problem")?))
+}
+
+fn search_query_in(row: &Row<'_>) -> rusqlite::Result<FilterQuery> {
+    row.get("query")
 }
 
 #[cfg(test)]

@@ -38,6 +38,13 @@ pub(super) const SEARCHES: &str = "
     ) WITHOUT ROWID;
 ";
 
+/// A search cached before the rebuild mark existed is due for one whole search, to replace matches an
+/// earlier version may have left stale (#1264). Fresh searches start without the mark.
+pub(super) const REBUILD: &str = "
+    ALTER TABLE filter_searches ADD COLUMN rebuild INTEGER NOT NULL DEFAULT 0;
+    UPDATE filter_searches SET rebuild = 1;
+";
+
 /// What a search narrowed to recent updates says about a Filter (ADR 0015).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NarrowedResults {
@@ -58,6 +65,7 @@ pub(super) fn save(
     results: &FilterResults,
 ) -> rusqlite::Result<()> {
     let transaction = connection.transaction()?;
+    // `forget` removes the search's row, so `mark_searched` writes it fresh and clears the rebuild mark.
     forget(&transaction, repository, query)?;
     mark_searched(&transaction, repository, query)?;
     for number in &results.numbers {
@@ -202,6 +210,19 @@ pub(super) fn keep_only(
     transaction.commit()
 }
 
+/// The searches of `repository` that are due for one whole search (#1264).
+pub(super) fn rebuilds(
+    connection: &Connection,
+    repository: &RepositoryName,
+) -> rusqlite::Result<BTreeSet<FilterQuery>> {
+    let mut searches = connection.prepare(REBUILDS)?;
+    let rows = searches.query_map(named_params! { ":repository": repository }, search_query_in)?;
+    rows.collect()
+}
+
+const REBUILDS: &str =
+    "SELECT query FROM filter_searches WHERE repository = :repository AND rebuild = 1";
+
 /// Each search of `repository`, with its results.
 pub(super) fn read_all(
     connection: &Connection,
@@ -242,6 +263,10 @@ fn match_in(row: &Row<'_>) -> rusqlite::Result<(FilterQuery, u32)> {
 
 fn problem_in(row: &Row<'_>) -> rusqlite::Result<(FilterQuery, String)> {
     Ok((row.get("query")?, row.get("problem")?))
+}
+
+fn search_query_in(row: &Row<'_>) -> rusqlite::Result<FilterQuery> {
+    row.get("query")
 }
 
 #[cfg(test)]

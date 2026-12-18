@@ -119,6 +119,9 @@ and reads the trees it still owed.
 - **A later launch** runs the same refresh from the stored last poll time. A Filter with no stored results,
   such as one just edited in `settings.toml`, still gets its whole search. Trees are read only for Issues the
   refresh found changed or newly reached.
+- **An upgraded database** marks the cached Filter searches due for one whole search, to replace matches an
+  older version may have left stale. The refresh runs that search after a `304` and when the Filter is
+  switched off the Workbench; the mark clears with the saved result.
 - **Each poll looks back two minutes further than the last one**, because GitHub's search can lag behind what
   it changed. A Filter member whose change is at least two minutes old, and that the narrowed search didn't
   return, has stopped matching. A newer change waits for the next refresh, whose window still holds it.

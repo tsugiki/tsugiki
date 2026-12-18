@@ -137,11 +137,12 @@ pub(super) fn first_phase(
     link.store
         .keep_only_filters(link.repository, link.keep_filters.clone())?;
     let stored = link.store.filter_results(link.repository)?;
+    let rebuilds = link.store.filter_rebuilds(link.repository)?;
     let (in_request, whole): (Vec<FilterQuery>, Vec<FilterQuery>) = link
         .filters
         .iter()
         .cloned()
-        .partition(|query| can_narrow(stored.get(query)));
+        .partition(|query| can_narrow(stored.get(query)) && !rebuilds.contains(query));
     let revisit = if link.filters.is_empty() {
         Revisit::NoFilter
     } else {

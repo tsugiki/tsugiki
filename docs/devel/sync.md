@@ -16,6 +16,10 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
     skips the poll, runs the probe and each Filter that searches whole. A whole search clears the saved tag so
     the next refresh polls and narrows it. A poll drops the saved tag too when it deferred a change too new
     for GitHub's search and the Repository has a Filter, so the next refresh polls and revisits it (#1263).
+  - An upgrade marks the Filter searches cached in the database as due for one whole search, switched on the
+    Workbench or off, so GitHub's results replace matches an earlier version left stale (#1264). The cached
+    matches stay readable until a whole search saves, and the mark clears in that save's transaction. A search
+    GitHub refuses, or an upgrade that stops first, keeps the mark for the next refresh.
   - An open Issue or PR is refreshed when it is opened, and about once a minute while it stays on screen.
     It waits while a PR from its tree or a hidden window hides it, and one whose minute came round
     meanwhile is refreshed as it shows again.

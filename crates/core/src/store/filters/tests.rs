@@ -1,6 +1,6 @@
 use super::*;
 use crate::error::ErrorKind;
-use crate::store::testing::OpenStore;
+use crate::store::testing::{OpenStore, store_before_filter_rebuild};
 use crate::testing::cpython;
 
 fn query(text: &str) -> FilterQuery {
@@ -216,6 +216,71 @@ fn a_narrowed_search_keeps_a_problem_it_has_nothing_to_say_about() {
     );
     assert_eq!(read[&query("new")].problem, Some(FilterProblem::CutOff));
     assert_eq!(read[&query("new")].numbers, BTreeSet::from([1, 2]));
+}
+
+#[test]
+fn an_upgrade_marks_cached_searches_for_one_whole_search_and_keeps_their_matches() {
+    let db = store_before_filter_rebuild("filter-rebuild", |store| {
+        store
+            .save_filter_results(&cpython(), &query("cached"), found(&[1, 2]))
+            .unwrap();
+        store
+            .save_filter_results(&cpython(), &query("removed"), found(&[9]))
+            .unwrap();
+    });
+    let kept = db.store.filter_results(&cpython()).unwrap();
+    let marked = db.store.filter_rebuilds(&cpython()).unwrap();
+    db.store
+        .save_filter_results(&cpython(), &query("fresh"), found(&[3]))
+        .unwrap();
+    let fresh_marked = db.store.filter_rebuilds(&cpython()).unwrap();
+    db.store
+        .keep_only_filters(&cpython(), vec![query("cached"), query("fresh")])
+        .unwrap();
+    let after_remove = db.store.filter_rebuilds(&cpython()).unwrap();
+    db.store
+        .save_filter_results(&cpython(), &query("cached"), found(&[4]))
+        .unwrap();
+    let cleared = db.store.filter_rebuilds(&cpython()).unwrap();
+    let replaced = db.store.filter_results(&cpython()).unwrap();
+    db.close();
+
+    assert_eq!(kept[&query("cached")], found(&[1, 2]));
+    assert_eq!(kept[&query("removed")], found(&[9]));
+    assert_eq!(marked, BTreeSet::from([query("cached"), query("removed")]));
+    assert_eq!(
+        fresh_marked,
+        BTreeSet::from([query("cached"), query("removed")]),
+        "a fresh search starts without the mark"
+    );
+    assert_eq!(after_remove, BTreeSet::from([query("cached")]));
+    assert_eq!(cleared, BTreeSet::new());
+    assert_eq!(replaced[&query("cached")], found(&[4]));
+    assert_eq!(replaced[&query("fresh")], found(&[3]));
+}
+
+#[test]
+fn a_problem_keeps_the_upgrade_mark_and_the_previous_matches() {
+    let db = store_before_filter_rebuild("filter-rebuild-refused", |store| {
+        store
+            .save_filter_results(&cpython(), &query("cached"), found(&[1, 2]))
+            .unwrap();
+    });
+    db.store
+        .save_filter_problem(&cpython(), &query("cached"), "GitHub said no")
+        .unwrap();
+    let kept = db.store.filter_results(&cpython()).unwrap();
+    let marked = db.store.filter_rebuilds(&cpython()).unwrap();
+    db.close();
+
+    assert_eq!(
+        kept[&query("cached")],
+        FilterResults {
+            numbers: BTreeSet::from([1, 2]),
+            problem: Some(FilterProblem::Refused("GitHub said no".to_owned())),
+        }
+    );
+    assert_eq!(marked, BTreeSet::from([query("cached")]));
 }
 
 #[test]

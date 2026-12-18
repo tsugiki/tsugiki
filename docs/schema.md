@@ -296,6 +296,7 @@ erDiagram
         TEXT repository PK
         TEXT query PK
         INTEGER cut_off
+        INTEGER rebuild
     }
     inbox_search_hits {
         TEXT repository PK

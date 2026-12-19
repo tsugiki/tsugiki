@@ -896,6 +896,9 @@ impl Syncs {
             Ok(Some(stepped)) => stepped,
             Ok(None) => match queued.sync.finish(deps.store) {
                 Ok(finished) => {
+                    if let Some(summary) = queued.sync.slow_refresh_summary((deps.now)()) {
+                        log::info!("{summary}");
+                    }
                     self.queue_fill(&finished.repository);
                     self.open_went_last = is_open;
                     return Ok(Some(if is_open {

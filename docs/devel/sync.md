@@ -20,6 +20,13 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
     Workbench or off, so GitHub's results replace matches an earlier version left stale (#1264). The cached
     matches stay readable until a whole search saves, and the mark clears in that save's transaction. A search
     GitHub refuses, or an upgrade that stops first, keeps the mark for the next refresh.
+  - A successful scheduled, manual, or background refresh that finishes with at least 30 seconds of active
+    elapsed time writes one `INFO` summary to `tsugiki.log` (#1281). The summary names the Repository, its
+    total active elapsed time, the number of Filters selected for an upgrade rebuild, and each phase that
+    ran with its elapsed time and GitHub request count. The list check and polling share one entry; Filter
+    searches, mergeability and CI probes, missing linked Issues, and PR Conversation read-ahead have their
+    own. Requests count sends that fail or retry, and a gate refusal or local store step counts none. First
+    syncs, on-screen Issue and PR rereads, abandoned refreshes, and shorter refreshes write no summary.
   - An open Issue or PR is refreshed when it is opened, and about once a minute while it stays on screen.
     It waits while a PR from its tree or a hidden window hides it, and one whose minute came round
     meanwhile is refreshed as it shows again.

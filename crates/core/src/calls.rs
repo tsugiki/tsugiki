@@ -20,7 +20,9 @@ use crate::disk::FolderSize;
 use crate::error::{Error, ErrorKind};
 use crate::facts::CommitSha;
 use crate::facts::activity::{ActionHistory, ActionHistoryPage, ItemKey, ShowMuted};
-use crate::facts::pull_request_content::{ThreadAction, ThreadId, Viewed, ViewedAction};
+use crate::facts::pull_request_content::{
+    NewThreadTarget, ThreadAction, ThreadId, Viewed, ViewedAction,
+};
 use crate::facts::pull_requests::HeadInMirror;
 use crate::facts::unsent::{COMMENT_BODY_MAX_BYTES, UnsentKey, UnsentRevision};
 pub use crate::fetching::{
@@ -38,7 +40,7 @@ use crate::read_only::{Connection, RepositoryState};
 use crate::repository::{RepositoryName, RepositorySync};
 use crate::repository_settings::{MirrorCost, NameCheck, RepositorySettings};
 use crate::session::Session;
-use crate::session::write::read_only_reasons;
+use crate::session::write::{read_only_reasons, validate_review_target};
 use crate::settings::{Home, LoadedSettings, SettingsChanges, SettingsOwner, SettingsView};
 use crate::status::{ItemUnread, Shown};
 use crate::store::{StoreReader, UnsentWriter};
@@ -559,29 +561,45 @@ impl Calls {
         ),
         checking: Option<Box<dyn FnOnce() + Send>>,
     ) -> Result<(), Error> {
-        if body.trim().is_empty() {
-            return Err(Error::new(
-                ErrorKind::QueryRefused,
-                "Write a comment before sending.",
-            ));
-        }
-        if body.len() > COMMENT_BODY_MAX_BYTES {
-            return Err(Error::new(
-                ErrorKind::QueryRefused,
-                &format!(
-                    "Comment is {} bytes, over GitHub's 262,144-byte limit.",
-                    body.len()
-                ),
-            ));
-        }
-        if revision.get() <= 0 {
-            return Err(Error::new(
-                ErrorKind::QueryRefused,
-                "Unsent text revision must be positive.",
-            ));
-        }
+        validate_comment_body(&body)?;
+        validate_revision(revision)?;
         self.fetching
             .send_comment(item, (body, revision, submitted_at.at(), close), checking)
+    }
+
+    /// Sends a new review thread at `target` and waits until the Store has kept GitHub's answer (#400).
+    pub fn post_review_thread(
+        &self,
+        item: (RepositoryName, u32),
+        (target, body, revision, submitted_at): (
+            NewThreadTarget,
+            String,
+            UnsentRevision,
+            SubmittedAt,
+        ),
+        checking: Option<Box<dyn FnOnce() + Send>>,
+    ) -> Result<(), Error> {
+        validate_comment_body(&body)?;
+        validate_revision(revision)?;
+        validate_review_target(&target)?;
+        self.fetching.send_review_thread(
+            item,
+            (target, body, revision, submitted_at.at()),
+            checking,
+        )
+    }
+
+    /// Replies in review thread `thread` and waits until the Store has kept GitHub's answer (#400).
+    pub fn reply_to_review_thread(
+        &self,
+        item: (RepositoryName, u32),
+        (thread, body, revision, submitted_at): (ThreadId, String, UnsentRevision, SubmittedAt),
+        checking: Option<Box<dyn FnOnce() + Send>>,
+    ) -> Result<(), Error> {
+        validate_comment_body(&body)?;
+        validate_revision(revision)?;
+        self.fetching
+            .send_review_reply(item, (thread, body, revision, submitted_at.at()), checking)
     }
 
     /// Closes an Issue or PR and waits until the Store has kept GitHub's answer.
@@ -1038,6 +1056,35 @@ impl PullRequestWork<'_> {
             self.definitions.opened(repository, at, &files);
         });
     }
+}
+
+fn validate_comment_body(body: &str) -> Result<(), Error> {
+    if body.trim().is_empty() {
+        return Err(Error::new(
+            ErrorKind::QueryRefused,
+            "Write a comment before sending.",
+        ));
+    }
+    if body.len() > COMMENT_BODY_MAX_BYTES {
+        return Err(Error::new(
+            ErrorKind::QueryRefused,
+            &format!(
+                "Comment is {} bytes, over GitHub's 262,144-byte limit.",
+                body.len()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_revision(revision: UnsentRevision) -> Result<(), Error> {
+    if revision.get() <= 0 {
+        return Err(Error::new(
+            ErrorKind::QueryRefused,
+            "Unsent text revision must be positive.",
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

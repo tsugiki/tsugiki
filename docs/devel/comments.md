@@ -69,6 +69,20 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   retry's outcome is also unknown, Tsugiki reads the thread back once more and stops retrying. While that
   read-back waits, further changes to that thread are refused; Offline, a rate limit or a transient
   read failure holds the check until GitHub or the write gate allows it.
+- A new review thread or a reply to an existing thread follows the same GitHub write queue, Repository
+  checks and body limit as a Conversation comment. A new thread names a single line, a range in one hunk or
+  the whole file; a reply names a thread of the selected PR. Tsugiki refuses an invalid target, an empty or
+  oversized body, or a thread of another PR before sending. GitHub adds a new thread to an existing Pending
+  review, including one started on github.com, or starts a Pending review when none exists. A reply with no
+  Pending review posts in a submitted Commented review. On acceptance, Tsugiki saves the returned thread or
+  comment, its review and the PR head in one Store commit, using GitHub's returned state even when the
+  cached Pending review differs. The same commit clears the matching Unsent text revision, preserves newer
+  text, advances **Last seen** for that PR and clears **Marked unseen**. Unsent text for a review write is
+  keyed by the PR and the full target, including a line range's sides and whether the target is a file.
+- A null thread or comment in an accepted HTTP or GraphQL answer counts as a refusal. A refused review
+  thread or reply write leaves the Unsent text and Last seen unchanged. If transport cannot confirm the
+  outcome, Tsugiki reports an unknown outcome and keeps the text; until read-back and restart recovery
+  (#732) handle these writes, the result disables Try again (#404).
 - Comments can cover a single line or a range of lines within one hunk. They go into the user's GitHub
   **Pending review**, which is then submitted as Approve, Request changes, or Comment.
 - The user can reply to threads, resolve and unresolve them, post `suggestion` blocks, and leave comments on

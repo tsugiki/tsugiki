@@ -12,15 +12,18 @@ use crate::facts::CommitSha;
 use crate::facts::issue_content::IssueComment;
 use crate::facts::issues::IssueState;
 use crate::facts::pull_request_content::{
-    ThreadAction, ThreadId, ThreadState, Viewed, ViewedAction,
+    AcceptedReviewWrite, NewThreadTarget, ThreadAction, ThreadId, ThreadState, Viewed, ViewedAction,
 };
 use crate::facts::pull_requests::{NodeId, PrState};
-use crate::facts::unsent::{CloseAction, UnsentRevision};
+use crate::facts::unsent::{CloseAction, UnsentPlace, UnsentRevision};
 use crate::fetching::Item;
 use crate::github::close::{Close, CloseAnswer, CloseFacts};
 use crate::github::in_flight::Asking;
 use crate::github::issue_content::{ADDED_COMMENT, AddedComment};
-use crate::github::pull_request_content::{FILE_VIEWED, THREAD_STATE, ThreadAnswer, ViewedAnswer};
+use crate::github::pull_request_content::{
+    ADDED_REVIEW_REPLY, ADDED_REVIEW_THREAD, AddedReviewReplyAnswer, AddedReviewThreadAnswer,
+    FILE_VIEWED, THREAD_STATE, ThreadAnswer, ViewedAnswer,
+};
 use crate::github::{GitHub, IssueCloseReason, Selection, ToItem, WriteError};
 use crate::latest::LatestReader;
 use crate::read_only::{ReadOnly, Unwritable, WritableRepository};
@@ -167,6 +170,8 @@ fn reject_closed(
 ) -> Result<(), Error> {
     let target = match write {
         ToItem::AddComment { .. }
+        | ToItem::AddReviewThread { .. }
+        | ToItem::AddReviewThreadReply { .. }
         | ToItem::ResolveReviewThread { .. }
         | ToItem::UnresolveReviewThread { .. }
         | ToItem::MarkFileAsViewed { .. }
@@ -304,6 +309,68 @@ pub(super) fn post_comment(
         on_refused(env.board, &problem);
         SendFailure::Refused(problem)
     })
+}
+
+/// Refuses a review thread target GitHub can't anchor before transport.
+pub(crate) fn validate_review_target(target: &NewThreadTarget) -> Result<(), Error> {
+    target.refusal().map_or(Ok(()), |message| {
+        Err(Error::new(ErrorKind::QueryRefused, message))
+    })
+}
+
+/// Sends a new review thread at `target` and gives GitHub's facts once it accepts. An invalid local target
+/// is refused before transport.
+pub(super) fn post_review_thread(
+    env: &mut WriteEnv<'_>,
+    (item, target, body): (&Item, &NewThreadTarget, &str),
+) -> Result<AcceptedReviewWrite, SendFailure> {
+    validate_review_target(target).map_err(SendFailure::BeforeSend)?;
+    let item_write = ItemWrite {
+        repository: item.repository.clone(),
+        number: item.number,
+        write: ToItem::AddReviewThread {
+            target: target.clone(),
+            body: body.to_owned(),
+        },
+        selection: ADDED_REVIEW_THREAD,
+    };
+    let asked = Asking::Thread {
+        repository: item.repository.clone(),
+        number: item.number,
+    };
+    let sent = env.github.asking(asked, || {
+        send_with::<AddedReviewThreadAnswer>(env, item_write, |_, _| Ok(()), |_, _| {})
+    })?;
+    sent.answer.accepted().map_err(SendFailure::Refused)
+}
+
+/// Sends a reply in `thread` of `item` and gives GitHub's facts once it accepts. A thread the store doesn't
+/// hold for the selected PR is refused before transport.
+pub(super) fn post_review_reply(
+    env: &mut WriteEnv<'_>,
+    item: &Item,
+    (thread, body): (&ThreadId, &str),
+) -> Result<AcceptedReviewWrite, SendFailure> {
+    let _ = thread_state(env.reader, item, thread).map_err(SendFailure::BeforeSend)?;
+    let item_write = ItemWrite {
+        repository: item.repository.clone(),
+        number: item.number,
+        write: ToItem::AddReviewThreadReply {
+            thread: thread.node().clone(),
+            body: body.to_owned(),
+        },
+        selection: ADDED_REVIEW_REPLY,
+    };
+    let asked = Asking::Thread {
+        repository: item.repository.clone(),
+        number: item.number,
+    };
+    let sent = env.github.asking(asked, || {
+        send_with::<AddedReviewReplyAnswer>(env, item_write, |_, _| Ok(()), |_, _| {})
+    })?;
+    sent.answer
+        .accepted(thread.clone())
+        .map_err(SendFailure::Refused)
 }
 
 pub(super) fn resolve_close(
@@ -519,6 +586,31 @@ pub(super) fn save_thread(
         })
 }
 
+/// Saves GitHub's accepted review thread write, clears the matching Unsent text revision and advances Last
+/// seen to `seen_at` (#400).
+pub(super) fn save_review_write(
+    store: &Store,
+    item: &Item,
+    accepted: AcceptedReviewWrite,
+    (place, revision, seen_at): (&UnsentPlace, UnsentRevision, OffsetDateTime),
+) -> Result<(), Error> {
+    store
+        .save_accepted_review_write(
+            (&item.repository, item.number),
+            accepted,
+            (place, revision, seen_at),
+        )
+        .map_err(|problem| {
+            Error::new(
+                ErrorKind::WriteOutcomeUnknown,
+                &format!(
+                    "GitHub accepted the review comment, but Tsugiki couldn't save it. {}",
+                    problem.message
+                ),
+            )
+        })
+}
+
 /// Saves or clears a composer's Unsent text at `revision` (#394).
 pub(super) fn save_comment(
     store: &Store,
@@ -668,6 +760,121 @@ pub fn record_fixture_thread_resolution(
             save_thread(&store, &item, &state, OffsetDateTime::now_utc())?;
         }
         Ok(())
+    });
+    open.close();
+    store.close();
+    result
+}
+
+/// Records a new review thread through the live write path on the repository's dedicated fixture PR.
+#[cfg(any(test, feature = "testing"))]
+pub fn record_fixture_review_thread(
+    github: &GitHub,
+    path: &std::path::Path,
+    (target, body): (NewThreadTarget, &str),
+) -> Result<(), Error> {
+    const FIXTURE_PR: u32 = 1173;
+    let repository = RepositoryName::parse("tsugiki/tsugiki")?;
+    let item = Item {
+        repository,
+        number: FIXTURE_PR,
+    };
+    let read = github.pull_request_content(&item.repository, item.number)?;
+    let store = Store::open(path)?;
+    let (to_open, reader) = crate::store::reader();
+    let open = to_open.open(path)?;
+    let settings = crate::testing::listed(Vec::new());
+    let mut board = StatusBoard::quiet();
+    let saved = store
+        .save_pull_request_read(
+            &item.repository,
+            item.number,
+            (read.content, read.updated_at, read.merge),
+        )
+        .map(|_| ());
+    let result = saved.and_then(|()| {
+        let mut env = WriteEnv {
+            github,
+            settings: &settings,
+            store: &store,
+            reader: &reader,
+            board: &mut board,
+        };
+        let accepted =
+            post_review_thread(&mut env, (&item, &target, body)).map_err(SendFailure::problem)?;
+        let place = UnsentPlace::NewThread {
+            number: item.number,
+            target,
+        };
+        save_review_write(
+            &store,
+            &item,
+            accepted,
+            (&place, UnsentRevision::new(1), OffsetDateTime::now_utc()),
+        )
+    });
+    open.close();
+    store.close();
+    result
+}
+
+/// Records a reply to the fixture PR's first review thread through the live write path.
+#[cfg(any(test, feature = "testing"))]
+pub fn record_fixture_review_reply(
+    github: &GitHub,
+    path: &std::path::Path,
+    body: &str,
+) -> Result<(), Error> {
+    const FIXTURE_PR: u32 = 1173;
+    let repository = RepositoryName::parse("tsugiki/tsugiki")?;
+    let item = Item {
+        repository,
+        number: FIXTURE_PR,
+    };
+    let read = github.pull_request_content(&item.repository, item.number)?;
+    let thread = read
+        .content
+        .threads()
+        .map(|thread| thread.id.clone())
+        .next()
+        .ok_or_else(|| {
+            Error::new(
+                ErrorKind::Conflict,
+                "The fixture PR has no review thread to reply in.",
+            )
+        })?;
+    let store = Store::open(path)?;
+    let (to_open, reader) = crate::store::reader();
+    let open = to_open.open(path)?;
+    let settings = crate::testing::listed(Vec::new());
+    let mut board = StatusBoard::quiet();
+    let saved = store
+        .save_pull_request_read(
+            &item.repository,
+            item.number,
+            (read.content, read.updated_at, read.merge),
+        )
+        .map(|_| ());
+    let result = saved.and_then(|()| {
+        let mut env = WriteEnv {
+            github,
+            settings: &settings,
+            store: &store,
+            reader: &reader,
+            board: &mut board,
+        };
+        let accepted =
+            post_review_reply(&mut env, &item, (&thread, body)).map_err(SendFailure::problem)?;
+        let place = UnsentPlace::Reply {
+            number: item.number,
+            thread,
+        };
+        save_review_write(
+            &store,
+            &item,
+            accepted,
+            (&place, UnsentRevision::new(1), OffsetDateTime::now_utc()),
+        )
     });
     open.close();
     store.close();

@@ -59,7 +59,7 @@ use crate::facts::issue_content::{IssueComment, IssueContent};
 use crate::facts::issues::{IssueFacts, IssuePlace, IssueState};
 use crate::facts::patch_ids::{CommitPatches, Findings, LastCheck, ReviewFacts, UncheckedCommit};
 use crate::facts::pull_request_content::{
-    PullRequestContent, ThreadId, ThreadState, Viewed, ViewedSnapshot,
+    AcceptedReviewWrite, PullRequestContent, ThreadId, ThreadState, Viewed, ViewedSnapshot,
 };
 use crate::facts::pull_requests::{
     MergeObservation, NodeId, PrLinks, PrState, PullRequestFacts, ReviewedCommit,
@@ -694,6 +694,38 @@ impl Store {
             save_close_result_in(connection, &repository, &item, (seen_at, &close_row))
         };
         self.call(save)?.map_err(saying(CANT_WRITE))
+    }
+
+    /// Keeps GitHub's accepted review thread write, clears the matching Unsent text revision and advances
+    /// Last seen to `seen_at` while clearing Marked unseen, in one transaction (#400).
+    pub(crate) fn save_accepted_review_write(
+        &self,
+        (repository, number): (&RepositoryName, u32),
+        accepted: AcceptedReviewWrite,
+        (place, revision, seen_at): (&UnsentPlace, UnsentRevision, OffsetDateTime),
+    ) -> Result<(), Error> {
+        let repository = repository.clone();
+        let place = place.clone();
+        let save = move |connection: &mut Connection| {
+            pull_request_content::save_accepted_review(
+                connection,
+                (&repository, number),
+                &accepted,
+                (&place, revision, seen_at),
+            )
+        };
+        let saved = self.call(save)?;
+        match saved.map_err(saying(CANT_WRITE))? {
+            pull_request_content::ReviewWriteSaved::Saved => Ok(()),
+            pull_request_content::ReviewWriteSaved::NoContent => Err(Error::new(
+                ErrorKind::Conflict,
+                "Tsugiki no longer holds this PR's Conversation. Open the PR again to read it.",
+            )),
+            pull_request_content::ReviewWriteSaved::NoThread => Err(Error::new(
+                ErrorKind::Conflict,
+                "Tsugiki no longer holds this review thread. Reopen the PR to read it again.",
+            )),
+        }
     }
 
     /// Keeps GitHub's state of review thread `state.id` of PR `number`, and advances Last seen to `seen_at`

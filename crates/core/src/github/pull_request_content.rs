@@ -17,11 +17,11 @@ use crate::facts::CommitSha;
 use crate::facts::checks::PrChecks;
 use crate::facts::issue_content::Comment;
 use crate::facts::pull_request_content::{
-    Anchor, DiffHunk, Opening, PullRequestContent, Resolution, Review, ReviewId, Side, Subject,
-    Submission, ThreadComment, ThreadCommentId, ThreadId, ThreadLine, ThreadPermissions,
-    ThreadState, Viewed, ViewedSnapshot,
+    AcceptedReviewWrite, Anchor, DiffHunk, Opening, PullRequestContent, Resolution, Review,
+    ReviewId, ReviewRef, Side, Subject, Submission, ThreadComment, ThreadCommentId, ThreadId,
+    ThreadLine, ThreadPermissions, ThreadState, Viewed, ViewedSnapshot,
 };
-use crate::facts::pull_requests::{MergeObservation, MergeableState, ReviewState};
+use crate::facts::pull_requests::{MergeObservation, MergeableState, NodeId, ReviewState};
 use crate::repository::RepositoryName;
 
 /// The review thread fields a read and the resolve and unresolve mutations both select.
@@ -38,6 +38,28 @@ pub(crate) const THREAD_STATE: Selection<'static> = Selection {
 pub(crate) const FILE_VIEWED: Selection<'static> = Selection {
     payload: "{ pullRequest { id headRefOid } }",
     fragments: "",
+};
+
+/// The comment fields a review thread write returns, including the states the read query leaves out.
+pub(crate) const WRITTEN_COMMENT_FRAGMENT: &str = "fragment WrittenReviewComment on \
+    PullRequestReviewComment { fullDatabaseId state pullRequestReview { id state } author { login } \
+    createdAt bodyHTML bodyText isMinimized minimizedReason diffHunk }";
+
+/// The payload and fragments of a mutation that adds a review thread.
+pub(crate) const ADDED_REVIEW_THREAD: Selection<'static> = Selection {
+    payload: "{ thread { ...ThreadState path line originalLine diffSide subjectType isOutdated \
+              pullRequest { headRefOid } comments(first: 100) { totalCount nodes { \
+              ...WrittenReviewComment } } } }",
+    fragments: "fragment ThreadState on PullRequestReviewThread { id isResolved viewerCanResolve \
+                viewerCanUnresolve } fragment WrittenReviewComment on PullRequestReviewComment { \
+                fullDatabaseId state pullRequestReview { id state } author { login } createdAt \
+                bodyHTML bodyText isMinimized minimizedReason diffHunk }",
+};
+
+/// The payload and fragments of a mutation that adds a reply to a review thread.
+pub(crate) const ADDED_REVIEW_REPLY: Selection<'static> = Selection {
+    payload: "{ comment { ...WrittenReviewComment pullRequest { headRefOid } } }",
+    fragments: WRITTEN_COMMENT_FRAGMENT,
 };
 
 /// The Reviews, threads, and first page of files the Conversation reads beside the comments. The last 100
@@ -82,7 +104,7 @@ fn anchor<'de, D: Deserializer<'de>>(answer: D) -> Result<Anchor, D::Error> {
 
 /// GitHub's node id of a Review, which ties a thread's comments to the Review that wrote them.
 #[derive(Deserialize, PartialEq, Eq, Clone)]
-struct ReviewNodeId(String);
+struct ReviewNodeId(NodeId);
 
 #[derive(Deserialize)]
 struct CommitWire {
@@ -120,12 +142,32 @@ enum SubjectType {
     File,
 }
 
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+enum CommentStateWire {
+    Pending,
+    Submitted,
+}
+
+impl CommentStateWire {
+    fn submission(self) -> Submission {
+        match self {
+            Self::Pending => Submission::Pending,
+            Self::Submitted => Submission::Submitted,
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ThreadCommentWire {
     #[serde(default, deserialize_with = "big_int")]
     full_database_id: Option<u64>,
+    #[serde(default)]
+    state: Option<CommentStateWire>,
     pull_request_review: Option<ReviewIdWire>,
+    #[serde(default)]
+    pull_request: Option<HeadWire>,
     author: Option<Person>,
     #[serde(with = "time::serde::rfc3339")]
     created_at: OffsetDateTime,
@@ -140,6 +182,14 @@ struct ThreadCommentWire {
 #[derive(Deserialize)]
 struct ReviewIdWire {
     id: ReviewNodeId,
+    #[serde(default)]
+    state: Option<ReviewState>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HeadWire {
+    head_ref_oid: String,
 }
 
 #[derive(Deserialize)]
@@ -182,6 +232,8 @@ struct ThreadWire {
     #[serde(rename = "isOutdated", deserialize_with = "anchor")]
     anchor: Anchor,
     comments: ThreadCommentsWire,
+    #[serde(default)]
+    pull_request: Option<HeadWire>,
 }
 
 #[derive(Deserialize)]
@@ -385,10 +437,45 @@ fn first_words(text: &str) -> String {
     line.unwrap_or_default().chars().take(FIRST_WORDS).collect()
 }
 
+/// A thread parsed from GitHub's answer, with the Review that started it and the head a write returned.
+struct ParsedThread {
+    review: ReviewNodeId,
+    review_state: Option<ReviewState>,
+    head: Option<CommitSha>,
+    thread: ThreadLine,
+}
+
+/// A comment as GitHub returned it, with its submission state from the comment or review state when selected.
+fn comment_from_wire(comment: ThreadCommentWire, pending: Option<&ReviewNodeId>) -> ThreadComment {
+    let submission = if let Some(state) = comment.state {
+        state.submission()
+    } else {
+        let review = comment.pull_request_review.as_ref();
+        match review.and_then(|review| review.state) {
+            Some(ReviewState::Pending) => Submission::Pending,
+            Some(_) => Submission::Submitted,
+            None => match review {
+                Some(review) if Some(&review.id) == pending => Submission::Pending,
+                _ => Submission::Submitted,
+            },
+        }
+    };
+    ThreadComment {
+        id: comment.full_database_id.map(ThreadCommentId::new),
+        comment: Comment {
+            author: comment.author.map(|person| person.login),
+            created_at: comment.created_at,
+            body_html: comment.body_html,
+            hidden: comment.minimized.reason(),
+        },
+        submission,
+    }
+}
+
 impl ThreadWire {
     /// The id of the Review that started it, and the thread. Nothing, for a thread with no first comment.
     /// A comment of the user's Pending review, `pending`, is a draft, which the replies don't count.
-    fn into_line(self, pending: Option<&ReviewNodeId>) -> Option<(ReviewNodeId, ThreadLine)> {
+    fn into_line(self, pending: Option<&ReviewNodeId>) -> Option<ParsedThread> {
         let ThreadWire {
             state,
             path,
@@ -398,6 +485,7 @@ impl ThreadWire {
             subject_type,
             anchor,
             comments,
+            pull_request,
         } = self;
         let id = state.id.clone();
         let resolution = state.resolution;
@@ -405,7 +493,9 @@ impl ThreadWire {
         let total = comments.total_count;
         let comments: Vec<ThreadCommentWire> = comments.nodes.into_iter().flatten().collect();
         let first = comments.first()?;
-        let review = first.pull_request_review.as_ref()?.id.clone();
+        let first_review = first.pull_request_review.as_ref()?;
+        let review = first_review.id.clone();
+        let review_state = first_review.state;
         let opening = match first.minimized.reason() {
             Some(reason) => Opening::Hidden { reason },
             None => Opening::Words {
@@ -423,26 +513,10 @@ impl ThreadWire {
             ),
             SubjectType::File => (Subject::File, None),
         };
-        let comments = comments.into_iter().map(|comment| {
-            let drafted = comment
-                .pull_request_review
-                .is_some_and(|review| Some(&review.id) == pending);
-            ThreadComment {
-                id: comment.full_database_id.map(ThreadCommentId::new),
-                comment: Comment {
-                    author: comment.author.map(|person| person.login),
-                    created_at: comment.created_at,
-                    body_html: comment.body_html,
-                    hidden: comment.minimized.reason(),
-                },
-                submission: if drafted {
-                    Submission::Pending
-                } else {
-                    Submission::Submitted
-                },
-            }
-        });
-        let comments: Vec<ThreadComment> = comments.collect();
+        let comments: Vec<ThreadComment> = comments
+            .into_iter()
+            .map(|comment| comment_from_wire(comment, pending))
+            .collect();
         let drafts = comments
             .iter()
             .skip(1)
@@ -462,7 +536,13 @@ impl ThreadWire {
             comments,
             hunk,
         };
-        Some((review, thread))
+        let head = pull_request.and_then(|head| CommitSha::parse(&head.head_ref_oid));
+        Some(ParsedThread {
+            review,
+            review_state,
+            head,
+            thread,
+        })
     }
 }
 
@@ -479,7 +559,11 @@ impl From<PullRequestWire> for PullRequestContent {
             .nodes
             .into_iter()
             .flatten()
-            .filter_map(|thread| thread.into_line(pending.as_ref()))
+            .filter_map(|thread| {
+                thread
+                    .into_line(pending.as_ref())
+                    .map(|parsed| (parsed.review, parsed.thread))
+            })
             .collect();
         let drafts = threads.extract_if(.., |(id, _)| Some(&*id) == pending.as_ref());
         let mut drafts: Vec<ThreadLine> = drafts.map(|(_, thread)| thread).collect();
@@ -614,6 +698,109 @@ impl GitHub {
             )),
         }
     }
+}
+
+/// GitHub's answer to a mutation that adds a review thread.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AddedReviewThreadAnswer {
+    add_pull_request_review_thread: Option<AddedReviewThreadPayload>,
+}
+
+#[derive(Deserialize)]
+struct AddedReviewThreadPayload {
+    thread: Option<ThreadWire>,
+}
+
+impl AddedReviewThreadAnswer {
+    /// The accepted thread, its Review and the PR head, or why GitHub's answer confirms nothing.
+    pub(crate) fn accepted(self) -> Result<AcceptedReviewWrite, Error> {
+        let wire = self
+            .add_pull_request_review_thread
+            .and_then(|payload| payload.thread)
+            .ok_or_else(no_review_thread)?;
+        let ParsedThread {
+            review,
+            review_state,
+            head,
+            thread,
+        } = wire.into_line(None).ok_or_else(no_review_thread)?;
+        let state = review_state.ok_or_else(no_review_state)?;
+        let head = head.ok_or_else(no_review_head)?;
+        Ok(AcceptedReviewWrite::NewThread {
+            thread,
+            review: ReviewRef {
+                id: review.0,
+                state,
+            },
+            head,
+        })
+    }
+}
+
+/// GitHub's answer to a mutation that adds a reply to a review thread.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AddedReviewReplyAnswer {
+    add_pull_request_review_thread_reply: Option<AddedReviewReplyPayload>,
+}
+
+#[derive(Deserialize)]
+struct AddedReviewReplyPayload {
+    comment: Option<ThreadCommentWire>,
+}
+
+impl AddedReviewReplyAnswer {
+    /// The accepted reply in `thread`, its Review and the PR head, or why GitHub's answer confirms nothing.
+    pub(crate) fn accepted(self, thread: ThreadId) -> Result<AcceptedReviewWrite, Error> {
+        let comment = self
+            .add_pull_request_review_thread_reply
+            .and_then(|payload| payload.comment)
+            .ok_or_else(no_review_comment)?;
+        let review = comment
+            .pull_request_review
+            .as_ref()
+            .ok_or_else(|| Error::new(ErrorKind::QueryRefused, "GitHub returned no review."))?;
+        let state = review.state.ok_or_else(no_review_state)?;
+        let review = ReviewRef {
+            id: review.id.0.clone(),
+            state,
+        };
+        let head = comment
+            .pull_request
+            .as_ref()
+            .and_then(|head| CommitSha::parse(&head.head_ref_oid))
+            .ok_or_else(no_review_head)?;
+        let comment = comment_from_wire(comment, None);
+        Ok(AcceptedReviewWrite::Reply {
+            thread,
+            comment,
+            review,
+            head,
+        })
+    }
+}
+
+fn no_review_thread() -> Error {
+    Error::new(ErrorKind::QueryRefused, "GitHub returned no review thread.")
+}
+
+fn no_review_comment() -> Error {
+    Error::new(
+        ErrorKind::QueryRefused,
+        "GitHub returned no review comment.",
+    )
+}
+
+fn no_review_state() -> Error {
+    Error::new(ErrorKind::QueryRefused, "GitHub returned no review state.")
+}
+
+fn no_review_head() -> Error {
+    Error::new(
+        ErrorKind::QueryRefused,
+        "GitHub returned no valid head of the PR.",
+    )
 }
 
 /// GitHub's answer to a mutation that marks a file Viewed or takes the mark off.

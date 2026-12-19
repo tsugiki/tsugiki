@@ -381,6 +381,10 @@ export const commands = {
 	 *  Returns the local submission timestamp captured when the app accepted the action (#395).
 	 */
 	postComment: (input: CommentInput_Deserialize, checking: Channel<boolean>) => typedError<SubmittedAt_Serialize, Error_Serialize>(__TAURI_INVOKE("post_comment", { input, checking })),
+	/**  Starts a new review thread and waits for GitHub and the Store off the window's thread. */
+	postReviewThread: (input: ReviewThreadInput_Deserialize, checking: Channel<boolean>) => typedError<SubmittedAt_Serialize, Error_Serialize>(__TAURI_INVOKE("post_review_thread", { input, checking })),
+	/**  Replies in an existing review thread and waits for GitHub and the Store off the window's thread. */
+	replyToReviewThread: (input: ReviewThreadReplyInput, checking: Channel<boolean>) => typedError<SubmittedAt_Serialize, Error_Serialize>(__TAURI_INVOKE("reply_to_review_thread", { input, checking })),
 	/**  Closes an Issue or PR and waits for GitHub and the Store off the window's thread. */
 	closeOnGithub: (input: CloseInput_Deserialize, checking: Channel<boolean>) => typedError<null, Error_Serialize>(__TAURI_INVOKE("close_on_github", { input, checking })),
 	/**
@@ -2970,6 +2974,33 @@ export type NewRepository = {
 	read_only: boolean,
 };
 
+/**  The first line of a review thread's range, which can sit on either side of the diff. */
+export type NewThreadStart = {
+	side: Side,
+	line: number,
+};
+
+/**  A new review thread's place: a line or range of one diff hunk, or a whole file. */
+export type NewThreadTarget = NewThreadTarget_Serialize | NewThreadTarget_Deserialize;
+
+/**  A new review thread's place: a line or range of one diff hunk, or a whole file. */
+export type NewThreadTarget_Deserialize = 
+/**  The whole file. */
+{ kind: "file"; path: string } | 
+/**  A line, or a range that starts at `start` when present. */
+{ kind: "line"; path: string; side: Side; line: number; start?: NewThreadStart | null; 
+/**  The PR head the line counts in, which #401 uses to remap it if the head moves. */
+head: string };
+
+/**  A new review thread's place: a line or range of one diff hunk, or a whole file. */
+export type NewThreadTarget_Serialize = 
+/**  The whole file. */
+{ kind: "file"; path: string } | 
+/**  A line, or a range that starts at `start` when present. */
+{ kind: "line"; path: string; side: Side; line: number; start: NewThreadStart | null; 
+/**  The PR head the line counts in, which #401 uses to remap it if the head moves. */
+head: string };
+
 /**  A version newer than the running one, and its release page. */
 export type NewVersion = {
 	/**  As SemVer writes it, such as "0.3.0", with no `v`. */
@@ -4010,6 +4041,32 @@ export type Review = Review_Serialize | Review_Deserialize;
 export type ReviewId = number;
 
 export type ReviewState = "PENDING" | "COMMENTED" | "APPROVED" | "CHANGES_REQUESTED" | "DISMISSED";
+
+export type ReviewThreadInput = ReviewThreadInput_Serialize | ReviewThreadInput_Deserialize;
+
+export type ReviewThreadInput_Deserialize = {
+	repository: RepositoryName,
+	number: number,
+	target: NewThreadTarget_Deserialize,
+	body: string,
+	revision: UnsentRevision,
+};
+
+export type ReviewThreadInput_Serialize = {
+	repository: RepositoryName,
+	number: number,
+	target: NewThreadTarget_Serialize,
+	body: string,
+	revision: UnsentRevision,
+};
+
+export type ReviewThreadReplyInput = {
+	repository: RepositoryName,
+	number: number,
+	thread: string,
+	body: string,
+	revision: UnsentRevision,
+};
 
 /**  Someone's Review of a PR, as the Conversation shows it. */
 export type Review_Deserialize = {
@@ -5179,10 +5236,10 @@ export type UnsentPlace = UnsentPlace_Serialize | UnsentPlace_Deserialize;
 export type UnsentPlace_Deserialize = 
 /**  An Issue's or PR's Conversation comment box. */
 { kind: "conversation"; number: number } | 
-/**  A reply to an existing review thread. */
-{ kind: "reply"; thread: string } | 
-/**  A new review thread placed on a line or line range of a diff at `head`. */
-{ kind: "new_thread"; path: string; side: Side; line: number; start_line?: number | null; head: string } | 
+/**  A reply to an existing review thread on PR `number`. */
+{ kind: "reply"; number: number; thread: string } | 
+/**  A new review thread placed on PR `number` at `target`. */
+{ kind: "new_thread"; number: number; target: NewThreadTarget_Deserialize } | 
 /**  An edit in progress on a draft comment in the user's Pending review. */
 { kind: "draft_edit"; draft: DraftId } | 
 /**  The Pending review's Submit summary on a PR. */
@@ -5192,10 +5249,10 @@ export type UnsentPlace_Deserialize =
 export type UnsentPlace_Serialize = 
 /**  An Issue's or PR's Conversation comment box. */
 { kind: "conversation"; number: number } | 
-/**  A reply to an existing review thread. */
-{ kind: "reply"; thread: string } | 
-/**  A new review thread placed on a line or line range of a diff at `head`. */
-{ kind: "new_thread"; path: string; side: Side; line: number; start_line: number | null; head: string } | 
+/**  A reply to an existing review thread on PR `number`. */
+{ kind: "reply"; number: number; thread: string } | 
+/**  A new review thread placed on PR `number` at `target`. */
+{ kind: "new_thread"; number: number; target: NewThreadTarget_Serialize } | 
 /**  An edit in progress on a draft comment in the user's Pending review. */
 { kind: "draft_edit"; draft: DraftId } | 
 /**  The Pending review's Submit summary on a PR. */

@@ -67,6 +67,8 @@ These are the writes Tsugiki may send:
 | `UnresolveReviewThread` | [`unresolveReviewThread`](https://docs.github.com/en/graphql/reference/mutations#unresolvereviewthread) | Marks a PR's review thread unresolved. |
 | `MarkFileAsViewed` | [`markFileAsViewed`](https://docs.github.com/en/graphql/reference/mutations#markfileasviewed) | Marks a file of a PR as Viewed. |
 | `UnmarkFileAsViewed` | [`unmarkFileAsViewed`](https://docs.github.com/en/graphql/reference/mutations#unmarkfileasviewed) | Takes the Viewed mark off a file of a PR. |
+| `AddPullRequestReviewThread` | [`addPullRequestReviewThread`](https://docs.github.com/en/graphql/reference/mutations#addpullrequestreviewthread) | Adds a review thread on a line, a range or a whole file to the user's Pending review, or starts one. |
+| `AddPullRequestReviewThreadReply` | [`addPullRequestReviewThreadReply`](https://docs.github.com/en/graphql/reference/mutations#addpullrequestreviewthreadreply) | Replies to an existing review thread. With a Pending review open it joins that review; otherwise GitHub posts it as a submitted Commented review. |
 
 ## What Tsugiki asks without a token
 

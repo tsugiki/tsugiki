@@ -483,6 +483,100 @@ fn a_conversation_write_goes_to_the_session_and_back_with_its_error() {
 }
 
 #[test]
+fn a_review_write_goes_to_the_session_and_back_with_its_error() {
+    let (folders, _root) = temp_folders("wired-review-writes");
+    let wired = Wired::start(Ok(folders), no_network());
+    let head = "0123456789abcdef0123456789abcdef01234567";
+    let range = json!({
+        "kind": "line",
+        "path": "Lib/spam.py",
+        "side": "RIGHT",
+        "line": 3,
+        "start": { "side": "LEFT", "line": 2 },
+        "head": head
+    });
+    let file = json!({ "kind": "file", "path": "Lib/spam.py" });
+
+    let thread = wired.ask(
+        "post_review_thread",
+        json!({ "input": {"repository": CPYTHON, "number": 12, "target": range, "body": "Thanks", "revision": 1}, "checking": "__CHANNEL__:7" }),
+    );
+    let file_thread = wired.ask(
+        "post_review_thread",
+        json!({ "input": {"repository": CPYTHON, "number": 12, "target": file, "body": "Thanks", "revision": 1}, "checking": "__CHANNEL__:8" }),
+    );
+    let empty = wired.ask(
+        "post_review_thread",
+        json!({ "input": {"repository": CPYTHON, "number": 12, "target": range, "body": "  ", "revision": 1}, "checking": "__CHANNEL__:9" }),
+    );
+    let oversized = wired.ask(
+        "post_review_thread",
+        json!({
+            "input": {
+                "repository": CPYTHON,
+                "number": 12,
+                "target": range,
+                "body": "a".repeat(262_145),
+                "revision": 1
+            },
+            "checking": "__CHANNEL__:10"
+        }),
+    );
+    let reversed = wired.ask(
+        "post_review_thread",
+        json!({
+            "input": {
+                "repository": CPYTHON,
+                "number": 12,
+                "target": {
+                    "kind": "line",
+                    "path": "Lib/spam.py",
+                    "side": "RIGHT",
+                    "line": 1,
+                    "start": { "side": "RIGHT", "line": 2 },
+                    "head": head
+                },
+                "body": "Thanks",
+                "revision": 1
+            },
+            "checking": "__CHANNEL__:11"
+        }),
+    );
+    let bad_thread_rev = wired.ask(
+        "post_review_thread",
+        json!({ "input": {"repository": CPYTHON, "number": 12, "target": range, "body": "Thanks", "revision": 0}, "checking": "__CHANNEL__:12" }),
+    );
+    let reply = wired.ask(
+        "reply_to_review_thread",
+        json!({ "input": {"repository": CPYTHON, "number": 12, "thread": "PRRT_1", "body": "Thanks", "revision": 1}, "checking": "__CHANNEL__:13" }),
+    );
+    let empty_reply = wired.ask(
+        "reply_to_review_thread",
+        json!({ "input": {"repository": CPYTHON, "number": 12, "thread": "PRRT_1", "body": "  ", "revision": 1}, "checking": "__CHANNEL__:14" }),
+    );
+    let bad_reply_rev = wired.ask(
+        "reply_to_review_thread",
+        json!({ "input": {"repository": CPYTHON, "number": 12, "thread": "PRRT_1", "body": "Thanks", "revision": 0}, "checking": "__CHANNEL__:15" }),
+    );
+    drop(wired.stop());
+
+    assert_eq!(thread.unwrap_err()["kind"], "conflict");
+    assert_eq!(file_thread.unwrap_err()["kind"], "conflict");
+    assert_eq!(empty.unwrap_err()["kind"], "query_refused");
+    let oversized = oversized.unwrap_err();
+    assert_eq!(oversized["kind"], "query_refused");
+    assert_eq!(
+        oversized["message"],
+        "Comment is 262145 bytes, over GitHub's 262,144-byte limit."
+    );
+    assert_eq!(reversed.unwrap_err()["kind"], "query_refused");
+    assert_eq!(bad_thread_rev.unwrap_err()["kind"], "query_refused");
+    assert_eq!(reply.unwrap_err()["kind"], "conflict");
+    assert_eq!(empty_reply.unwrap_err()["kind"], "query_refused");
+    assert_eq!(bad_reply_rev.unwrap_err()["kind"], "query_refused");
+}
+
+#[test]
 fn a_thread_resolution_goes_to_the_session_and_back_with_its_error() {
     let (folders, _root) = temp_folders("wired-thread-resolution");
     let wired = Wired::start(Ok(folders), no_network());

@@ -201,6 +201,10 @@ record-thread-resolution:
 record-file-viewed:
     npm run record -- file-viewed
 
+# Record new review threads on a line, a range and a file, and replies with and without a Pending review
+record-review-threads:
+    npm run record -- review-threads
+
 # Regenerate the bindings
 bindings:
     npm run bindings

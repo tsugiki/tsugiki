@@ -17,7 +17,8 @@ use crate::error::{Error, ErrorKind};
 use crate::facts::CommitSha;
 use crate::facts::issue_content::IssueContent;
 use crate::facts::pull_request_content::{
-    PullRequestContent, ThreadAction, ThreadId, ThreadState, Viewed, ViewedAction,
+    AcceptedReviewWrite, NewThreadTarget, PullRequestContent, ThreadAction, ThreadId, ThreadState,
+    Viewed, ViewedAction,
 };
 use crate::facts::pull_requests::{MergeObservation, NodeId};
 use crate::facts::unsent::{
@@ -558,6 +559,9 @@ impl Refreshes {
                             }
                             WriteAction::Viewed { .. } => {
                                 "Tsugiki needs a GitHub token to change a file's Viewed mark."
+                            }
+                            WriteAction::NewThread { .. } | WriteAction::Reply { .. } => {
+                                "Tsugiki needs a GitHub token to send a review comment."
                             }
                         },
                     )),
@@ -1612,6 +1616,110 @@ fn keep_viewed(
     Ok(())
 }
 
+fn keep_review_write(
+    board: &mut StatusBoard,
+    store: &Store,
+    item: &Item,
+    (accepted, place, revision, seen_at): (
+        AcceptedReviewWrite,
+        &UnsentPlace,
+        UnsentRevision,
+        OffsetDateTime,
+    ),
+) -> Result<(), Error> {
+    write::save_review_write(store, item, accepted, (place, revision, seen_at))?;
+    board.changed(&written_item(item));
+    Ok(())
+}
+
+fn send_new_thread(
+    ThreadParts {
+        board,
+        store,
+        github,
+    }: ThreadParts<'_>,
+    context: &WriteContext<'_>,
+    reader: &StoreReader,
+    (item, target, body, revision, sent_at): (
+        &Item,
+        NewThreadTarget,
+        String,
+        UnsentRevision,
+        OffsetDateTime,
+    ),
+) -> Result<Option<ReadBack>, Error> {
+    let mut env = write::WriteEnv {
+        github,
+        settings: &context.refreshes.settings,
+        store,
+        reader,
+        board,
+    };
+    match write::post_review_thread(&mut env, (item, &target, &body)) {
+        Ok(accepted) => {
+            let place = UnsentPlace::NewThread {
+                number: item.number,
+                target,
+            };
+            keep_review_write(
+                env.board,
+                store,
+                item,
+                (accepted, &place, revision, sent_at),
+            )
+            .map(|()| None)
+        }
+        Err(write::SendFailure::Unconfirmed { .. }) => Err(Error::write_outcome_unknown()),
+        Err(write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem)) => {
+            Err(problem)
+        }
+    }
+}
+
+fn send_review_reply(
+    ThreadParts {
+        board,
+        store,
+        github,
+    }: ThreadParts<'_>,
+    context: &WriteContext<'_>,
+    reader: &StoreReader,
+    (item, thread, body, revision, sent_at): (
+        &Item,
+        ThreadId,
+        String,
+        UnsentRevision,
+        OffsetDateTime,
+    ),
+) -> Result<Option<ReadBack>, Error> {
+    let mut env = write::WriteEnv {
+        github,
+        settings: &context.refreshes.settings,
+        store,
+        reader,
+        board,
+    };
+    match write::post_review_reply(&mut env, item, (&thread, &body)) {
+        Ok(accepted) => {
+            let place = UnsentPlace::Reply {
+                number: item.number,
+                thread,
+            };
+            keep_review_write(
+                env.board,
+                store,
+                item,
+                (accepted, &place, revision, sent_at),
+            )
+            .map(|()| None)
+        }
+        Err(write::SendFailure::Unconfirmed { .. }) => Err(Error::write_outcome_unknown()),
+        Err(write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem)) => {
+            Err(problem)
+        }
+    }
+}
+
 fn send_thread(
     ThreadParts {
         board,
@@ -1890,6 +1998,34 @@ fn send_write(
             &context,
             reader,
             (&item, &path, action),
+        ),
+        WriteAction::NewThread {
+            target,
+            body,
+            revision,
+        } => send_new_thread(
+            ThreadParts {
+                board,
+                store,
+                github,
+            },
+            &context,
+            reader,
+            (&item, target, body, revision, sent_at),
+        ),
+        WriteAction::Reply {
+            thread,
+            body,
+            revision,
+        } => send_review_reply(
+            ThreadParts {
+                board,
+                store,
+                github,
+            },
+            &context,
+            reader,
+            (&item, thread, body, revision, sent_at),
         ),
     };
     match result {

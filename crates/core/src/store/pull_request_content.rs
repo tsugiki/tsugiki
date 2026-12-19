@@ -8,14 +8,15 @@ use time::OffsetDateTime;
 
 use super::Connection;
 use super::columns::{NodeColumn, UnixTime};
-use super::{activity, issue_content, pull_requests, sync_state};
+use super::{activity, issue_content, pull_requests, sync_state, unsent};
 use crate::facts::CommitSha;
 use crate::facts::issue_content::Comment;
 use crate::facts::pull_request_content::{
-    DiffHunk, Opening, PullRequestContent, Review, Side, Subject, ThreadComment, ThreadId,
-    ThreadLine, ThreadPermissions, ThreadState, Viewed, ViewedSnapshot,
+    AcceptedReviewWrite, DiffHunk, Opening, PullRequestContent, Review, Side, Subject, Submission,
+    ThreadComment, ThreadId, ThreadLine, ThreadPermissions, ThreadState, Viewed, ViewedSnapshot,
 };
 use crate::facts::pull_requests::{MergeObservation, PrHead, ReviewState, ReviewedCommit};
+use crate::facts::unsent::{UnsentPlace, UnsentRevision};
 use crate::repository::RepositoryName;
 
 /// The Reviews, and a line for each thread one started (#156). A comment hidden on GitHub keeps its reason.
@@ -232,6 +233,34 @@ pub(super) fn save(
     let transaction = connection.transaction()?;
     let reviewed_before = reviewed_commit(&transaction, repository, number)?;
     issue_content::save_in(&transaction, repository, number, &content.conversation)?;
+    save_reviews_in(&transaction, repository, number, content)?;
+    let kept = match &content.head {
+        Some(commit) => head_kept(&transaction, repository, number, (commit, updated_at))?,
+        None => HeadKept::Unnamed,
+    };
+    let update = pull_requests::MergeUpdate {
+        observed_at: Some(updated_at),
+        merge,
+        previous_updated_at: None,
+    };
+    let _ = pull_requests::keep_mergeability(&transaction, repository, number, update)?;
+    // A refresh that owed this read, and stops before it finishes, leaves the next one less to read.
+    sync_state::forget_read_ahead_of(&transaction, repository, number)?;
+    let reviewed_moved = reviewed_commit(&transaction, repository, number)? != reviewed_before;
+    transaction.commit()?;
+    Ok(ConversationSaved {
+        head: kept,
+        reviewed_moved,
+    })
+}
+
+/// Replaces PR `number`'s Reviews, threads and pending threads with `content`'s in `transaction`.
+fn save_reviews_in(
+    transaction: &Transaction<'_>,
+    repository: &RepositoryName,
+    number: u32,
+    content: &PullRequestContent,
+) -> rusqlite::Result<()> {
     let asked = named_params! { ":repository": repository, ":number": number };
     transaction.execute(
         "DELETE FROM review_thread_comments WHERE repository = :repository AND number = :number",
@@ -261,19 +290,9 @@ pub(super) fn save(
             },
         )
         .map(drop)?;
-    let kept = match &content.head {
-        Some(commit) => head_kept(&transaction, repository, number, (commit, updated_at))?,
-        None => HeadKept::Unnamed,
-    };
-    let update = pull_requests::MergeUpdate {
-        observed_at: Some(updated_at),
-        merge,
-        previous_updated_at: None,
-    };
-    let _ = pull_requests::keep_mergeability(&transaction, repository, number, update)?;
     let mut position = 0_u32;
     for review in &content.reviews {
-        save_review(&transaction, repository, (number, position), review)?;
+        save_review(transaction, repository, (number, position), review)?;
         position += 1;
     }
     if !content.pending.is_empty() {
@@ -288,16 +307,181 @@ pub(super) fn save(
             },
         ).map(drop)?;
         let pending = (number, position);
-        save_threads(&transaction, repository, pending, &content.pending)?;
+        save_threads(transaction, repository, pending, &content.pending)?;
     }
-    // A refresh that owed this read, and stops before it finishes, leaves the next one less to read.
-    sync_state::forget_read_ahead_of(&transaction, repository, number)?;
-    let reviewed_moved = reviewed_commit(&transaction, repository, number)? != reviewed_before;
+    Ok(())
+}
+
+/// The outcome of saving GitHub's accepted review thread write in the store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ReviewWriteSaved {
+    Saved,
+    NoContent,
+    NoThread,
+}
+
+/// Places `thread` in the submitted Reviews of `content`: replacing a thread with its identity, or starting
+/// the Review `state` names when the cached Conversation has no Review for it.
+fn place_submitted_thread(
+    content: &mut PullRequestContent,
+    thread: ThreadLine,
+    state: ReviewState,
+    head: &CommitSha,
+) {
+    if let Some(kept) = content
+        .reviews
+        .iter_mut()
+        .flat_map(|review| &mut review.threads)
+        .find(|kept| kept.id == thread.id)
+    {
+        *kept = thread;
+        return;
+    }
+    let first = thread.comments.first();
+    content.reviews.push(Review {
+        id: None,
+        author: first.and_then(|comment| comment.comment.author.clone()),
+        state,
+        commit: Some(head.clone()),
+        submitted_at: first
+            .map(|comment| comment.comment.created_at)
+            .unwrap_or(OffsetDateTime::UNIX_EPOCH),
+        body_html: String::new(),
+        hidden: None,
+        threads: vec![thread],
+    });
+    content.reviews.sort_by_key(|review| review.submitted_at);
+}
+
+/// Applies GitHub's accepted reply `comment` to `thread`, replacing the cached comment with its GitHub
+/// identity or keeping the newest 100 comments, and counting a submitted reply once.
+fn apply_reply(thread: &mut ThreadLine, comment: &ThreadComment) {
+    let existing = comment.id.and_then(|id| {
+        thread
+            .comments
+            .iter_mut()
+            .enumerate()
+            .find(|(_, kept)| kept.id == Some(id))
+    });
+    if let Some((index, existing)) = existing {
+        let before = existing.submission;
+        *existing = comment.clone();
+        if index > 0 {
+            match (before, comment.submission) {
+                (Submission::Pending, Submission::Submitted) => {
+                    thread.replies = thread.replies.saturating_add(1);
+                }
+                (Submission::Submitted, Submission::Pending) => {
+                    thread.replies = thread.replies.saturating_sub(1);
+                }
+                _ => {}
+            }
+        }
+    } else {
+        if thread.comments.len() < 100 {
+            thread.comments.push(comment.clone());
+        }
+        if comment.submission == Submission::Submitted {
+            thread.replies = thread.replies.saturating_add(1);
+        }
+    }
+}
+
+/// Marks a cached Pending review's comments as submitted, counting the replies among them once.
+fn submission_of(thread: &mut ThreadLine) {
+    let mut revealed = 0_u32;
+    for (index, comment) in thread.comments.iter_mut().enumerate() {
+        if comment.submission == Submission::Pending {
+            comment.submission = Submission::Submitted;
+            if index > 0 {
+                revealed = revealed.saturating_add(1);
+            }
+        }
+    }
+    thread.replies = thread.replies.saturating_add(revealed);
+}
+
+/// Commits GitHub's accepted review thread write, clears the matching Unsent text revision and advances Last
+/// seen to `seen_at` in one transaction (#400). A thread or comment already kept under its GitHub identity
+/// is replaced, not added twice.
+pub(super) fn save_accepted_review(
+    connection: &mut Connection,
+    (repository, number): (&RepositoryName, u32),
+    accepted: &AcceptedReviewWrite,
+    (place, revision, seen_at): (&UnsentPlace, UnsentRevision, OffsetDateTime),
+) -> rusqlite::Result<ReviewWriteSaved> {
+    let transaction = connection.transaction()?;
+    let Some(mut content) = read(&transaction, repository, number)? else {
+        return Ok(ReviewWriteSaved::NoContent);
+    };
+    match accepted {
+        AcceptedReviewWrite::NewThread {
+            thread,
+            review,
+            head,
+        } => {
+            content.head = Some(head.clone());
+            if review.state == ReviewState::Pending {
+                for kept in &mut content.reviews {
+                    kept.threads.retain(|kept| kept.id != thread.id);
+                }
+                let mut thread = thread.clone();
+                thread.action = thread.permissions.pending_action(thread.resolution);
+                if let Some(kept) = content.pending.iter_mut().find(|kept| kept.id == thread.id) {
+                    *kept = thread;
+                } else {
+                    content.pending.push(thread);
+                }
+            } else {
+                content.pending.retain(|kept| kept.id != thread.id);
+                place_submitted_thread(&mut content, thread.clone(), review.state, head);
+            }
+        }
+        AcceptedReviewWrite::Reply {
+            thread: target,
+            comment,
+            review,
+            head,
+        } => {
+            content.head = Some(head.clone());
+            let in_reviews = content
+                .reviews
+                .iter_mut()
+                .flat_map(|review| &mut review.threads)
+                .find(|thread| &thread.id == target);
+            if let Some(thread) = in_reviews {
+                apply_reply(thread, comment);
+            } else {
+                let Some(index) = content
+                    .pending
+                    .iter()
+                    .position(|thread| &thread.id == target)
+                else {
+                    return Ok(ReviewWriteSaved::NoThread);
+                };
+                if review.state == ReviewState::Pending {
+                    let Some(thread) = content.pending.get_mut(index) else {
+                        return Ok(ReviewWriteSaved::NoThread);
+                    };
+                    apply_reply(thread, comment);
+                } else {
+                    if content.pending.get(index).is_none() {
+                        return Ok(ReviewWriteSaved::NoThread);
+                    }
+                    let mut moved = content.pending.remove(index);
+                    apply_reply(&mut moved, comment);
+                    submission_of(&mut moved);
+                    moved.action = moved.permissions.action(moved.resolution);
+                    place_submitted_thread(&mut content, moved, review.state, head);
+                }
+            }
+        }
+    }
+    save_reviews_in(&transaction, repository, number, &content)?;
+    unsent::clear_accepted(&transaction, repository, place, revision)?;
+    activity::seen_by_write_in(&transaction, repository, number, seen_at)?;
     transaction.commit()?;
-    Ok(ConversationSaved {
-        head: kept,
-        reviewed_moved,
-    })
+    Ok(ReviewWriteSaved::Saved)
 }
 
 /// What saving a PR's Conversation changed beside it: the head in the PR's facts, and whether the commit the

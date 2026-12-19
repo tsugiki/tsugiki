@@ -8,7 +8,8 @@ use crate::facts::issue_content::HiddenReason;
 use crate::facts::pull_request_content::{CodeRow, ThreadAction, ThreadPermissions, ThreadState};
 use crate::github::replay::Replayer;
 use crate::github::testing::{
-    RATE_LIMIT, Scripted, answer, files_page, github, page_info, pr_content, pull_request_answer,
+    RATE_LIMIT, Scripted, WrittenThread, answer, files_page, github, page_info, pr_content,
+    pull_request_answer, written_comment, written_thread,
 };
 use crate::login::Login;
 use crate::testing::{cpython, moment};
@@ -963,6 +964,171 @@ fn a_pr_content_read_carries_base_head_and_mergeable() {
 }
 
 #[test]
+fn added_review_thread_answers_read_their_threads_places_and_heads() {
+    let head = "0123abcdef0123abcdef0123abcdef0123abcdef";
+    for (subject, expected_subject) in [
+        (
+            json!({
+                "path": "Lib/ast.py",
+                "line": 12,
+                "originalLine": 12,
+                "diffSide": "RIGHT",
+                "subjectType": "LINE",
+            }),
+            Subject::Line {
+                side: Side::Right,
+                line: Some(12),
+                original: Some(12),
+            },
+        ),
+        (
+            json!({
+                "path": "Lib/ast.py",
+                "line": 12,
+                "originalLine": 12,
+                "startLine": 10,
+                "diffSide": "RIGHT",
+                "subjectType": "LINE",
+            }),
+            Subject::Line {
+                side: Side::Right,
+                line: Some(12),
+                original: Some(12),
+            },
+        ),
+        (
+            json!({
+                "path": "Lib/ast.py",
+                "line": 1,
+                "originalLine": 1,
+                "startLine": null,
+                "diffSide": "RIGHT",
+                "subjectType": "FILE",
+            }),
+            Subject::File,
+        ),
+    ] {
+        let thread = written_thread(WrittenThread {
+            id: "PRRT_1",
+            review: "PRR_1",
+            review_state: "PENDING",
+            head,
+            subject,
+        });
+        let answer: AddedReviewThreadAnswer = serde_json::from_value(json!({
+            "addPullRequestReviewThread": { "thread": thread }
+        }))
+        .unwrap();
+        let AcceptedReviewWrite::NewThread {
+            thread,
+            review,
+            head: returned_head,
+        } = answer.accepted().unwrap()
+        else {
+            panic!("a new thread answer gives a new thread");
+        };
+        assert_eq!(thread.id, ThreadId::new("PRRT_1"));
+        assert_eq!(thread.path, "Lib/ast.py");
+        assert_eq!(thread.subject, expected_subject);
+        assert_eq!(thread.replies, 0);
+        assert_eq!(thread.comments.len(), 1);
+        assert_eq!(
+            thread.comments[0].submission,
+            Submission::Pending,
+            "the returned state says the comment is a draft"
+        );
+        assert_eq!(thread.comments[0].id, Some(ThreadCommentId::new(91)));
+        assert_eq!(review.id.as_str(), "PRR_1");
+        assert_eq!(review.state, ReviewState::Pending);
+        assert_eq!(returned_head.as_str(), head);
+    }
+}
+
+#[test]
+fn an_added_review_thread_answer_with_no_thread_or_state_is_refused() {
+    for data in [
+        json!({ "addPullRequestReviewThread": { "thread": null } }),
+        json!({ "addPullRequestReviewThread": null }),
+        json!({ "addPullRequestReviewThread": { "thread": {
+            "id": "PRRT_1",
+            "isResolved": false,
+            "viewerCanResolve": false,
+            "viewerCanUnresolve": false,
+            "isOutdated": false,
+            "path": "Lib/ast.py",
+            "line": 12,
+            "originalLine": 12,
+            "diffSide": "RIGHT",
+            "subjectType": "LINE",
+            "pullRequest": { "headRefOid": "0123abcdef0123abcdef0123abcdef0123abcdef" },
+            "comments": { "totalCount": 1, "nodes": [{
+                "fullDatabaseId": "91",
+                "pullRequestReview": { "id": "PRR_1" },
+                "author": { "login": "octocat" },
+                "createdAt": "2026-11-04T10:00:00Z",
+                "bodyHTML": "<p>A note</p>",
+                "bodyText": "A note",
+                "isMinimized": false,
+                "diffHunk": HUNK,
+            }] },
+        } } }),
+    ] {
+        let answer: AddedReviewThreadAnswer = serde_json::from_value(data).unwrap();
+        let problem = answer.accepted().unwrap_err();
+        assert_eq!(problem.kind, ErrorKind::QueryRefused);
+        assert!(
+            problem.message.contains("no review thread")
+                || problem.message.contains("no review state"),
+            "{}",
+            problem.message
+        );
+    }
+}
+
+#[test]
+fn added_review_reply_answers_take_the_returned_state_over_a_cached_pending_review() {
+    let head = "0123abcdef0123abcdef0123abcdef0123abcdef";
+    for (review_state, submission) in [
+        ("PENDING", Submission::Pending),
+        ("COMMENTED", Submission::Submitted),
+    ] {
+        let mut comment = written_comment("92", "PRR_2", review_state, "Thanks");
+        comment["pullRequest"] = json!({ "headRefOid": head });
+        let answer: AddedReviewReplyAnswer = serde_json::from_value(json!({
+            "addPullRequestReviewThreadReply": { "comment": comment }
+        }))
+        .unwrap();
+        let AcceptedReviewWrite::Reply {
+            thread,
+            comment,
+            review,
+            head: returned_head,
+        } = answer.accepted(ThreadId::new("PRRT_1")).unwrap()
+        else {
+            panic!("a reply answer gives a reply");
+        };
+        assert_eq!(thread, ThreadId::new("PRRT_1"));
+        assert_eq!(comment.submission, submission);
+        assert_eq!(comment.comment.body_html, "<p>Thanks</p>");
+        assert_eq!(review.id.as_str(), "PRR_2");
+        assert_eq!(returned_head.as_str(), head);
+    }
+}
+
+#[test]
+fn an_added_review_reply_answer_with_no_comment_is_refused() {
+    for data in [
+        json!({ "addPullRequestReviewThreadReply": { "comment": null } }),
+        json!({ "addPullRequestReviewThreadReply": null }),
+    ] {
+        let answer: AddedReviewReplyAnswer = serde_json::from_value(data).unwrap();
+        let problem = answer.accepted(ThreadId::new("PRRT_1")).unwrap_err();
+        assert_eq!(problem.kind, ErrorKind::QueryRefused);
+        assert_eq!(problem.message, "GitHub returned no review comment.");
+    }
+}
+
+#[test]
 fn recorded_thread_mutation_answers_read_the_changed_thread() {
     for (file, resolution, can_resolve, can_unresolve) in [
         (
@@ -1138,6 +1304,162 @@ fn reading_back_a_thread_asks_for_it_by_node_id_and_checks_its_identity() {
             .unwrap_err();
         assert_eq!(problem.kind, ErrorKind::NotFound);
     }
+}
+
+/// Replays the write fixture under `pr-1173/<scenario>` with `write`, answering as the live write path
+/// would, and returns the answer's `data`.
+fn replay_review_write(
+    scenario: &str,
+    write: &crate::github::Write,
+    selection: Selection<'_>,
+) -> Value {
+    use crate::github::Transport as _;
+    let dir = crate::testing::recordings().join("pr-1173").join(scenario);
+    let replayer = Replayer::new(dir);
+    let reply = replayer
+        .write(
+            &crate::github::testing::token(),
+            &crate::github::testing::writable(),
+            (write, selection),
+        )
+        .unwrap();
+    let body: Value = serde_json::from_str(&reply.body).unwrap();
+    body["data"].clone()
+}
+
+#[test]
+fn scripted_review_thread_fixtures_replay_as_accepted_threads() {
+    use tsugiki_token::{DiffSide, NodeId, ReviewLine, ReviewThreadTarget};
+
+    for (scenario, line, subject_type) in [
+        ("thread-single-line", 1, SubjectType::Line),
+        ("thread-range", 3, SubjectType::Line),
+        ("thread-file", 1, SubjectType::File),
+    ] {
+        let path = "test-fixture.txt".to_owned();
+        let target = match scenario {
+            "thread-range" => ReviewThreadTarget::Line {
+                path: path.clone(),
+                start: Some(ReviewLine {
+                    side: DiffSide::Left,
+                    line: 2,
+                }),
+                end: ReviewLine {
+                    side: DiffSide::Right,
+                    line: 3,
+                },
+            },
+            "thread-file" => ReviewThreadTarget::File { path: path.clone() },
+            _ => ReviewThreadTarget::Line {
+                path: path.clone(),
+                start: None,
+                end: ReviewLine {
+                    side: DiffSide::Right,
+                    line: 1,
+                },
+            },
+        };
+        let write = crate::github::Write::AddPullRequestReviewThread {
+            pull_request: NodeId::new("PR_1".to_owned()),
+            target,
+            body: "Fixture thread".to_owned(),
+        };
+        let data = replay_review_write(scenario, &write, ADDED_REVIEW_THREAD);
+        let answer: AddedReviewThreadAnswer = serde_json::from_value(data).unwrap();
+        let AcceptedReviewWrite::NewThread {
+            thread,
+            review,
+            head,
+        } = answer.accepted().unwrap()
+        else {
+            panic!("{scenario} should be a new thread");
+        };
+        assert_eq!(thread.path, "test-fixture.txt", "{scenario}");
+        assert!(thread.id.as_str().starts_with("PRRT_"), "{scenario}");
+        assert_eq!(review.state, ReviewState::Pending, "{scenario}");
+        assert!(!review.id.as_str().is_empty(), "{scenario}");
+        assert_eq!(head.as_str().len(), 40, "{scenario}");
+        assert_eq!(thread.comments.len(), 1, "{scenario}");
+        assert_eq!(thread.comments[0].submission, Submission::Pending);
+        match (subject_type, thread.subject) {
+            (SubjectType::Line, Subject::Line { line: got, .. }) => {
+                assert_eq!(got, Some(line), "{scenario}");
+            }
+            (SubjectType::File, Subject::File) => {}
+            (_, other) => panic!("{scenario} has another subject: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn scripted_review_reply_fixtures_replay_as_submitted_and_pending() {
+    use tsugiki_token::NodeId;
+
+    let write = crate::github::Write::AddPullRequestReviewThreadReply {
+        thread: NodeId::new("PRRT_1".to_owned()),
+        body: "Thanks".to_owned(),
+    };
+    for (scenario, submission, state) in [
+        (
+            "reply-submitted",
+            Submission::Submitted,
+            ReviewState::Commented,
+        ),
+        ("reply-pending", Submission::Pending, ReviewState::Pending),
+    ] {
+        let data = replay_review_write(scenario, &write, ADDED_REVIEW_REPLY);
+        let answer: AddedReviewReplyAnswer = serde_json::from_value(data).unwrap();
+        let AcceptedReviewWrite::Reply {
+            thread,
+            comment,
+            review,
+            head,
+        } = answer.accepted(ThreadId::new("PRRT_1")).unwrap()
+        else {
+            panic!("{scenario} should be a reply");
+        };
+        assert_eq!(thread, ThreadId::new("PRRT_1"), "{scenario}");
+        assert_eq!(comment.submission, submission, "{scenario}");
+        assert_eq!(review.state, state, "{scenario}");
+        assert!(!review.id.as_str().is_empty(), "{scenario}");
+        assert_eq!(head.as_str().len(), 40, "{scenario}");
+    }
+}
+
+#[test]
+fn scripted_null_review_write_fixtures_are_refused() {
+    use tsugiki_token::NodeId;
+
+    let thread = crate::github::Write::AddPullRequestReviewThread {
+        pull_request: NodeId::new("PR_1".to_owned()),
+        target: tsugiki_token::ReviewThreadTarget::File {
+            path: "not-in-the-diff.txt".to_owned(),
+        },
+        body: "Thanks".to_owned(),
+    };
+    let answer: AddedReviewThreadAnswer = serde_json::from_value(replay_review_write(
+        "thread-null",
+        &thread,
+        ADDED_REVIEW_THREAD,
+    ))
+    .unwrap();
+    let problem = answer.accepted().unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::QueryRefused);
+    assert_eq!(problem.message, "GitHub returned no review thread.");
+
+    let reply = crate::github::Write::AddPullRequestReviewThreadReply {
+        thread: NodeId::new("PRRT_1".to_owned()),
+        body: "Thanks".to_owned(),
+    };
+    let answer: AddedReviewReplyAnswer = serde_json::from_value(replay_review_write(
+        "reply-null",
+        &reply,
+        ADDED_REVIEW_REPLY,
+    ))
+    .unwrap();
+    let problem = answer.accepted(ThreadId::new("PRRT_1")).unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::QueryRefused);
+    assert_eq!(problem.message, "GitHub returned no review comment.");
 }
 
 fn answered_thread(id: &str) -> crate::github::testing::Scripted {

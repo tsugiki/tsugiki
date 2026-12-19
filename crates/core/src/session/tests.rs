@@ -71,6 +71,7 @@ mod no_token;
 mod rate_limit;
 mod recovery;
 mod resolution;
+mod review_thread;
 mod viewed;
 
 fn seeded_for_writes(name: &str) -> (Folders, TempPath) {
@@ -182,7 +183,25 @@ fn read_only_on_operation_session(
     (session, changes, asked)
 }
 
-/// Starts a session over `folders` that answers `replies`, and gives it, its changes and what GitHub was
+/// Answers reads as signed in and replays each write from a recording directory.
+struct ReplayedWrites(Replayer);
+
+impl Transport for ReplayedWrites {
+    fn post(&self, _token: &Token, _request: &Request<'_>) -> Result<Reply, Unreachable> {
+        signed_in()
+    }
+
+    fn write(
+        &self,
+        token: &Token,
+        target: &crate::read_only::WritableRepository,
+        sent: (&crate::github::Write, crate::github::Selection<'_>),
+    ) -> Result<Reply, Unreachable> {
+        self.0.write(token, target, sent)
+    }
+}
+
+/// Starts a session that answers `replies`, and gives it, its changes and what GitHub was
 /// asked.
 fn write_session(
     folders: Folders,

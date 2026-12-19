@@ -35,6 +35,7 @@ import FilesTab from "./FilesTab.svelte";
 
 const core = vi.hoisted(() => ({
   pullRequestFiles: vi.fn(),
+  acceptDiff: vi.fn(),
   pullRequestRows: vi.fn<(chunk: { start: number }) => Promise<unknown>>(),
   pullRequestSpans: vi.fn(),
   pullRequestLines: vi.fn<(lines: { file: number; start: number; end: number }) => Promise<unknown>>(),
@@ -69,6 +70,7 @@ vi.mock("$lib/data/bindings", async () => {
       definitionCode: core.definitionCode,
       definitionSpans: core.definitionSpans,
       pullRequestRow: core.pullRequestRow,
+      acceptDiff: core.acceptDiff,
       cloning: core.cloning,
       mirrorStates: core.mirrorStates,
       mirrorsHeld: core.mirrorsHeld,

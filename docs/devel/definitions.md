@@ -98,8 +98,11 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   head text, and one it deletes isn't open, so ty reads the base's from the checkout. A removed line of a
   renamed file asks at its old path, which the checkout holds at the base, and its new path keeps its head
   text either way.
-- The Files tab reads its PR again on each change, and a PR at other commits starts ty again. A ty
-  that failed to start, or a checkout that failed to move, waits for the next lookup to try again.
+- The Files tab reads its PR again on each change, and the diff it accepts on screen starts ty again at
+  other commits. The window numbers each accepted diff across its Files views, and the core ignores one
+  older than a diff it has already accepted, so a late read moves neither the Lookup checkout nor the
+  servers. A ty that failed to start, or a checkout that failed to move, waits for the next lookup to try
+  again.
 - The peek opens as soon as the user asks and says what the lookup waits for: "Starting ty…" while ty
   starts, then "Asking ty for the definition of X…", with the seconds once they pass one. The core says
   which on a channel the `definitions` command takes. A lookup has no time limit: clangd's first answer on

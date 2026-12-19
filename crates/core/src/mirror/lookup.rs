@@ -65,7 +65,7 @@ enum Left {
     Unknown,
     At(LookupAt),
     /// The move to this PR failed. The PR on screen asks for no other until a reader asks, so a cause that
-    /// lasts doesn't start a move at each read of the Files tab. The next move makes the checkout afresh.
+    /// lasts doesn't start a move at each accepted diff. The next move makes the checkout afresh.
     Failed(LookupAt),
 }
 

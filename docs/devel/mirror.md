@@ -41,11 +41,13 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   link to git's downloads or the space needed, and offers Check again. The rest of Tsugiki works without it.
 - Each Repository has a **Lookup checkout**, a detached worktree of the mirror in
   `repos\<owner>__<name>\lookup\`, which the Mirror worker makes on the first PR whose Files tab shows and
-  moves to each PR's base (the merge-base) as its diff shows, without asking. The PR's added files are
-  written into it too, and the next move removes them; files the PR changes or deletes stay at their base
-  text. A move runs in the background and goes ahead of the worker's other git jobs, but waits for the one
-  under way. PRs opened in quick succession don't queue moves: the next move goes to the PR on screen. A
-  lookup or a search asked during a move waits for it to end, and one asked where git is missing hears at
+  moves to each PR's base (the merge-base) as the window accepts its diff, without asking. The core ignores
+  a diff older than one the window accepted after it, so a read that finishes late leaves the checkout where
+  it is. The PR's added files are written into it too, and the next move removes them; files the PR changes
+  or deletes stay at their base text. A move runs in the background and goes ahead of the worker's other
+  git jobs, but waits for the one under way. PRs opened in quick succession don't queue moves: the next
+  move goes to the PR on screen. A lookup or a search asked during a move waits for it to end, and one
+  asked where git is missing hears at
   once that there is no checkout. A move needs no network, so offline it goes to any base the mirror holds.
   git's gc keeps the commit the checkout is on. A move runs no hooks and no filter such as git-lfs's,
   and leaves line endings as the mirror has them, whatever the user's `core.autocrlf`. A move

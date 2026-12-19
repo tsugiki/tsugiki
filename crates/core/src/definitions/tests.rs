@@ -12,7 +12,6 @@ use tsugiki_test_git::{pass_on, wait_until};
 use super::server::{Ready, Setup};
 use super::testing::{FakeClangd, Initialize, Notified, fake_program, ty};
 use super::*;
-use crate::diff::FileChange;
 use crate::testing::{Fixture, TempPath, cpython};
 
 const PATCHLEVEL: &str = "#define PY_MAJOR_VERSION        3\n#define PY_MINOR_VERSION        14\n";
@@ -673,7 +672,7 @@ fn the_handle_removes_a_repository_once_its_ty_has_ended() {
     let definitions = Definitions::start(sources(Some(fixture.checkout.clone()), Some(ty)));
     let at = fixture.checkout.at.clone();
 
-    definitions.opened(cpython(), at, &[diff_file(SHOP)]);
+    definitions.opened(cpython(), at, &[SHOP.to_owned()]);
     definitions.remove(cpython());
     let deleted = std::fs::remove_dir_all(fixture.checkout.folder.parent().unwrap());
     definitions.stop(Duration::from_secs(10));
@@ -975,23 +974,6 @@ fn a_lookup_clangd_fails_says_why_and_the_core_forgets_that_clangd() {
     assert!(owner.servers.is_empty());
 }
 
-fn diff_file(path: &str) -> DiffFile {
-    DiffFile {
-        path: path.to_owned(),
-        old_path: None,
-        change: FileChange::Lines {
-            added: 1,
-            removed: 0,
-        },
-        row: 0,
-        columns: 0,
-        generated: false,
-        gaps: Vec::new(),
-        rest: None,
-        pairs: Vec::new(),
-    }
-}
-
 /// A path on another drive, but not from its root, stays relative when joined to the checkout's.
 #[cfg(windows)]
 #[test]
@@ -1041,7 +1023,7 @@ fn the_files_a_server_reads_are_python_rust_and_c_files() {
         "h.c.h",
         "i.cpp",
     ]
-    .map(diff_file);
+    .map(str::to_owned);
 
     assert_eq!(
         served_files(&files),
@@ -1054,12 +1036,12 @@ fn the_handle_starts_ty_for_a_python_pr_and_looks_up_on_its_thread() {
     let fixture = cpython_pr("definitions-handle");
     let (ty, _ty_folder) = ty_program("definitions-handle-ty", vec![only_head_in_shop(&fixture)]);
     let definitions = Definitions::start(sources(Some(fixture.checkout.clone()), Some(ty)));
-    let files = [SHOP, "Lib/added.py", "README.rst"].map(diff_file);
+    let files = [SHOP, "Lib/added.py", "README.rst"].map(str::to_owned);
     let at = fixture.checkout.at.clone();
     let at_head = lookup(&fixture, DiffEnd::Head, 12, "only_head");
 
     definitions.opened(cpython(), at.clone(), &files);
-    definitions.opened(cpython(), at, &[diff_file("c.c")]);
+    definitions.opened(cpython(), at, &["c.c".to_owned()]);
     let (hears, waited) = heard();
     let found = hits(definitions.look_up(at_head.clone(), Ticket(1), (hears, unheard())));
     // The lookup has answered, so nothing is cancelled.
@@ -1088,7 +1070,7 @@ fn a_pr_whose_ty_doesnt_start_is_logged_and_its_lookup_says_why() {
     let definitions = Definitions::start(sources(Some(fixture.checkout.clone()), Some(missing)));
     let at = fixture.checkout.at.clone();
 
-    definitions.opened(cpython(), at, &[diff_file(SHOP)]);
+    definitions.opened(cpython(), at, &[SHOP.to_owned()]);
     let found = definitions.look_up(
         lookup(&fixture, DiffEnd::Head, 12, "eggs"),
         Ticket(1),
@@ -2443,7 +2425,7 @@ fn a_shorter_idle_time_applies_at_the_next_idle_check_which_a_change_of_settings
     let status = || ty_row(&heard.recv_timeout(PATIENCE).unwrap()).status;
 
     let at = fixture.checkout.at.clone();
-    definitions.opened(cpython(), at, &[diff_file(SHOP)]);
+    definitions.opened(cpython(), at, &[SHOP.to_owned()]);
     while status() != ServerStatus::Running {}
     *idle.lock().unwrap() = Duration::ZERO;
     definitions.reconfigured();

@@ -116,14 +116,14 @@ export class TextSearchState {
   /** The core said something changed while a read was under way, which may have missed it. */
   #again = false;
   #stopped = false;
-  /** Reads the PR's diff again, which moves the Lookup checkout back to it. */
+  /** Reads the PR's diff again, whose accepted diff moves the Lookup checkout back to it. */
   readonly #reread: () => Promise<void>;
   /** Whether the query on show has read the diff again once already, after the core found no checkout of
    * it. */
   #rereadDone = false;
 
   /** A search in `repository`'s PR, which calls `reread` to read the PR's diff again when the core finds no
-   * checkout of it: another PR's read may have moved the checkout away. */
+   * checkout of it: another PR's accepted diff may have moved the checkout away. */
   constructor(repository: string, reread: () => Promise<void> = () => Promise.resolve()) {
     this.#repository = repository;
     this.#reread = reread;
@@ -371,8 +371,8 @@ export class TextSearchState {
   }
 
   /** Shows `state` if it answers the query asked last. The first time the core finds no checkout of the
-   * query's diff, this reads the diff again, which moves the checkout back to it, and runs the query once
-   * more. */
+   * query's diff, this reads the diff again, whose accepted diff moves the checkout back to it, and runs
+   * the query once more. */
   #heard(state: SearchState) {
     const asking = this.#asking;
     if (state.state === "idle" || state.id !== asking?.id) return;

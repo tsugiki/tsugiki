@@ -2725,6 +2725,23 @@ fn mirror_with_pr_1(folders: &Folders, root: &Path) -> String {
     )
 }
 
+/// The `accept_diff` arguments for the Files tab's ready answer `files`, with its changed file paths and
+/// the window-wide `sequence` (#785).
+fn accepted(repository: &str, files: &Value, sequence: u32) -> Value {
+    let paths: Vec<&str> = (files["files"].as_array().into_iter().flatten())
+        .filter_map(|file| file["path"].as_str())
+        .collect();
+    json!({
+        "diff": {
+            "repository": repository,
+            "sequence": sequence,
+            "base": files["base"],
+            "head": files["head"],
+            "files": paths,
+        }
+    })
+}
+
 /// The app with no network and the ty that `just cargo-test` and `just rust-coverage` fetch set up in
 /// `machine.toml`, on folders in a new folder named for `name`, where `mirror` makes cpython's mirror with
 /// someone else's PR #1. Gives the folder, the app once it holds the PR, and the PR's base and head.
@@ -2741,6 +2758,7 @@ fn offline_with_ty(
     wait_for_message(&wired.held, PLENTY);
     let pr = json!({ "repository": CPYTHON, "number": 1 });
     let files = wired.ask("pull_request_files", pr).unwrap();
+    wired.call("accept_diff", accepted(CPYTHON, &files, 1));
     let base = files["base"].as_str().unwrap_or_default().to_owned();
     (root, wired, base, head)
 }
@@ -2864,6 +2882,7 @@ fn offline_a_text_search_reads_the_code_of_the_diff_on_show_and_tells_the_window
     // The query names the ends of the diff the Files tab shows.
     let pr = json!({ "repository": CPYTHON, "number": 1 });
     let files = wired.ask("pull_request_files", pr).unwrap();
+    wired.call("accept_diff", accepted(CPYTHON, &files, 1));
     let search = |repository: &str, base: &Value, text: &str, syntax: &str| {
         let query = json!({ "text": text, "case": "ignored", "words": "within", "syntax": syntax });
         let asked = json!({ "repository": repository, "base": base, "head": files["head"], "query": query });
@@ -2942,6 +2961,7 @@ fn a_server_set_up_in_settings_shows_its_version_answers_lookups_and_opens_its_l
     wait_for_message(&wired.held, PLENTY);
     let pr = json!({ "repository": CPYTHON, "number": 1 });
     let files = wired.ask("pull_request_files", pr).unwrap();
+    wired.call("accept_diff", accepted(CPYTHON, &files, 1));
     let base = files["base"].as_str().unwrap_or_default().to_owned();
     let look = |ticket: u32| {
         let lookup = json!({ "repository": CPYTHON, "base": base, "head": head, "path": "Lib/spam.py", "side": "head", "line": 15, "column": 0, "ticket": ticket });

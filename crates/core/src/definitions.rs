@@ -31,8 +31,8 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tsugiki_lsp::{Canceller, DocumentHighlight, Exit, Pending, Range, RequestError, Uri};
 
+use crate::diff::Highlighter;
 pub use crate::diff::{DiffEnd, HitFile, HitLines};
-use crate::diff::{DiffFile, Highlighter};
 use crate::error::{Error, ErrorKind};
 use crate::facts::CommitSha;
 use crate::folders::servers_beside;
@@ -283,6 +283,9 @@ pub struct Definitions {
     files: Arc<HitFiles>,
     /// The servers' rows in Settings › Advanced, as the thread last wrote them.
     rows: LatestReader<Vec<ServerRow>>,
+    /// Each PR [`Definitions::opened`] published to a test receiver, with the files its servers read (#785).
+    #[cfg(test)]
+    recorded: Option<Sender<(RepositoryName, LookupAt, Vec<String>)>>,
 }
 
 /// The way to the servers' thread, which stops it once the last handle drops it.
@@ -312,6 +315,8 @@ impl Definitions {
             messages,
             files,
             rows,
+            #[cfg(test)]
+            recorded: None,
         }
     }
 
@@ -346,11 +351,19 @@ impl Definitions {
         self.files.spans(highlighter, mirror, wanted)
     }
 
-    /// Notes the PR whose diff at `at` changes `files`, if a server reads one of them, and returns at once.
-    /// ty starts for a PR that changes a Python file, once the Lookup checkout is at `at`.
-    pub fn opened(&self, repository: RepositoryName, at: LookupAt, files: &[DiffFile]) {
+    /// Notes the PR whose diff at `at` changes the paths in `files`, if a server reads one of them, and
+    /// returns at once. ty starts for a PR that changes a Python file, once the Lookup checkout is at `at`.
+    pub fn opened(&self, repository: RepositoryName, at: LookupAt, files: &[String]) {
         let changed = served_files(files);
         if !changed.is_empty() {
+            #[cfg(test)]
+            if let Some(recorded) = &self.recorded {
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "a test receiver reads what this recorded"
+                )]
+                let _ = recorded.send((repository.clone(), at.clone(), changed.clone()));
+            }
             self.send(Message::Opened(repository, Pr { at, changed }));
         }
     }
@@ -438,11 +451,10 @@ impl Definitions {
     }
 }
 
-/// The paths at the head of the files in `files` that a server reads. A path with a line break can't be read
-/// with `git cat-file --batch`, which reads a name a line.
-fn served_files(files: &[DiffFile]) -> Vec<String> {
+/// The paths in `files` that a server reads. A path with a line break can't be read with
+/// `git cat-file --batch`, which reads a name a line.
+fn served_files(files: &[String]) -> Vec<String> {
     (files.iter())
-        .map(|file| &file.path)
         .filter(|path| ServerName::of(path).is_some() && !path.contains('\n'))
         .cloned()
         .collect()

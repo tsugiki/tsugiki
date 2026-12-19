@@ -59,6 +59,7 @@ const core = vi.hoisted(() => ({
   pullRequest: vi.fn(),
   openPullRequest: vi.fn(),
   pullRequestFiles: vi.fn(),
+  acceptDiff: vi.fn(),
   pullRequestRows: vi.fn(),
   pullRequestSpans: vi.fn(),
   mirrorsHeld: vi.fn(),

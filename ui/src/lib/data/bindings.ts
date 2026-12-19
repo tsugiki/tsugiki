@@ -330,6 +330,12 @@ export const commands = {
 	 *  waits on git, and never on GitHub.
 	 */
 	pullRequestFiles: (repository: string, number: number) => typedError<PrFiles_Serialize | null, Error_Serialize>(__TAURI_INVOKE("pull_request_files", { repository, number })),
+	/**
+	 *  Tells the core the window accepted diff `diff` on screen: the Lookup checkout moves to its ends and
+	 *  the language servers open its changed files. A publication older than one already accepted is ignored
+	 *  (#785).
+	 */
+	acceptDiff: (diff: AcceptedDiffInput) => typedError<null, Error_Serialize>(__TAURI_INVOKE("accept_diff", { diff })),
 	/**  Rows of a PR's diff, which come from the diff on show unless the user has opened another PR since. */
 	pullRequestRows: (chunk: DiffChunk) => typedError<DiffRow_Serialize[], Error_Serialize>(__TAURI_INVOKE("pull_request_rows", { chunk })),
 	/**
@@ -494,6 +500,19 @@ export type About = {
 	 *  `main` for a development build.
 	 */
 	source_ref: string,
+};
+
+/**  A diff the Files tab accepted on screen, as the window sends it (#785). */
+export type AcceptedDiffInput = {
+	repository: string,
+	/**  The window-wide sequence that orders this diff among all the Files views accepted. */
+	sequence: number,
+	/**  The commit the diff ends at, as the Files tab was told. */
+	head: string,
+	/**  The merge base the diff starts from, as the Files tab was told. */
+	base: string,
+	/**  The paths at the head of the files the diff changes. */
+	files: string[],
 };
 
 /**

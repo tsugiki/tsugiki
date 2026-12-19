@@ -6,7 +6,7 @@
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::Serialize;
 use specta::Type;
@@ -68,8 +68,47 @@ pub struct Calls {
     /// The diff on show, which the Files tab's rows come from.
     diffs: Arc<Diffs>,
     highlighter: Highlighter,
+    /// The sequence of the newest diff the window accepted across its Files views (#785).
+    accepted: AcceptedDiffs,
     /// The language servers' thread, which the Definition peek asks.
     definitions: Definitions,
+}
+
+/// A diff the window accepted on screen (#785): its Repository, the diff's two ends, the paths at the head
+/// of the files it changes, and the window-wide sequence that orders it among the accepted diffs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AcceptedDiff {
+    pub sequence: u32,
+    pub repository: RepositoryName,
+    pub base: CommitSha,
+    pub head: CommitSha,
+    /// The paths at the head of the files the diff changes.
+    pub files: Vec<String>,
+}
+
+/// The sequence of the newest diff the window accepted, shared across its Files views (#785). The core
+/// checks it before it moves the Lookup checkout and tells the language servers of the same diff, so a
+/// publication that arrives late can't take either back to an older diff.
+#[derive(Clone, Default)]
+struct AcceptedDiffs(Arc<Mutex<Option<u32>>>);
+
+impl AcceptedDiffs {
+    /// Runs `publish` for `sequence` unless a newer accepted diff came before it. The lock stays held
+    /// across `publish` so a newer publication can't overtake this one; `publish` only enqueues the
+    /// checkout move and the language servers' message.
+    fn publish(&self, sequence: u32, publish: impl FnOnce()) {
+        let mut latest = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if latest.is_some_and(|last| sequence <= last) {
+            return;
+        }
+        *latest = Some(sequence);
+        publish();
+    }
+
+    /// Forgets the last accepted diff, as a window loaded afresh starts its sequence again (#785).
+    fn reset(&self) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
 }
 
 /// The parts of [`Calls`] that the session doesn't give: where the Mirrors are, the settings, and the
@@ -118,6 +157,7 @@ impl Calls {
             folders,
             diffs: Arc::default(),
             highlighter: Highlighter::start(),
+            accepted: AcceptedDiffs::default(),
             definitions,
         };
         let view = calls.settings.view();
@@ -335,6 +375,7 @@ impl Calls {
             settings: self.settings.reader(),
             fetching: &self.fetching,
             definitions: &self.definitions,
+            accepted: &self.accepted,
         }
     }
 
@@ -355,6 +396,13 @@ impl Calls {
         number: u32,
     ) -> Result<Option<PrFiles>, Error> {
         self.pull_request_work().pr_files(repository, number)
+    }
+
+    /// The window accepted the diff `accepted` on screen (#785): the Repository's Lookup checkout moves to
+    /// its ends, where text search looks for them, and the language servers open its changed files. A
+    /// publication older than one already accepted is discarded.
+    pub fn accept_diff(&self, accepted: AcceptedDiff) {
+        self.pull_request_work().accept_diff(accepted);
     }
 
     /// Rows `rows` of the diff `of` names.
@@ -627,8 +675,10 @@ impl Calls {
         self.fetching.screen_moved(ScreenMove::WindowShowed);
     }
 
-    /// The window loaded afresh, and shows: the session reads none of the items the page before had open.
+    /// The window loaded afresh, and shows: the session reads none of the items the page before had open,
+    /// and the page starts its accepted diffs at the first again (#785).
     pub fn window_loaded(&self) {
+        self.accepted.reset();
         self.fetching.screen_moved(ScreenMove::WindowLoaded);
     }
 
@@ -858,6 +908,7 @@ struct PullRequestWork<'a> {
     settings: LatestReader<SettingsView>,
     fetching: &'a Fetching,
     definitions: &'a Definitions,
+    accepted: &'a AcceptedDiffs,
 }
 
 impl PullRequestWork<'_> {
@@ -950,7 +1001,11 @@ impl PullRequestWork<'_> {
                     count: threads,
                     fetch,
                 };
-                self.ready(repository, diff, (threads, None))
+                PrFiles::Ready {
+                    diff,
+                    threads,
+                    viewed: None,
+                }
             }
             FilesRead::Held {
                 diff,
@@ -958,30 +1013,30 @@ impl PullRequestWork<'_> {
                 viewed,
             } => {
                 fetching.pull_request_opened(repository.clone(), number, HeadInMirror::Held);
-                self.ready(repository, diff, (DiffThreads::Shown { threads }, viewed))
+                PrFiles::Ready {
+                    diff,
+                    threads: DiffThreads::Shown { threads },
+                    viewed,
+                }
             }
         })
     }
 
-    /// The diff on show is the PR on screen: its Lookup checkout moves to the diff's ends, where text search
-    /// looks for them, and ty opens its Python files.
-    fn ready(
-        &self,
-        repository: &RepositoryName,
-        diff: ShownDiff,
-        (threads, viewed): (DiffThreads, Option<Vec<Viewed>>),
-    ) -> PrFiles {
-        let at = LookupAt {
-            base: diff.base.clone(),
-            head: diff.head.clone(),
-        };
-        self.fetching.look_up(repository.clone(), at.clone());
-        self.definitions.opened(repository.clone(), at, &diff.files);
-        PrFiles::Ready {
-            diff,
-            threads,
-            viewed,
-        }
+    /// Moves the Lookup checkout and opens the language servers' files for the diff the window accepted
+    /// (#785). Both use the same diff, and a publication older than one already accepted is discarded.
+    fn accept_diff(&self, accepted: AcceptedDiff) {
+        let AcceptedDiff {
+            sequence,
+            repository,
+            base,
+            head,
+            files,
+        } = accepted;
+        let at = LookupAt { base, head };
+        self.accepted.publish(sequence, || {
+            self.fetching.look_up(repository.clone(), at.clone());
+            self.definitions.opened(repository, at, &files);
+        });
     }
 }
 

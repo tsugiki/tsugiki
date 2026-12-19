@@ -51,6 +51,33 @@ fn person_query_refuses_a_name_that_names_no_one_person() {
 }
 
 #[test]
+fn an_accepted_diff_refuses_a_file_path_outside_the_lookup_checkout() {
+    let input = |files: &[String]| AcceptedDiffInput {
+        repository: "python/cpython".to_owned(),
+        sequence: 1,
+        head: "a".repeat(40),
+        base: "b".repeat(40),
+        files: files.to_vec(),
+    };
+    let parsed = input(&["Lib/os.py".to_owned(), "Tools/shop.py".to_owned()])
+        .parse()
+        .unwrap();
+    assert_eq!(parsed.files, ["Lib/os.py", "Tools/shop.py"]);
+    let separator = std::path::MAIN_SEPARATOR;
+    let outside = [
+        String::new(),
+        format!("..{separator}outside.py"),
+        format!("Lib{separator}..{separator}outside.py"),
+        format!("{separator}tmp{separator}outside.py"),
+        format!(".{separator}Lib{separator}os.py"),
+    ];
+    for path in outside {
+        let error = input(std::slice::from_ref(&path)).parse().unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Internal, "{path:?}");
+    }
+}
+
+#[test]
 fn a_release_refuses_to_open_devtools() {
     let app = mock_app();
     let window = tauri::WebviewWindowBuilder::new(&app, "main", tauri::WebviewUrl::default())

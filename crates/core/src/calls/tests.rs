@@ -35,12 +35,14 @@ struct Setup {
     session: Receiver<SessionMessage>,
     heard: HeardRequests,
     definitions: Definitions,
+    accepted: AcceptedDiffs,
+    opened: Receiver<(RepositoryName, LookupAt, Vec<String>)>,
 }
 
 impl Setup {
     fn new(name: &str) -> Self {
         let (fetching, session, heard, headless) = handle_with_headless();
-        let definitions = no_servers();
+        let (definitions, opened) = Definitions::recording(sources());
         let world = World::new(&format!("calls-{name}"));
         let (settings, view) = latest::channel(listing(vec![world.view.settings()]));
         Self {
@@ -52,6 +54,8 @@ impl Setup {
             session,
             heard,
             definitions,
+            accepted: AcceptedDiffs::default(),
+            opened,
         }
     }
 
@@ -61,6 +65,7 @@ impl Setup {
             settings: self.view.clone(),
             fetching: &self.fetching,
             definitions: &self.definitions,
+            accepted: &self.accepted,
         }
     }
 
@@ -197,14 +202,19 @@ fn a_repository_s_state_gives_the_users_choice_of_read_only_and_the_tokens_each_
     assert_eq!(both, reasons(vec![ReadOnly::Chosen, ReadOnly::Token]));
 }
 
-/// The language servers' thread, with no server to start and no Lookup checkout.
-fn no_servers() -> Definitions {
-    Definitions::start(Sources {
+/// The language servers' sources, with no server to start and no Lookup checkout.
+fn sources() -> Sources {
+    Sources {
         checkout: Box::new(|_| None),
         servers: Box::new(|_| None),
         idle: Box::new(|| Duration::from_secs(3600)),
         changed: Box::new(|_| {}),
-    })
+    }
+}
+
+/// The language servers' thread, with no server to start and no Lookup checkout.
+fn no_servers() -> Definitions {
+    Definitions::start(sources())
 }
 
 /// What `messages` asked the session to sync and which settings they handed it, in words, in order.
@@ -497,21 +507,17 @@ fn the_files_tab_of_a_head_the_mirror_lacks_fetches_it_first() {
 }
 
 #[test]
-fn the_files_tab_of_a_head_the_mirror_holds_shows_its_diff_and_moves_the_lookup_checkout_there() {
+fn the_files_tab_of_a_head_the_mirror_holds_shows_its_diff_without_moving_the_checkout() {
     let calls = Setup::new("held");
     let mirrored = Mirrored::new("calls-held");
-    let whole = mirrored.read();
     calls.world.mirrors(&mirrored);
     calls.world.has_pr(Some(mirrored.head.clone()), "main");
 
     let files = calls.pr_files();
 
-    let at = LookupAt {
-        base: whole.base.clone(),
-        head: mirrored.head.clone(),
-    };
-    assert_eq!(calls.heard.look_ups(), [(calls.world.repository(), at)]);
+    assert_eq!(calls.heard.look_ups(), []);
     assert_eq!(calls.heard.asked(), ["python/cpython opened #7"]);
+    assert!(calls.opened.try_iter().next().is_none());
     let shown = serde_json::to_value(&files).unwrap();
     assert_eq!(
         (&shown["state"], &shown["head"], &shown["threads"]),
@@ -523,6 +529,126 @@ fn the_files_tab_of_a_head_the_mirror_holds_shows_its_diff_and_moves_the_lookup_
         "the diff's fields sit beside the state, as the window reads them"
     );
     calls.finish();
+}
+
+#[test]
+fn accepting_a_diff_moves_the_checkout_and_opens_the_language_servers_files_from_it() {
+    let calls = Setup::new("accept-diff");
+    let repository = calls.world.repository();
+    let base = CommitSha::parse(&"a".repeat(40)).unwrap();
+    let head = CommitSha::parse(&"b".repeat(40)).unwrap();
+    let files = ["Tools/shop.py", "Lib/os.py", "README.rst"].map(str::to_owned);
+
+    calls.work().accept_diff(AcceptedDiff {
+        sequence: 1,
+        repository: repository.clone(),
+        base: base.clone(),
+        head: head.clone(),
+        files: files.to_vec(),
+    });
+
+    let at = LookupAt {
+        base: base.clone(),
+        head: head.clone(),
+    };
+    assert_eq!(calls.heard.look_ups(), [(repository.clone(), at.clone())]);
+    assert_eq!(
+        calls.opened.try_iter().collect::<Vec<_>>(),
+        [(
+            repository,
+            at,
+            ["Tools/shop.py".to_owned(), "Lib/os.py".to_owned()].to_vec()
+        )]
+    );
+    calls.finish();
+}
+
+#[test]
+fn a_late_accepted_diff_cannot_move_the_checkout_or_the_language_servers_back() {
+    let calls = Setup::new("accept-diff-late");
+    let repository = calls.world.repository();
+    let sha = |letter: char| CommitSha::parse(&letter.to_string().repeat(40)).unwrap();
+    let (newer, older) = (
+        LookupAt {
+            base: sha('b'),
+            head: sha('c'),
+        },
+        LookupAt {
+            base: sha('a'),
+            head: sha('d'),
+        },
+    );
+
+    calls.work().accept_diff(AcceptedDiff {
+        sequence: 2,
+        repository: repository.clone(),
+        base: newer.base.clone(),
+        head: newer.head.clone(),
+        files: vec!["Lib/new.py".to_owned()],
+    });
+    calls.work().accept_diff(AcceptedDiff {
+        sequence: 1,
+        repository: repository.clone(),
+        base: older.base.clone(),
+        head: older.head.clone(),
+        files: vec!["Lib/old.py".to_owned()],
+    });
+
+    assert_eq!(
+        calls.heard.look_ups(),
+        [(repository.clone(), newer.clone())]
+    );
+    assert_eq!(
+        calls.opened.try_iter().collect::<Vec<_>>(),
+        [(repository, newer, vec!["Lib/new.py".to_owned()])]
+    );
+    calls.finish();
+}
+
+#[test]
+fn a_window_loaded_afresh_accepts_its_first_diff_again() {
+    let root = crate::testing::temp_path("calls-reload");
+    fs::create_dir_all(&root).unwrap();
+    let folders = crate::testing::one_folder(&root);
+    let settings = SettingsOwner::start(Ok(SettingsFiles::load(folders.clone())));
+    let (fetching, _session, heard, _headless) = handle_with_headless();
+    let db = OpenStore::new("calls-reload-store");
+    let parts = CallParts {
+        folders: Ok(folders),
+        settings,
+        definitions: no_servers(),
+    };
+    let calls = Calls::launched(
+        fetching,
+        (db.reader.clone(), db.unsent_writer.clone()),
+        shown(Account::Connecting).1,
+        parts,
+    );
+    let repository = RepositoryName::parse("python/cpython").unwrap();
+    let sha = |letter: char| CommitSha::parse(&letter.to_string().repeat(40)).unwrap();
+    let accept = |sequence, head| {
+        calls.accept_diff(AcceptedDiff {
+            sequence,
+            repository: repository.clone(),
+            base: sha('a'),
+            head: sha(head),
+            files: vec!["Lib/new.py".to_owned()],
+        });
+    };
+
+    accept(2, 'b');
+    calls.window_loaded();
+    accept(1, 'c');
+    db.close();
+
+    let at = |head| LookupAt {
+        base: sha('a'),
+        head: sha(head),
+    };
+    assert_eq!(
+        heard.look_ups(),
+        [(repository.clone(), at('b')), (repository.clone(), at('c'))]
+    );
 }
 
 #[test]

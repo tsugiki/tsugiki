@@ -12,6 +12,7 @@ vi.mock("$lib/data/bindings", async () => {
       openPullRequest: vi.fn(),
       closeItem: vi.fn(),
       pullRequestFiles: vi.fn(),
+      acceptDiff: vi.fn(),
       cloning: vi.fn(),
       mirrorStates: vi.fn(async () => []),
       mirrorsHeld: vi.fn(async () => false),

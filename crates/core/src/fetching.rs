@@ -994,7 +994,7 @@ impl Fetching {
         Queued(())
     }
 
-    /// The Files tab shows the diff between the ends in `at`, so `repository`'s **Lookup checkout** moves
+    /// The window accepted the diff between the ends in `at`, so `repository`'s **Lookup checkout** moves
     /// there, ahead of the Mirror worker's other work. A newer move replaces one still waiting.
     pub fn look_up(&self, repository: RepositoryName, at: LookupAt) {
         self.mirrors.look_up(repository, at);

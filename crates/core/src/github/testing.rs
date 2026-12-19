@@ -106,6 +106,64 @@ impl Transport for Scripted {
     }
 }
 
+/// A review thread comment as a write's selections return it. A comment in a pending review is pending,
+/// and one in any other review is submitted.
+pub fn written_comment(id: &str, review: &str, review_state: &str, body: &str) -> Value {
+    let state = if review_state == "PENDING" {
+        "PENDING"
+    } else {
+        "SUBMITTED"
+    };
+    json!({
+        "fullDatabaseId": id,
+        "state": state,
+        "pullRequestReview": { "id": review, "state": review_state },
+        "author": { "login": "octocat" },
+        "createdAt": "2026-11-04T10:00:00Z",
+        "bodyHTML": format!("<p>{body}</p>"),
+        "bodyText": body,
+        "isMinimized": false,
+        "minimizedReason": null,
+        "diffHunk": "@@ -1,2 +1,2 @@\n x = 1\n-y = 2\n+y = 3",
+    })
+}
+
+/// The parts of the review thread a write's selections return.
+pub struct WrittenThread<'a> {
+    pub id: &'a str,
+    pub review: &'a str,
+    pub review_state: &'a str,
+    pub head: &'a str,
+    pub subject: Value,
+}
+
+/// A review thread as a write's selections return it, with `subject`'s fields merged in.
+pub fn written_thread(thread: WrittenThread<'_>) -> Value {
+    let WrittenThread {
+        id,
+        review,
+        review_state,
+        head,
+        subject,
+    } = thread;
+    let mut thread = json!({
+        "id": id,
+        "isResolved": false,
+        "viewerCanResolve": false,
+        "viewerCanUnresolve": false,
+        "isOutdated": false,
+        "pullRequest": { "headRefOid": head },
+        "comments": {
+            "totalCount": 1,
+            "nodes": [written_comment("91", review, review_state, "A note")],
+        },
+    });
+    for (key, value) in subject.as_object().unwrap() {
+        thread[key] = value.clone();
+    }
+    thread
+}
+
 /// `python/cpython`, writable, with the Issue whose ID is `I_1`, which [`a_comment`] goes to. Only the core's
 /// own tests get one, so no other crate holds a `WritableRepository` that no settings or store vouched for.
 #[cfg(test)]

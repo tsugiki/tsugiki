@@ -44,7 +44,7 @@ pub enum Asking {
         repository: RepositoryName,
         number: u32,
     },
-    /// A review thread of a PR that the user asked to resolve or unresolve (#399).
+    /// A review thread write on a PR: a resolve, unresolve, new thread or reply (#399, #400).
     Thread {
         repository: RepositoryName,
         number: u32,

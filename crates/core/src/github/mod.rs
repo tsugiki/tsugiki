@@ -31,6 +31,7 @@ use serde_json::{Value, json};
 use time::{Date, Duration, OffsetDateTime};
 
 use crate::error::{Error, ErrorKind};
+use crate::facts::pull_request_content::{NewThreadTarget, Side};
 use crate::github::clock::{GitHubClock, skew_warning};
 use crate::github::gate::{Gate, Hold};
 use crate::github::in_flight::{AnnounceInFlight, Asking};
@@ -42,7 +43,7 @@ use crate::repository::{
     FoundRepository, RepositoryCounts, RepositoryName, Visibility, WINDOW_DAYS,
 };
 use crate::token::{Token, TokenFrom, TokenKind, WriteScope};
-use tsugiki_token::NodeId;
+use tsugiki_token::{DiffSide, NodeId, ReviewLine, ReviewThreadTarget};
 pub use tsugiki_token::{IssueCloseReason, RestPath, Selection, Write};
 
 /// A write to an Issue or a PR, short of the item's ID, which [`Write`] names it by. The client takes the ID
@@ -73,6 +74,16 @@ pub enum ToItem {
     UnmarkFileAsViewed {
         path: String,
     },
+    /// Adds a review thread at `target` to the PR's Pending review, or starts one.
+    AddReviewThread {
+        target: NewThreadTarget,
+        body: String,
+    },
+    /// Adds a reply to review thread `thread`.
+    AddReviewThreadReply {
+        thread: NodeId,
+        body: String,
+    },
 }
 
 impl ToItem {
@@ -92,7 +103,45 @@ impl ToItem {
                 pull_request: subject,
                 path,
             },
+            Self::AddReviewThread { target, body } => Write::AddPullRequestReviewThread {
+                pull_request: subject,
+                target: review_target(target),
+                body,
+            },
+            Self::AddReviewThreadReply { thread, body } => {
+                Write::AddPullRequestReviewThreadReply { thread, body }
+            }
         }
+    }
+}
+
+fn review_side(side: Side) -> DiffSide {
+    match side {
+        Side::Left => DiffSide::Left,
+        Side::Right => DiffSide::Right,
+    }
+}
+
+fn review_target(target: NewThreadTarget) -> ReviewThreadTarget {
+    match target {
+        NewThreadTarget::File { path } => ReviewThreadTarget::File { path },
+        NewThreadTarget::Line {
+            path,
+            side,
+            line,
+            start,
+            ..
+        } => ReviewThreadTarget::Line {
+            path,
+            start: start.map(|start| ReviewLine {
+                side: review_side(start.side),
+                line: start.line,
+            }),
+            end: ReviewLine {
+                side: review_side(side),
+                line,
+            },
+        },
     }
 }
 

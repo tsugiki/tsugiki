@@ -376,6 +376,36 @@ impl NodeId {
     }
 }
 
+/// A side of a PR's diff that a review thread's line counts on, as GitHub's `DiffSide` names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum DiffSide {
+    /// The merge base's.
+    Left,
+    /// The head's.
+    Right,
+}
+
+/// One end of a review thread's line or line range: its side and line number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReviewLine {
+    pub side: DiffSide,
+    pub line: u32,
+}
+
+/// The place of a new review thread: a line or range of one diff hunk, or a whole file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReviewThreadTarget {
+    /// A line or a range of lines, with the start when the thread spans more than one line.
+    Line {
+        path: String,
+        start: Option<ReviewLine>,
+        end: ReviewLine,
+    },
+    /// The whole file.
+    File { path: String },
+}
+
 /// A write to GitHub that [`Https::post_write`] may send: one variant per mutation, each with typed inputs.
 /// The crate holds each mutation's text, so nothing outside it can send a mutation that isn't listed here,
 /// and the README has a row for each.
@@ -398,6 +428,14 @@ pub enum Write {
     MarkFileAsViewed { pull_request: NodeId, path: String },
     /// Takes the Viewed mark off a file of a PR.
     UnmarkFileAsViewed { pull_request: NodeId, path: String },
+    /// Adds a thread to the user's Pending review on a PR, without naming a review.
+    AddPullRequestReviewThread {
+        pull_request: NodeId,
+        target: ReviewThreadTarget,
+        body: String,
+    },
+    /// Adds a reply to an existing review thread, without naming a review.
+    AddPullRequestReviewThreadReply { thread: NodeId, body: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -452,6 +490,16 @@ const UNMARK_FILE_AS_VIEWED: Mutation = Mutation {
     input: "UnmarkFileAsViewedInput",
     field: "unmarkFileAsViewed",
 };
+const ADD_PULL_REQUEST_REVIEW_THREAD: Mutation = Mutation {
+    operation: "AddPullRequestReviewThread",
+    input: "AddPullRequestReviewThreadInput",
+    field: "addPullRequestReviewThread",
+};
+const ADD_PULL_REQUEST_REVIEW_THREAD_REPLY: Mutation = Mutation {
+    operation: "AddPullRequestReviewThreadReply",
+    input: "AddPullRequestReviewThreadReplyInput",
+    field: "addPullRequestReviewThreadReply",
+};
 
 impl Write {
     /// The name of the write's operation, by which the core logs the write and finds its recording.
@@ -496,6 +544,68 @@ impl Write {
             | Self::UnmarkFileAsViewed { pull_request, path } => {
                 serde_json::json!({ "input": { "pullRequestId": pull_request, "path": path } })
             }
+            Self::AddPullRequestReviewThread {
+                pull_request,
+                target,
+                body,
+            } => {
+                #[derive(Serialize)]
+                #[serde(rename_all = "camelCase")]
+                struct LineInput<'a> {
+                    pull_request_id: &'a NodeId,
+                    path: &'a str,
+                    body: &'a str,
+                    line: u32,
+                    side: DiffSide,
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    start_line: Option<u32>,
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    start_side: Option<DiffSide>,
+                }
+                #[derive(Serialize)]
+                #[serde(rename_all = "camelCase")]
+                struct FileInput<'a> {
+                    pull_request_id: &'a NodeId,
+                    path: &'a str,
+                    body: &'a str,
+                    subject_type: &'static str,
+                }
+                match target {
+                    ReviewThreadTarget::Line { path, start, end } => serde_json::json!({
+                        "input": LineInput {
+                            pull_request_id: pull_request,
+                            path,
+                            body,
+                            line: end.line,
+                            side: end.side,
+                            start_line: start.map(|start| start.line),
+                            start_side: start.map(|start| start.side),
+                        }
+                    }),
+                    ReviewThreadTarget::File { path } => serde_json::json!({
+                        "input": FileInput {
+                            pull_request_id: pull_request,
+                            path,
+                            body,
+                            subject_type: "FILE",
+                        }
+                    }),
+                }
+            }
+            Self::AddPullRequestReviewThreadReply { thread, body } => {
+                #[derive(Serialize)]
+                #[serde(rename_all = "camelCase")]
+                struct ReplyInput<'a> {
+                    pull_request_review_thread_id: &'a NodeId,
+                    body: &'a str,
+                }
+                serde_json::json!({
+                    "input": ReplyInput {
+                        pull_request_review_thread_id: thread,
+                        body,
+                    }
+                })
+            }
         }
     }
 
@@ -516,6 +626,8 @@ impl Write {
             Self::UnresolveReviewThread { .. } => &UNRESOLVE_REVIEW_THREAD,
             Self::MarkFileAsViewed { .. } => &MARK_FILE_AS_VIEWED,
             Self::UnmarkFileAsViewed { .. } => &UNMARK_FILE_AS_VIEWED,
+            Self::AddPullRequestReviewThread { .. } => &ADD_PULL_REQUEST_REVIEW_THREAD,
+            Self::AddPullRequestReviewThreadReply { .. } => &ADD_PULL_REQUEST_REVIEW_THREAD_REPLY,
         }
     }
 }

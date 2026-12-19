@@ -2,7 +2,7 @@ use time::OffsetDateTime;
 
 use crate::facts::CommitSha;
 use crate::facts::issue_content::{Comment, CommentId, IssueComment, IssueContent};
-use crate::facts::pull_request_content::{Side, ThreadId};
+use crate::facts::pull_request_content::{NewThreadStart, NewThreadTarget, Side, ThreadId};
 use crate::facts::pull_requests::NodeId;
 use crate::facts::unsent::{
     DraftId, PendingCommentCheck, SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision, UnsentState,
@@ -33,6 +33,13 @@ fn comment(id: u64, html: &str) -> IssueComment {
 fn all_composer_places_and_repositories_stay_separate_across_restarts() {
     let (path, _folder) = temp_database("unsent-places");
     let head = CommitSha::parse("0123abc").unwrap();
+    let line_target = |start: Option<NewThreadStart>| NewThreadTarget::Line {
+        path: "Lib/ast.py".to_owned(),
+        side: Side::Right,
+        line: 45,
+        start,
+        head: head.clone(),
+    };
     let places = [
         (
             UnsentKey::conversation(cpython(), 42),
@@ -43,39 +50,52 @@ fn all_composer_places_and_repositories_stay_separate_across_restarts() {
             "gcmon #42 conversation",
         ),
         (
-            UnsentKey {
-                repository: cpython(),
-                place: UnsentPlace::Reply {
-                    thread: ThreadId::new("PRRT_1"),
-                },
-            },
+            UnsentKey::reply(cpython(), 42, ThreadId::new("PRRT_1")),
             "reply body",
         ),
         (
-            UnsentKey {
-                repository: cpython(),
-                place: UnsentPlace::NewThread {
-                    path: "Lib/ast.py".to_owned(),
+            UnsentKey::reply(cpython(), 43, ThreadId::new("PRRT_1")),
+            "reply on another PR",
+        ),
+        (
+            UnsentKey::new_thread(
+                cpython(),
+                42,
+                line_target(Some(NewThreadStart {
                     side: Side::Right,
-                    line: 45,
-                    start_line: Some(40),
-                    head: head.clone(),
-                },
-            },
+                    line: 40,
+                })),
+            ),
             "range thread body",
         ),
         (
-            UnsentKey {
-                repository: cpython(),
-                place: UnsentPlace::NewThread {
-                    path: "Lib/ast.py".to_owned(),
-                    side: Side::Right,
-                    line: 45,
-                    start_line: None,
-                    head,
-                },
-            },
+            UnsentKey::new_thread(
+                cpython(),
+                42,
+                line_target(Some(NewThreadStart {
+                    side: Side::Left,
+                    line: 40,
+                })),
+            ),
+            "mixed-side range body",
+        ),
+        (
+            UnsentKey::new_thread(cpython(), 42, line_target(None)),
             "single line body",
+        ),
+        (
+            UnsentKey::new_thread(
+                cpython(),
+                42,
+                NewThreadTarget::File {
+                    path: "Lib/ast.py".to_owned(),
+                },
+            ),
+            "file thread body",
+        ),
+        (
+            UnsentKey::new_thread(cpython(), 43, line_target(None)),
+            "single line on another PR",
         ),
         (
             UnsentKey {

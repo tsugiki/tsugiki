@@ -78,6 +78,96 @@ impl ThreadId {
     }
 }
 
+/// The first line of a review thread's range, which can sit on either side of the diff.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct NewThreadStart {
+    pub side: Side,
+    pub line: u32,
+}
+
+/// A new review thread's place: a line or range of one diff hunk, or a whole file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum NewThreadTarget {
+    /// The whole file.
+    File { path: String },
+    /// A line, or a range that starts at `start` when present.
+    Line {
+        path: String,
+        side: Side,
+        line: u32,
+        #[serde(default)]
+        start: Option<NewThreadStart>,
+        /// The PR head the line counts in, which #401 uses to remap it if the head moves.
+        #[specta(type = String)]
+        head: CommitSha,
+    },
+}
+
+impl NewThreadTarget {
+    /// The reason GitHub can't anchor this target before Tsugiki sends anything, if it can't.
+    pub fn refusal(&self) -> Option<&'static str> {
+        let (path, side, line, start) = match self {
+            Self::File { path } => {
+                return path
+                    .trim()
+                    .is_empty()
+                    .then_some("A review thread needs a file path.");
+            }
+            Self::Line {
+                path,
+                side,
+                line,
+                start,
+                ..
+            } => (path, *side, *line, *start),
+        };
+        if path.trim().is_empty() {
+            return Some("A review thread needs a file path.");
+        }
+        if line == 0 || i32::try_from(line).is_err() {
+            return Some("A review thread's line must be between 1 and 2147483647.");
+        }
+        if let Some(start) = start {
+            if start.line == 0 || i32::try_from(start.line).is_err() {
+                return Some("A review thread's start line must be between 1 and 2147483647.");
+            }
+            // Lines on different sides count apart, so only a same-side range can be reversed by its
+            // numbers.
+            if start.side == side && start.line > line {
+                return Some("A review thread's range must start at or before its end line.");
+            }
+        }
+        None
+    }
+}
+
+/// GitHub's node ID and state of the Review that a review thread write landed in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewRef {
+    pub id: NodeId,
+    pub state: ReviewState,
+}
+
+/// The facts GitHub returned when it accepted a review thread write, which the Store commits and #732's
+/// read-back can save again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AcceptedReviewWrite {
+    /// A new thread, in the Review `review` names.
+    NewThread {
+        thread: ThreadLine,
+        review: ReviewRef,
+        head: CommitSha,
+    },
+    /// A reply in existing thread `thread`, in Review `review`.
+    Reply {
+        thread: ThreadId,
+        comment: ThreadComment,
+        review: ReviewRef,
+        head: CommitSha,
+    },
+}
+
 /// A thread's subject: a whole file, or a line on one side of the diff.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]

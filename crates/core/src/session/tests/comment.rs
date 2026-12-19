@@ -3,8 +3,6 @@
 use super::*;
 use crate::facts::unsent::{SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision, UnsentState};
 use crate::fetching::{CloseAction, WriteAction};
-use crate::github::{Selection, Write};
-use crate::read_only::WritableRepository;
 
 const WAIT: Duration = Duration::from_secs(5);
 const POSTED: &str = "2026-11-01T09:00:00Z";
@@ -461,27 +459,10 @@ fn a_read_back_error_blocks_a_second_write_of_the_same_kind() {
     }
 }
 
-struct ReplayedComment(Replayer);
-
-impl Transport for ReplayedComment {
-    fn post(&self, _token: &Token, _request: &Request<'_>) -> Result<Reply, Unreachable> {
-        signed_in()
-    }
-
-    fn write(
-        &self,
-        token: &Token,
-        target: &WritableRepository,
-        sent: (&Write, Selection<'_>),
-    ) -> Result<Reply, Unreachable> {
-        self.0.write(token, target, sent)
-    }
-}
-
 #[test]
 fn replays_the_comment_selected_by_the_live_recording() {
     let (folders, _folder) = seeded_for_writes("comment-replay");
-    let transport = ReplayedComment(Replayer::new(recordings()));
+    let transport = ReplayedWrites(Replayer::new(recordings()));
     let session = Session::start(
         quiet_board(),
         Ok(folders),

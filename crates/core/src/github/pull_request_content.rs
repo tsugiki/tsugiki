@@ -34,6 +34,12 @@ pub(crate) const THREAD_STATE: Selection<'static> = Selection {
     fragments: THREAD_STATE_FRAGMENT,
 };
 
+/// The payload of a mutation that marks a file Viewed or takes the mark off.
+pub(crate) const FILE_VIEWED: Selection<'static> = Selection {
+    payload: "{ pullRequest { id headRefOid } }",
+    fragments: "",
+};
+
 /// The Reviews, threads, and first page of files the Conversation reads beside the comments. The last 100
 /// Reviews and the last 100 threads, with the first 100 comments of each, cost GitHub about 104 requests:
 /// one point (ADR 0015). GitHub counts a request for each thread's comments, however many it gives. Each
@@ -606,6 +612,93 @@ impl GitHub {
                 ErrorKind::NotFound,
                 "GitHub no longer returns this review thread.",
             )),
+        }
+    }
+}
+
+/// GitHub's answer to a mutation that marks a file Viewed or takes the mark off.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ViewedAnswer {
+    mark_file_as_viewed: Option<ViewedPayload>,
+    unmark_file_as_viewed: Option<ViewedPayload>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ViewedPayload {
+    pull_request: Option<ViewedPullRequest>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ViewedPullRequest {
+    id: String,
+    head_ref_oid: CommitSha,
+}
+
+impl ViewedAnswer {
+    /// The PR the answer says the mark changed on, and its head, or why the answer didn't confirm it.
+    pub(crate) fn pull_request(&self) -> Result<(&str, &CommitSha), Error> {
+        self.mark_file_as_viewed
+            .as_ref()
+            .or(self.unmark_file_as_viewed.as_ref())
+            .and_then(|payload| payload.pull_request.as_ref())
+            .map(|pull_request| (pull_request.id.as_str(), &pull_request.head_ref_oid))
+            .ok_or_else(|| Error::new(ErrorKind::QueryRefused, "GitHub returned no pull request."))
+    }
+}
+
+impl GitHub {
+    /// Reads file `path`'s Viewed state on PR `number` and the PR's head, after a write whose outcome was
+    /// unknown (#583).
+    pub(crate) fn read_back_file_viewed(
+        &self,
+        repository: &RepositoryName,
+        number: u32,
+        path: &str,
+    ) -> Result<(CommitSha, Viewed), Error> {
+        const MAX_HEAD_MOVES: u32 = 8;
+        let first = self.pull_request_files_page(repository, number, None)?;
+        let mut page = first;
+        let mut walk = ViewedWalk {
+            head: page.head.clone(),
+            files: BTreeMap::new(),
+            after: None,
+            seen: HashSet::new(),
+        };
+        let mut head_moves = 0;
+        loop {
+            if let Some(state) = page.files.get(path) {
+                return Ok((page.head.clone(), *state));
+            }
+            let next = match walk.advance(page) {
+                Advance::More(next) => next,
+                Advance::Done(_) => {
+                    return Err(Error::new(
+                        ErrorKind::NotFound,
+                        "GitHub no longer lists this file on the PR.",
+                    ));
+                }
+                Advance::Stopped => {
+                    return Err(Error::new(
+                        ErrorKind::QueryRefused,
+                        "GitHub repeated a page cursor of the PR's files.",
+                    ));
+                }
+            };
+            if next.after.is_none() {
+                head_moves += 1;
+                if head_moves > MAX_HEAD_MOVES {
+                    return Err(Error::new(
+                        ErrorKind::QueryRefused,
+                        "GitHub kept moving the PR's head while its files were read.",
+                    ));
+                }
+            }
+            let after = next.after.clone();
+            walk = next;
+            page = self.pull_request_files_page(repository, number, after.as_deref())?;
         }
     }
 

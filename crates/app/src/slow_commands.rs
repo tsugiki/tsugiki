@@ -22,7 +22,7 @@ use tsugiki_core::definitions::{Answer, Index, ServerName, SymbolOccurrence, Wai
 use tsugiki_core::diff::{DiffRow, HeadLine};
 use tsugiki_core::error::{Error, ErrorKind};
 use tsugiki_core::facts::activity::{ActionHistory, ActionHistoryPage, ShowMuted};
-use tsugiki_core::facts::pull_request_content::{ThreadAction, ThreadId};
+use tsugiki_core::facts::pull_request_content::{ThreadAction, ThreadId, ViewedAction};
 use tsugiki_core::facts::unsent::{UnsentKey, UnsentRevision};
 use tsugiki_core::filters::{FilterName, FilterQuery};
 use tsugiki_core::highlight::Span;
@@ -128,6 +128,35 @@ pub(crate) async fn post_comment(
     })
     .await?;
     Ok(submitted_at)
+}
+
+/// Marks a file of a PR Viewed, or takes the mark off, and waits for GitHub and the Store off the window's
+/// thread (#583).
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn set_file_viewed(
+    input: FileViewedInput,
+    checking: Channel<bool>,
+    calls: State<'_, Calls>,
+) -> Result<(), Error> {
+    let submitted_at = SubmittedAt::now();
+    let calls = calls.inner().clone();
+    check_aside(move || {
+        calls.set_file_viewed(
+            (input.repository, input.number),
+            (input.path, input.action, submitted_at),
+            Some(tell_checking(checking)),
+        )
+    })
+    .await
+}
+
+#[derive(serde::Deserialize, specta::Type)]
+pub(crate) struct FileViewedInput {
+    repository: RepositoryName,
+    number: u32,
+    path: String,
+    action: ViewedAction,
 }
 
 fn tell_checking(checking: Channel<bool>) -> Box<dyn FnOnce() + Send> {

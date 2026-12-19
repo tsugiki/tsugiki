@@ -136,6 +136,13 @@ export const KEYMAP = [
     "context": "diff"
   },
   {
+    "action": "toggle_viewed",
+    "title": "Toggle Viewed",
+    "key": "ctrl+k v",
+    "mac_key": null,
+    "context": "diff"
+  },
+  {
     "action": "toggle_rail_files",
     "title": "Files in the Rail",
     "key": "ctrl+k f",

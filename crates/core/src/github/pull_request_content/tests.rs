@@ -747,6 +747,120 @@ fn the_same_file_cursor_twice_stops_the_walk() {
 }
 
 #[test]
+fn a_viewed_read_back_finds_the_file_across_pages() {
+    let head = "1111111111111111111111111111111111111111";
+    let (script, asked) = Scripted::new(vec![
+        files_page(
+            head,
+            viewed(&[("a.py", "UNVIEWED")]),
+            Some("c1"),
+            RATE_LIMIT,
+        ),
+        files_page(head, viewed(&[("b.py", "VIEWED")]), None, RATE_LIMIT),
+    ]);
+    let github = github(script);
+
+    let (read_head, state) = github.read_back_file_viewed(&cpython(), 7, "b.py").unwrap();
+
+    assert_eq!(read_head.as_str(), head);
+    assert_eq!(state, Viewed::Viewed);
+    let asked: Vec<_> = asked.try_iter().collect();
+    assert_eq!(asked.len(), 2);
+    assert_eq!(asked[0].0, "FetchPullRequestFiles");
+    assert_eq!(asked[1].0, "FetchPullRequestFiles");
+    assert_eq!(asked[0].1["after"], Value::Null);
+    assert_eq!(asked[1].1["after"], json!("c1"));
+}
+
+#[test]
+fn a_viewed_read_back_without_the_file_is_not_found() {
+    let head = "1111111111111111111111111111111111111111";
+    let (script, _asked) = Scripted::new(vec![files_page(
+        head,
+        viewed(&[("a.py", "UNVIEWED")]),
+        None,
+        RATE_LIMIT,
+    )]);
+
+    let problem = github(script)
+        .read_back_file_viewed(&cpython(), 7, "gone.py")
+        .unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::NotFound);
+}
+
+#[test]
+fn a_viewed_read_back_that_finds_the_same_cursor_twice_stops() {
+    let head = "1111111111111111111111111111111111111111";
+    let (script, _asked) = Scripted::new(vec![
+        files_page(
+            head,
+            viewed(&[("a.py", "UNVIEWED")]),
+            Some("c1"),
+            RATE_LIMIT,
+        ),
+        files_page(
+            head,
+            viewed(&[("a.py", "UNVIEWED")]),
+            Some("c1"),
+            RATE_LIMIT,
+        ),
+    ]);
+
+    let problem = github(script)
+        .read_back_file_viewed(&cpython(), 7, "b.py")
+        .unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::QueryRefused);
+    assert_eq!(
+        problem.message,
+        "GitHub repeated a page cursor of the PR's files."
+    );
+}
+
+#[test]
+fn a_viewed_read_back_that_keeps_seeing_a_moving_head_stops() {
+    let heads = [
+        "1111111111111111111111111111111111111111",
+        "2222222222222222222222222222222222222222",
+    ];
+    let mut replies = Vec::new();
+    for at in 0..10 {
+        let cursor = format!("c{at}");
+        replies.push(files_page(
+            heads[at % heads.len()],
+            viewed(&[("a.py", "UNVIEWED")]),
+            Some(&cursor),
+            RATE_LIMIT,
+        ));
+    }
+    let (script, _asked) = Scripted::new(replies);
+
+    let problem = github(script)
+        .read_back_file_viewed(&cpython(), 7, "b.py")
+        .unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::QueryRefused);
+    assert_eq!(
+        problem.message,
+        "GitHub kept moving the PR's head while its files were read."
+    );
+}
+
+#[test]
+fn recorded_viewed_mutation_answers_name_the_fixture_pr() {
+    for file in ["MarkFileAsViewed.json", "UnmarkFileAsViewed.json"] {
+        let text = std::fs::read_to_string(crate::testing::recordings().join(file)).unwrap();
+        let recording: Value = serde_json::from_str(&text).unwrap();
+        let answer: ViewedAnswer =
+            serde_json::from_value(recording["body"]["data"].clone()).unwrap();
+        let (id, head) = answer.pull_request().unwrap();
+        assert_eq!(id, "PR_kwDOVfKsgM8AAAABSrOHKQ", "{file}");
+        assert!(head.as_str().len() == 40, "{file}");
+    }
+}
+
+#[test]
 fn recordings_of_the_fixture_pr_read_each_viewed_state() {
     let repository = RepositoryName::parse("tsugiki/tsugiki").unwrap();
     for (state, expected) in [

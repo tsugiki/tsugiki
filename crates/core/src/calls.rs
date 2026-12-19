@@ -20,7 +20,7 @@ use crate::disk::FolderSize;
 use crate::error::{Error, ErrorKind};
 use crate::facts::CommitSha;
 use crate::facts::activity::{ActionHistory, ActionHistoryPage, ItemKey, ShowMuted};
-use crate::facts::pull_request_content::{ThreadAction, ThreadId, Viewed};
+use crate::facts::pull_request_content::{ThreadAction, ThreadId, Viewed, ViewedAction};
 use crate::facts::pull_requests::HeadInMirror;
 use crate::facts::unsent::{COMMENT_BODY_MAX_BYTES, UnsentKey, UnsentRevision};
 pub use crate::fetching::{
@@ -563,6 +563,18 @@ impl Calls {
     ) -> Result<(), Error> {
         self.fetching
             .change_thread(item, (thread, action, submitted_at.at()), checking)
+    }
+
+    /// Marks file `path` of PR `number` Viewed, or takes the mark off, and waits until the Store has kept
+    /// GitHub's answer (#583).
+    pub fn set_file_viewed(
+        &self,
+        item: (RepositoryName, u32),
+        (path, action, submitted_at): (String, ViewedAction, SubmittedAt),
+        checking: Option<Box<dyn FnOnce() + Send>>,
+    ) -> Result<(), Error> {
+        self.fetching
+            .change_viewed(item, (path, action, submitted_at.at()), checking)
     }
 
     /// Refreshes the open Repository now.

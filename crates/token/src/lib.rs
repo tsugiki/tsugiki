@@ -394,6 +394,10 @@ pub enum Write {
     ResolveReviewThread { thread: NodeId },
     /// Unresolves a review thread.
     UnresolveReviewThread { thread: NodeId },
+    /// Marks a file of a PR as Viewed.
+    MarkFileAsViewed { pull_request: NodeId, path: String },
+    /// Takes the Viewed mark off a file of a PR.
+    UnmarkFileAsViewed { pull_request: NodeId, path: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -438,6 +442,16 @@ const UNRESOLVE_REVIEW_THREAD: Mutation = Mutation {
     input: "UnresolveReviewThreadInput",
     field: "unresolveReviewThread",
 };
+const MARK_FILE_AS_VIEWED: Mutation = Mutation {
+    operation: "MarkFileAsViewed",
+    input: "MarkFileAsViewedInput",
+    field: "markFileAsViewed",
+};
+const UNMARK_FILE_AS_VIEWED: Mutation = Mutation {
+    operation: "UnmarkFileAsViewed",
+    input: "UnmarkFileAsViewedInput",
+    field: "unmarkFileAsViewed",
+};
 
 impl Write {
     /// The name of the write's operation, by which the core logs the write and finds its recording.
@@ -478,6 +492,10 @@ impl Write {
             Self::ResolveReviewThread { thread } | Self::UnresolveReviewThread { thread } => {
                 serde_json::json!({ "input": { "threadId": thread } })
             }
+            Self::MarkFileAsViewed { pull_request, path }
+            | Self::UnmarkFileAsViewed { pull_request, path } => {
+                serde_json::json!({ "input": { "pullRequestId": pull_request, "path": path } })
+            }
         }
     }
 
@@ -496,6 +514,8 @@ impl Write {
             Self::ClosePullRequest { .. } => &CLOSE_PULL_REQUEST,
             Self::ResolveReviewThread { .. } => &RESOLVE_REVIEW_THREAD,
             Self::UnresolveReviewThread { .. } => &UNRESOLVE_REVIEW_THREAD,
+            Self::MarkFileAsViewed { .. } => &MARK_FILE_AS_VIEWED,
+            Self::UnmarkFileAsViewed { .. } => &UNMARK_FILE_AS_VIEWED,
         }
     }
 }

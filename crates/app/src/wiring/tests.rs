@@ -518,6 +518,41 @@ fn a_thread_resolution_goes_to_the_session_and_back_with_its_error() {
 }
 
 #[test]
+fn a_file_viewed_change_goes_to_the_session_and_back_with_its_error() {
+    let (folders, _root) = temp_folders("wired-file-viewed");
+    let wired = Wired::start(Ok(folders), no_network());
+
+    let mark = wired.ask(
+        "set_file_viewed",
+        json!({
+            "input": {
+                "repository": CPYTHON,
+                "number": 12,
+                "path": "src/lib.rs",
+                "action": "mark"
+            },
+            "checking": "__CHANNEL__:15"
+        }),
+    );
+    let unmark = wired.ask(
+        "set_file_viewed",
+        json!({
+            "input": {
+                "repository": CPYTHON,
+                "number": 12,
+                "path": "src/lib.rs",
+                "action": "unmark"
+            },
+            "checking": "__CHANNEL__:16"
+        }),
+    );
+    drop(wired.stop());
+
+    assert_eq!(mark.unwrap_err()["kind"], "conflict");
+    assert_eq!(unmark.unwrap_err()["kind"], "conflict");
+}
+
+#[test]
 fn unsent_text_restores_per_conversation_and_repository_across_restart() {
     let (folders, _root) = temp_folders("wired-unsent-restart");
     let cpython = RepositoryName::parse(CPYTHON).unwrap();

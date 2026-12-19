@@ -1,0 +1,15 @@
+{
+  "body": {
+    "data": {
+      "unmarkFileAsViewed": {
+        "pullRequest": {
+          "headRefOid": "8ca3cddf0d72a1dd64ae9978ab6bad133f24695d",
+          "id": "PR_kwDOVfKsgM8AAAABSrOHKQ"
+        }
+      }
+    }
+  },
+  "query": "mutation UnmarkFileAsViewed($input: UnmarkFileAsViewedInput!) { unmarkFileAsViewed(input: $input) { pullRequest { id headRefOid } } }",
+  "reset": 1797632307,
+  "status": 200
+}

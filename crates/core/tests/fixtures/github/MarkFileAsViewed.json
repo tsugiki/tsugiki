@@ -1,0 +1,15 @@
+{
+  "body": {
+    "data": {
+      "markFileAsViewed": {
+        "pullRequest": {
+          "headRefOid": "8ca3cddf0d72a1dd64ae9978ab6bad133f24695d",
+          "id": "PR_kwDOVfKsgM8AAAABSrOHKQ"
+        }
+      }
+    }
+  },
+  "query": "mutation MarkFileAsViewed($input: MarkFileAsViewedInput!) { markFileAsViewed(input: $input) { pullRequest { id headRefOid } } }",
+  "reset": 1797632307,
+  "status": 200
+}

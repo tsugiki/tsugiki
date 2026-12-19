@@ -47,6 +47,7 @@ import {
   type Span,
   type Unfetched,
   type Viewed,
+  type ViewedAction,
   type Waiting,
   type YourReview,
 } from "$lib/data/bindings";
@@ -77,6 +78,7 @@ import { HitCode, type CodePick } from "./hit-code.svelte";
 import { HighlightState } from "./highlights.svelte";
 import { type Answer as CommandAnswer, ask } from "./answer";
 import { hud, type Jump, type JumpTimer } from "./hud.svelte";
+import { setFileViewed } from "./item-write";
 import type { PanesState } from "./panes.svelte";
 import {
   noDefinitionMs,
@@ -104,6 +106,7 @@ import {
   type Side,
 } from "./pick";
 import { waitForSpans } from "./spans-wait";
+import type { RepositoryState } from "./repository-state.svelte";
 
 export type PrFiles = PrFiles_Serialize;
 export type DiffFile = DiffFile_Serialize;
@@ -396,6 +399,17 @@ export class PrFilesState {
   /** Whether the user collapsed or opened each file they toggled, by its place among the files, which wins
    * over how the file starts. */
   #chosen = new SvelteMap<number, boolean>();
+  /** Viewed marks the user changed, by path, shown while GitHub answers and until a newer core answer
+   * comes. A refusal removes the mark again. */
+  #viewedMarks = new SvelteMap<string, Viewed>();
+  /** Files whose Viewed change is being sent, by path. */
+  #viewedSending = new SvelteSet<string>();
+  /** For each accepted Viewed change by path, the question number the tab had asked when it was accepted,
+   * so a core answer to an older question doesn't replace the mark. */
+  #viewedAccepted = new SvelteMap<string, number>();
+  /** The diff's change count, so an answer to a change for an older diff doesn't touch this one's Viewed
+   * marks. */
+  #epoch = 0;
   /** What the check found changed since the user's Review, while the PR view says it's a Stale review the
    * check could run on: the head it read, and the paths it named, each with whether only in whitespace. The
    * map is made anew with each verdict, so it needn't be reactive itself. */
@@ -660,6 +674,9 @@ export class PrFilesState {
       this.#spans.clear();
       this.#asked.clear();
       this.#chosen.clear();
+      this.#viewedMarks.clear();
+      this.#viewedAccepted.clear();
+      this.#epoch += 1;
       this.#lines.clear();
       this.#held.clear();
       this.#lengths.clear();
@@ -687,6 +704,7 @@ export class PrFilesState {
     // The threads the tab showed with the same diff, whose lines it has opened.
     const before = anew ? [] : this.threads;
     this.view = answer;
+    this.#reconcileViewed(question, answer);
     // The newer diff shows the same file, wherever it lists it.
     if (anew && this.#page !== undefined) this.#page = this.pages.carried(this.#page, pagesBefore);
     this.#noteScreen();
@@ -1126,12 +1144,106 @@ export class PrFilesState {
   }
 
   /** GitHub's Viewed state of the file at `file` among the diff's files, when the stored snapshot matches
-   * the diff's head (#582). Nothing while Tsugiki has no complete snapshot for that head. */
+   * the diff's head (#582). A change the user made shows at once, until GitHub's answer or a newer
+   * core answer says otherwise. Nothing while Tsugiki has no complete snapshot for that head. */
   viewedOf(file: number): Viewed | undefined {
     const view = this.view;
-    return view?.state === "ready" && this.heldBack === undefined
-      ? (view.viewed?.[file] ?? undefined)
-      : undefined;
+    if (view?.state !== "ready" || this.heldBack !== undefined) return undefined;
+    const shown = view.files[file];
+    if (shown === undefined) return undefined;
+    return this.#viewedMarks.get(shown.path) ?? view.viewed?.[file] ?? undefined;
+  }
+
+  /** Whether a Viewed change for file `file` is being sent. */
+  viewedPending(file: number): boolean {
+    const view = this.view;
+    const path = view?.state === "ready" ? view.files[file]?.path : undefined;
+    return path !== undefined && this.#viewedSending.has(path);
+  }
+
+  /** Changes the Viewed mark of the file at `file` among the diff's files. Ticking collapses the file at
+   * once, and if its header sat above the viewport, scrolls it to the top. Unticking opens it. A refusal
+   * takes the mark back and opens the file. */
+  toggleViewed(file: number, repositoryState?: RepositoryState) {
+    const view = this.view;
+    if (
+      view?.state !== "ready" ||
+      this.heldBack !== undefined ||
+      (repositoryState?.read_only.length ?? 0) > 0 ||
+      repositoryState?.connection === "offline"
+    )
+      return;
+    const shown = view.files[file];
+    const viewed = this.viewedOf(file);
+    if (shown === undefined || viewed === undefined || this.#viewedSending.has(shown.path)) return;
+    const action: ViewedAction = viewed === "viewed" ? "unmark" : "mark";
+    const mark: Viewed = action === "mark" ? "viewed" : "unviewed";
+    const epoch = this.#epoch;
+    this.#viewedMarks.set(shown.path, mark);
+    this.#viewedAccepted.delete(shown.path);
+    this.#viewedSending.add(shown.path);
+    if (action === "mark") this.#collapseViewed(view, file);
+    else this.#openViewed(view, file);
+    void this.#sendViewed(shown.path, action, epoch);
+  }
+
+  /** Changes the Viewed mark of the file at the top of the Files tab's viewport, when there is one. */
+  toggleViewedAtTop(repositoryState?: RepositoryState) {
+    const file = this.onScreen;
+    if (file !== undefined) this.toggleViewed(file, repositoryState);
+  }
+
+  async #sendViewed(path: string, action: ViewedAction, epoch: number) {
+    const answer = await setFileViewed(
+      { repository: this.#repository, number: this.#number, path, action },
+      () => {},
+    );
+    this.#viewedSending.delete(path);
+    if (answer.status === "ok") {
+      if (this.#epoch === epoch) this.#viewedAccepted.set(path, this.#lastQuestion);
+      return;
+    }
+    if (this.#epoch !== epoch) return;
+    this.#viewedMarks.delete(path);
+    this.#viewedAccepted.delete(path);
+    const view = this.view;
+    if (view?.state !== "ready") return;
+    const file = view.files.findIndex((shown) => shown.path === path);
+    if (file !== -1) this.#openViewed(view, file);
+  }
+
+  /** Collapses the file at `file` at once for its new Viewed mark, scrolling it to the top when its header
+   * sat above the viewport, so the next file comes into view. */
+  #collapseViewed(view: Ready, file: number) {
+    const header = this.layout.headerOf({ kind: "file", file });
+    const top = this.#top;
+    this.#pendingMove = undefined;
+    this.#chosen.set(file, true);
+    if (this.#pendingPick !== undefined && fileOf(view.files, this.#pendingPick.at.row) === file) {
+      this.#pendingPick = undefined;
+    }
+    if (header !== undefined && top !== undefined && header < top) {
+      this.jump = { page: { kind: "file", file } };
+    }
+  }
+
+  /** Opens the file at `file`, asking again for the spans of the chunks it has. */
+  #openViewed(view: Ready, file: number) {
+    this.#chosen.set(file, false);
+    this.#opened(view, [file]);
+  }
+
+  /** Drops optimistic Viewed marks once a core answer to a newer question than the one accepted them
+   * arrives, so the core's stored state shows. */
+  #reconcileViewed(question: number, answer: PrFiles | null | undefined) {
+    if (answer?.state !== "ready") return;
+    for (const path of [...this.#viewedMarks.keys()]) {
+      const accepted = this.#viewedAccepted.get(path);
+      if (accepted !== undefined && question > accepted) {
+        this.#viewedMarks.delete(path);
+        this.#viewedAccepted.delete(path);
+      }
+    }
   }
 
   /** How many files of the diff GitHub marks as Viewed, of how many there are, when the stored snapshot
@@ -1145,7 +1257,7 @@ export class PrFilesState {
       view.viewed === undefined
     )
       return undefined;
-    const viewed = view.viewed.filter((state) => state === "viewed").length;
+    const viewed = view.files.filter((_, file) => this.viewedOf(file) === "viewed").length;
     return { viewed, total: view.files.length };
   }
 

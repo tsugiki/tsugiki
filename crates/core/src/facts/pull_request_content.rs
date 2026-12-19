@@ -305,6 +305,24 @@ impl ThreadLine {
     }
 }
 
+/// An action the user may take on a file's Viewed mark.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewedAction {
+    Mark,
+    Unmark,
+}
+
+impl ViewedAction {
+    /// The Viewed state this action gives the file.
+    pub const fn state(self) -> Viewed {
+        match self {
+            Self::Mark => Viewed::Viewed,
+            Self::Unmark => Viewed::Unviewed,
+        }
+    }
+}
+
 /// Whether GitHub marks a file of a PR as Viewed, and whether the user has changed it since they marked it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "snake_case")]

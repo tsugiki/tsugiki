@@ -431,6 +431,10 @@ const DOCUMENTED: &[(&str, &[Action])] = &[
         "Open the files unchanged since a Stale review",
         &[Action::UnfoldUnchanged],
     ),
+    (
+        "Toggle Viewed on the file at the top of the Files tab's viewport",
+        &[Action::ToggleViewed],
+    ),
     ("Show or hide the rail's Files", &[Action::ToggleRailFiles]),
     ("Search the PR's code in the rail", &[Action::SearchInRail]),
     (

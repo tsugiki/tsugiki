@@ -383,6 +383,11 @@ export const commands = {
 	 */
 	setThreadResolution: (input: ThreadResolutionInput, checking: Channel<boolean>) => typedError<null, Error_Serialize>(__TAURI_INVOKE("set_thread_resolution", { input, checking })),
 	/**
+	 *  Marks a file of a PR Viewed, or takes the mark off, and waits for GitHub and the Store off the window's
+	 *  thread (#583).
+	 */
+	setFileViewed: (input: FileViewedInput, checking: Channel<boolean>) => typedError<null, Error_Serialize>(__TAURI_INVOKE("set_file_viewed", { input, checking })),
+	/**
 	 *  Where the picked word is defined, which the Definition peek shows (#438). It waits on ty, which reads the
 	 *  Lookup checkout, and on ty's start if it hasn't started, and never on GitHub, so it works offline at any
 	 *  commit the mirror holds. It cancels the lookup running, if one is. `waiting` hears what it waits for:
@@ -556,7 +561,7 @@ export type Acted_Serialize = Answered_Serialize;
  *  An action the user can bind a key to, named in `[keys]` as serde names it: `archive`,
  *  `local_mark`.
  */
-export type Action = "command_palette" | "quick_open" | "go_to_definition" | "peek_definition" | "next_change" | "previous_change" | "next_thread" | "previous_thread" | "find_in_diff" | "toggle_sidebar" | "toggle_issue_list" | "next_pane" | "previous_pane" | "unfold" | "fold" | "toggle_detail_only" | "toggle_diff_view" | "toggle_files_mode" | "unfold_unchanged" | "toggle_rail_files" | "search_in_rail" | "next_tab" | "previous_tab" | "next_file" | "previous_file" | "scroll_diff_up" | "scroll_diff_down" | "send_comment" | "open_in_editor" | "local_mark" | "pin" | "pick_theme" | "reload_themes" | "go_back" | "go_forward" | "open_on_github" | "switch_repository" | "go_home" | "reset_layout" | "archive" | "mute" | "mute_author" | "undo" | "mark_seen" | "mark_unseen" | "open_settings" | "zoom_in" | "zoom_out" | "zoom_reset" | "toggle_hud" | "open_devtools" | "show_keys";
+export type Action = "command_palette" | "quick_open" | "go_to_definition" | "peek_definition" | "next_change" | "previous_change" | "next_thread" | "previous_thread" | "find_in_diff" | "toggle_sidebar" | "toggle_issue_list" | "next_pane" | "previous_pane" | "unfold" | "fold" | "toggle_detail_only" | "toggle_diff_view" | "toggle_files_mode" | "unfold_unchanged" | "toggle_viewed" | "toggle_rail_files" | "search_in_rail" | "next_tab" | "previous_tab" | "next_file" | "previous_file" | "scroll_diff_up" | "scroll_diff_down" | "send_comment" | "open_in_editor" | "local_mark" | "pin" | "pick_theme" | "reload_themes" | "go_back" | "go_forward" | "open_on_github" | "switch_repository" | "go_home" | "reset_layout" | "archive" | "mute" | "mute_author" | "undo" | "mark_seen" | "mark_unseen" | "open_settings" | "zoom_in" | "zoom_out" | "zoom_reset" | "toggle_hud" | "open_devtools" | "show_keys";
 
 /**  A page of a Repository's Action history (#1172). */
 export type ActionHistory = ActionHistory_Serialize | ActionHistory_Deserialize;
@@ -807,6 +812,8 @@ export type Asking =
 { kind: "close"; repository: RepositoryName; number: number } | 
 /**  A review thread of a PR that the user asked to resolve or unresolve (#399). */
 { kind: "thread"; repository: RepositoryName; number: number } | 
+/**  A file's Viewed mark of a PR that the user asked to change (#583). */
+{ kind: "viewed"; repository: RepositoryName; number: number } | 
 /**  A search typed in the Inbox, which GitHub answers (#465). */
 { kind: "search"; repository: RepositoryName } | 
 /**  Add repository's check of a Repository. */
@@ -1535,6 +1542,13 @@ export type FileTree = {
 	rows: TreeRow[],
 	/**  Whether its folders start folded, as they do past a few hundred files. */
 	folded: boolean,
+};
+
+export type FileViewedInput = {
+	repository: RepositoryName,
+	number: number,
+	path: string,
+	action: ViewedAction,
 };
 
 /**  A saved GitHub search, as `settings.toml` holds it. */
@@ -5180,6 +5194,9 @@ export type Viewed =
 "unviewed" | 
 /**  The user marked the file Viewed, and it has changed since. */
 "changed_since_viewed";
+
+/**  An action the user may take on a file's Viewed mark. */
+export type ViewedAction = "mark" | "unmark";
 
 /**  What a lookup waits for, which the Definition peek says while it waits. */
 export type Waiting = 

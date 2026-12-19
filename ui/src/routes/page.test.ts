@@ -1675,6 +1675,7 @@ describe("every action in the palette", () => {
       ["Show Only the Detail Pane", "Ctrl+K Z"],
       ["Unified or Side by Side", "Ctrl+Alt+U"],
       ["View: One File at a Time", "Ctrl+K O"],
+      ["Toggle Viewed", "Ctrl+K V"],
       ["View: Files in the Rail", "Ctrl+K F"],
       ["View: Search in the Rail", "Ctrl+Shift+F"],
       ["Next Tab", "Ctrl+PageDown"],

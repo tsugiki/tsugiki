@@ -71,6 +71,7 @@ mod no_token;
 mod rate_limit;
 mod recovery;
 mod resolution;
+mod viewed;
 
 fn seeded_for_writes(name: &str) -> (Folders, TempPath) {
     let (folders, folder) = temp_folders(name);
@@ -104,6 +105,156 @@ fn seeded_for_writes(name: &str) -> (Folders, TempPath) {
     .unwrap();
     db.close();
     (folders, folder)
+}
+
+/// Marks PR #8 seen and unseen with the three write-test moments: earlier, flagged and sent.
+fn mark_for_write_tests(folders: &Folders) -> (OffsetDateTime, OffsetDateTime, OffsetDateTime) {
+    let (earlier, flagged, sent_at) = (hours_ago(6), hours_ago(5), hours_ago(2));
+    seed_write_marks(folders, Some((&[7, 8], earlier)), (&[7, 8], flagged));
+    (earlier, flagged, sent_at)
+}
+
+/// Marks gcmon Read-only once GitHub is asked `operation`, then answers through `inner`.
+struct ReadOnlyOnOperation {
+    inner: Scripted,
+    operation: &'static str,
+    settings: std::sync::Mutex<crate::latest::LatestWriter<crate::settings::SettingsView>>,
+}
+
+impl ReadOnlyOnOperation {
+    fn new(
+        inner: Scripted,
+        operation: &'static str,
+    ) -> (
+        Self,
+        crate::latest::LatestReader<crate::settings::SettingsView>,
+    ) {
+        let (writer, view) =
+            crate::latest::channel(listing(vec![RepositorySettings::new(gcmon())]));
+        (
+            Self {
+                inner,
+                operation,
+                settings: std::sync::Mutex::new(writer),
+            },
+            view,
+        )
+    }
+}
+
+impl Transport for ReadOnlyOnOperation {
+    fn post(&self, token: &Token, request: &Request<'_>) -> Result<Reply, Unreachable> {
+        if request.operation == self.operation {
+            let mut writer = self
+                .settings
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            writer.set(&listing(vec![RepositorySettings {
+                read_only: true,
+                ..RepositorySettings::new(gcmon())
+            }]));
+        }
+        self.inner.post(token, request)
+    }
+
+    fn write(
+        &self,
+        token: &Token,
+        writable: &crate::read_only::WritableRepository,
+        sent: (&crate::github::Write, crate::github::Selection<'_>),
+    ) -> Result<Reply, Unreachable> {
+        self.inner.write(token, writable, sent)
+    }
+}
+
+/// Starts a session that marks gcmon Read-only when GitHub is asked `operation`, and gives it, its
+/// changes and what GitHub was asked.
+fn read_only_on_operation_session(
+    folders: Folders,
+    replies: Vec<Result<Reply, Unreachable>>,
+    operation: &'static str,
+) -> (Session, Receiver<Change>, Receiver<(String, Value)>) {
+    let (script, asked) = Scripted::new(replies);
+    let (transport, view) = ReadOnlyOnOperation::new(script, operation);
+    let connections = Connections::new(access(transport), HeardRequests::new().0, view);
+    let (board, changes) = changes_board();
+    let session = Session::start(board, Ok(folders), connections, HOURLY);
+    (session, changes, asked)
+}
+
+/// Starts a session over `folders` that answers `replies`, and gives it, its changes and what GitHub was
+/// asked.
+fn write_session(
+    folders: Folders,
+    replies: Vec<Result<Reply, Unreachable>>,
+) -> (Session, Receiver<Change>, Receiver<(String, Value)>) {
+    let (script, asked) = Scripted::new(replies);
+    let (board, changes) = changes_board();
+    let session = Session::start(board, Ok(folders), reaching(access(script)), HOURLY);
+    (session, changes, asked)
+}
+
+/// Starts a session with no token to reach GitHub, and gives it, its changes and what GitHub was asked.
+fn no_token_session(folders: Folders) -> (Session, Receiver<Change>, Receiver<(String, Value)>) {
+    let (script, asked) = Scripted::new(Vec::new());
+    let no_token = GitHubAccess {
+        token_from: NO_GH,
+        ..access(script)
+    };
+    let (board, changes) = changes_board();
+    let session = Session::start(board, Ok(folders), reaching(no_token), HOURLY);
+    (session, changes, asked)
+}
+
+/// The operations GitHub was asked, in order.
+fn asked_operations(asked: &Receiver<(String, Value)>) -> Vec<String> {
+    asked.try_iter().map(|(operation, _)| operation).collect()
+}
+
+/// The change PR #8's write announced.
+fn expect_written_change(changes: &Receiver<Change>) {
+    assert_eq!(
+        changes
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap(),
+        Change {
+            repository: gcmon(),
+            items: vec![8],
+        }
+    );
+}
+
+/// Starts a session with gcmon chosen Read-only, and gives it and what GitHub was asked.
+fn chosen_read_only_session(folders: Folders) -> (Session, Receiver<(String, Value)>) {
+    let read_only = RepositorySettings {
+        read_only: true,
+        ..RepositorySettings::new(gcmon())
+    };
+    let (script, asked) = Scripted::new(vec![signed_in()]);
+    let connections = Connections::new(
+        access(script),
+        HeardRequests::new().0,
+        listed(vec![read_only]),
+    );
+    let session = Session::start(quiet_board(), Ok(folders), connections, HOURLY);
+    (session, asked)
+}
+
+/// Asserts that a write to gcmon sent nothing because the user chose Read-only.
+fn assert_chosen_read_only_refused(problem: &Error, asked: &Receiver<(String, Value)>) {
+    assert_eq!(problem.kind, ErrorKind::WriteRefused);
+    assert_eq!(
+        problem.message,
+        "Tsugiki sent nothing, as you chose Read-only in some-maintainer/gcmon's settings."
+    );
+    assert_eq!(
+        asked
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap()
+            .0,
+        "Viewer"
+    );
+    assert!(asked.try_recv().is_err());
 }
 
 fn seed_write_marks(

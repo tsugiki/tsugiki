@@ -1470,6 +1470,7 @@
     toggle_detail_only: () => () => void toggleDetailOnly(),
     toggle_files_mode: onDiff((files) => files.toggleMode()),
     unfold_unchanged: onDiff((files) => files.unfoldUnchanged()),
+    toggle_viewed: onDiff((files) => files.toggleViewedAtTop(repositoryState)),
     // Each rail tab's key, as Ctrl+K F is Files', while a PR shows (#727).
     ...Object.fromEntries(
       RAIL_ORDER.map((id): [Action, ScreenAction] => [

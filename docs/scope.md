@@ -122,11 +122,18 @@ section's file in [devel/](devel/) says how it behaves. Read the files a ticket 
 
 - The whole PR as one list, unified or side by side, with hidden lines on demand, any file collapsible to its
   header, Generated files collapsed from the start, and the NEWS entries on top.
-- Each file header shows GitHub's Viewed checkbox at its right end, showing the state and not changing it
-  yet. A Viewed file starts collapsed, and a file Changed since viewed starts open unless it is Generated,
-  with "Changed since viewed" beside its checkbox. The Files tab's header counts Viewed files, every file
-  included. On an older diff the checkboxes hold back with the threads. Viewed has no effect on review
-  state, Needs attention, Last seen or New activity.
+- Each file header shows GitHub's Viewed checkbox at its right end, and a click on it, `Ctrl+K V` or "Toggle
+  Viewed" in the command palette marks the file Viewed on GitHub or takes the mark off. Ticking collapses
+  the file at once and sends the mutation behind it, keeping its place in the list and scrolling it to the
+  top when its header sat above the viewport, so the next file comes into view. Unticking opens it, and the
+  chevron leaves the mark alone. If GitHub refuses the change, the box unticks, the file opens and the
+  status bar names the reason. An unknown outcome reads the mark back, counting it as sent if it changed
+  and sending it once more if not. A Viewed file starts collapsed, and a file Changed since viewed starts
+  open unless it is Generated, with "Changed since viewed" beside its checkbox. The Files tab's header
+  counts Viewed files, Generated ones as well. On an older diff the checkboxes hold back with the
+  threads. On a Read-only Repository the checkbox is off with "Read-only · change the token on the Account
+  page", and offline it is off with "Offline · mark it once the connection is back" and queues nothing.
+  Viewed has no effect on review state, Needs attention, Last seen or New activity.
 - One file at a time, as an option beside the whole list.
 - A rail on the right of both tabs, with tabs of its own, each opened by its button and key. Its Files tab,
   which the Files button and `Ctrl+K F` open, holds the tree of the PR's files. Its Search tab, on
@@ -172,7 +179,8 @@ section's file in [devel/](devel/) says how it behaves. Read the files a ticket 
   `""` for no key. A line Tsugiki can't read shows in the status bar, and its action keeps its default.
 - The command palette, quick open of the Repository's Issues and PRs by number or title words and of the
   files in the current PR, and the list of the current view's keys.
-- `Ctrl+K` chords, such as `Ctrl+K T` for the theme picker and `Ctrl+K R` to reload themes.
+- `Ctrl+K` chords, such as `Ctrl+K T` for the theme picker, `Ctrl+K R` to reload themes and `Ctrl+K V` to
+  toggle Viewed on the file at the top of the Files tab's viewport.
 - `Alt+F12`, which opens the Definition peek on the picked word, in the diff, the file view or the peek, and
   Esc, which closes it.
 - A keyboard caret in the PR diff, which the arrow keys move through displayed code lines while the diff's

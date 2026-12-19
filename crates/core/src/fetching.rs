@@ -20,7 +20,7 @@ use time::OffsetDateTime;
 use crate::error::{Error, ErrorKind};
 use crate::facts::activity::{ItemKey, PutAway, ShowMuted, UndoAction};
 use crate::facts::patch_ids::PatchesOf;
-use crate::facts::pull_request_content::{ThreadAction, ThreadId};
+use crate::facts::pull_request_content::{ThreadAction, ThreadId, ViewedAction};
 use crate::facts::pull_requests::{HeadInMirror, PrHead, ReviewedCommit};
 pub use crate::facts::unsent::CloseAction;
 use crate::facts::unsent::UnsentRevision;
@@ -97,6 +97,10 @@ pub(crate) enum WriteAction {
     Thread {
         thread: ThreadId,
         action: ThreadAction,
+    },
+    Viewed {
+        path: String,
+        action: ViewedAction,
     },
 }
 
@@ -840,6 +844,19 @@ impl Fetching {
         self.write_item(
             item,
             (WriteAction::Thread { thread, action }, sent_at),
+            checking,
+        )
+    }
+
+    pub(crate) fn change_viewed(
+        &self,
+        item: (RepositoryName, u32),
+        (path, action, sent_at): (String, ViewedAction, OffsetDateTime),
+        checking: Option<Box<dyn FnOnce() + Send>>,
+    ) -> Result<(), Error> {
+        self.write_item(
+            item,
+            (WriteAction::Viewed { path, action }, sent_at),
             checking,
         )
     }

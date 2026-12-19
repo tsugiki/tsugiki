@@ -10,5 +10,8 @@
   "pullRequestInput": { "pullRequestId": "ID!" },
   "pullRequestPayload": { "pullRequest": "PullRequest" },
   "resolveThreadInput": { "threadId": "ID!" },
-  "unresolveThreadInput": { "threadId": "ID!" }
+  "unresolveThreadInput": { "threadId": "ID!" },
+  "markFileViewedInput": { "pullRequestId": "ID!", "path": "String!" },
+  "unmarkFileViewedInput": { "pullRequestId": "ID!", "path": "String!" },
+  "fileViewedPayload": { "pullRequest": "PullRequest" }
 }

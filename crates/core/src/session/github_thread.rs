@@ -14,8 +14,11 @@ use std::time::{Duration, Instant};
 use time::OffsetDateTime;
 
 use crate::error::{Error, ErrorKind};
+use crate::facts::CommitSha;
 use crate::facts::issue_content::IssueContent;
-use crate::facts::pull_request_content::{PullRequestContent, ThreadAction, ThreadId, ThreadState};
+use crate::facts::pull_request_content::{
+    PullRequestContent, ThreadAction, ThreadId, ThreadState, Viewed, ViewedAction,
+};
 use crate::facts::pull_requests::{MergeObservation, NodeId};
 use crate::facts::unsent::{
     CloseAction, PendingClosePhase, PendingCommentCheck, PendingCommentClose, UnsentKey,
@@ -553,6 +556,9 @@ impl Refreshes {
                             WriteAction::Thread { .. } => {
                                 "Tsugiki needs a GitHub token to change a review thread."
                             }
+                            WriteAction::Viewed { .. } => {
+                                "Tsugiki needs a GitHub token to change a file's Viewed mark."
+                            }
                         },
                     )),
                 ),
@@ -787,6 +793,16 @@ enum ReadBack {
         /// state.
         retried: bool,
     },
+    /// A file's Viewed mark whose change may have reached GitHub (#583).
+    Viewed {
+        path: String,
+        action: ViewedAction,
+        /// Whether the write has already been sent a second time after a read-back confirmed the original
+        /// state.
+        retried: bool,
+        /// The head of the snapshot the change was sent against.
+        snapshot_head: CommitSha,
+    },
 }
 
 struct PendingFollowUpClose {
@@ -987,6 +1003,109 @@ impl PendingWrite {
                     }),
                 }
             }
+            ReadBack::Viewed {
+                path,
+                action,
+                retried,
+                snapshot_head,
+            } => {
+                let found = github.asking(viewed_request(item), || {
+                    github.read_back_file_viewed(&item.repository, item.number, path)
+                });
+                let (head, state) = match found {
+                    Ok(found) => found,
+                    Err(problem) if final_read_back(&problem) => {
+                        board.problem(problem.clone());
+                        return Ok(CheckOutcome::Done {
+                            result: Err(problem),
+                            follow_up: None,
+                        });
+                    }
+                    Err(problem) => return Err(problem),
+                };
+                if head != *snapshot_head {
+                    let problem = Error::new(
+                        ErrorKind::Conflict,
+                        "GitHub's PR head changed before Tsugiki saved the Viewed mark. Refresh the PR \
+                         and check the file again.",
+                    );
+                    board.problem(problem.clone());
+                    return Ok(CheckOutcome::Done {
+                        result: Err(problem),
+                        follow_up: None,
+                    });
+                }
+                let desired = action.state();
+                if state == desired {
+                    let result = keep_viewed(
+                        board,
+                        store,
+                        context.refreshes,
+                        (item, path, snapshot_head, state),
+                    );
+                    return Ok(CheckOutcome::Done {
+                        result,
+                        follow_up: None,
+                    });
+                }
+                if *retried {
+                    let message = match action {
+                        ViewedAction::Mark => {
+                            "GitHub reports that this file is still not marked Viewed."
+                        }
+                        ViewedAction::Unmark => {
+                            "GitHub reports that this file is still marked Viewed."
+                        }
+                    };
+                    let problem = Error::new(ErrorKind::WriteRefused, message);
+                    board.problem(problem.clone());
+                    return Ok(CheckOutcome::Done {
+                        result: Err(problem),
+                        follow_up: None,
+                    });
+                }
+                let mut env = write::WriteEnv {
+                    github,
+                    settings: &context.refreshes.settings,
+                    store,
+                    reader,
+                    board,
+                };
+                match github.asking(viewed_request(item), || {
+                    write::change_viewed(&mut env, item, (path, snapshot_head, *action))
+                }) {
+                    Ok(state) => {
+                        let result = keep_viewed(
+                            env.board,
+                            store,
+                            context.refreshes,
+                            (item, path, snapshot_head, state),
+                        );
+                        Ok(CheckOutcome::Done {
+                            result,
+                            follow_up: None,
+                        })
+                    }
+                    Err(write::SendFailure::Unconfirmed { .. }) => {
+                        Ok(CheckOutcome::Again(ReadBack::Viewed {
+                            path: path.clone(),
+                            action: *action,
+                            retried: true,
+                            snapshot_head: snapshot_head.clone(),
+                        }))
+                    }
+                    Err(
+                        write::SendFailure::BeforeSend(problem)
+                        | write::SendFailure::Refused(problem),
+                    ) => {
+                        env.board.problem(problem.clone());
+                        Ok(CheckOutcome::Done {
+                            result: Err(problem),
+                            follow_up: None,
+                        })
+                    }
+                }
+            }
         }
     }
 
@@ -1096,6 +1215,10 @@ impl ReadBackQueue {
                         thread: pending, ..
                     },
                     WriteAction::Thread { thread: asked, .. },
+                ) => check.item.is(&ask.item) && pending == asked,
+                (
+                    ReadBack::Viewed { path: pending, .. },
+                    WriteAction::Viewed { path: asked, .. },
                 ) => check.item.is(&ask.item) && pending == asked,
                 _ => false,
             })
@@ -1447,6 +1570,13 @@ fn thread_request(item: &Item) -> Asking {
     }
 }
 
+fn viewed_request(item: &Item) -> Asking {
+    Asking::Viewed {
+        repository: item.repository.clone(),
+        number: item.number,
+    }
+}
+
 /// Whether a read-back error settles the check as unreadable, leaving the displayed resolution as it was
 /// (#399), instead of waiting for another try.
 fn final_read_back(problem: &Error) -> bool {
@@ -1462,6 +1592,22 @@ fn keep_thread(
     (item, state, seen_at): (&Item, &ThreadState, OffsetDateTime),
 ) -> Result<(), Error> {
     write::save_thread(store, item, state, seen_at)?;
+    board.changed(&written_item(item));
+    Ok(())
+}
+
+fn keep_viewed(
+    board: &mut StatusBoard,
+    store: &Store,
+    refreshes: &Refreshes,
+    (item, path, head, state): (&Item, &str, &CommitSha, Viewed),
+) -> Result<(), Error> {
+    refreshes.forget_viewed(item);
+    let saved = write::save_viewed(store, item, (path, head, state));
+    if let Err(problem) = saved {
+        board.problem(problem.clone());
+        return Err(problem);
+    }
     board.changed(&written_item(item));
     Ok(())
 }
@@ -1491,6 +1637,51 @@ fn send_thread(
             retried: false,
         })),
         Err(write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem)) => {
+            Err(problem)
+        }
+    }
+}
+
+fn send_viewed(
+    ThreadParts {
+        board,
+        store,
+        github,
+    }: ThreadParts<'_>,
+    context: &WriteContext<'_>,
+    reader: &StoreReader,
+    (item, path, action): (&Item, &str, ViewedAction),
+) -> Result<Option<ReadBack>, Error> {
+    let snapshot_head = match write::viewed_state(reader, item, path) {
+        Ok((head, _)) => head,
+        Err(problem) => {
+            board.problem(problem.clone());
+            return Err(problem);
+        }
+    };
+    let mut env = write::WriteEnv {
+        github,
+        settings: &context.refreshes.settings,
+        store,
+        reader,
+        board,
+    };
+    match write::change_viewed(&mut env, item, (path, &snapshot_head, action)) {
+        Ok(state) => keep_viewed(
+            env.board,
+            store,
+            context.refreshes,
+            (item, path, &snapshot_head, state),
+        )
+        .map(|()| None),
+        Err(write::SendFailure::Unconfirmed { .. }) => Ok(Some(ReadBack::Viewed {
+            path: path.to_owned(),
+            action,
+            retried: false,
+            snapshot_head,
+        })),
+        Err(write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem)) => {
+            env.board.problem(problem.clone());
             Err(problem)
         }
     }
@@ -1689,6 +1880,16 @@ fn send_write(
             &context,
             reader,
             (&item, &thread, action, sent_at),
+        ),
+        WriteAction::Viewed { path, action } => send_viewed(
+            ThreadParts {
+                board,
+                store,
+                github,
+            },
+            &context,
+            reader,
+            (&item, &path, action),
         ),
     };
     match result {

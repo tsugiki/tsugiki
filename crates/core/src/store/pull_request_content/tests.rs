@@ -10,7 +10,8 @@ use crate::login::Login;
 use crate::repository::RepositoryName;
 use crate::store::Store;
 use crate::store::testing::{
-    OpenStore, World, at_second, database_before, refuse_bad_viewed_file, temp_database,
+    OpenStore, World, at_second, database_before, refuse_bad_viewed_file, refuse_viewed_updates,
+    temp_database,
 };
 use crate::testing::{cpython, pr_facts, sha};
 
@@ -521,6 +522,85 @@ fn a_failed_viewed_snapshot_save_leaves_the_last_complete_snapshot_in_place() {
         Some(kept),
         "the transaction rolled back the delete and partial inserts"
     );
+    db.close();
+}
+
+#[test]
+fn saving_a_file_viewed_changes_only_that_files_state() {
+    let db = OpenStore::new("viewed-file-save");
+    let content = with_reviews(vec![]);
+    db.store
+        .save_pull_request_content(&cpython(), 1, (content, at_second(0)))
+        .unwrap();
+    let snapshot = ViewedSnapshot {
+        head: sha("aaaaaaa"),
+        files: BTreeMap::from([
+            ("Lib/ast.py".to_owned(), Viewed::Unviewed),
+            ("Lib/os.py".to_owned(), Viewed::Viewed),
+        ]),
+    };
+    db.store
+        .save_pull_request_viewed(&cpython(), 1, snapshot)
+        .unwrap();
+    db.store.owe_read_ahead(&cpython(), vec![1]).unwrap();
+
+    db.store
+        .save_file_viewed(
+            (&cpython(), 1),
+            (&sha("aaaaaaa"), "Lib/ast.py", Viewed::Viewed),
+        )
+        .unwrap();
+
+    assert!(db.store.read_ahead_owed(&cpython()).unwrap().is_empty());
+
+    assert_eq!(
+        db.reader
+            .pull_request_viewed(&cpython(), 1)
+            .unwrap()
+            .unwrap()
+            .files,
+        BTreeMap::from([
+            ("Lib/ast.py".to_owned(), Viewed::Viewed),
+            ("Lib/os.py".to_owned(), Viewed::Viewed),
+        ])
+    );
+    let stale = db
+        .store
+        .save_file_viewed(
+            (&cpython(), 1),
+            (&sha("bbbbbbb"), "Lib/ast.py", Viewed::Unviewed),
+        )
+        .unwrap_err();
+    assert_eq!(stale.kind, crate::error::ErrorKind::Conflict);
+    db.close();
+}
+
+#[test]
+fn saving_a_file_viewed_reports_a_store_write_failure() {
+    let db = OpenStore::new("viewed-file-save-fails");
+    let content = with_reviews(vec![]);
+    db.store
+        .save_pull_request_content(&cpython(), 1, (content, at_second(0)))
+        .unwrap();
+    let snapshot = ViewedSnapshot {
+        head: sha("aaaaaaa"),
+        files: BTreeMap::from([("Lib/ast.py".to_owned(), Viewed::Unviewed)]),
+    };
+    db.store
+        .save_pull_request_viewed(&cpython(), 1, snapshot)
+        .unwrap();
+    refuse_viewed_updates(&db.store);
+
+    let problem = db
+        .store
+        .save_file_viewed(
+            (&cpython(), 1),
+            (&sha("aaaaaaa"), "Lib/ast.py", Viewed::Viewed),
+        )
+        .unwrap_err();
+
+    assert_eq!(problem.kind, crate::error::ErrorKind::Internal);
+    assert_eq!(problem.message, "Tsugiki can't write to its database");
     db.close();
 }
 

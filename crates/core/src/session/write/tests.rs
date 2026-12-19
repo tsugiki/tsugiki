@@ -3,12 +3,15 @@ use std::sync::mpsc::Receiver;
 use serde_json::{Value, json};
 
 use super::*;
+use crate::facts::CommitSha;
 use crate::facts::issue_content::IssueContent;
-use crate::facts::pull_request_content::{Resolution, ThreadId, ThreadPermissions, ThreadState};
+use crate::facts::pull_request_content::{
+    Resolution, ThreadId, ThreadPermissions, ThreadState, Viewed, ViewedAction, ViewedSnapshot,
+};
 use crate::facts::pull_requests::NodeId;
 use crate::github::testing::{
     COMMENT_ID, RATE_LIMIT, Scripted, answer, fine_grained_token, github, pr_content,
-    pull_request_answer, replied, reply_ok, thanks,
+    pull_request_answer, replied, reply_ok, thanks, viewed_conversation,
 };
 use crate::github::{Grant, Reply, Unreachable};
 use crate::latest;
@@ -278,6 +281,176 @@ fn thread_answer(resolution: Resolution) -> Result<Reply, Unreachable> {
     )
 }
 
+const VIEWED_HEAD: &str = "0123abcdef0123abcdef0123abcdef0123abcdef";
+
+fn viewed_answer(action: ViewedAction) -> Result<Reply, Unreachable> {
+    let key = match action {
+        ViewedAction::Mark => "markFileAsViewed",
+        ViewedAction::Unmark => "unmarkFileAsViewed",
+    };
+    answer(
+        json!({ key: { "pullRequest": { "id": "PR_1", "headRefOid": VIEWED_HEAD } } }),
+        RATE_LIMIT,
+    )
+}
+
+fn fixture_pr_viewed(state: &str) -> Value {
+    pr_content(&json!({
+        "headRefOid": VIEWED_HEAD,
+        "files": {
+            "pageInfo": { "hasNextPage": false, "endCursor": null },
+            "nodes": [{ "path": "test-fixture.txt", "viewerViewedState": state }],
+        },
+    }))
+}
+
+#[test]
+fn the_viewed_recorder_reports_a_fixture_without_a_complete_snapshot() {
+    for (name, reply) in [
+        (
+            "unknown",
+            pull_request_answer(pr_content(&json!({})), RATE_LIMIT),
+        ),
+        (
+            "partial",
+            viewed_conversation(
+                "0123abcdef0123abcdef0123abcdef0123abcdef",
+                &[("test-fixture.txt", "VIEWED")],
+                Some("c1"),
+            ),
+        ),
+    ] {
+        let folder = crate::testing::temp_path(&format!("record-fixture-viewed-{name}"));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (transport, _) = Scripted::new(vec![reply]);
+        let problem =
+            record_fixture_file_viewed(&github(transport), &folder.join("store.db")).unwrap_err();
+        assert_eq!(problem.kind, ErrorKind::Conflict);
+        assert_eq!(
+            problem.message,
+            "The fixture PR has no complete Viewed snapshot."
+        );
+    }
+}
+
+#[test]
+fn the_viewed_recorder_reports_a_fixture_with_no_file() {
+    let folder = crate::testing::temp_path("record-fixture-viewed-empty");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (transport, _) = Scripted::new(vec![viewed_conversation(
+        "0123abcdef0123abcdef0123abcdef0123abcdef",
+        &[],
+        None,
+    )]);
+    let problem =
+        record_fixture_file_viewed(&github(transport), &folder.join("store.db")).unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::Conflict);
+    assert_eq!(
+        problem.message,
+        "The fixture PR has no file whose Viewed mark can be restored."
+    );
+}
+
+#[test]
+fn the_viewed_recorder_skips_a_file_changed_since_viewed() {
+    let folder = crate::testing::temp_path("record-fixture-viewed-dismissed");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (transport, asked) = Scripted::new(vec![
+        viewed_conversation(
+            VIEWED_HEAD,
+            &[("changed.py", "DISMISSED"), ("b.py", "UNVIEWED")],
+            None,
+        ),
+        viewed_answer(ViewedAction::Mark),
+        viewed_answer(ViewedAction::Unmark),
+    ]);
+    record_fixture_file_viewed(&github(transport), &folder.join("store.db")).unwrap();
+    let (read, _) = asked.recv().unwrap();
+    assert_eq!(read, "FetchPullRequestContent");
+    let (written, variables) = asked.recv().unwrap();
+    assert_eq!(written, "MarkFileAsViewed");
+    assert_eq!(variables["input"]["path"], "b.py");
+}
+
+#[test]
+fn the_viewed_recorder_reports_a_fixture_with_only_changed_since_viewed_files() {
+    let folder = crate::testing::temp_path("record-fixture-viewed-only-dismissed");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (transport, _) = Scripted::new(vec![viewed_conversation(
+        VIEWED_HEAD,
+        &[("changed.py", "DISMISSED")],
+        None,
+    )]);
+    let problem =
+        record_fixture_file_viewed(&github(transport), &folder.join("store.db")).unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::Conflict);
+    assert_eq!(
+        problem.message,
+        "The fixture PR has no file whose Viewed mark can be restored."
+    );
+}
+
+#[test]
+fn saving_a_viewed_mark_the_store_no_longer_holds_says_what_happened() {
+    let db = has_read_both("viewed-save-missing");
+    let item = Item {
+        repository: cpython(),
+        number: 7,
+    };
+    let head = CommitSha::parse(VIEWED_HEAD).unwrap();
+    let problem = save_viewed(&db.store, &item, ("src/lib.rs", &head, Viewed::Viewed)).unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::Conflict);
+    assert_eq!(
+        problem.message,
+        "GitHub accepted the change, but Tsugiki couldn't save it. Tsugiki no longer holds this \
+         file's Viewed state at this head. Open the PR again to read it."
+    );
+    db.close();
+}
+
+#[test]
+fn the_recording_path_marks_and_unmarks_a_fixture_viewed_file() {
+    for (initial, first, second, first_action, second_action) in [
+        (
+            "UNVIEWED",
+            "MarkFileAsViewed",
+            "UnmarkFileAsViewed",
+            ViewedAction::Mark,
+            ViewedAction::Unmark,
+        ),
+        (
+            "VIEWED",
+            "UnmarkFileAsViewed",
+            "MarkFileAsViewed",
+            ViewedAction::Unmark,
+            ViewedAction::Mark,
+        ),
+    ] {
+        let folder = crate::testing::temp_path(&format!("record-fixture-viewed-{first}"));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (transport, asked) = Scripted::new(vec![
+            pull_request_answer(fixture_pr_viewed(initial), RATE_LIMIT),
+            viewed_answer(first_action),
+            viewed_answer(second_action),
+        ]);
+        record_fixture_file_viewed(&github(transport), &folder.join("store.db")).unwrap();
+        let (read, variables) = asked.recv().unwrap();
+        assert_eq!(read, "FetchPullRequestContent");
+        assert_eq!(variables["number"], 1173);
+        for expected in [first, second] {
+            let (write, variables) = asked.recv().unwrap();
+            assert_eq!(write, expected);
+            assert_eq!(
+                variables,
+                json!({ "input": {
+                    "pullRequestId": "PR_1",
+                    "path": "test-fixture.txt",
+                } })
+            );
+        }
+    }
+}
+
 #[test]
 fn the_recording_path_resolves_and_unresolves_a_fixture_thread() {
     for (initial, first, second) in [
@@ -443,6 +616,101 @@ fn fine_grained_permission_refusals_mark_only_the_affected_repository_and_block_
     ] {
         assert_fine_grained_refusal_marks_only_affected_repository(name, kind);
     }
+}
+
+fn viewed_permission_refusal(
+    kind: &str,
+    expires: Option<OffsetDateTime>,
+) -> Result<Reply, Unreachable> {
+    let body = json!({
+        "data": { "markFileAsViewed": null },
+        "errors": [{
+            "type": kind,
+            "path": ["markFileAsViewed"],
+            "message": format!("Refused with {kind}"),
+        }],
+    })
+    .to_string();
+    reply_ok(&body).map(|reply| Reply {
+        grant: Grant {
+            scopes: None,
+            expires,
+        },
+        ..reply
+    })
+}
+
+#[test]
+fn a_fine_grained_permission_refusal_of_a_viewed_mark_marks_read_only_and_names_the_reason() {
+    let db = has_read_both("write-viewed-refused");
+    db.store
+        .save_issue_content(&cpython(), 7, read_with(Some("PR_7")))
+        .unwrap();
+    let snapshot_head = CommitSha::parse(VIEWED_HEAD).unwrap();
+    db.store
+        .save_pull_request_viewed(
+            &cpython(),
+            7,
+            ViewedSnapshot {
+                head: snapshot_head.clone(),
+                files: std::collections::BTreeMap::from([(
+                    "src/lib.rs".to_owned(),
+                    Viewed::Unviewed,
+                )]),
+            },
+        )
+        .unwrap();
+    let expires = OffsetDateTime::from_unix_timestamp(2_100_000_000).ok();
+    let (mut board, changes) = changes_board();
+    let (transport, asked) = Scripted::new(vec![viewed_permission_refusal("FORBIDDEN", expires)]);
+    let client = GitHub::new(Box::new(transport), fine_grained_token());
+    let settings = listed(vec![]);
+    let mut env = WriteEnv {
+        github: &client,
+        settings: &settings,
+        store: &db.store,
+        reader: &db.reader,
+        board: &mut board,
+    };
+    let item = Item {
+        repository: cpython(),
+        number: 7,
+    };
+
+    let problem = change_viewed(
+        &mut env,
+        &item,
+        ("src/lib.rs", &snapshot_head, ViewedAction::Mark),
+    )
+    .unwrap_err()
+    .problem();
+
+    assert_eq!(problem.kind, ErrorKind::WriteRefused);
+    assert_eq!(problem.message, "GitHub said: Refused with FORBIDDEN");
+    assert_eq!(db.read_only_marks(), (true, false));
+    assert_eq!(
+        changes.try_iter().collect::<Vec<_>>(),
+        [Change {
+            repository: cpython(),
+            items: vec![],
+        }]
+    );
+    assert_eq!(
+        board
+            .status()
+            .problem
+            .as_ref()
+            .map(|problem| problem.message.as_str()),
+        Some("GitHub said: Refused with FORBIDDEN")
+    );
+    assert_eq!(
+        asked.recv().unwrap(),
+        (
+            "MarkFileAsViewed".to_owned(),
+            json!({ "input": { "pullRequestId": "PR_7", "path": "src/lib.rs" } })
+        )
+    );
+    db.close();
 }
 
 #[test]

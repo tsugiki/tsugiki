@@ -24,5 +24,6 @@ again.
 The [fixture PR](https://github.com/tsugiki/tsugiki/pull/1173) stays open for developers to record writes.
 `just record-conversation-comment` posts a fixture comment there and records the response with logins and
 text scrubbed. `just record-thread-resolution` resolves and unresolves one fixture thread, recording both
-responses and leaving the thread as it was. Run either by hand when the response selection changes, then check
-the resulting fixture before committing it.
+responses and leaving the thread as it was. `just record-file-viewed` marks and unmarks one fixture file,
+recording both responses and leaving the mark as it was. Run any by hand when the response selection
+changes, then check the resulting fixture before committing it.

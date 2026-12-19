@@ -743,5 +743,33 @@ pub(super) fn update_thread(
     Ok(true)
 }
 
+/// Saves GitHub's Viewed mark `state` for file `path` of PR `number` (#583), without moving Last seen, as a
+/// mark is no activity another person sees. Gives whether the store held the file's mark.
+pub(super) fn update_viewed(
+    connection: &Connection,
+    (repository, number): (&RepositoryName, u32),
+    (head, path, state): (&CommitSha, &str, Viewed),
+) -> rusqlite::Result<bool> {
+    let changed = connection.execute(
+        "UPDATE pr_viewed_files SET state = :state
+         WHERE repository = :repository AND number = :number AND path = :path
+         AND EXISTS (
+             SELECT 1 FROM pr_viewed
+             WHERE repository = :repository AND number = :number AND head_sha = :head
+         )",
+        named_params! {
+            ":repository": repository,
+            ":number": number,
+            ":path": path,
+            ":head": head,
+            ":state": state,
+        },
+    )?;
+    if changed > 0 {
+        sync_state::forget_read_ahead_of(connection, repository, number)?;
+    }
+    Ok(changed > 0)
+}
+
 #[cfg(test)]
 mod tests;

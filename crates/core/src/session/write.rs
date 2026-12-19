@@ -8,16 +8,19 @@ use serde::de::DeserializeOwned;
 use time::OffsetDateTime;
 
 use crate::error::{Error, ErrorKind};
+use crate::facts::CommitSha;
 use crate::facts::issue_content::IssueComment;
 use crate::facts::issues::IssueState;
-use crate::facts::pull_request_content::{ThreadAction, ThreadId, ThreadState};
+use crate::facts::pull_request_content::{
+    ThreadAction, ThreadId, ThreadState, Viewed, ViewedAction,
+};
 use crate::facts::pull_requests::{NodeId, PrState};
 use crate::facts::unsent::{CloseAction, UnsentRevision};
 use crate::fetching::Item;
 use crate::github::close::{Close, CloseAnswer, CloseFacts};
 use crate::github::in_flight::Asking;
 use crate::github::issue_content::{ADDED_COMMENT, AddedComment};
-use crate::github::pull_request_content::{THREAD_STATE, ThreadAnswer};
+use crate::github::pull_request_content::{FILE_VIEWED, THREAD_STATE, ThreadAnswer, ViewedAnswer};
 use crate::github::{GitHub, IssueCloseReason, Selection, ToItem, WriteError};
 use crate::latest::LatestReader;
 use crate::read_only::{ReadOnly, Unwritable, WritableRepository};
@@ -165,7 +168,9 @@ fn reject_closed(
     let target = match write {
         ToItem::AddComment { .. }
         | ToItem::ResolveReviewThread { .. }
-        | ToItem::UnresolveReviewThread { .. } => return Ok(()),
+        | ToItem::UnresolveReviewThread { .. }
+        | ToItem::MarkFileAsViewed { .. }
+        | ToItem::UnmarkFileAsViewed { .. } => return Ok(()),
         ToItem::CloseIssue(_) => CloseTargetKind::Issue,
         ToItem::ClosePullRequest => CloseTargetKind::PullRequest,
     };
@@ -407,6 +412,93 @@ pub(super) fn change_thread(
     }
 }
 
+/// The head and Viewed state the store last confirmed for file `path` of `item`, or why Tsugiki can't send
+/// a change to it.
+pub(super) fn viewed_state(
+    reader: &StoreReader,
+    item: &Item,
+    path: &str,
+) -> Result<(CommitSha, Viewed), Error> {
+    let missing = || {
+        Error::new(
+            ErrorKind::Conflict,
+            "Tsugiki hasn't read this file's Viewed state from GitHub yet. Open the PR again, and try \
+             once it has.",
+        )
+    };
+    let snapshot = reader
+        .pull_request_viewed(&item.repository, item.number)?
+        .ok_or_else(missing)?;
+    let state = snapshot.files.get(path).copied().ok_or_else(missing)?;
+    Ok((snapshot.head, state))
+}
+
+/// Marks file `path` of `item` Viewed, or takes the mark off, at snapshot `head`, and gives the state
+/// GitHub's answer confirms. An answer that doesn't confirm the change is unconfirmed, so the caller reads
+/// the mark back (#583).
+pub(super) fn change_viewed(
+    env: &mut WriteEnv<'_>,
+    item: &Item,
+    (path, head, action): (&str, &CommitSha, ViewedAction),
+) -> Result<Viewed, SendFailure> {
+    let item_write = ItemWrite {
+        repository: item.repository.clone(),
+        number: item.number,
+        write: match action {
+            ViewedAction::Mark => ToItem::MarkFileAsViewed {
+                path: path.to_owned(),
+            },
+            ViewedAction::Unmark => ToItem::UnmarkFileAsViewed {
+                path: path.to_owned(),
+            },
+        },
+        selection: FILE_VIEWED,
+    };
+    let asked = Asking::Viewed {
+        repository: item.repository.clone(),
+        number: item.number,
+    };
+    let sent = env.github.asking(asked, || {
+        send_with::<ViewedAnswer>(
+            env,
+            item_write,
+            |_, _| Ok(()),
+            |board, problem| {
+                board.problem(problem.clone());
+            },
+        )
+    })?;
+    match sent.answer.pull_request() {
+        Ok((id, answer_head)) if id == sent.subject.as_str() && answer_head == head => {
+            Ok(action.state())
+        }
+        Ok(_) | Err(_) => Err(SendFailure::Unconfirmed {
+            subject: sent.subject,
+            began: sent.began,
+        }),
+    }
+}
+
+/// Saves GitHub's Viewed state of file `path` of `item` at `head`, when the store still keeps that head
+/// (#583).
+pub(super) fn save_viewed(
+    store: &Store,
+    item: &Item,
+    (path, head, state): (&str, &CommitSha, Viewed),
+) -> Result<(), Error> {
+    store
+        .save_file_viewed((&item.repository, item.number), (head, path, state))
+        .map_err(|problem| {
+            Error::new(
+                problem.kind,
+                &format!(
+                    "GitHub accepted the change, but Tsugiki couldn't save it. {}",
+                    problem.message
+                ),
+            )
+        })
+}
+
 /// Saves GitHub's state of a review thread, and advances Last seen on its PR to `seen_at` (#379, #399).
 pub(super) fn save_thread(
     store: &Store,
@@ -576,6 +668,80 @@ pub fn record_fixture_thread_resolution(
             save_thread(&store, &item, &state, OffsetDateTime::now_utc())?;
         }
         Ok(())
+    });
+    open.close();
+    store.close();
+    result
+}
+
+/// Records both file Viewed mutations through the live write path on the repository's dedicated fixture PR,
+/// one after the other, leaving the fixture file's Viewed state as it started.
+#[cfg(any(test, feature = "testing"))]
+pub fn record_fixture_file_viewed(github: &GitHub, path: &std::path::Path) -> Result<(), Error> {
+    const FIXTURE_PR: u32 = 1173;
+    let repository = RepositoryName::parse("tsugiki/tsugiki")?;
+    let item = Item {
+        repository,
+        number: FIXTURE_PR,
+    };
+    let read = github.pull_request_content(&item.repository, item.number)?;
+    let snapshot = match read.viewed {
+        crate::github::pull_request_content::ViewedRead::Complete(snapshot) => snapshot,
+        crate::github::pull_request_content::ViewedRead::Unknown
+        | crate::github::pull_request_content::ViewedRead::Partial(_) => {
+            return Err(Error::new(
+                ErrorKind::Conflict,
+                "The fixture PR has no complete Viewed snapshot.",
+            ));
+        }
+    };
+    let (file, initial) = snapshot
+        .files
+        .iter()
+        .find(|(_, state)| **state != Viewed::ChangedSinceViewed)
+        .map(|(file, state)| (file.clone(), *state))
+        .ok_or_else(|| {
+            Error::new(
+                ErrorKind::Conflict,
+                "The fixture PR has no file whose Viewed mark can be restored.",
+            )
+        })?;
+    let (first, second) = if initial == Viewed::Viewed {
+        (ViewedAction::Unmark, ViewedAction::Mark)
+    } else {
+        (ViewedAction::Mark, ViewedAction::Unmark)
+    };
+    let store = Store::open(path)?;
+    let (to_open, reader) = crate::store::reader();
+    let open = to_open.open(path)?;
+    let settings = crate::testing::listed(Vec::new());
+    let mut board = StatusBoard::quiet();
+    let head = snapshot.head.clone();
+    let saved = store
+        .save_pull_request_read(
+            &item.repository,
+            item.number,
+            (read.content, read.updated_at, read.merge),
+        )
+        .map(|_| ());
+    let result = saved.and_then(|()| {
+        store
+            .save_pull_request_viewed(&item.repository, item.number, snapshot)
+            .and_then(|()| {
+                let mut env = WriteEnv {
+                    github,
+                    settings: &settings,
+                    store: &store,
+                    reader: &reader,
+                    board: &mut board,
+                };
+                for action in [first, second] {
+                    let state = change_viewed(&mut env, &item, (&file, &head, action))
+                        .map_err(SendFailure::problem)?;
+                    save_viewed(&store, &item, (&file, &head, state))?;
+                }
+                Ok(())
+            })
     });
     open.close();
     store.close();

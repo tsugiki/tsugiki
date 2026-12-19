@@ -1,5 +1,8 @@
 use super::file::{Contents, contents};
-use super::testing::{V1, V2, backups, has_table, migrated, temp_database, user_version};
+use super::testing::{
+    V1, V2, backups, has_table, migrated, record_statements, recorded_statements, temp_database,
+    user_version,
+};
 use super::*;
 use crate::facts::CommitSha;
 use crate::facts::activity::ItemActivity;
@@ -12,7 +15,6 @@ use crate::facts::pull_request_content::{
 };
 use crate::facts::pull_requests::{CiState, LatestReview, OffDefault, PrState, ReviewState};
 use crate::testing::{cpython, issue_facts, pr_facts};
-use rusqlite::trace::{TraceEvent, TraceEventCodes};
 use time::OffsetDateTime;
 
 #[test]
@@ -434,14 +436,7 @@ fn view_statements(connection: &mut Connection) -> Vec<String> {
         },
     )
     .unwrap();
-    let (seen, statements) = mpsc::channel();
-    let trace = move |event: TraceEvent<'_>| {
-        if let TraceEvent::Stmt(_, sql) = event {
-            seen.send(sql.to_owned()).unwrap();
-        }
-    };
-    let codes = TraceEventCodes::SQLITE_TRACE_STMT;
-    connection.trace_v2(codes, Some(trace)).unwrap();
+    let recording = record_statements(connection);
     let read = read_work_facts(connection, &cpython).unwrap();
     assert_eq!(read.pull_requests.len(), 1);
     assert_eq!(read_titled(connection, &cpython).unwrap().len(), 2);
@@ -492,9 +487,7 @@ fn view_statements(connection: &mut Connection) -> Vec<String> {
     ];
     assert_eq!((found, updated, issues_found), ([1; 4], [1; 2], [1; 4]));
     assert!(reviews.reviewed.contains_key(&1), "{reviews:?}");
-    let no_trace = None::<fn(TraceEvent<'_>)>;
-    connection.trace_v2(codes, no_trace).unwrap();
-    statements.try_iter().collect()
+    recorded_statements(connection, recording)
 }
 
 #[test]

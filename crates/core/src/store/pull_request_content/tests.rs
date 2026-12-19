@@ -10,10 +10,43 @@ use crate::login::Login;
 use crate::repository::RepositoryName;
 use crate::store::Store;
 use crate::store::testing::{
-    OpenStore, World, at_second, database_before, refuse_bad_viewed_file, refuse_viewed_updates,
-    temp_database,
+    OpenStore, World, at_second, database_before, migrated, record_statements, recorded_statements,
+    refuse_bad_viewed_file, refuse_viewed_updates, temp_database,
 };
 use crate::testing::{cpython, pr_facts, sha};
+
+#[test]
+fn reading_a_pull_requests_content_reads_its_issue_content_row_once() {
+    let mut connection = migrated();
+    let mut content = with_reviews(vec![]);
+    content.earlier_reviews = 3;
+    let merge = crate::facts::pull_requests::MergeObservation {
+        head: content.head.clone(),
+        ..Default::default()
+    };
+    let saved = save(
+        &mut connection,
+        &cpython(),
+        1,
+        (&content, at_second(0), &merge),
+    )
+    .unwrap();
+    assert_eq!(saved.head, HeadKept::NoFacts);
+    let recording = record_statements(&mut connection);
+
+    let kept = read(&connection, &cpython(), 1).unwrap();
+
+    let statements = recorded_statements(&mut connection, recording);
+    assert_eq!(kept, Some(content));
+    assert_eq!(
+        statements
+            .iter()
+            .filter(|sql| sql.contains("FROM issue_content"))
+            .count(),
+        1,
+        "{statements:?}"
+    );
+}
 
 #[test]
 fn a_conversation_kept_before_the_migration_has_no_numbers_until_the_next_read() {

@@ -2,6 +2,7 @@ use super::*;
 use crate::facts::activity::{Activity, ItemActivity};
 use crate::links::LinkRule;
 use crate::testing::{TempPath, cpython, gcmon};
+use rusqlite::trace::{TraceEvent, TraceEventCodes};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
@@ -487,4 +488,41 @@ pub(super) fn backups(folder: &Path) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+/// Records each SQL statement `connection` runs until [`recorded_statements`] returns them.
+pub(super) struct Recording {
+    seen: std::sync::mpsc::Receiver<String>,
+}
+
+/// Starts recording the SQL statements `connection` runs.
+pub(super) fn record_statements(connection: &mut Connection) -> Recording {
+    let (seen, statements) = std::sync::mpsc::channel();
+    let trace = move |event: TraceEvent<'_>| {
+        if let TraceEvent::Stmt(_, sql) = event {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a statement may run after the recording stopped, when no one reads it"
+            )]
+            let _ = seen.send(sql.to_owned());
+        }
+    };
+    connection
+        .trace_v2(TraceEventCodes::SQLITE_TRACE_STMT, Some(trace))
+        .unwrap();
+    Recording { seen: statements }
+}
+
+/// Stops recording and returns the SQL statements `connection` ran since it started.
+pub(super) fn recorded_statements(
+    connection: &mut Connection,
+    recording: Recording,
+) -> Vec<String> {
+    connection
+        .trace_v2(
+            TraceEventCodes::SQLITE_TRACE_STMT,
+            None::<fn(TraceEvent<'_>)>,
+        )
+        .unwrap();
+    recording.seen.try_iter().collect()
 }

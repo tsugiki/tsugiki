@@ -37,7 +37,7 @@ export class IssueViewState extends DetailState<IssueView> {
   }
 
   constructor(repository: string, number: number) {
-    super(repository, number, {
+    super(repository, number, "issue", {
       open: (repository, number) => commands.openIssue(repository, number),
       read: (repository, number) => commands.issue(repository, number),
     });

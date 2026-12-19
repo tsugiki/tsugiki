@@ -455,7 +455,7 @@
         : undefined;
     if (onShow && issueScroll) onShow.scroll = issueScroll;
     if (how === "through" && onShow) return;
-    hud.issueOpened(stop.number);
+    hud.itemOpened(stop.kind, stop.number);
     if (onShow) {
       // Opening leaves a view that was hidden nothing to catch up on when it shows.
       void onShow.open();

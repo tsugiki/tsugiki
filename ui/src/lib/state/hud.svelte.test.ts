@@ -560,6 +560,7 @@ describe("recording", () => {
       view_queries: { count: 2, worst_ms: 30 },
       refreshes: { count: 1, dropped_frames: 2 },
       issues: null,
+      pull_requests: null,
       jumps: null,
       long_frames: [
         { at_s: 0.056, ms: 40, cause: null },
@@ -590,6 +591,7 @@ describe("recording", () => {
       view_queries: null,
       refreshes: null,
       issues: null,
+      pull_requests: null,
       jumps: null,
       long_frames: [],
     });
@@ -723,17 +725,17 @@ describe("long frames", () => {
   });
 });
 
-describe("opening an Issue", () => {
+describe("opening an Issue or PR", () => {
   it("times an Issue the database holds from the click to its painted frame", () => {
     const { hud, frame, setNow } = harness();
     hud.toggle();
     frame(0);
     setNow(5);
-    hud.issueOpened(1234);
-    expect(hud.issue).toEqual({ stage: "database", number: 1234 });
-    hud.issueShown(1234, true);
+    hud.itemOpened("issue", 1234);
+    expect(hud.item).toEqual({ stage: "database", kind: "issue", number: 1234 });
+    hud.itemShown("issue", 1234, true);
     frame(16);
-    expect(hud.issue).toEqual({ stage: "held", number: 1234, fromDatabase: 11 });
+    expect(hud.item).toEqual({ stage: "held", kind: "issue", number: 1234, fromDatabase: 11 });
   });
 
   it("times the text that had to come from GitHub, and names it as a cause", async () => {
@@ -741,53 +743,95 @@ describe("opening an Issue", () => {
     hud.toggle();
     frames(0, 320, 16);
     setNow(330);
-    hud.issueOpened(1234);
-    hud.issueShown(1234, false);
+    hud.itemOpened("issue", 1234);
+    hud.itemShown("issue", 1234, false);
     frame(336);
-    expect(hud.issue).toEqual({ stage: "github", number: 1234, fromDatabase: 6 });
-    hud.issueShown(1234, false);
+    expect(hud.item).toEqual({ stage: "github", kind: "issue", number: 1234, fromDatabase: 6 });
+    hud.itemShown("issue", 1234, false);
     setNow(900);
-    hud.issueShown(1234, true);
+    hud.itemShown("issue", 1234, true);
     frame(940);
     await Promise.resolve();
-    const read = { stage: "read", number: 1234, fromDatabase: 6, fromGitHub: 610 };
-    expect(hud.issue).toEqual(read);
+    const read = { stage: "read", kind: "issue", number: 1234, fromDatabase: 6, fromGitHub: 610 };
+    expect(hud.item).toEqual(read);
     expect(hud.longFrame?.cause).toEqual({ kind: "issue_text", number: 1234 });
-    hud.issueShown(1234, true);
+    hud.itemShown("issue", 1234, true);
     frame(956);
     await Promise.resolve();
-    expect(hud.issue).toEqual(read);
+    expect(hud.item).toEqual(read);
   });
 
   it("leaves out another Issue's answer", () => {
     const { hud, frame } = harness();
     hud.toggle();
     frame(0);
-    hud.issueOpened(2);
-    hud.issueShown(1, true);
+    hud.itemOpened("issue", 2);
+    hud.itemShown("issue", 1, true);
     frame(16);
-    expect(hud.issue).toEqual({ stage: "database", number: 2 });
+    expect(hud.item).toEqual({ stage: "database", kind: "issue", number: 2 });
   });
 
-  it("says in a recording the slowest Issue from the database and from GitHub", async () => {
+  it("leaves out an answer for the other kind at the same number", () => {
+    const { hud, frame } = harness();
+    hud.toggle();
+    frame(0);
+    hud.itemOpened("issue", 7);
+    hud.itemShown("pull_request", 7, true);
+    frame(16);
+    expect(hud.item).toEqual({ stage: "database", kind: "issue", number: 7 });
+  });
+
+  it("times a PR's text from GitHub and names it as a PR's cause", async () => {
+    const { hud, frame, frames, setNow } = harness();
+    hud.toggle();
+    frames(0, 320, 16);
+    setNow(330);
+    hud.itemOpened("pull_request", 12);
+    hud.itemShown("pull_request", 12, false);
+    frame(336);
+    expect(hud.item).toEqual({
+      stage: "github",
+      kind: "pull_request",
+      number: 12,
+      fromDatabase: 6,
+    });
+    setNow(900);
+    hud.itemShown("pull_request", 12, true);
+    frame(940);
+    await Promise.resolve();
+    expect(hud.item).toEqual({
+      stage: "read",
+      kind: "pull_request",
+      number: 12,
+      fromDatabase: 6,
+      fromGitHub: 610,
+    });
+    expect(hud.longFrame?.cause).toEqual({ kind: "pull_request_text", number: 12 });
+  });
+
+  it("says in a recording the slowest Issue and PR, apart from each other", async () => {
     const { hud, core, frame, setNow } = harness();
     hud.toggle();
     frame(0);
     hud.start();
-    hud.issueOpened(1);
-    hud.issueShown(1, true);
+    hud.itemOpened("issue", 1);
+    hud.itemShown("issue", 1, true);
     frame(16);
-    hud.issueOpened(2);
-    hud.issueShown(2, false);
+    hud.itemOpened("issue", 2);
+    hud.itemShown("issue", 2, false);
     frame(48);
     setNow(500);
-    hud.issueShown(2, true);
+    hud.itemShown("issue", 2, true);
     frame(512);
     await Promise.resolve();
+    hud.itemOpened("pull_request", 3);
+    hud.itemShown("pull_request", 3, true);
+    frame(528);
     await hud.stop();
     expect(core.recordMeasurement).toHaveBeenCalledWith(
       expect.objectContaining({
         issues: { from_database: { count: 2, worst_ms: 32 }, from_github: { count: 1, worst_ms: 496 } },
+        pull_requests: { from_database: { count: 1, worst_ms: 16 }, from_github: null },
       }),
     );
   });
@@ -797,12 +841,15 @@ describe("opening an Issue", () => {
     hud.toggle();
     frame(0);
     hud.start();
-    hud.issueOpened(1);
-    hud.issueShown(1, false);
+    hud.itemOpened("issue", 1);
+    hud.itemShown("issue", 1, false);
     frame(250);
     await hud.stop();
     expect(core.recordMeasurement).toHaveBeenCalledWith(
-      expect.objectContaining({ issues: { from_database: { count: 1, worst_ms: 250 }, from_github: null } }),
+      expect.objectContaining({
+        issues: { from_database: { count: 1, worst_ms: 250 }, from_github: null },
+        pull_requests: null,
+      }),
     );
   });
 
@@ -811,19 +858,19 @@ describe("opening an Issue", () => {
     const hidden = vi.spyOn(document, "hidden", "get");
     hud.toggle();
     frame(0);
-    hud.issueOpened(1);
-    hud.issueShown(1, false);
+    hud.itemOpened("issue", 1);
+    hud.itemShown("issue", 1, false);
     hud.keyPressed(1);
     hidden.mockReturnValue(true);
     document.dispatchEvent(new Event("visibilitychange"));
     hidden.mockReturnValue(false);
     document.dispatchEvent(new Event("visibilitychange"));
     frames(60_000, 60_016, 16);
-    expect(hud.issue).toBeUndefined();
+    expect(hud.item).toBeUndefined();
     expect(hud.key).toBeUndefined();
-    hud.issueShown(1, true);
+    hud.itemShown("issue", 1, true);
     frame(60_032);
-    expect(hud.issue).toBeUndefined();
+    expect(hud.item).toBeUndefined();
     hidden.mockRestore();
   });
 
@@ -832,11 +879,11 @@ describe("opening an Issue", () => {
     const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
     hud.toggle();
     frame(0);
-    hud.issueOpened(1);
-    hud.issueShown(1, true);
+    hud.itemOpened("issue", 1);
+    hud.itemShown("issue", 1, true);
     frame(16);
     document.dispatchEvent(new Event("visibilitychange"));
-    expect(hud.issue).toEqual({ stage: "held", number: 1, fromDatabase: 16 });
+    expect(hud.item).toEqual({ stage: "held", kind: "issue", number: 1, fromDatabase: 16 });
     hidden.mockRestore();
   });
 });
@@ -888,8 +935,8 @@ describe("the misses it logs, shown or not", () => {
   it("times an Issue opened while hidden with one frame for each part, and logs the slow parts", async () => {
     const { hud, core, clock, frame, waiting, setNow } = harness();
     setNow(0);
-    hud.issueOpened(7);
-    hud.issueShown(7, false);
+    hud.itemOpened("issue", 7);
+    hud.itemShown("issue", 7, false);
     expect(clock.requestFrame).toHaveBeenCalledOnce();
     frame(250);
     expect(core.recordMiss).toHaveBeenCalledExactlyOnceWith({
@@ -899,24 +946,46 @@ describe("the misses it logs, shown or not", () => {
     });
     expect(waiting.size).toBe(0);
     setNow(2600);
-    hud.issueShown(7, true);
+    hud.itemShown("issue", 7, true);
     frame(2610);
     await Promise.resolve();
     expect(core.recordMiss).toHaveBeenLastCalledWith({ kind: "issue_from_github", number: 7, ms: 2610 });
     expect(waiting.size).toBe(0);
   });
 
+  it("logs a PR's slow openings as PR misses, apart from Issues", async () => {
+    const { hud, core, frame, setNow } = harness();
+    setNow(0);
+    hud.itemOpened("pull_request", 12);
+    hud.itemShown("pull_request", 12, false);
+    frame(250);
+    expect(core.recordMiss).toHaveBeenCalledExactlyOnceWith({
+      kind: "pull_request_from_database",
+      number: 12,
+      ms: 250,
+    });
+    setNow(2600);
+    hud.itemShown("pull_request", 12, true);
+    frame(2610);
+    await Promise.resolve();
+    expect(core.recordMiss).toHaveBeenLastCalledWith({
+      kind: "pull_request_from_github",
+      number: 12,
+      ms: 2610,
+    });
+  });
+
   it("drops an Issue waiting for GitHub when the window hides", () => {
     const { hud, core, frame, waiting } = harness();
     const hidden = vi.spyOn(document, "hidden", "get");
-    hud.issueOpened(7);
-    hud.issueShown(7, false);
+    hud.itemOpened("issue", 7);
+    hud.itemShown("issue", 7, false);
     frame(100);
     hidden.mockReturnValue(true);
     document.dispatchEvent(new Event("visibilitychange"));
     hidden.mockReturnValue(false);
     document.dispatchEvent(new Event("visibilitychange"));
-    hud.issueShown(7, true);
+    hud.itemShown("issue", 7, true);
     expect(waiting.size).toBe(0);
     expect(core.recordMiss).not.toHaveBeenCalled();
     hidden.mockRestore();
@@ -926,8 +995,8 @@ describe("the misses it logs, shown or not", () => {
     const { hud, core, frame, setNow } = harness();
     hud.toggle();
     frame(0);
-    hud.issueOpened(7);
-    hud.issueShown(7, true);
+    hud.itemOpened("issue", 7);
+    hud.itemShown("issue", 7, true);
     hud.toggle();
     setNow(300);
     frame(300);
@@ -962,22 +1031,22 @@ describe("the misses it logs, shown or not", () => {
   it("hands an Issue's paint to the frame loop when it shows", () => {
     const { hud, clock, frame, setNow } = harness();
     setNow(0);
-    hud.issueOpened(7);
-    hud.issueShown(7, true);
+    hud.itemOpened("issue", 7);
+    hud.itemShown("issue", 7, true);
     hud.toggle();
     expect(clock.cancelFrame).toHaveBeenCalledExactlyOnceWith(1);
     frame(16);
-    expect(hud.issue).toEqual({ stage: "held", number: 7, fromDatabase: 16 });
+    expect(hud.item).toEqual({ stage: "held", kind: "issue", number: 7, fromDatabase: 16 });
   });
 
   it("logs nothing for an Issue opened in time", async () => {
     const { hud, core, frame, setNow } = harness();
     setNow(0);
-    hud.issueOpened(7);
-    hud.issueShown(7, false);
+    hud.itemOpened("issue", 7);
+    hud.itemShown("issue", 7, false);
     frame(200);
     setNow(1990);
-    hud.issueShown(7, true);
+    hud.itemShown("issue", 7, true);
     frame(2000);
     await Promise.resolve();
     expect(core.recordMiss).not.toHaveBeenCalled();
@@ -986,13 +1055,13 @@ describe("the misses it logs, shown or not", () => {
   it("drops the frame it asked for while hidden when the window hides", () => {
     const { hud, core, waiting } = harness();
     const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
-    hud.issueOpened(7);
-    hud.issueShown(7, true);
+    hud.itemOpened("issue", 7);
+    hud.itemShown("issue", 7, true);
     document.dispatchEvent(new Event("visibilitychange"));
     expect(waiting.size).toBe(0);
     hidden.mockRestore();
     document.dispatchEvent(new Event("visibilitychange"));
-    hud.issueShown(7, true);
+    hud.itemShown("issue", 7, true);
     expect(waiting.size).toBe(0);
     expect(core.recordMiss).not.toHaveBeenCalled();
   });

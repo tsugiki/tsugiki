@@ -21,7 +21,9 @@ pub struct Measurement {
     pub view_queries: Option<Slowest>,
     pub refreshes: Option<Refreshes>,
     /// The Issues opened while recording, if any.
-    pub issues: Option<IssueOpenings>,
+    pub issues: Option<ItemOpenings>,
+    /// The PRs opened while recording, if any.
+    pub pull_requests: Option<ItemOpenings>,
     /// The jumps in a PR's diff while recording, if any.
     pub jumps: Option<Jumps>,
     /// Each frame over the limit, in the order they came.
@@ -52,10 +54,10 @@ pub struct Refreshes {
     pub dropped_frames: u32,
 }
 
-/// The Issues opened while recording, from the click to the Issue on screen.
+/// The Issues or PRs of one kind opened while recording, from the click to the item on screen.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Type)]
-pub struct IssueOpenings {
-    /// Each Issue, until the window showed what the database held.
+pub struct ItemOpenings {
+    /// Each item, until the window showed what the database held.
     pub from_database: Slowest,
     /// The ones whose text the database didn't hold, until that text arrived from GitHub.
     pub from_github: Option<Slowest>,
@@ -95,6 +97,10 @@ pub enum Cause {
     IssueText {
         number: u32,
     },
+    /// A PR's description and comments arrived from GitHub.
+    PullRequestText {
+        number: u32,
+    },
 }
 
 impl Measurement {
@@ -111,7 +117,10 @@ impl Measurement {
                     Some(Cause::Click) => "after a click".to_owned(),
                     Some(Cause::ViewQuery) => "after a view's answer".to_owned(),
                     Some(Cause::IssueText { number }) => {
-                        format!("after #{number}'s text arrived from GitHub")
+                        format!("after Issue #{number}'s text arrived from GitHub")
+                    }
+                    Some(Cause::PullRequestText { number }) => {
+                        format!("after PR #{number}'s text arrived from GitHub")
                     }
                 };
                 format!(
@@ -176,20 +185,8 @@ impl Measurement {
                 )
             },
         );
-        let issues = self.issues.map_or_else(
-            || "no Issues opened".to_owned(),
-            |issues| {
-                let github = issues.from_github.map_or_else(
-                    || "none from GitHub".to_owned(),
-                    |github| format!("from GitHub {:.1} ms of {}", github.worst_ms, github.count),
-                );
-                format!(
-                    "slowest Issue from the database {:.1} ms of {}, {github}",
-                    issues.from_database.worst_ms,
-                    counted(issues.from_database.count, "Issue", "Issues")
-                )
-            },
-        );
+        let issues = opened("Issue", "Issues", self.issues);
+        let pull_requests = opened("PR", "PRs", self.pull_requests);
         let jumps = self.jumps.map_or_else(
             || "no jumps in a diff".to_owned(),
             |jumps| {
@@ -204,9 +201,38 @@ impl Measurement {
         format!(
             "Performance of Tsugiki {version} over {:.1} s: {}",
             self.seconds,
-            [frames, startup, keys, queries, refreshes, issues, jumps].join("; ")
+            [
+                frames,
+                startup,
+                keys,
+                queries,
+                refreshes,
+                issues,
+                pull_requests,
+                jumps
+            ]
+            .join("; ")
         )
     }
+}
+
+/// The summary's words for the `one` (`many`) items opened while recording: `openings` is what the window
+/// sent, or nothing when it opened none.
+fn opened(one: &str, many: &str, openings: Option<ItemOpenings>) -> String {
+    openings.map_or_else(
+        || format!("no {many} opened"),
+        |openings| {
+            let github = openings.from_github.map_or_else(
+                || "none from GitHub".to_owned(),
+                |github| format!("from GitHub {:.1} ms of {}", github.worst_ms, github.count),
+            );
+            format!(
+                "slowest {one} from the database {:.1} ms of {}, {github}",
+                openings.from_database.worst_ms,
+                counted(openings.from_database.count, one, many)
+            )
+        },
+    )
 }
 
 fn counted(count: u32, one: &str, many: &str) -> String {

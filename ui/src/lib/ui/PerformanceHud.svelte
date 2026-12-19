@@ -1,13 +1,14 @@
 <script lang="ts">
   // The performance HUD's panel (ADR 0017): each number against its budget, red while it misses, and a
   // recording that writes a summary line for the release's notes to the log, and a line per long frame.
+  import { itemName } from "$lib/state/action-notice.svelte";
   import { describeCause } from "$lib/state/frame-causes";
   import { nextFrameLimit } from "$lib/state/frames";
   import {
     BUDGETS,
     hudBottom,
     type HudState,
-    type IssueOpening,
+    type ItemOpening,
     type JumpTimes,
     type StartupBreakdown,
     type StartupPhase,
@@ -69,6 +70,10 @@
 
   const keyLimit = $derived(nextFrameLimit(hud.interval));
   const frameBudget = `${String(BUDGETS.frame)} ms`;
+  /** The item last timed as the HUD names it: "Issue #1234" or "PR #1234", or "Item" before one opens. */
+  const opened = $derived(
+    hud.item === undefined ? "Item" : itemName({ kind: hud.item.kind, number: hud.item.number }),
+  );
   const lines = $derived([
     {
       name: "Start-up",
@@ -114,14 +119,14 @@
       missed: over(hud.viewQuery, BUDGETS.viewQuery),
     },
     {
-      name: "Issue from the database",
-      value: databaseWords(hud.issue),
-      budget: `${String(BUDGETS.issueFromDatabase)} ms`,
-      missed: over(fromDatabase(hud.issue), BUDGETS.issueFromDatabase),
+      name: `${opened} from the database`,
+      value: databaseWords(hud.item),
+      budget: `${String(BUDGETS.itemFromDatabase)} ms`,
+      missed: over(fromDatabase(hud.item), BUDGETS.itemFromDatabase),
     },
     {
-      name: "Issue from GitHub",
-      value: gitHubWords(hud.issue),
+      name: `${opened} from GitHub`,
+      value: gitHubWords(hud.item),
       budget: "none set",
       missed: false,
     },
@@ -141,17 +146,17 @@
   }
 
   /** The database's part, once the window has shown it. */
-  function fromDatabase(issue: IssueOpening | undefined): number | undefined {
-    return issue === undefined || issue.stage === "database" ? undefined : issue.fromDatabase;
+  function fromDatabase(item: ItemOpening | undefined): number | undefined {
+    return item === undefined || item.stage === "database" ? undefined : item.fromDatabase;
   }
 
-  function databaseWords(issue: IssueOpening | undefined): string {
-    if (issue === undefined) return "—";
-    return issue.stage === "database" ? "waiting" : ms(issue.fromDatabase);
+  function databaseWords(item: ItemOpening | undefined): string {
+    if (item === undefined) return "—";
+    return item.stage === "database" ? "waiting" : ms(item.fromDatabase);
   }
 
-  function gitHubWords(issue: IssueOpening | undefined): string {
-    switch (issue?.stage) {
+  function gitHubWords(item: ItemOpening | undefined): string {
+    switch (item?.stage) {
       case undefined:
         return "—";
       case "database":
@@ -160,7 +165,7 @@
       case "held":
         return "held";
       case "read":
-        return ms(issue.fromGitHub);
+        return ms(item.fromGitHub);
     }
   }
 

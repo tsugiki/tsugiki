@@ -63,7 +63,7 @@ export class PrViewState extends DetailState<PrView> {
     historyMoved?: (move: HistoryMove) => void,
     peekLayout?: () => PeekLayout,
   ) {
-    super(repository, number, {
+    super(repository, number, "pull_request", {
       open: (repository, number) => commands.openPullRequest(repository, number),
       read: (repository, number) => commands.pullRequest(repository, number),
     });

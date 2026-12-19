@@ -46,20 +46,21 @@ and then their colors follow ([#158](https://github.com/tsugiki/tsugiki/issues/1
   time the core alone.
 
   The HUD also keeps the last frame over 25 ms after the 10 s have passed it, with what came before it:
-  a key, a click, a view's answer, or an Issue's text arriving from GitHub. It times the last Issue opened,
-  from the click to the frame that shows it, in two parts. The part the database held counts against the
-  200 ms a PR's conversation has. The part read from GitHub, for an Issue Tsugiki hadn't read before, waits
-  on the network and has no budget.
+  a key, a click, a view's answer, or an Issue's or PR's text arriving from GitHub. It times the last
+  Issue or PR opened, from the click to the frame that shows it, in two parts. The part the database held
+  counts against the 200 ms a PR's conversation has. The part read from GitHub, for an item Tsugiki hadn't
+  read before, waits on the network and has no budget.
 
-  To measure a release, the maintainer starts a recording, scrolls the Workbench, opens Issues, presses keys
-  and refreshes, then stops it. The HUD writes a summary line to `tsugiki.log` with the build's version, and
-  a line for each frame over 25 ms with its cause. The summary line goes in the release's notes, so the next
-  release can be compared with it. A miss blocks the release
+  To measure a release, the maintainer starts a recording, scrolls the Workbench, opens Issues and PRs,
+  presses keys and refreshes, then stops it. The HUD writes a summary line to `tsugiki.log` with the build's
+  version, and a line for each frame over 25 ms with its cause. The summary line goes in the release's
+  notes, so the next release can be compared with it. A miss blocks the release
   ([ADR 0012](0012-unsigned-v1-releases-from-a-tag-attested-and-checked.md)).
 
 - **In daily use, through 0.x**, the window writes a line to `tsugiki.log` for each budget it misses, whether
-  or not the HUD shows (#151): a view query over 50 ms, an Issue over 200 ms from the database, its text over
-  2 s from GitHub, a key or click past the next frame, and each long frame with the scripts that ran in it.
+  or not the HUD shows (#151): a view query over 50 ms, an Issue or PR over 200 ms from the database, its
+  text over 2 s from GitHub, a key or click past the next frame, and each long frame with the scripts that
+  ran in it.
   It also writes the start-up time of each launch that opens on a Workbench, slow or not, with the start and
   duration of each phase: webview navigation from the browser's navigation start to the HTML response;
   window and webview setup through the call that shows the window; core and database readiness, including

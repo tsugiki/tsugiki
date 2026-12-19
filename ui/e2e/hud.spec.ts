@@ -158,8 +158,8 @@ test("the HUD times an Issue whose text comes from GitHub", async ({ page }) => 
   await page.keyboard.press("ControlOrMeta+Shift+H");
   await listedButton.click();
 
-  await expect(value(page, "Issue from the database")).toHaveText(/^\d+\.\d ms$/);
-  await expect(value(page, "Issue from GitHub")).toHaveText("waiting");
+  await expect(value(page, "Issue #7 from the database")).toHaveText(/^\d+\.\d ms$/);
+  await expect(value(page, "Issue #7 from GitHub")).toHaveText("waiting");
 
   const content = {
     body_html: "<p>It crashes</p>",
@@ -171,5 +171,5 @@ test("the HUD times an Issue whose text comes from GitHub", async ({ page }) => 
   };
   await changeAnswer(page, "issue", ok({ ...unread, content }));
   await emitFromCore(page, "changed", { repository: repository.name, items: [7] });
-  await expect(value(page, "Issue from GitHub")).toHaveText(/^\d+\.\d ms$/);
+  await expect(value(page, "Issue #7 from GitHub")).toHaveText(/^\d+\.\d ms$/);
 });

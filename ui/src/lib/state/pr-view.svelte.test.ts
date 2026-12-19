@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { commands, events, type FailedRead } from "$lib/data/bindings";
 import { diffFile, diffThread, done, ok, readyFiles, workbenchRow } from "$lib/testing/fixtures";
+import { hud } from "./hud.svelte";
 import { PanesState } from "./panes.svelte";
 import { PrViewState, type PrView } from "./pr-view.svelte";
 
@@ -67,6 +68,17 @@ describe("PrViewState", () => {
     expect(state.view?.title).toBe("gh-10: Fix the crash");
     expect(state.issue).toBe(10);
     state.stop();
+  });
+
+  it("tells the HUD it showed a PR as a PR", async () => {
+    const shown = vi.spyOn(hud, "itemShown");
+    const state = new PrViewState("python/cpython", 11, 10, new PanesState());
+
+    await state.load();
+
+    expect(shown).toHaveBeenCalledWith("pull_request", 11, false);
+    state.stop();
+    shown.mockRestore();
   });
 
   it("names no Issue before its view arrives, and goes back to the one it was opened from", () => {

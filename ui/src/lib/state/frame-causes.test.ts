@@ -36,7 +36,10 @@ describe("describeCause", () => {
     expect(describeCause({ kind: "click" })).toBe("after a click");
     expect(describeCause({ kind: "view_query" })).toBe("after a view's answer");
     expect(describeCause({ kind: "issue_text", number: 1234 })).toBe(
-      "after #1234's text arrived from GitHub",
+      "after Issue #1234's text arrived from GitHub",
+    );
+    expect(describeCause({ kind: "pull_request_text", number: 12 })).toBe(
+      "after PR #12's text arrived from GitHub",
     );
     expect(describeCause(undefined)).toBe("with no known cause");
   });

@@ -9,8 +9,8 @@ type OpenSync = NonNullable<SyncActivity["open"]>;
 /** How far a clone has got once GitHub has started sending. */
 type CloneUnderWay = Exclude<Cloning["progress"], { stage: "starting" }>;
 
-/** The time a Repository last synced, for the status bar and the Repository's page in Settings: "Synced
- * just now", "Synced 3 min ago", or not yet. */
+/** The time a Repository last synced, for the Repository's page in Settings: "Synced just now",
+ * "Synced 3 min ago", or not yet. */
 export function syncedWords(at: string | null, now: Date): string {
   return at === null ? "Not synced yet" : `Synced ${agoWords(at, now)}`;
 }

@@ -24,13 +24,15 @@ describe("StatusBar's last sync", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("says when the Repository last synced, outside the live region", () => {
+  it("offers Refresh after a sync, outside the live region, without a relative age", () => {
     vi.useFakeTimers({ now: new Date("2026-11-05T12:02:00Z") });
     const lastSync = { repository, at: "2026-11-05T12:00:00Z" };
     render(StatusBar, { status: online, lastSync });
-    expect(screen.getByRole("button").textContent).toBe("Synced 2 min ago");
-    expect(bar().textContent).not.toContain("Synced");
-    expect(screen.getByRole("button").parentElement).toBe(bar().parentElement);
+    const button = screen.getByRole("button");
+    expect(button.textContent).toBe("Refresh");
+    expect(button.textContent).not.toMatch(/Synced|just now|min ago/);
+    expect(bar().textContent).not.toContain("Refresh");
+    expect(button.parentElement).toBe(bar().parentElement);
   });
 
   it("gives the last sync's date and time in a tooltip", () => {
@@ -41,17 +43,17 @@ describe("StatusBar's last sync", () => {
     expect(screen.getByRole("button").getAttribute("title")).toBe(`Last synced ${stampOf(lastSync.at)}`);
   });
 
-  it("moves on by itself", async () => {
-    vi.useFakeTimers({ now: new Date("2026-11-05T12:02:00Z") });
-    const lastSync = { repository, at: "2026-11-05T12:00:00Z" };
-    render(StatusBar, { status: online, lastSync });
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(screen.getByRole("button").textContent).toBe("Synced 3 min ago");
-  });
-
   it("stops its clock when it goes", () => {
     vi.useFakeTimers();
-    const { unmount } = render(StatusBar, { status: online, lastSync: { repository, at: null } });
+    const startedAt = performance.now();
+    const { unmount } = render(StatusBar, {
+      status: online,
+      lastSync: { repository, at: "2026-11-05T12:00:00Z" },
+      refreshSchedule: {
+        repository,
+        state: { kind: "scheduled", startedAt, dueAt: startedAt + 180_000 },
+      },
+    });
     unmount();
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -582,11 +584,20 @@ describe("StatusBar's sync under way", () => {
     expect(bar().textContent).toContain("settings.toml has an error · Sync paused until");
   });
 
-  it("shows a mirror's clone beside the sync time, outside the live region", () => {
-    vi.useFakeTimers({ now: new Date("2026-11-05T12:02:00Z") });
+  it("shows the foreground sync's progress instead of the Refresh fallback after a sync", () => {
+    render(StatusBar, {
+      status: online,
+      lastSync: { repository, at: "2026-11-05T12:00:00Z" },
+      syncActivity: activity("window"),
+    });
+    expect(screen.getByRole("button").textContent).toBe("Syncing recent items · 12 pages");
+  });
+
+  it("shows a mirror's clone beside the fallback Refresh, outside the live region", () => {
     const cloning = { repository, progress: { stage: "receiving", percent: 42 } } as const;
-    render(StatusBar, { status: online, lastSync: { repository, at: "2026-11-05T12:00:00Z" }, cloning });
-    expect(screen.getByRole("button").textContent).toBe("Synced 2 min ago · Cloning python/cpython 42%");
+    const lastSynced = { repository, at: "2026-11-05T12:00:00Z" };
+    render(StatusBar, { status: online, lastSync: lastSynced, cloning });
+    expect(screen.getByRole("button").textContent).toBe("Refresh · Cloning python/cpython 42%");
     expect(bar().textContent).not.toContain("Cloning");
   });
 
@@ -856,49 +867,51 @@ describe("StatusBar's automatic refresh countdown", () => {
     vi.useRealTimers();
   });
 
-  it("draws the ring and tooltip from beginning through halfway to Refresh queued at the deadline", async () => {
+  it("uses the ring as the Refresh control from start through midpoint to queued, running, and the next window", async () => {
     vi.useFakeTimers({ now: new Date("2026-11-05T12:00:00Z") });
+    const onrefresh = vi.fn();
     const { rerender } = render(StatusBar, {
       status: online,
       lastSync,
       refreshSchedule: scheduled(),
+      onrefresh,
     });
     const button = () => screen.getByRole("button");
 
     // Beginning (0% full, 3 min remaining).
+    const beginning = `Last synced ${stampOf(syncedAt)} · Next automatic refresh in about 3 min`;
     expect(ring()?.getAttribute("aria-hidden")).toBe("true");
     expect(Number(ringFill()?.getAttribute("stroke-dashoffset"))).toBeCloseTo(RING_CIRCUMFERENCE);
-    expect(button().getAttribute("title")).toBe(
-      `Last synced ${stampOf(syncedAt)} · Next automatic refresh in about 3 min`,
-    );
-    expect(button().textContent).toContain("Synced just now");
+    expect(button().getAttribute("title")).toBe(beginning);
+    expect(screen.getByRole("button", { name: "Refresh", description: beginning })).toBe(button());
+    expect(button().textContent).toBe("");
+    expect(button().textContent).not.toMatch(/Synced|just now|min ago/);
+    expect(document.querySelector(".for-screen-readers")).toBeNull();
+    await fireEvent.click(button());
+    expect(onrefresh).toHaveBeenCalledOnce();
 
     // Halfway (50% full, 1.5 min -> about 2 min remaining).
     await vi.advanceTimersByTimeAsync(90_000);
     expect(Number(ringFill()?.getAttribute("stroke-dashoffset"))).toBeCloseTo(RING_CIRCUMFERENCE * 0.5);
-    expect(button().getAttribute("title")).toBe(
-      `Last synced ${stampOf(syncedAt)} · Next automatic refresh in about 2 min`,
-    );
-    expect(button().textContent).toContain("Synced 1 min ago");
+    const halfway = `Last synced ${stampOf(syncedAt)} · Next automatic refresh in about 2 min`;
+    expect(button().getAttribute("title")).toBe(halfway);
+    expect(screen.getByRole("button", { name: "Refresh", description: halfway })).toBe(button());
+    expect(button().textContent).not.toMatch(/Synced|just now|min ago/);
 
     // One minute left -> exact tooltip wording and accessible name.
     await vi.advanceTimersByTimeAsync(30_000);
-    expect(button().getAttribute("title")).toBe(
-      `Last synced ${stampOf(syncedAt)} · Next automatic refresh in about 1 min`,
-    );
-    expect(
-      screen.getByRole("button", {
-        name: "Synced 2 min ago · Next automatic refresh in about 1 min",
-      }),
-    ).toBe(button());
+    const oneMinute = `Last synced ${stampOf(syncedAt)} · Next automatic refresh in about 1 min`;
+    expect(button().getAttribute("title")).toBe(oneMinute);
+    expect(screen.getByRole("button", { name: "Refresh", description: oneMinute })).toBe(button());
 
     // End of interval -> switches to Refresh queued instead of sticking at zero.
     await vi.advanceTimersByTimeAsync(60_000);
     expect(ring()).toBeNull();
-    expect(button().textContent).toBe("Synced 3 min ago · Refresh queued");
+    expect(button().textContent).toBe("Refresh queued");
     expect(button().getAttribute("title")).toBe(`Last synced ${stampOf(syncedAt)} · Refresh queued`);
+    expect(screen.getByRole("button", { name: "Refresh queued" })).toBe(button());
 
-    // Active refresh shows sync status and elapsed time in place of the ring.
+    // Active refresh shows its status and elapsed time in place of the ring.
     const startedAt = performance.now();
     await rerender({
       status: online,
@@ -909,13 +922,13 @@ describe("StatusBar's automatic refresh countdown", () => {
       },
     });
     expect(ring()).toBeNull();
-    expect(button().textContent).toBe("Synced 3 min ago · Refreshing · 0 s elapsed");
+    expect(button().textContent).toBe("Refreshing · 0 s elapsed");
     expect(button().getAttribute("title")).toBe(
       `Last synced ${stampOf(syncedAt)} · Refreshing · 0 s elapsed`,
     );
 
     await vi.advanceTimersByTimeAsync(8_000);
-    expect(button().textContent).toBe("Synced 3 min ago · Refreshing · 8 s elapsed");
+    expect(button().textContent).toBe("Refreshing · 8 s elapsed");
     expect(button().getAttribute("title")).toBe(
       `Last synced ${stampOf(syncedAt)} · Refreshing · 8 s elapsed`,
     );
@@ -926,11 +939,11 @@ describe("StatusBar's automatic refresh countdown", () => {
       lastSync: { repository, at: "2026-11-05T12:03:08Z" },
       refreshSchedule: scheduled(),
     });
-    expect(button().textContent).not.toContain("elapsed");
+    expect(button().textContent).toBe("");
     expect(Number(ringFill()?.getAttribute("stroke-dashoffset"))).toBeCloseTo(RING_CIRCUMFERENCE);
-    expect(button().getAttribute("title")).toBe(
-      `Last synced ${stampOf("2026-11-05T12:03:08Z")} · Next automatic refresh in about 3 min`,
-    );
+    const next = `Last synced ${stampOf("2026-11-05T12:03:08Z")} · Next automatic refresh in about 3 min`;
+    expect(button().getAttribute("title")).toBe(next);
+    expect(screen.getByRole("button", { name: "Refresh", description: next })).toBe(button());
   });
 
   it("keeps counting on monotonic time across wall-clock jumps such as macOS sleep", async () => {
@@ -962,10 +975,10 @@ describe("StatusBar's automatic refresh countdown", () => {
       refreshSchedule: { repository, state: { kind: "queued" } },
     });
     expect(ring()).toBeNull();
-    expect(screen.getByRole("button").textContent).toBe("Synced 2 min ago · Refresh queued");
+    expect(screen.getByRole("button").textContent).toBe("Refresh queued");
   });
 
-  it("keeps the last sync time and scheduled or queued refresh visible during an Issue tree fetch", async () => {
+  it("keeps scheduled or queued refresh and foreground progress visible during an Issue tree fetch", async () => {
     vi.useFakeTimers({ now: new Date("2026-11-05T12:02:00Z") });
     const treeActivity = {
       open: { repository, part: "trees" as const, pages: 0, load: null, elapsed: null, estimate: null },
@@ -980,9 +993,12 @@ describe("StatusBar's automatic refresh countdown", () => {
     });
     expect(ring()).not.toBeNull();
     const counting = screen.getByRole("button", {
-      name: "Synced 2 min ago · Syncing Issue trees · Next automatic refresh in about 1 min",
+      name: "Refresh",
+      description: `Last synced ${stampOf(syncedAt)} · Next automatic refresh in about 1 min`,
     });
-    expect(counting.textContent).toContain("Synced 2 min ago · Syncing Issue trees");
+    expect(counting.textContent).toBe("Syncing Issue trees");
+    expect(counting.nextElementSibling?.className).toBe("for-screen-readers");
+    expect(counting.nextElementSibling?.textContent).toBe("Syncing Issue trees");
 
     await rerender({
       status: online,
@@ -992,13 +1008,41 @@ describe("StatusBar's automatic refresh countdown", () => {
     });
     expect(ring()).toBeNull();
     const button = screen.getByRole("button", {
-      name: "Synced 2 min ago · Refresh queued · Syncing Issue trees",
+      name: "Refresh queued · Syncing Issue trees",
     });
-    expect(button.textContent).toBe("Synced 2 min ago · Refresh queued · Syncing Issue trees");
+    expect(button.textContent).toBe("Refresh queued · Syncing Issue trees");
     expect(button.getAttribute("title")).toBe(`Last synced ${stampOf(syncedAt)} · Refresh queued`);
   });
 
-  it("stays keyboard-usable for Refresh while exposing next-refresh text to assistive technology", async () => {
+  it("keeps background sync and clone notices beside the Refresh fallback", () => {
+    const cloning = { repository, progress: { stage: "receiving", percent: 42 } } as const;
+    const elsewhere = { open: null, paused_until: null, elsewhere: ["python/peps"] };
+    render(StatusBar, { status: online, lastSync, cloning, syncActivity: elsewhere });
+    expect(screen.getByRole("button").textContent).toBe(
+      "Refresh · Cloning python/cpython 42% · python/peps syncing",
+    );
+  });
+
+  it("keeps background notices in a screen reader copy while the ring counts down", () => {
+    vi.useFakeTimers({ now: new Date("2026-11-05T12:02:00Z") });
+    const cloning = { repository, progress: { stage: "receiving", percent: 42 } } as const;
+    const elsewhere = { open: null, paused_until: null, elsewhere: ["python/peps"] };
+    render(StatusBar, {
+      status: online,
+      lastSync,
+      cloning,
+      syncActivity: elsewhere,
+      refreshSchedule: scheduled(120_000, 180_000),
+    });
+    expect(screen.getByRole("button", { name: "Refresh" }).textContent).toBe(
+      "Cloning python/cpython 42% · python/peps syncing",
+    );
+    expect(document.querySelector(".for-screen-readers")?.textContent).toBe(
+      "Cloning python/cpython 42% · python/peps syncing",
+    );
+  });
+
+  it("stays a native button focused for Refresh and exposes the countdown as its description", async () => {
     vi.useFakeTimers({ now: new Date("2026-11-05T12:02:00Z") });
     const onrefresh = vi.fn();
     render(StatusBar, {
@@ -1008,12 +1052,37 @@ describe("StatusBar's automatic refresh countdown", () => {
       onrefresh,
     });
     const button = screen.getByRole("button", {
-      name: "Synced 2 min ago · Next automatic refresh in about 1 min",
+      name: "Refresh",
+      description: `Last synced ${stampOf(syncedAt)} · Next automatic refresh in about 1 min`,
     });
+    expect(button.tagName).toBe("BUTTON");
     button.focus();
     expect(document.activeElement).toBe(button);
     await fireEvent.click(button);
     expect(onrefresh).toHaveBeenCalledOnce();
+  });
+
+  it("offers Not synced yet with no ring while Offline or rate-limited", async () => {
+    vi.useFakeTimers({ now: new Date("2026-11-05T12:00:00Z") });
+    const unsynced = { repository, at: null };
+    const schedule = scheduled();
+    const { rerender } = render(StatusBar, {
+      status: statusOf({ state: "offline" }),
+      lastSync: unsynced,
+      refreshSchedule: schedule,
+    });
+    expect(ring()).toBeNull();
+    expect(screen.getByRole("button", { name: "Not synced yet" })).toBeTruthy();
+
+    await rerender({
+      status: online,
+      lastSync: unsynced,
+      pointsBack: { at: "2026-11-05T14:30:00Z" },
+      refreshSchedule: schedule,
+    });
+    expect(ring()).toBeNull();
+    expect(bar().textContent).toContain("rate limit is low");
+    expect(screen.getByRole("button", { name: "Not synced yet" })).toBeTruthy();
   });
 
   it("hides the ring while Offline, rate-limited, waiting for a token, or unscheduled", async () => {
@@ -1025,6 +1094,7 @@ describe("StatusBar's automatic refresh countdown", () => {
     });
     expect(ring()).toBeNull();
     expect(bar().textContent).toContain("Offline");
+    expect(screen.getByRole("button").textContent).toBe("Refresh");
 
     // Rate-limited via pointsBack.
     await rerender({
@@ -1035,6 +1105,7 @@ describe("StatusBar's automatic refresh countdown", () => {
     });
     expect(ring()).toBeNull();
     expect(bar().textContent).toContain("rate limit is low");
+    expect(screen.getByRole("button").textContent).toBe("Refresh");
 
     // Rate-limited via paused sync activity.
     await rerender({
@@ -1046,6 +1117,7 @@ describe("StatusBar's automatic refresh countdown", () => {
     });
     expect(ring()).toBeNull();
     expect(bar().textContent).toContain("Sync paused until");
+    expect(screen.getByRole("button").textContent).toBe("Refresh");
 
     // Waiting for a token.
     await rerender({
@@ -1055,6 +1127,7 @@ describe("StatusBar's automatic refresh countdown", () => {
       refreshSchedule: scheduled(60_000, 180_000),
     });
     expect(ring()).toBeNull();
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeTruthy();
 
     // No scheduled refresh or mismatched Repository.
     await rerender({
@@ -1067,7 +1140,7 @@ describe("StatusBar's automatic refresh countdown", () => {
       },
     });
     expect(ring()).toBeNull();
-    expect(screen.getByRole("button").textContent).toBe("Synced 1 min ago");
+    expect(screen.getByRole("button").textContent).toBe("Refresh");
 
     // Before the first sync finishes, even while a first sync part runs.
     await rerender({
@@ -1094,7 +1167,7 @@ describe("StatusBar's automatic refresh countdown", () => {
       refreshSchedule: { repository, state: { kind: "queued" } },
     });
     // Queued refresh has no elapsed timer.
-    expect(screen.getByRole("button").textContent).toBe("Synced 2 min ago · Refresh queued");
+    expect(screen.getByRole("button").textContent).toBe("Refresh queued");
 
     // Active refresh ticks from start alongside background notices and the slow-request indicator.
     await rerender({
@@ -1111,9 +1184,7 @@ describe("StatusBar's automatic refresh countdown", () => {
       },
     });
     await vi.advanceTimersByTimeAsync(5_000);
-    expect(screen.getByRole("button").textContent).toBe(
-      "Synced 2 min ago · Refreshing · 5 s elapsed · python/peps syncing",
-    );
+    expect(screen.getByRole("button").textContent).toBe("Refreshing · 5 s elapsed · python/peps syncing");
     expect(screen.getByText("Waiting for GitHub: refresh of python/cpython")).toBeTruthy();
     expect(screen.getByText(", 5 s")).toBeTruthy();
 
@@ -1125,7 +1196,7 @@ describe("StatusBar's automatic refresh countdown", () => {
       syncActivity: { open: null, paused_until: null, elsewhere: ["python/peps"] },
       inFlight: null,
     });
-    expect(screen.getByRole("button").textContent).toBe("Synced 2 min ago · python/peps syncing");
+    expect(screen.getByRole("button").textContent).toBe("Refresh · python/peps syncing");
     expect(bar().textContent).toContain("Offline");
 
     // Resuming the same sync picks up from the 5 s accumulated before the pause.
@@ -1141,7 +1212,7 @@ describe("StatusBar's automatic refresh countdown", () => {
       inFlight: null,
     });
     await vi.advanceTimersByTimeAsync(3_000);
-    expect(screen.getByRole("button").textContent).toBe("Synced 2 min ago · Refreshing · 8 s elapsed");
+    expect(screen.getByRole("button").textContent).toBe("Refreshing · 8 s elapsed");
   });
 
   it("shows first-sync elapsed time and phase estimate in the tooltip, hiding both while paused", async () => {

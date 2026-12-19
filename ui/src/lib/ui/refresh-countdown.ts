@@ -18,7 +18,7 @@ export function ringOffset(progress: number): number {
   return RING_CIRCUMFERENCE * (1 - progress);
 }
 
-/** The countdown ring or status beside the last sync time for the open Repository's Workbench refresh. */
+/** The countdown ring or status for the open Repository's Workbench refresh. */
 export type RefreshDisplay =
   | { kind: "counting"; progress: number; tip: string }
   | { kind: "queued"; text: "Refresh queued"; tip: "Refresh queued" }
@@ -116,8 +116,8 @@ export function firstSyncTip(open: OpenSync | null, now: number): string | undef
   return parts.length === 0 ? undefined : parts.join(" · ");
 }
 
-/** The tooltip for the sync status button: the last sync timestamp plus refresh state, or the first sync's
- * elapsed time and estimate while it runs. */
+/** The tooltip for the status bar's refresh control: the last sync timestamp plus refresh state, or the
+ * first sync's elapsed time and estimate while it runs. */
 export function syncStatusTip(
   lastSyncAt: string | null,
   display: RefreshDisplay | null,

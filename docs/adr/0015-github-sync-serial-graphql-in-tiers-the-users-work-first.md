@@ -95,8 +95,9 @@ the others waiting. The open Repository has every other step, and the others tak
 user asked for them, the latest first. The open Repository's timed refresh used to wait behind a first sync
 of CPython, and a new PR took 12 minutes to show
 ([#161](https://github.com/tsugiki/tsugiki/issues/161)). While other Repositories sync, the status bar names
-them beside the open one's sync time. A failure that speaks for all of GitHub, such as going offline or a
-spent rate limit, holds back every step. Any other failure holds back that Repository alone until the next
+them beside the open Repository's refresh control. A failure that speaks for all of GitHub, such as going
+offline or a spent rate limit, holds back every step. Any other failure holds back that Repository alone
+until the next
 status refresh, and counts toward its 10 tries. The status bar then names that Repository, unless it's the
 open one.
 
@@ -132,11 +133,11 @@ and reads the trees it still owed.
   sync's start, which sets the next poll's `since`, the two-minute limit that keeps a change in a Filter, the
   wait for a rate limit's reset and the `created:` dates of a Filter search all go by it. The session asks who
   is signed in before a sync steps, so the local clock stands in only when that failed, as it does offline at
-  launch. The time of the last sync's end stays on the local clock, because the status bar counts "Synced 2
-  min ago" from the window's clock. A skew over a minute goes to the log, and again when it moves by over a
-  minute. A clock outside the dates of GitHub's certificate fails every request before GitHub answers, so no
-  `Date` can help. The status bar then asks the user to check the date and time, and a sync tries again at
-  each status refresh, as it does offline, with no count toward giving up.
+  launch. The time of the last sync's end stays on the local clock, because the Repository's settings page
+  counts "Synced 2 min ago" from the window's clock. A skew over a minute goes to the log, and again when it
+  moves by over a minute. A clock outside the dates of GitHub's certificate fails every request before
+  GitHub answers, so no `Date` can help. The status bar then asks the user to check the date and time, and
+  a sync tries again at each status refresh, as it does offline, with no count toward giving up.
 - **An open Issue or PR** is fetched when opened and about once a minute while on screen. **Merged and closed
   PRs** are fetched once and frozen for what the link rules read; their open Backports stay live. A refresh
   still fetches one that moves, because its timeline goes on: the bot's comment that a Bot backport failed can

@@ -146,6 +146,7 @@ fn reviews_read_oldest_first_each_with_the_threads_it_started() {
                 },
                 comments: vec![read_comment("Why not a set?\nIt reads better.")],
                 hunk: DiffHunk::parse(HUNK),
+                line_check: None,
             },
             ThreadLine {
                 id: ThreadId::new("T40"),
@@ -165,6 +166,7 @@ fn reviews_read_oldest_first_each_with_the_threads_it_started() {
                 },
                 comments: vec![read_comment("Typo")],
                 hunk: DiffHunk::parse(HUNK),
+                line_check: None,
             },
         ]
     );

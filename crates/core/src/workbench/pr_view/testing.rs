@@ -41,6 +41,7 @@ pub(crate) fn reviewed() -> PullRequestContent {
             submission: Submission::Submitted,
         }],
         hunk: DiffHunk::parse("@@ -6,2 +6,2 @@\n x = 1\n-y = 2\n+y = 3"),
+        line_check: None,
     };
     PullRequestContent {
         conversation: IssueContent {

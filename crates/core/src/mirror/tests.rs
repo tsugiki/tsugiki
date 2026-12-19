@@ -2027,6 +2027,68 @@ mod lookup;
 mod patches;
 mod reviewed;
 mod states;
+#[test]
+fn ensure_head_reports_a_mirror_that_is_missing_or_held_offline() {
+    let missing = Place::new("ensure-missing");
+    let cpython = named("python/cpython");
+    let (mirrors, _announced) = missing.start();
+    assert!(!mirrors.requests().ensure_head(cpython.clone(), head(1)));
+    mirrors.stop_cleanly(PLENTY);
+
+    let held = Place::new("ensure-held");
+    held.mirrored(&cpython);
+    let (mirrors, _announced) = held.start();
+    let requests = mirrors.requests();
+    requests.follow(&Account::Offline);
+    assert!(!requests.ensure_head(cpython, head(1)));
+    mirrors.stop_cleanly(PLENTY);
+}
+
+#[test]
+fn ensure_head_refuses_when_the_worker_has_stopped() {
+    let (requests, heard) = HeardRequests::new();
+    drop(heard);
+
+    assert!(!requests.ensure_head(named("python/cpython"), head(1)));
+}
+
+#[test]
+fn ensure_head_fetches_a_missing_head_and_answers_whether_it_arrived() {
+    let place = Place::new("ensure-fetch");
+    let hello = named("octo-org/hello");
+    place.remote(&hello);
+    let (mirrors, announced) = place.start();
+    let requests = mirrors.requests();
+    requests.clone_mirror(hello.clone(), download());
+    clone_ended(&announced);
+    let commit = CommitSha::parse(&place.pull_request(&hello, 1)).unwrap();
+    let wanted = PrHead { commit, ..head(1) };
+
+    assert!(requests.ensure_head(hello.clone(), wanted));
+    assert!(!requests.ensure_head(hello, head(1)));
+    mirrors.stop_cleanly(PLENTY);
+}
+
+#[test]
+fn a_hold_answers_waiting_ensures_with_missing() {
+    let place = Place::new("ensure-hold-waiter");
+    let cpython = named("python/cpython");
+    place.mirrored(&cpython);
+    let (mirrors, starts) = place.start_faked();
+    let requests = mirrors.requests();
+    let waiting = std::thread::spawn({
+        let requests = requests.clone();
+        let cpython = cpython.clone();
+        move || requests.ensure_head(cpython, head(1))
+    });
+    let fetch = starts.recv_timeout(PLENTY).unwrap();
+    requests.follow(&Account::Offline);
+
+    assert!(!waiting.join().unwrap());
+    fetch.succeed();
+    mirrors.stop_cleanly(PLENTY);
+}
+
 mod upkeep;
 
 mod problems {

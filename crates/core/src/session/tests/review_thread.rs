@@ -16,11 +16,13 @@ use crate::github::testing::{
 };
 use crate::github::{Reply, Selection, Transport, Unreachable};
 use crate::latest;
+use crate::mirror::{Announce, MirrorRequests, Mirrors, Remotes};
 use crate::read_only::WritableRepository;
 use crate::repository_settings::RepositorySettings;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+use tsugiki_test_git::run_git;
 
 const WAIT: Duration = Duration::from_secs(5);
 const HEAD: &str = "1111111111111111111111111111111111111111";
@@ -94,6 +96,7 @@ fn thread_line(id: &str, submission: Submission) -> ThreadLine {
         permissions: ThreadPermissions::default(),
         comments: vec![comment(10, submission)],
         hunk: None,
+        line_check: None,
     }
 }
 
@@ -1495,4 +1498,565 @@ fn an_invalid_target_or_a_thread_of_another_pr_is_refused_before_transport() {
     assert_eq!(saved_reply.revision, UnsentRevision::new(1));
     assert!(matches!(saved_reply.state, UnsentState::Draft { .. }));
     session.stop(PLENTY);
+}
+
+const BASE_FILE: &str = "alpha\nbravo\ncharlie\ndelta\necho\nfoxtrot\ngolf\nhotel\nindia\njuliet\n";
+const OLD_FILE: &str =
+    "alpha\nbravo\ncharlie\ndelta\nxray\necho\nfoxtrot\ngolf\nhotel\nindia\njuliet\n";
+const SHIFTED_FILE: &str = "inserted one\ninserted two\nalpha\nbravo\ncharlie\ndelta\nxray\necho\nfoxtrot\ngolf\nhotel\nindia\njuliet\n";
+const CHANGED_FILE: &str =
+    "alpha\nbravo\ncharlie\ndelta\nxray\necho\nfoxtrot changed\ngolf\nhotel\nindia\njuliet\n";
+
+/// A local remote and its mirror for `gcmon`'s PR #8, with two PR commits: `old_head`, whose file is
+/// `old`, and `new_head`, whose file is `new`. The mirror starts with `main` and `old_head`, while the
+/// remote's PR ref points at `new_head`, so the Mirror worker fetches it when asked.
+struct LocalPr {
+    folders: Folders,
+    remotes: PathBuf,
+    mirror: PathBuf,
+    old_head: CommitSha,
+    new_head: CommitSha,
+    _root: TempPath,
+}
+
+impl LocalPr {
+    fn build(name: &str, base: &str, old: &str, new: &str) -> Self {
+        let root = crate::testing::temp_path(&format!("review-remap-{name}"));
+        let folders = one_folder(&root.join("data"));
+        fs::create_dir_all(&folders.data).unwrap();
+        let remotes = root.join("remotes");
+        fs::create_dir_all(&remotes).unwrap();
+        let repository = gcmon().to_string();
+        tsugiki_test_git::remote(&remotes, &repository);
+        let work = remotes.join("work").join(&repository);
+        let bare = remotes.join(format!("{repository}.git"));
+        write_file(&work, PATH, base);
+        run_git(&work, &["add", PATH]);
+        run_git(&work, &["commit", "-qm", "Base file"]);
+        let bare_text = bare.to_string_lossy().into_owned();
+        run_git(&work, &["push", "-q", &bare_text, "HEAD:refs/heads/main"]);
+        run_git(&work, &["switch", "-qc", "pr"]);
+        write_file(&work, PATH, old);
+        let old_head = CommitSha::parse(&tsugiki_test_git::commit(&work, "PR one")).unwrap();
+        run_git(&work, &["push", "-q", &bare_text, "HEAD:refs/pull/8/head"]);
+        write_file(&work, PATH, new);
+        let new_head = CommitSha::parse(&tsugiki_test_git::commit(&work, "PR two")).unwrap();
+        let mirror = folders.mirror(&gcmon());
+        fs::create_dir_all(mirror.parent().unwrap()).unwrap();
+        let mirror_text = mirror.to_string_lossy().into_owned();
+        run_git(&root, &["clone", "-q", "--bare", &bare_text, &mirror_text]);
+        run_git(
+            &mirror,
+            &[
+                "fetch",
+                "-q",
+                "origin",
+                "+refs/pull/8/head:refs/tsugiki/pull/8/head",
+            ],
+        );
+        run_git(&work, &["push", "-q", &bare_text, "HEAD:refs/pull/8/head"]);
+        Self {
+            folders,
+            remotes,
+            mirror,
+            old_head,
+            new_head,
+            _root: root,
+        }
+    }
+
+    /// Fetches `new_head` into the mirror, as a diff of the newer head would have.
+    fn seed_new(&self) {
+        run_git(
+            &self.mirror,
+            &[
+                "fetch",
+                "-q",
+                "origin",
+                "+refs/pull/8/head:refs/tsugiki/pull/8/head",
+            ],
+        );
+    }
+
+    fn start_mirrors(&self) -> Mirrors {
+        Mirrors::start(
+            Ok(self.folders.clone()),
+            Remotes::under(tsugiki_test_git::url(&self.remotes)),
+            Announce::cloning_only(Box::new(|_| {})),
+        )
+    }
+}
+
+fn write_file(work: &Path, relative: &str, text: &str) {
+    let path = work.join(relative);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+fn seed_local_pr(folders: &Folders, head: &CommitSha, target_branch: &str) {
+    let store = Store::open(&folders.database()).unwrap();
+    let content = PullRequestContent {
+        conversation: IssueContent {
+            id: Some(NodeId::new("PR_8".to_owned())),
+            ..empty_conversation()
+        },
+        reviews: Vec::new(),
+        earlier_reviews: 0,
+        head: Some(head.clone()),
+        pending: Vec::new(),
+    };
+    store
+        .save_pull_request_content(&gcmon(), 8, (content, hours_ago(1)))
+        .unwrap();
+    store
+        .save_pull_requests(
+            &gcmon(),
+            vec![PullRequestFacts {
+                head: Some(head.clone()),
+                target_branch: target_branch.to_owned(),
+                ..pr_facts(8)
+            }],
+        )
+        .unwrap();
+    store.close();
+}
+
+fn line_target(
+    head: &CommitSha,
+    side: Side,
+    line: u32,
+    start: Option<(Side, u32)>,
+) -> NewThreadTarget {
+    NewThreadTarget::Line {
+        path: PATH.to_owned(),
+        side,
+        line,
+        start: start.map(|(side, line)| NewThreadStart { side, line }),
+        head: head.clone(),
+    }
+}
+
+fn written_thread_at(head: &CommitSha, line: u32, side: &str) -> Value {
+    let subject = json!({
+        "path": PATH,
+        "line": line,
+        "originalLine": line,
+        "diffSide": side,
+        "subjectType": "LINE",
+    });
+    written_thread_json(WrittenThread {
+        id: NEW_THREAD,
+        review: "PRR_2",
+        review_state: "PENDING",
+        head: head.as_str(),
+        subject,
+    })
+}
+
+fn local_session(
+    folders: Folders,
+    requests: MirrorRequests,
+    replies: Vec<Result<Reply, Unreachable>>,
+) -> (Session, Receiver<Change>, Receiver<(String, Value)>) {
+    let (script, asked) = Scripted::new(replies);
+    let connections = Connections::new(
+        access(script),
+        requests,
+        listed(vec![RepositorySettings::new(gcmon())]),
+    );
+    let (board, changes) = changes_board();
+    let session = Session::start(board, Ok(folders), connections, HOURLY);
+    (session, changes, asked)
+}
+
+fn reopened_pending(folders: &Folders) -> Vec<ThreadLine> {
+    let (to_open, reader) = crate::store::reader();
+    let open = to_open.open(&folders.database()).unwrap();
+    let content = reader
+        .read_snapshot(&gcmon(), |snapshot| snapshot.pull_request_content(8))
+        .unwrap()
+        .unwrap();
+    open.close();
+    content.pending
+}
+
+#[test]
+fn inserted_lines_above_a_selection_shift_the_review_thread_payload() {
+    let pr = LocalPr::build("single-shift", BASE_FILE, OLD_FILE, SHIFTED_FILE);
+    seed_local_pr(&pr.folders, &pr.new_head, "main");
+    let (_, _, sent_at) = mark_for_write_tests(&pr.folders);
+    let target = line_target(&pr.old_head, Side::Right, 7, None);
+    let place = new_thread_place(&target);
+    draft_new_thread(&pr.folders, &target, "Looks good", 1);
+    let mirrors = pr.start_mirrors();
+    let (session, changes, asked) = local_session(
+        pr.folders.clone(),
+        mirrors.requests(),
+        vec![
+            signed_in(),
+            new_thread_answer(written_thread_at(&pr.new_head, 9, "RIGHT")),
+        ],
+    );
+
+    send_new_thread(&session, &target, ("Looks good", 1), sent_at).unwrap();
+
+    expect_written_change(&changes);
+    assert!(changes.try_recv().is_err());
+    let read = session
+        .reader()
+        .pull_request_content(&gcmon(), 8)
+        .unwrap()
+        .unwrap();
+    let thread = &read.pending[0];
+    assert_eq!(thread.path, PATH);
+    assert_eq!(
+        thread.subject,
+        Subject::Line {
+            side: Side::Right,
+            line: Some(9),
+            original: Some(9),
+        }
+    );
+    assert_eq!(thread.line_check, None);
+    let variables = assert_only_operation(&asked, "AddPullRequestReviewThread");
+    assert_eq!(
+        variables,
+        json!({ "input": {
+            "pullRequestId": "PR_8",
+            "path": PATH,
+            "body": "Looks good",
+            "line": 9,
+            "side": "RIGHT",
+        } })
+    );
+    assert_eq!(
+        saved_text(&session, &place).unwrap().state,
+        UnsentState::Empty
+    );
+    session.stop(PLENTY);
+    mirrors.stop_cleanly(PLENTY);
+}
+
+#[test]
+fn a_mixed_range_maps_its_left_and_right_endpoints() {
+    let pr = LocalPr::build("mixed-shift", BASE_FILE, OLD_FILE, SHIFTED_FILE);
+    seed_local_pr(&pr.folders, &pr.new_head, "main");
+    let (_, _, sent_at) = mark_for_write_tests(&pr.folders);
+    let target = line_target(&pr.old_head, Side::Right, 8, Some((Side::Left, 5)));
+    draft_new_thread(&pr.folders, &target, "Looks good", 1);
+    let mirrors = pr.start_mirrors();
+    let (session, changes, asked) = local_session(
+        pr.folders.clone(),
+        mirrors.requests(),
+        vec![
+            signed_in(),
+            new_thread_answer(written_thread_at(&pr.new_head, 10, "RIGHT")),
+        ],
+    );
+
+    send_new_thread(&session, &target, ("Looks good", 1), sent_at).unwrap();
+
+    expect_written_change(&changes);
+    let read = session
+        .reader()
+        .pull_request_content(&gcmon(), 8)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        read.pending[0].subject,
+        Subject::Line {
+            side: Side::Right,
+            line: Some(10),
+            original: Some(10),
+        }
+    );
+    let variables = assert_only_operation(&asked, "AddPullRequestReviewThread");
+    assert_eq!(
+        variables,
+        json!({ "input": {
+            "pullRequestId": "PR_8",
+            "path": PATH,
+            "body": "Looks good",
+            "line": 10,
+            "side": "RIGHT",
+            "startLine": 5,
+            "startSide": "LEFT",
+        } })
+    );
+    session.stop(PLENTY);
+    mirrors.stop_cleanly(PLENTY);
+}
+
+#[test]
+fn changed_selected_and_interior_lines_refuse_without_writing() {
+    let pr = LocalPr::build("changed", BASE_FILE, OLD_FILE, CHANGED_FILE);
+    seed_local_pr(&pr.folders, &pr.new_head, "main");
+    let (_, _, sent_at) = mark_for_write_tests(&pr.folders);
+    let selected = line_target(&pr.old_head, Side::Right, 7, None);
+    let interior = line_target(&pr.old_head, Side::Right, 8, Some((Side::Left, 5)));
+    draft_new_thread(&pr.folders, &selected, "On selected", 1);
+    draft_new_thread(&pr.folders, &interior, "On interior", 1);
+    let mirrors = pr.start_mirrors();
+    let (session, changes, asked) =
+        local_session(pr.folders.clone(), mirrors.requests(), vec![signed_in()]);
+
+    for (target, body) in [(&selected, "On selected"), (&interior, "On interior")] {
+        let problem = send_new_thread(&session, target, (body, 1), sent_at).unwrap_err();
+        assert_eq!(problem.kind, ErrorKind::Conflict);
+        assert_eq!(problem.message, "These lines changed in the newer push.");
+    }
+
+    assert!(changes.try_recv().is_err());
+    let (operation, _) = asked.recv_timeout(WAIT).unwrap();
+    assert_eq!(operation, "Viewer");
+    assert!(asked.try_recv().is_err(), "no write reaches GitHub");
+    for (target, body) in [(&selected, "On selected"), (&interior, "On interior")] {
+        let saved = saved_text(&session, &new_thread_place(target)).unwrap();
+        assert_eq!(saved.revision, UnsentRevision::new(1));
+        assert_eq!(
+            saved.state,
+            UnsentState::Draft {
+                body: body.to_owned(),
+                not_sent: false,
+            }
+        );
+    }
+    session.stop(PLENTY);
+    mirrors.stop_cleanly(PLENTY);
+}
+
+#[test]
+fn a_selection_outside_the_new_diff_refuses_without_writing() {
+    let pr = LocalPr::build("outside", BASE_FILE, OLD_FILE, BASE_FILE);
+    seed_local_pr(&pr.folders, &pr.new_head, "main");
+    let (_, _, sent_at) = mark_for_write_tests(&pr.folders);
+    let target = line_target(&pr.old_head, Side::Right, 7, None);
+    draft_new_thread(&pr.folders, &target, "Looks good", 1);
+    let mirrors = pr.start_mirrors();
+    let (session, changes, asked) =
+        local_session(pr.folders.clone(), mirrors.requests(), vec![signed_in()]);
+
+    let problem = send_new_thread(&session, &target, ("Looks good", 1), sent_at).unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::Conflict);
+    assert_eq!(problem.message, "These lines changed in the newer push.");
+    assert!(changes.try_recv().is_err());
+    let (operation, _) = asked.recv_timeout(WAIT).unwrap();
+    assert_eq!(operation, "Viewer");
+    assert!(asked.try_recv().is_err());
+    assert!(matches!(
+        saved_text(&session, &new_thread_place(&target))
+            .unwrap()
+            .state,
+        UnsentState::Draft { .. }
+    ));
+    session.stop(PLENTY);
+    mirrors.stop_cleanly(PLENTY);
+}
+
+#[test]
+fn an_unavailable_mirror_refuses_and_keeps_the_text() {
+    let pr = LocalPr::build("unavailable", BASE_FILE, OLD_FILE, SHIFTED_FILE);
+    seed_local_pr(&pr.folders, &pr.new_head, "main");
+    let (_, _, sent_at) = mark_for_write_tests(&pr.folders);
+    let target = line_target(&pr.old_head, Side::Right, 7, None);
+    draft_new_thread(&pr.folders, &target, "Looks good", 1);
+    fs::remove_dir_all(&pr.mirror).unwrap();
+    let (session, changes, asked) = write_session(pr.folders.clone(), vec![signed_in()]);
+
+    let problem = send_new_thread(&session, &target, ("Looks good", 1), sent_at).unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::Conflict);
+    assert_eq!(
+        problem.message,
+        "Tsugiki couldn't check this line against the newer push."
+    );
+    assert!(changes.try_recv().is_err());
+    let (operation, _) = asked.recv_timeout(WAIT).unwrap();
+    assert_eq!(operation, "Viewer");
+    assert!(asked.try_recv().is_err());
+    assert!(matches!(
+        saved_text(&session, &new_thread_place(&target))
+            .unwrap()
+            .state,
+        UnsentState::Draft { .. }
+    ));
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_returned_head_that_matches_the_selection_saves_without_warning() {
+    let pr = LocalPr::build("returned-match", BASE_FILE, OLD_FILE, SHIFTED_FILE);
+    pr.seed_new();
+    seed_local_pr(&pr.folders, &pr.old_head, "main");
+    let (_, _, sent_at) = mark_for_write_tests(&pr.folders);
+    let target = line_target(&pr.old_head, Side::Right, 7, None);
+    draft_new_thread(&pr.folders, &target, "Looks good", 1);
+    let (session, changes, asked) = write_session(
+        pr.folders.clone(),
+        vec![
+            signed_in(),
+            new_thread_answer(written_thread_at(&pr.new_head, 9, "RIGHT")),
+        ],
+    );
+
+    send_new_thread(&session, &target, ("Looks good", 1), sent_at).unwrap();
+
+    expect_written_change(&changes);
+    assert!(changes.try_recv().is_err());
+    let read = session
+        .reader()
+        .pull_request_content(&gcmon(), 8)
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.pending[0].line_check, None);
+    let variables = assert_only_operation(&asked, "AddPullRequestReviewThread");
+    assert_eq!(
+        variables,
+        json!({ "input": {
+            "pullRequestId": "PR_8",
+            "path": PATH,
+            "body": "Looks good",
+            "line": 7,
+            "side": "RIGHT",
+        } })
+    );
+    session.stop(PLENTY);
+    let pending = reopened_pending(&pr.folders);
+    assert_eq!(
+        pending
+            .iter()
+            .find(|thread| thread.id == ThreadId::new(NEW_THREAD))
+            .unwrap()
+            .line_check,
+        None
+    );
+}
+
+#[test]
+fn a_returned_head_that_mismatches_the_selection_saves_check_its_line() {
+    let pr = LocalPr::build("returned-mismatch", BASE_FILE, OLD_FILE, SHIFTED_FILE);
+    pr.seed_new();
+    seed_local_pr(&pr.folders, &pr.old_head, "main");
+    let (_, _, sent_at) = mark_for_write_tests(&pr.folders);
+    let target = line_target(&pr.old_head, Side::Right, 7, None);
+    draft_new_thread(&pr.folders, &target, "Looks good", 1);
+    let (session, changes, asked) = write_session(
+        pr.folders.clone(),
+        vec![
+            signed_in(),
+            new_thread_answer(written_thread_at(&pr.new_head, 8, "RIGHT")),
+        ],
+    );
+
+    send_new_thread(&session, &target, ("Looks good", 1), sent_at).unwrap();
+
+    expect_written_change(&changes);
+    assert!(changes.try_recv().is_err());
+    let read = session
+        .reader()
+        .pull_request_content(&gcmon(), 8)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        read.pending[0].line_check,
+        Some(crate::facts::pull_request_content::DraftLineCheck::CheckItsLine)
+    );
+    assert_eq!(
+        assert_only_operation(&asked, "AddPullRequestReviewThread")["input"]["line"],
+        json!(7)
+    );
+    session.stop(PLENTY);
+    let pending = reopened_pending(&pr.folders);
+    assert_eq!(
+        pending
+            .iter()
+            .find(|thread| thread.id == ThreadId::new(NEW_THREAD))
+            .unwrap()
+            .line_check,
+        Some(crate::facts::pull_request_content::DraftLineCheck::CheckItsLine)
+    );
+}
+
+#[test]
+fn a_returned_head_fetched_after_the_write_updates_a_pending_check() {
+    let pr = LocalPr::build("returned-fetch", BASE_FILE, OLD_FILE, SHIFTED_FILE);
+    seed_local_pr(&pr.folders, &pr.old_head, "main");
+    let (_, _, sent_at) = mark_for_write_tests(&pr.folders);
+    let target = line_target(&pr.old_head, Side::Right, 7, None);
+    draft_new_thread(&pr.folders, &target, "Looks good", 1);
+    let mirrors = pr.start_mirrors();
+    let (session, changes, asked) = local_session(
+        pr.folders.clone(),
+        mirrors.requests(),
+        vec![
+            signed_in(),
+            new_thread_answer(written_thread_at(&pr.new_head, 8, "RIGHT")),
+        ],
+    );
+
+    send_new_thread(&session, &target, ("Looks good", 1), sent_at).unwrap();
+
+    expect_written_change(&changes);
+    assert_eq!(changes.recv_timeout(WAIT).unwrap().items, [8]);
+    let read = session
+        .reader()
+        .pull_request_content(&gcmon(), 8)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        read.pending[0].line_check,
+        Some(crate::facts::pull_request_content::DraftLineCheck::CheckItsLine)
+    );
+    assert_eq!(
+        assert_only_operation(&asked, "AddPullRequestReviewThread")["input"]["line"],
+        json!(7)
+    );
+    session.stop(PLENTY);
+    mirrors.stop_cleanly(PLENTY);
+}
+
+#[test]
+fn a_returned_head_the_mirror_cannot_check_stays_pending() {
+    let pr = LocalPr::build("returned-pending", BASE_FILE, OLD_FILE, SHIFTED_FILE);
+    seed_local_pr(&pr.folders, &pr.old_head, "main");
+    let (_, _, sent_at) = mark_for_write_tests(&pr.folders);
+    let target = line_target(&pr.old_head, Side::Right, 7, None);
+    draft_new_thread(&pr.folders, &target, "Looks good", 1);
+    fs::remove_dir_all(&pr.mirror).unwrap();
+    let (session, changes, asked) = write_session(
+        pr.folders.clone(),
+        vec![
+            signed_in(),
+            new_thread_answer(written_thread_at(&pr.new_head, 9, "RIGHT")),
+        ],
+    );
+
+    send_new_thread(&session, &target, ("Looks good", 1), sent_at).unwrap();
+
+    expect_written_change(&changes);
+    assert!(changes.try_recv().is_err());
+    let read = session
+        .reader()
+        .pull_request_content(&gcmon(), 8)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        read.pending[0].line_check,
+        Some(crate::facts::pull_request_content::DraftLineCheck::Pending)
+    );
+    assert_eq!(
+        assert_only_operation(&asked, "AddPullRequestReviewThread")["input"]["line"],
+        json!(7)
+    );
+    session.stop(PLENTY);
+    let pending = reopened_pending(&pr.folders);
+    assert_eq!(
+        pending
+            .iter()
+            .find(|thread| thread.id == ThreadId::new(NEW_THREAD))
+            .unwrap()
+            .line_check,
+        Some(crate::facts::pull_request_content::DraftLineCheck::Pending)
+    );
 }

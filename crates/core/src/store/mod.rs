@@ -59,7 +59,8 @@ use crate::facts::issue_content::{IssueComment, IssueContent};
 use crate::facts::issues::{IssueFacts, IssuePlace, IssueState};
 use crate::facts::patch_ids::{CommitPatches, Findings, LastCheck, ReviewFacts, UncheckedCommit};
 use crate::facts::pull_request_content::{
-    AcceptedReviewWrite, PullRequestContent, ThreadId, ThreadState, Viewed, ViewedSnapshot,
+    AcceptedReviewWrite, DraftLineCheck, PullRequestContent, ThreadId, ThreadState, Viewed,
+    ViewedSnapshot,
 };
 use crate::facts::pull_requests::{
     MergeObservation, NodeId, PrLinks, PrState, PullRequestFacts, ReviewedCommit,
@@ -1720,7 +1721,45 @@ pub(crate) struct StoreReader {
     jobs: Weak<Sender<Job>>,
 }
 
+/// The head of a PR and the branch its diff starts from, as the Store keeps them for a new review thread
+/// (#401).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StoredHead {
+    pub(crate) head: Option<CommitSha>,
+    pub(crate) target_branch: Option<String>,
+}
+
 impl StoreReader {
+    /// The latest head of PR `number` in `repository` and its Target branch, from its facts or else its
+    /// Conversation's head. Nothing when the store holds neither.
+    pub(crate) fn pull_request_head(
+        &self,
+        repository: &RepositoryName,
+        number: u32,
+    ) -> Result<Option<StoredHead>, Error> {
+        self.read_snapshot(repository, move |snapshot| {
+            let facts = snapshot
+                .pull_requests_numbered(&BTreeSet::from([number]))?
+                .into_iter()
+                .next();
+            let content = snapshot.pull_request_content(number)?;
+            let Some(facts) = facts else {
+                return Ok(content.map(|content| StoredHead {
+                    head: content.head,
+                    target_branch: None,
+                }));
+            };
+            let head = facts
+                .head
+                .clone()
+                .or_else(|| content.and_then(|content| content.head));
+            Ok(Some(StoredHead {
+                head,
+                target_branch: Some(facts.target_branch),
+            }))
+        })
+    }
+
     /// The facts behind the Workbench of `repository`.
     pub fn work_facts(&self, repository: &RepositoryName) -> Result<WorkFacts, Error> {
         let repository = repository.clone();
@@ -1857,6 +1896,60 @@ impl StoreReader {
     ) -> Result<T, Error> {
         let stopped = || Error::new(ErrorKind::Internal, STOPPED);
         ask(&*self.jobs.upgrade().ok_or_else(stopped)?, work)
+    }
+}
+
+impl Store {
+    /// A weak handle to the Store thread, for a background check that saves its result once it ends (#401).
+    pub(crate) fn handle(&self) -> StoreHandle {
+        StoreHandle {
+            jobs: Arc::downgrade(&self.jobs),
+        }
+    }
+}
+
+/// A weak handle to the Store thread, for a thread of its own to save what it found (#401).
+#[derive(Clone, Debug)]
+pub(crate) struct StoreHandle {
+    jobs: Weak<Sender<Job>>,
+}
+
+impl StoreHandle {
+    /// Replaces thread `thread`'s pending line check of PR `number` with `check`, and says whether the
+    /// thread still had a pending check.
+    pub(crate) fn set_review_line_check(
+        &self,
+        (repository, number): (&RepositoryName, u32),
+        thread: &ThreadId,
+        check: Option<DraftLineCheck>,
+    ) -> Result<bool, Error> {
+        let (repository, thread) = (repository.clone(), thread.clone());
+        let changed = self.call(move |connection| {
+            pull_request_content::update_line_check(
+                connection,
+                (&repository, number),
+                &thread,
+                check,
+            )
+        })?;
+        changed.map_err(saying(CANT_WRITE))
+    }
+
+    fn call<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut Connection) -> T + Send + 'static,
+    ) -> Result<T, Error> {
+        let (reply, answer) = mpsc::channel();
+        let job = Box::new(move |connection: &mut Connection| {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "this fails only if the caller has gone, and it waits for this answer"
+            )]
+            let _ = reply.send(work(connection));
+        });
+        let sent = self.jobs.upgrade().and_then(|jobs| jobs.send(job).ok());
+        sent.and_then(|()| answer.recv().ok())
+            .ok_or_else(|| Error::new(ErrorKind::Internal, STOPPED))
     }
 }
 

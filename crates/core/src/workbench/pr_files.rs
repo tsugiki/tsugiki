@@ -254,7 +254,7 @@ impl DiffSources<'_> {
             .filter(|(_, file)| named(file) == line.path)
             .find_map(|(index, file)| {
                 let rows = diff.rows_of(file);
-                if let Some(row) = threads::row_of(diff, rows.clone(), side, line.line) {
+                if let Some(row) = diff::row_of(diff, rows.clone(), side, line.line) {
                     return Some(LineInDiff::Row { row });
                 }
                 let (_, _, head_line) = threads::outside(file, rows.end, side, line.line)?;

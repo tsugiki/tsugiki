@@ -280,6 +280,20 @@ pub struct ThreadLine {
     #[serde(skip)]
     #[specta(skip)]
     pub hunk: Option<DiffHunk>,
+    /// What checking a new draft's line found after GitHub placed it against a newer head (#401).
+    #[serde(skip)]
+    #[specta(skip)]
+    pub line_check: Option<DraftLineCheck>,
+}
+
+/// What checking a new draft's placement found after the PR head moved while GitHub placed it (#401).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum DraftLineCheck {
+    /// GitHub placed the draft against a newer head, and its placement may not cover the selected code.
+    CheckItsLine,
+    /// The Mirror could not fetch the returned head yet, so the check waits for it.
+    Pending,
 }
 
 /// A comment in a review thread.

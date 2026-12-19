@@ -360,6 +360,8 @@ enum Message {
     SizesFrom(SizeOf),
     /// The head of a PR the user opened, which the mirror lacks.
     First(RepositoryName, PrHead),
+    /// A caller asks for a head to be fetched and says whether the mirror can now map lines against it.
+    Ensure(RepositoryName, PrHead, Sender<Ensured>),
     /// A PR the user opened, whose ref stays until the next launch.
     Opened(RepositoryName, u32),
     /// A PR the user opened before the session knew its head, whose head goes first once it does.
@@ -489,6 +491,22 @@ impl MirrorRequests {
     /// replaces it, and the app hears it is behind only from the fetches it was in.
     pub fn fetch_first(&self, repository: RepositoryName, head: PrHead) {
         self.send(Message::First(repository, head));
+    }
+
+    /// Waits until `repository`'s mirror holds `head` and its Target branch, fetching the head through the
+    /// normal queue if the mirror lacks either. Says whether it holds them when this returns. A mirror that
+    /// can't be read, or a fetch that fails, answers false.
+    pub fn ensure_head(&self, repository: RepositoryName, head: PrHead) -> bool {
+        let (reply, answer) = mpsc::channel();
+        if self
+            .messages
+            .send(Message::Ensure(repository, head, reply))
+            .is_err()
+        {
+            log::warn!("Tsugiki has stopped working on mirrors, so it can't take another request");
+            return false;
+        }
+        answer.recv().unwrap_or(Ensured::Missing) == Ensured::Held
     }
 
     /// Keeps the ref of a PR the user opened until the next launch, though the user's work may not reach it.
@@ -664,6 +682,7 @@ impl HeardRequests {
             | Message::PatchesTo(_)
             | Message::SizesFrom(_)
             | Message::First(..)
+            | Message::Ensure(..)
             | Message::LookUp(..)
             | Message::Checkout(..)
             | Message::Hold(_)
@@ -769,6 +788,7 @@ impl Mirrors {
             told_states: Vec::new(),
             upkept: Vec::new(),
             replaced: Vec::new(),
+            waiters: Vec::new(),
             #[cfg(test)]
             awaiting_idle: Vec::new(),
         };
@@ -996,9 +1016,36 @@ struct Worker {
     upkept: Vec<(RepositoryName, Upkept)>,
     /// The Repositories whose broken mirror the worker cloned again since launch.
     replaced: Vec<RepositoryName>,
+    /// Callers waiting for a head to reach a mirror, each answering whether it arrived.
+    waiters: Vec<HeadWaiter>,
     /// The tests that wait to hear the worker is idle.
     #[cfg(test)]
     awaiting_idle: Vec<Sender<()>>,
+}
+
+/// What the Mirror holds of a head that a caller asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ensured {
+    /// The mirror holds the head and its Target branch.
+    Held,
+    /// The mirror lacks the head or its Target branch, or couldn't fetch them.
+    Missing,
+}
+
+/// A caller waiting for one head to reach its Repository's mirror.
+struct HeadWaiter {
+    repository: RepositoryName,
+    head: PrHead,
+    reply: Sender<Ensured>,
+}
+
+/// Answers a caller waiting for a head, which may have stopped waiting.
+fn tell(reply: Sender<Ensured>, ensured: Ensured) {
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "the caller may have stopped waiting for the mirror's answer"
+    )]
+    let _ = reply.send(ensured);
 }
 
 /// Why the worker can't say whether a clone has room on the disk.
@@ -1081,6 +1128,9 @@ impl Worker {
                     self.wake();
                     self.put_first(&repository, head);
                 }
+                Ok(Message::Ensure(repository, head, reply)) => {
+                    self.ensure(&repository, head, reply);
+                }
                 Ok(Message::Opened(repository, number)) => {
                     self.change_heads(&repository, |known| known.prs.opened(number));
                 }
@@ -1099,6 +1149,9 @@ impl Worker {
                     self.heard_news();
                     if held != (self.pace == Pace::Held) {
                         (self.announce.held)(held);
+                    }
+                    if held {
+                        self.fail_waiters();
                     }
                     self.pace = if held { Pace::Held } else { Pace::Going };
                 }
@@ -1252,6 +1305,80 @@ impl Worker {
         let mut known = self.take_heads(repository);
         known.prs.fetch_first(head);
         self.heads.push_front(known);
+    }
+
+    /// Answers a caller asking whether `repository`'s mirror can get `head`: yes if it already holds it and
+    /// the Target branch, false if it can't fetch, and otherwise queues the fetch and waits for its outcome.
+    fn ensure(&mut self, repository: &RepositoryName, head: PrHead, reply: Sender<Ensured>) {
+        let Some(mirror) = self
+            .folders
+            .as_ref()
+            .ok()
+            .map(|folders| folders.mirror(repository))
+            .filter(|mirror| mirror.exists())
+        else {
+            tell(reply, Ensured::Missing);
+            return;
+        };
+        if matches!(
+            crate::diff::held(&mirror, &head.target_branch, &head.commit),
+            crate::diff::Held::Both
+        ) {
+            tell(reply, Ensured::Held);
+            return;
+        }
+        let usable_git = !self
+            .problem
+            .as_ref()
+            .is_some_and(MirrorProblem::leaves_no_git);
+        if !usable_git || self.pace == Pace::Held {
+            tell(reply, Ensured::Missing);
+            return;
+        }
+        self.waiters.push(HeadWaiter {
+            repository: repository.clone(),
+            head: head.clone(),
+            reply,
+        });
+        self.wake();
+        self.put_first(repository, head);
+    }
+
+    /// Answers the waiters on the heads of `batch` once their fetch ended: true for a head the mirror now
+    /// holds with its Target branch, false otherwise. Waiters on other heads keep waiting.
+    fn answer_batch(
+        &mut self,
+        repository: &RepositoryName,
+        batch: &[PrHead],
+        mirror: Option<&Path>,
+    ) {
+        let (done, left) = mem::take(&mut self.waiters)
+            .into_iter()
+            .partition(|waiter| {
+                waiter.repository.is_same(repository)
+                    && batch.iter().any(|asked| {
+                        asked.number == waiter.head.number && asked.commit == waiter.head.commit
+                    })
+            });
+        self.waiters = left;
+        for waiter in done {
+            let ensured = mirror
+                .filter(|mirror| {
+                    matches!(
+                        crate::diff::held(mirror, &waiter.head.target_branch, &waiter.head.commit),
+                        crate::diff::Held::Both
+                    )
+                })
+                .map_or(Ensured::Missing, |_| Ensured::Held);
+            tell(waiter.reply, ensured);
+        }
+    }
+
+    /// Answers every waiter with `Missing`, as when the mirror can't fetch at once.
+    fn fail_waiters(&mut self) {
+        for waiter in mem::take(&mut self.waiters) {
+            tell(waiter.reply, Ensured::Missing);
+        }
     }
 
     /// Asks for each head of `heads` whose PR the user opened before the session knew its head, unless the
@@ -1462,6 +1589,9 @@ impl Worker {
             (self.announce.problem)(problem.as_ref());
             self.told.clone_from(&problem);
         }
+        if problem.as_ref().is_some_and(MirrorProblem::leaves_no_git) {
+            self.fail_waiters();
+        }
         self.problem = problem;
     }
 
@@ -1617,6 +1747,7 @@ impl Worker {
             }
             Err(cause) => {
                 log::warn!("Tsugiki can't start fetching PR heads of {repository}: {cause}");
+                self.answer_batch(&repository, &batch, None);
                 let numbers: Vec<u32> = batch.iter().map(|head| head.number).collect();
                 self.try_again_later(&repository);
                 self.pace = Pace::Stalled;
@@ -1662,6 +1793,7 @@ impl Worker {
             news,
         } = fetch;
         if !git.succeeded() {
+            self.answer_batch(&repository, &batch, None);
             let numbers: Vec<u32> = batch.iter().map(|head| head.number).collect();
             self.try_again_later(&repository);
             if says_broken(last_words) && self.replace_broken(&repository, &mirror, last_words) {
@@ -1680,6 +1812,7 @@ impl Worker {
             }
             return;
         }
+        self.answer_batch(&repository, &batch, Some(&mirror));
         let landed = self.read_pull_refs(&mirror).map_err(|cause| {
             log::warn!("Tsugiki can't read which PR heads of {repository} it fetched: {cause}");
             Unfetched::Git {

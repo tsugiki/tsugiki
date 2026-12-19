@@ -20,20 +20,28 @@ use time::OffsetDateTime;
 use crate::error::{Error, ErrorKind};
 use crate::facts::activity::{ItemKey, PutAway, ShowMuted, UndoAction};
 use crate::facts::patch_ids::PatchesOf;
-use crate::facts::pull_request_content::{NewThreadTarget, ThreadAction, ThreadId, ViewedAction};
+use crate::facts::pull_request_content::{
+    NewThreadTarget, ThreadAction, ThreadId, ThreadLine, ViewedAction,
+};
 use crate::facts::pull_requests::{HeadInMirror, PrHead, ReviewedCommit};
 pub use crate::facts::unsent::CloseAction;
 use crate::facts::unsent::UnsentRevision;
 use crate::filters::FilterQuery;
+use crate::folders::Folders;
 use crate::login::Login;
 use crate::mirror::{CloneRefusal, LookupAt, MirrorRequests};
 use crate::mirror_source::MirrorSource;
 use crate::patch_ids::PatchReads;
 use crate::repository::RepositoryName;
 use crate::repository_settings::{RepositoryCheck, SettingsSave};
-use crate::status::{Change, ItemUnread};
+use crate::status::{Announced, Change, ItemUnread};
+use crate::store::{StoreHandle, StoreReader};
 use crate::work::{Hiding, SeenMark, Unseen};
 use crate::workbench::Asked;
+
+mod review_lines;
+pub(crate) use review_lines::PreparedNewThread;
+use review_lines::ReviewLines;
 
 pub(crate) const NOT_CONNECTED: &str =
     "Tsugiki isn't connected to GitHub. The status bar says why.";
@@ -102,9 +110,9 @@ pub(crate) enum WriteAction {
         path: String,
         action: ViewedAction,
     },
-    /// A new review thread at `target`, with its text and Unsent text revision.
+    /// A new review thread prepared from the user's target, with its text and Unsent text revision.
     NewThread {
-        target: NewThreadTarget,
+        prepared: Box<PreparedNewThread>,
         body: String,
         revision: UnsentRevision,
     },
@@ -472,6 +480,7 @@ pub struct Fetching {
     session: Sender<SessionMessage>,
     mirrors: MirrorRequests,
     headless: Headless,
+    review_lines: Option<ReviewLines>,
 }
 
 /// The reason the session's last read of a PR's Conversation since launch left the PR with no head.
@@ -524,7 +533,19 @@ impl Fetching {
             session,
             mirrors,
             headless,
+            review_lines: None,
         }
+    }
+
+    /// Adds the Store and Mirror folders that map a new review thread's line to a newer head and check its
+    /// returned placement (#401).
+    pub(crate) fn with_review_lines(
+        mut self,
+        folders: Option<Folders>,
+        reader: StoreReader,
+    ) -> Self {
+        self.review_lines = Some(ReviewLines::new(folders, reader));
+        self
     }
 
     /// The PRs whose Conversation the session read named no head, which the session adds to and takes from.
@@ -884,17 +905,65 @@ impl Fetching {
         ),
         checking: Option<Box<dyn FnOnce() + Send>>,
     ) -> Result<(), Error> {
+        let item_for_mapping = Item {
+            repository: item.0.clone(),
+            number: item.1,
+        };
+        let prepared = review_lines::prepare(
+            self.review_lines.as_ref(),
+            &self.mirrors,
+            &item_for_mapping,
+            target,
+        )?;
         self.write_item(
             item,
             (
                 WriteAction::NewThread {
-                    target,
+                    prepared: Box::new(prepared),
                     body,
                     revision,
                 },
                 sent_at,
             ),
             checking,
+        )
+    }
+
+    /// Refuses a new review thread whose selected head moved in the Store since `Fetching` prepared it
+    /// (#401).
+    pub(crate) fn check_review_thread_head(
+        &self,
+        item: &Item,
+        target: &NewThreadTarget,
+    ) -> Result<(), Error> {
+        review_lines::check_head(self.review_lines.as_ref(), item, target)
+    }
+
+    /// The line check to save on a new review thread after GitHub accepted it (#401).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the returned placement and the handles that check and announce it"
+    )]
+    pub(crate) fn check_returned_review_thread(
+        &self,
+        item: &Item,
+        target: &NewThreadTarget,
+        target_branch: Option<&str>,
+        returned_head: &crate::facts::CommitSha,
+        placed: &ThreadLine,
+        store: &StoreHandle,
+        changes: Announced<Change>,
+    ) -> review_lines::ReturnedPlacement {
+        review_lines::check_returned(
+            self.review_lines.as_ref(),
+            &self.mirrors,
+            item,
+            target,
+            target_branch,
+            returned_head,
+            placed,
+            store,
+            changes,
         )
     }
 

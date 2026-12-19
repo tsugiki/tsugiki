@@ -8,7 +8,7 @@ use tsugiki_test_git::{Snapshot, git, run_git};
 
 use super::{Diff, MirrorDiff, Start, read};
 use crate::facts::CommitSha;
-use crate::testing::{TempPath, sha};
+use crate::testing::{TempPath, sha, temp_path};
 
 fn numbered(lines: std::ops::RangeInclusive<u32>) -> String {
     lines.map(|n| format!("line {n}\n")).collect()
@@ -118,5 +118,117 @@ impl Mirrored {
     /// Its diff and the merge base it starts from.
     pub(crate) fn read(&self) -> MirrorDiff {
         read(&self.mirror, "main", &Start::TargetBranch, &self.head).unwrap()
+    }
+}
+
+fn chain_commit(work: &Path, message: &str) -> CommitSha {
+    run_git(work, &["add", "-A"]);
+    CommitSha::parse(&tsugiki_test_git::commit(work, message)).unwrap()
+}
+
+/// Replaces the files in `work` with `files`, leaving `.git` alone.
+fn chain_put(work: &Path, files: &[(&str, &str)]) {
+    for entry in fs::read_dir(work).unwrap() {
+        let path = entry.unwrap().path();
+        if path.file_name().is_some_and(|name| name == ".git") {
+            continue;
+        }
+        if path.is_dir() {
+            fs::remove_dir_all(path).unwrap();
+        } else {
+            fs::remove_file(path).unwrap();
+        }
+    }
+    for (relative, text) in files {
+        let path = work.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+}
+
+/// A bare mirror with `base` on main, and `old` and `new` PR commits on a branch.
+pub(crate) struct Chain {
+    pub(crate) mirror: PathBuf,
+    pub(crate) old: CommitSha,
+    pub(crate) new: CommitSha,
+    _root: TempPath,
+}
+
+struct ChainStates<'a> {
+    base: &'a [(&'a str, &'a str)],
+    old: &'a [(&'a str, &'a str)],
+    new: &'a [(&'a str, &'a str)],
+}
+
+enum MainBranch {
+    Base,
+    Unfamiliar,
+}
+
+impl Chain {
+    pub(crate) fn build(
+        name: &str,
+        base: &[(&str, &str)],
+        old: &[(&str, &str)],
+        new: &[(&str, &str)],
+    ) -> Self {
+        Self::assemble(name, ChainStates { base, old, new }, MainBranch::Base)
+    }
+
+    /// A chain whose main branch is an unrelated commit instead of `base`.
+    pub(crate) fn unfamiliar(
+        name: &str,
+        base: &[(&str, &str)],
+        old: &[(&str, &str)],
+        new: &[(&str, &str)],
+    ) -> Self {
+        Self::assemble(name, ChainStates { base, old, new }, MainBranch::Unfamiliar)
+    }
+
+    fn assemble(
+        name: &str,
+        ChainStates { base, old, new }: ChainStates<'_>,
+        main: MainBranch,
+    ) -> Self {
+        let root = temp_path(&format!("chain-{name}"));
+        let work = root.join("work");
+        fs::create_dir_all(&work).unwrap();
+        run_git(&work, &["init", "-q", "-b", "main"]);
+        run_git(&work, &["config", "core.fileMode", "false"]);
+        chain_put(&work, base);
+        let _base = chain_commit(&work, "Base");
+        run_git(&work, &["switch", "-qc", "pr"]);
+        chain_put(&work, old);
+        let old = chain_commit(&work, "Old");
+        chain_put(&work, new);
+        let new = chain_commit(&work, "New");
+        if matches!(main, MainBranch::Unfamiliar) {
+            run_git(&work, &["switch", "--orphan", "unrelated"]);
+            chain_put(&work, &[("unrelated.txt", "elsewhere\n")]);
+            let orphan = chain_commit(&work, "Unrelated");
+            run_git(&work, &["branch", "-f", "main", orphan.as_str()]);
+        }
+        let mirror = root.join("mirror.git");
+        let work_text = work.to_string_lossy().into_owned();
+        let mirror_text = mirror.to_string_lossy().into_owned();
+        run_git(&root, &["clone", "-q", "--bare", &work_text, &mirror_text]);
+        run_git(&mirror, &["remote", "remove", "origin"]);
+        Self {
+            mirror,
+            old,
+            new,
+            _root: root,
+        }
+    }
+
+    pub(crate) fn old_diff(&self) -> MirrorDiff {
+        read(&self.mirror, "main", &Start::TargetBranch, &self.old).unwrap()
+    }
+
+    /// Moves the mirror to `dest`, for a test whose Folders name another path.
+    pub(crate) fn relocate_mirror(&mut self, dest: &Path) {
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::rename(&self.mirror, dest).unwrap();
+        self.mirror = dest.to_path_buf();
     }
 }

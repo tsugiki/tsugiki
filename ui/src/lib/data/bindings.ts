@@ -1355,6 +1355,8 @@ export type DiffThread_Deserialize = {
 	comments: ThreadComment_Deserialize[],
 	/**  The count of later comments that only GitHub holds. */
 	later_comments: number,
+	/**  The result of checking a draft's line after the PR head moved while GitHub placed it (#401). */
+	line_check?: DraftLineCheck | null,
 };
 
 /**  A review thread, and where Files shows it. */
@@ -1372,6 +1374,8 @@ export type DiffThread_Serialize = {
 	comments: ThreadComment_Serialize[],
 	/**  The count of later comments that only GitHub holds. */
 	later_comments: number,
+	/**  The result of checking a draft's line after the PR head moved while GitHub placed it (#401). */
+	line_check: DraftLineCheck | null,
 };
 
 /**  The review threads the Files tab shows with a diff. */
@@ -1399,6 +1403,13 @@ export type DiffThreads_Serialize =
 
 /**  GitHub's ID of a draft comment in the user's Pending review, which identifies an edit in progress. */
 export type DraftId = string;
+
+/**  What checking a new draft's placement found after the PR head moved while GitHub placed it (#401). */
+export type DraftLineCheck = 
+/**  GitHub placed the draft against a newer head, and its placement may not cover the selected code. */
+"check_its_line" | 
+/**  The Mirror could not fetch the returned head yet, so the check waits for it. */
+"pending";
 
 /**
  *  A Filter as a Repository's page leaves it. `was` is the search it had when the dialog read the files,

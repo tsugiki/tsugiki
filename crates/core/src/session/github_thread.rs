@@ -17,8 +17,8 @@ use crate::error::{Error, ErrorKind};
 use crate::facts::CommitSha;
 use crate::facts::issue_content::IssueContent;
 use crate::facts::pull_request_content::{
-    AcceptedReviewWrite, NewThreadTarget, PullRequestContent, ThreadAction, ThreadId, ThreadState,
-    Viewed, ViewedAction,
+    AcceptedReviewWrite, PullRequestContent, ThreadAction, ThreadId, ThreadState, Viewed,
+    ViewedAction,
 };
 use crate::facts::pull_requests::{MergeObservation, NodeId};
 use crate::facts::unsent::{
@@ -1651,9 +1651,9 @@ fn send_new_thread(
     }: ThreadParts<'_>,
     context: &WriteContext<'_>,
     reader: &StoreReader,
-    (item, target, body, revision, sent_at): (
+    (item, prepared, body, revision, sent_at): (
         &Item,
-        NewThreadTarget,
+        &crate::fetching::PreparedNewThread,
         String,
         UnsentRevision,
         OffsetDateTime,
@@ -1666,13 +1666,34 @@ fn send_new_thread(
         reader,
         board,
     };
-    match write::post_review_thread(&mut env, (item, &target, &body)) {
-        Ok(accepted) => {
+    let target = &prepared.target;
+    let before_send = |_: &NodeId, _: OffsetDateTime| {
+        context
+            .refreshes
+            .fetching
+            .check_review_thread_head(item, target)
+    };
+    match write::post_review_thread(&mut env, (item, target, &body), before_send) {
+        Ok(mut accepted) => {
+            let mut pending_check = None;
+            if let AcceptedReviewWrite::NewThread { thread, head, .. } = &mut accepted {
+                let placement = context.refreshes.fetching.check_returned_review_thread(
+                    item,
+                    target,
+                    prepared.target_branch.as_deref(),
+                    head,
+                    thread,
+                    &store.handle(),
+                    env.board.changes(),
+                );
+                thread.line_check = placement.line_check;
+                pending_check = Some(placement);
+            }
             let place = UnsentPlace::NewThread {
                 number: item.number,
-                target,
+                target: prepared.anchor.clone(),
             };
-            keep_review_write(
+            let saved = keep_review_write(
                 ThreadParts {
                     board: env.board,
                     store,
@@ -1681,8 +1702,13 @@ fn send_new_thread(
                 context,
                 item,
                 (accepted, &place, revision, sent_at),
-            )
-            .map(|()| None)
+            );
+            if saved.is_ok()
+                && let Some(placement) = pending_check
+            {
+                placement.start_pending_check();
+            }
+            saved.map(|()| None)
         }
         Err(write::SendFailure::Unconfirmed { .. }) => Err(Error::write_outcome_unknown()),
         Err(write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem)) => {
@@ -2019,7 +2045,7 @@ fn send_write(
             (&item, &path, action),
         ),
         WriteAction::NewThread {
-            target,
+            prepared,
             body,
             revision,
         } => send_new_thread(
@@ -2030,7 +2056,7 @@ fn send_write(
             },
             &context,
             reader,
-            (&item, target, body, revision, sent_at),
+            (&item, &prepared, body, revision, sent_at),
         ),
         WriteAction::Reply {
             thread,

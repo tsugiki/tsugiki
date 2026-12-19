@@ -79,6 +79,22 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   cached Pending review differs. The same commit clears the matching Unsent text revision, preserves newer
   text, advances **Last seen** for that PR and clears **Marked unseen**. Unsent text for a review write is
   keyed by the PR and the full target, including a line range's sides and whether the target is a file.
+- When a new thread is sent, Tsugiki compares the head its diff showed with the PR's latest stored head.
+  If the head moved, it maps each selected line through the Mirror, using the diff's base for LEFT
+  coordinates and its head for RIGHT coordinates, including every line inside a range, and requires each
+  mapped line to remain commentable on the newer diff. Unchanged lines keep their sides and order, and the
+  thread goes out at their new line numbers. A changed, removed or ambiguous selection, or one outside the
+  new diff, is refused with “These lines changed in the newer push”; if the Mirror cannot check the
+  selection, Tsugiki reports that the line could not be checked. Both keep the original Unsent text and
+  anchor for re-placement and send nothing. Tsugiki checks the stored head again just before sending in
+  case it moved while mapping. Whole-file threads have no line to map, and replies keep targeting their
+  existing thread.
+- After GitHub accepts a new line thread, Tsugiki compares the returned PR head with the head the send
+  used. When the head moved, the confirmed draft stays saved where GitHub placed it, with no second
+  mutation. Tsugiki fetches the returned head through the Mirror and checks that GitHub's placement still
+  covers the selected code, marking the draft “check its line” when it does not. While the returned head
+  can't be fetched, the check stays pending. The Files tab exposes the verdict from the Store for the
+  draft card (#404).
 - A null thread or comment in an accepted HTTP or GraphQL answer counts as a refusal. A refused review
   thread or reply write leaves the Unsent text and Last seen unchanged. If transport cannot confirm the
   outcome, Tsugiki reports an unknown outcome and keeps the text; until read-back and restart recovery

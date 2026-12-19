@@ -7,6 +7,46 @@ release's body, and fails without it
 
 ## WIP
 
+## Version 0.3.10 (2026-12-20)
+
+Mark PR files Viewed on GitHub and resolve review threads from Tsugiki. The PR header shows change counts and
+CI progress. Saved Filters refresh their results on upgrade.
+
+### Added
+
+- The Files tab shows how many files GitHub has marked Viewed and starts Viewed files collapsed. Use the
+  checkbox in a file header to change its mark, or press `Ctrl+K V` to toggle Viewed on the file at the top
+  of the Files tab's viewport. Files changed since they were viewed are labelled in the diff.
+- Resolve and unresolve review threads in the Files tab or Conversation when GitHub allows it.
+- The PR header shows total additions, deletions and files changed. The diff headers and the rail's Files
+  tree show each file's counts.
+- The PR header shows CI progress. Click it to see failed, in-progress and finished checks and open their
+  details on GitHub. While Offline, the header shows the last known checks for the current PR head.
+- Expand Start-up in the performance HUD to see when each Workbench start-up phase began and how long it
+  took. The start-up log records the same breakdown.
+
+### Changed
+
+- The diff highlights the caret's line and gutter on whitespace, punctuation and empty lines as well as
+  on words. The Keys dialog lists the diff's scroll shortcuts when the code region has focus.
+- Go to definition and Definition peek show how to search for the word in the rail when a lookup has no
+  result. In Rust, the hint also explains the proc macro limitation.
+
+### Fixed
+
+- Saved Filters revisit recent changes, such as a closure, after GitHub's search has had time to catch up.
+- Go to definition and text search use the revisions in the diff on screen, even when a diff read finishes
+  late. Language servers started before the PR opened now get its changed files for later lookups.
+
+### Database
+
+0.3.10 upgrades the database and keeps a backup as `tsugiki.db.v51.bak` when upgrading from 0.3.9, or
+`tsugiki.db.v<N>.bak` for the starting schema of an earlier release. The upgraded file requires 0.3.10 or
+later. To go back, close Tsugiki and replace `tsugiki.db` with the backup.
+
+The cache stays in place. Tsugiki runs a full search once for each saved Filter on refresh, including
+Filters switched off the Workbench. Existing results stay visible until the new results arrive.
+
 ## Version 0.3.9 (2026-12-16)
 
 The PR diff gains a keyboard caret, and Go to definition adds stops to Detail history. The status bar shows

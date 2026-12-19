@@ -65,6 +65,7 @@ vi.mock("./hit-code.svelte", async (original) => {
 const core = vi.hoisted(() => {
   const core = {
     pullRequestFiles: vi.fn(),
+    acceptDiff: vi.fn(),
     pullRequestRows: vi.fn<(chunk: { start: number }) => Promise<unknown>>(),
     pullRequestSpans: vi.fn<(chunk: { start: number }, opened?: number[]) => Promise<unknown>>(),
     pullRequestLines: vi.fn<(lines: { file: number; start: number; end: number }) => Promise<unknown>>(),
@@ -107,6 +108,7 @@ vi.mock("$lib/data/bindings", async () => {
       cancelHighlights: core.cancelHighlights,
       pullRequestRow: core.pullRequestRow,
       setFileViewed: core.setFileViewed,
+      acceptDiff: core.acceptDiff,
       cloning: core.cloning,
       mirrorStates: core.mirrorStates,
       mirrorsHeld: core.mirrorsHeld,
@@ -582,6 +584,132 @@ it("drops an older answer that arrives after a newer one", async () => {
   await older;
 
   expect(files.view).toEqual(ready("new", 3));
+});
+
+it("publishes only the newer of two reads when the older answers late", async () => {
+  const files = await loaded();
+  const newer = ready("new", 3, [diffFile("Lib/new.py", 0)], "new-base");
+  let answerOlder: (answer: unknown) => void = () => {};
+  core.pullRequestFiles.mockReturnValueOnce(
+    new Promise((resolve) => {
+      answerOlder = resolve;
+    }),
+  );
+  core.pullRequestFiles.mockResolvedValueOnce(ok(newer));
+
+  const older = files.ask();
+  await files.ask();
+
+  expect(files.view).toEqual(newer);
+  expect(core.acceptDiff).toHaveBeenCalledExactlyOnceWith({
+    repository: "python/cpython",
+    sequence: expect.any(Number),
+    base: "new-base",
+    head: "new",
+    files: ["Lib/new.py"],
+  });
+
+  answerOlder(ok(ready("old", 3, [diffFile("Lib/old.py", 0)], "old-base")));
+  await older;
+
+  expect(files.view).toEqual(newer);
+  expect(core.acceptDiff).toHaveBeenCalledTimes(1);
+});
+
+it("publishes the diff it still shows while a newer head is fetched", async () => {
+  const before = {
+    ...ready("older", 3, [diffFile("Lib/old.py", 0)], "old-base"),
+    threads: { kind: "held_back" as const, newer: "newer", count: 2 },
+  };
+  const files = await loaded(before);
+
+  expect(files.heldBack).toEqual({ newer: "newer", count: 2 });
+  expect(core.acceptDiff).toHaveBeenCalledExactlyOnceWith({
+    repository: "python/cpython",
+    sequence: expect.any(Number),
+    base: "old-base",
+    head: "older",
+    files: ["Lib/old.py"],
+  });
+});
+
+it("publishes no diff for a view the user left while its read finished", async () => {
+  const files = new PrFilesState("python/cpython", 11, new PanesState());
+  let answer: (answer: unknown) => void = () => {};
+  core.pullRequestFiles.mockReturnValueOnce(
+    new Promise((resolve) => {
+      answer = resolve;
+    }),
+  );
+  const loading = files.load();
+  await vi.waitFor(() => expect(core.pullRequestFiles).toHaveBeenCalledOnce());
+  files.stop();
+  answer(ok(ready("abc", 3, [diffFile("Lib/ast.py", 0)])));
+  await loading;
+
+  expect(core.acceptDiff).not.toHaveBeenCalled();
+});
+
+it("publishes the diff on screen when a read of a PR the user left finishes late", async () => {
+  let answerOld: (answer: unknown) => void = () => {};
+  core.pullRequestFiles.mockReturnValueOnce(
+    new Promise((resolve) => {
+      answerOld = resolve;
+    }),
+  );
+  const old = new PrFilesState("python/cpython", 11, new PanesState());
+  const loadingOld = old.load();
+  await vi.waitFor(() => expect(core.pullRequestFiles).toHaveBeenCalledOnce());
+
+  core.pullRequestFiles.mockResolvedValue(ok(ready("new", 3, [diffFile("Lib/new.py", 0)], "new-base")));
+  const shown = new PrFilesState("python/cpython", 12, new PanesState());
+  await shown.load();
+  old.stop();
+  answerOld(ok(ready("old", 3, [diffFile("Lib/old.py", 0)], "old-base")));
+  await loadingOld;
+
+  expect(core.acceptDiff).toHaveBeenCalledExactlyOnceWith({
+    repository: "python/cpython",
+    sequence: expect.any(Number),
+    base: "new-base",
+    head: "new",
+    files: ["Lib/new.py"],
+  });
+});
+
+it("gives accepted diffs across Files views one window-wide sequence", async () => {
+  core.pullRequestFiles.mockResolvedValueOnce(ok(ready("one", 3, [diffFile("Lib/one.py", 0)])));
+  const first = new PrFilesState("python/cpython", 11, new PanesState());
+  await first.load();
+  core.pullRequestFiles.mockResolvedValueOnce(ok(ready("two", 3, [diffFile("Lib/two.py", 0)])));
+  const second = new PrFilesState("python/cpython", 12, new PanesState());
+  await second.load();
+
+  const sequences = core.acceptDiff.mock.calls.map(([diff]) => (diff as { sequence: number }).sequence);
+  expect(sequences).toHaveLength(2);
+  expect(sequences[1]).toBeGreaterThan(sequences[0]!);
+});
+
+it("waits for the core to accept the diff before the read finishes", async () => {
+  let accepted: () => void = () => {};
+  core.pullRequestFiles.mockResolvedValueOnce(ok(ready("abc", 3)));
+  core.acceptDiff.mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      accepted = () => resolve();
+    }),
+  );
+  const files = new PrFilesState("python/cpython", 11, new PanesState());
+  let finished = false;
+  const asking = files.ask().then(() => {
+    finished = true;
+  });
+  await vi.waitFor(() => expect(core.acceptDiff).toHaveBeenCalledOnce());
+  await Promise.resolve();
+  expect(finished).toBe(false);
+
+  accepted();
+  await asking;
+  expect(finished).toBe(true);
 });
 
 it("asks for the chunks near what shows, and the one after, once each", async () => {

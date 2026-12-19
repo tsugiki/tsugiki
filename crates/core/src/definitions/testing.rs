@@ -20,6 +20,23 @@ use tsugiki_lsp::{Event, Starting, Uri};
 /// The ty, rust-analyzer and clangd that `just cargo-test` and `just rust-coverage` name.
 pub(crate) use tsugiki_test_git::{clangd, rust_analyzer, ty};
 
+use super::{Definitions, Sources};
+use crate::mirror::LookupAt;
+use crate::repository::RepositoryName;
+
+impl Definitions {
+    /// A handle whose [`Definitions::opened`] sends each PR it publishes to the returned receiver, with
+    /// the files its servers read, for a test of the core's publication path (#785).
+    pub(crate) fn recording(
+        sources: Sources,
+    ) -> (Self, Receiver<(RepositoryName, LookupAt, Vec<String>)>) {
+        let (sender, receiver) = mpsc::channel();
+        let mut definitions = Self::start(sources);
+        definitions.recorded = Some(sender);
+        (definitions, receiver)
+    }
+}
+
 /// Puts the fake server program `tsugiki-lsp` builds at `program`, in place of any file there, beside a
 /// script that has it print `version` for `--version` and answer lookups with `answers`, the first lookup
 /// with the first and the rest as [`FakeClangd::start`] says. Unlike [`FakeClangd`] it runs as a process

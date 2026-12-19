@@ -166,6 +166,11 @@ const END = 2 ** 32 - 1;
 let lastTicket = 0;
 const nextTicket = () => (lastTicket += 1);
 
+/** The window-wide sequence of accepted diffs, shared across Files views (#785). The core discards a
+ * publication that arrives after a newer one and starts the sequence again when the window loads. */
+let lastAcceptedDiff = 0;
+const nextAcceptedDiff = () => (lastAcceptedDiff += 1);
+
 /** The place `answer` names at `index`, counted from 0, if it found any there. */
 const hitAt = (answer: Answer, index: number) => (answer.state === "found" ? answer.hits[index] : undefined);
 
@@ -704,6 +709,7 @@ export class PrFilesState {
     // The threads the tab showed with the same diff, whose lines it has opened.
     const before = anew ? [] : this.threads;
     this.view = answer;
+    await this.#accept(answer);
     this.#reconcileViewed(question, answer);
     // The newer diff shows the same file, wherever it lists it.
     if (anew && this.#page !== undefined) this.#page = this.pages.carried(this.#page, pagesBefore);
@@ -720,6 +726,22 @@ export class PrFilesState {
     if (anew && this.query !== "") void this.#search(this.query, false);
     // Mirror states told of while the core answered can be newer than the answer.
     if (statesHeard !== this.#statesHeard) this.#followMirror();
+  }
+
+  /** Tells the core which diff the window accepted on screen, so the Lookup checkout and language servers
+   * follow it instead of a read that finished later (#785). A view the user left publishes nothing. The
+   * read waits for the core to take the diff, so a search's reread sees the checkout moved. */
+  async #accept(answer: PrFiles | null | undefined): Promise<void> {
+    if (this.#stopped || answer?.state !== "ready") return;
+    await Promise.resolve(
+      commands.acceptDiff({
+        repository: this.#repository,
+        sequence: nextAcceptedDiff(),
+        base: answer.base,
+        head: answer.head,
+        files: answer.files.map((file) => file.path),
+      }),
+    ).catch(() => undefined);
   }
 
   /** Asks again when the mirror states the core last told of disagree with the tab's clone: the user

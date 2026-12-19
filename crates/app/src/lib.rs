@@ -9,7 +9,7 @@ mod slow_commands;
 mod startup;
 mod wiring;
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
@@ -19,7 +19,7 @@ pub use startup::run;
 use tauri::State;
 use tauri_specta::{Builder, Event, collect_commands, collect_events};
 use tsugiki_core::build::Build;
-use tsugiki_core::calls::{Calls, ItemFetch, PrFiles, UndoOutcome};
+use tsugiki_core::calls::{AcceptedDiff, Calls, ItemFetch, PrFiles, UndoOutcome};
 use tsugiki_core::definitions::{
     Answer, Code, DiffEnd, HitFile, HitLines, Lookup, OnIndex, OnWaiting, ServerName, ServerRow,
     SymbolOccurrence, Ticket,
@@ -989,6 +989,62 @@ fn commit(sha: &str) -> Result<CommitSha, Error> {
     })
 }
 
+/// A diff the Files tab accepted on screen, as the window sends it (#785).
+#[derive(Debug, Clone, Deserialize, Type)]
+pub(crate) struct AcceptedDiffInput {
+    repository: String,
+    /// The window-wide sequence that orders this diff among all the Files views accepted.
+    sequence: u32,
+    /// The commit the diff ends at, as the Files tab was told.
+    head: String,
+    /// The merge base the diff starts from, as the Files tab was told.
+    base: String,
+    /// The paths at the head of the files the diff changes.
+    files: Vec<String>,
+}
+
+impl AcceptedDiffInput {
+    /// The accepted diff, with its Repository and commits parsed as the core holds them.
+    fn parse(self) -> Result<AcceptedDiff, Error> {
+        Ok(AcceptedDiff {
+            sequence: self.sequence,
+            repository: RepositoryName::parse(&self.repository)?,
+            base: commit(&self.base)?,
+            head: commit(&self.head)?,
+            files: self
+                .files
+                .into_iter()
+                .map(checkout_path)
+                .collect::<Result<_, _>>()?,
+        })
+    }
+}
+
+/// A changed file path the window sent, kept inside the Lookup checkout: relative, with no parent, root or
+/// current-folder part.
+fn checkout_path(path: String) -> Result<String, Error> {
+    let inside = !path.is_empty()
+        && (Path::new(&path).components()).all(|part| matches!(part, Component::Normal(_)));
+    if inside {
+        Ok(path)
+    } else {
+        Err(Error::new(
+            ErrorKind::Internal,
+            "A changed file path leaves the Lookup checkout.",
+        ))
+    }
+}
+
+/// Tells the core the window accepted diff `diff` on screen: the Lookup checkout moves to its ends and
+/// the language servers open its changed files. A publication older than one already accepted is ignored
+/// (#785).
+#[tauri::command]
+#[specta::specta]
+fn accept_diff(diff: AcceptedDiffInput, calls: State<'_, Calls>) -> Result<(), Error> {
+    calls.accept_diff(diff.parse()?);
+    Ok(())
+}
+
 fn read_pull_request_files(
     repository: &str,
     number: u32,
@@ -1417,6 +1473,7 @@ pub fn specta_builder<R: tauri::Runtime>() -> Builder<R> {
             slow_commands::repository_sync,
             slow_commands::pull_request,
             slow_commands::pull_request_files,
+            accept_diff,
             slow_commands::pull_request_rows,
             slow_commands::pull_request_spans,
             slow_commands::pull_request_lines,

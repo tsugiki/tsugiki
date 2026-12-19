@@ -67,6 +67,7 @@ export const mockCore = (page: Page, answers: CoreAnswers, unanswered: (keyof Co
       hideItem: { status: "ok", data: null },
       showItem: { status: "ok", data: null },
       closeItem: { status: "ok", data: null },
+      acceptDiff: { status: "ok", data: null },
       windowLoaded: null,
       windowHidden: null,
       windowShown: null,

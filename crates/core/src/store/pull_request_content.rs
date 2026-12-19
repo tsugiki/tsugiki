@@ -412,21 +412,20 @@ pub(super) fn save_accepted_review(
         return Ok(ReviewWriteSaved::NoContent);
     };
     let reviewed_before = reviewed_commit(&transaction, repository, number)?;
-    let submitted_at = match accepted {
-        AcceptedReviewWrite::NewThread { thread, .. } => thread
-            .comments
-            .first()
-            .map(|comment| comment.comment.created_at)
-            .unwrap_or(seen_at),
-        AcceptedReviewWrite::Reply { comment, .. } => comment.comment.created_at,
-    };
-    match accepted {
-        AcceptedReviewWrite::NewThread {
-            thread,
-            review,
+    let (head, submitted_at) = match accepted {
+        AcceptedReviewWrite::NewThread { thread, head, .. } => (
             head,
-        } => {
-            content.head = Some(head.clone());
+            thread
+                .comments
+                .first()
+                .map(|comment| comment.comment.created_at)
+                .unwrap_or(seen_at),
+        ),
+        AcceptedReviewWrite::Reply { comment, head, .. } => (head, comment.comment.created_at),
+    };
+    content.head = Some(head.clone());
+    match accepted {
+        AcceptedReviewWrite::NewThread { thread, review, .. } => {
             if review.state == ReviewState::Pending {
                 for kept in &mut content.reviews {
                     kept.threads.retain(|kept| kept.id != thread.id);
@@ -451,9 +450,8 @@ pub(super) fn save_accepted_review(
             thread: target,
             comment,
             review,
-            head,
+            ..
         } => {
-            content.head = Some(head.clone());
             let in_reviews = content
                 .reviews
                 .iter_mut()
@@ -461,36 +459,33 @@ pub(super) fn save_accepted_review(
                 .find(|thread| &thread.id == target);
             if let Some(thread) = in_reviews {
                 apply_reply(thread, comment);
-            } else {
-                let Some(index) = content
+            } else if review.state == ReviewState::Pending {
+                let Some(thread) = content
                     .pending
-                    .iter()
-                    .position(|thread| &thread.id == target)
+                    .iter_mut()
+                    .find(|thread| &thread.id == target)
                 else {
                     return Ok(ReviewWriteSaved::NoThread);
                 };
-                if review.state == ReviewState::Pending {
-                    let Some(thread) = content.pending.get_mut(index) else {
-                        return Ok(ReviewWriteSaved::NoThread);
-                    };
-                    apply_reply(thread, comment);
-                } else {
-                    if content.pending.get(index).is_none() {
-                        return Ok(ReviewWriteSaved::NoThread);
-                    }
-                    let mut moved = content.pending.remove(index);
-                    apply_reply(&mut moved, comment);
-                    submission_of(&mut moved);
-                    moved.action = moved.permissions.action(moved.resolution);
-                    place_submitted_thread(&mut content, moved, (review.state, head, submitted_at));
-                }
+                apply_reply(thread, comment);
+            } else {
+                let Some(mut moved) = content
+                    .pending
+                    .iter()
+                    .find(|thread| &thread.id == target)
+                    .cloned()
+                else {
+                    return Ok(ReviewWriteSaved::NoThread);
+                };
+                apply_reply(&mut moved, comment);
+                submission_of(&mut moved);
+                moved.action = moved.permissions.action(moved.resolution);
+                content.pending.retain(|kept| &kept.id != target);
+                place_submitted_thread(&mut content, moved, (review.state, head, submitted_at));
             }
         }
     }
-    let kept = match &content.head {
-        Some(commit) => head_kept(&transaction, repository, number, (commit, submitted_at))?,
-        None => HeadKept::Unnamed,
-    };
+    let kept = head_kept(&transaction, repository, number, (head, submitted_at))?;
     let reviewed_moved = reviewed_commit(&transaction, repository, number)? != reviewed_before;
     save_reviews_in(&transaction, repository, number, &content)?;
     unsent::clear_accepted(&transaction, repository, place, revision)?;

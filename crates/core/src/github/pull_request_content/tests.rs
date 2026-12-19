@@ -1116,6 +1116,104 @@ fn added_review_reply_answers_take_the_returned_state_over_a_cached_pending_revi
 }
 
 #[test]
+fn a_written_comment_without_its_own_state_takes_the_review_state() {
+    let head = "0123abcdef0123abcdef0123abcdef0123abcdef";
+    for (review_state, submission) in [
+        ("PENDING", Submission::Pending),
+        ("COMMENTED", Submission::Submitted),
+    ] {
+        let mut thread = written_thread(WrittenThread {
+            id: "PRRT_1",
+            review: "PRR_1",
+            review_state,
+            head,
+            subject: json!({
+                "path": "Lib/ast.py",
+                "line": 12,
+                "originalLine": 12,
+                "diffSide": "RIGHT",
+                "subjectType": "LINE",
+            }),
+        });
+        assert!(
+            thread["comments"]["nodes"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("state")
+                .is_some(),
+            "the fixture comment starts with its own state"
+        );
+        let answer: AddedReviewThreadAnswer = serde_json::from_value(json!({
+            "addPullRequestReviewThread": { "thread": thread }
+        }))
+        .unwrap();
+        let AcceptedReviewWrite::NewThread { thread, .. } = answer.accepted().unwrap() else {
+            panic!("a new thread answer gives a new thread");
+        };
+        assert_eq!(thread.comments[0].submission, submission);
+    }
+}
+
+#[test]
+fn review_write_answers_without_a_review_or_valid_head_are_refused() {
+    let head = "0123abcdef0123abcdef0123abcdef0123abcdef";
+    let mut no_review = written_comment("92", "PRR_2", "COMMENTED", "Thanks");
+    no_review["pullRequest"] = json!({ "headRefOid": head });
+    assert!(
+        no_review
+            .as_object_mut()
+            .unwrap()
+            .remove("pullRequestReview")
+            .is_some()
+    );
+    let answer: AddedReviewReplyAnswer = serde_json::from_value(json!({
+        "addPullRequestReviewThreadReply": { "comment": no_review }
+    }))
+    .unwrap();
+    let problem = answer.accepted(ThreadId::new("PRRT_1")).unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::QueryRefused);
+    assert_eq!(problem.message, "GitHub returned no review.");
+
+    let mut thread = written_thread(WrittenThread {
+        id: "PRRT_1",
+        review: "PRR_1",
+        review_state: "PENDING",
+        head,
+        subject: json!({
+            "path": "Lib/ast.py",
+            "line": 12,
+            "originalLine": 12,
+            "diffSide": "RIGHT",
+            "subjectType": "LINE",
+        }),
+    });
+    assert!(
+        thread
+            .as_object_mut()
+            .unwrap()
+            .remove("pullRequest")
+            .is_some()
+    );
+    let answer: AddedReviewThreadAnswer = serde_json::from_value(json!({
+        "addPullRequestReviewThread": { "thread": thread }
+    }))
+    .unwrap();
+    let problem = answer.accepted().unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::QueryRefused);
+    assert_eq!(problem.message, "GitHub returned no valid head of the PR.");
+
+    let mut no_head = written_comment("92", "PRR_2", "COMMENTED", "Thanks");
+    no_head["pullRequest"] = json!({ "headRefOid": "not-a-sha" });
+    let answer: AddedReviewReplyAnswer = serde_json::from_value(json!({
+        "addPullRequestReviewThreadReply": { "comment": no_head }
+    }))
+    .unwrap();
+    let problem = answer.accepted(ThreadId::new("PRRT_1")).unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::QueryRefused);
+    assert_eq!(problem.message, "GitHub returned no valid head of the PR.");
+}
+
+#[test]
 fn an_added_review_reply_answer_with_no_comment_is_refused() {
     for data in [
         json!({ "addPullRequestReviewThreadReply": { "comment": null } }),

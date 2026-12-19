@@ -1264,6 +1264,180 @@ fn an_accepted_review_write_keeps_its_head_in_the_pr_facts() {
     world.finish();
 }
 
+fn accepted_submitted_new_thread(id: &str, state: ReviewState) -> AcceptedReviewWrite {
+    AcceptedReviewWrite::NewThread {
+        thread: returned_thread(id, Submission::Submitted),
+        review: ReviewRef {
+            id: NodeId::new("PRR_2".to_owned()),
+            state,
+        },
+        head: sha("ddddddd"),
+    }
+}
+
+#[test]
+fn an_accepted_submitted_new_thread_replaces_a_reread_copy_or_adds_its_thread() {
+    let db = OpenStore::new("accepted-submitted-new-thread");
+    let existing = with_threads(
+        vec![thread("T2", Resolution::Open, ThreadPermissions::default())],
+        vec![
+            thread("P1", Resolution::Open, ThreadPermissions::default()),
+            thread("T2", Resolution::Open, ThreadPermissions::default()),
+        ],
+    );
+    db.store
+        .save_pull_request_content(&cpython(), 1, (existing, at_second(0)))
+        .unwrap();
+    let place = UnsentPlace::NewThread {
+        number: 1,
+        target: new_thread_target(),
+    };
+
+    db.store
+        .save_accepted_review_write(
+            (&cpython(), 1),
+            accepted_submitted_new_thread("T2", ReviewState::Commented),
+            (&place, rev(1), at_second(60)),
+        )
+        .map(|_| ())
+        .unwrap();
+    let read = db
+        .reader
+        .pull_request_content(&cpython(), 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.reviews.len(), 1);
+    assert_eq!(read.reviews[0].threads.len(), 1);
+    assert_eq!(
+        read.reviews[0].threads[0].comments[0].id,
+        Some(ThreadCommentId::new(91))
+    );
+    let pending: Vec<_> = read
+        .pending
+        .iter()
+        .map(|thread| thread.id.clone())
+        .collect();
+    assert_eq!(pending, [ThreadId::new("P1")]);
+    db.close();
+
+    let db = OpenStore::new("accepted-submitted-new-thread-added");
+    let empty = with_reviews(vec![]);
+    db.store
+        .save_pull_request_content(&cpython(), 1, (empty, at_second(0)))
+        .unwrap();
+    db.store
+        .save_accepted_review_write(
+            (&cpython(), 1),
+            accepted_submitted_new_thread("T3", ReviewState::ChangesRequested),
+            (&place, rev(1), at_second(60)),
+        )
+        .map(|_| ())
+        .unwrap();
+    let read = db
+        .reader
+        .pull_request_content(&cpython(), 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.reviews.len(), 1);
+    assert_eq!(read.reviews[0].state, ReviewState::ChangesRequested);
+    assert_eq!(read.reviews[0].threads[0].id, ThreadId::new("T3"));
+    db.close();
+}
+
+#[test]
+fn a_pending_reply_to_a_pending_thread_keeps_it_in_the_pending_review() {
+    let db = OpenStore::new("accepted-pending-reply-to-pending");
+    let mut content = with_reviews(vec![]);
+    content
+        .pending
+        .push(thread("P1", Resolution::Open, ThreadPermissions::default()));
+    db.store
+        .save_pull_request_content(&cpython(), 1, (content, at_second(0)))
+        .unwrap();
+    let place = UnsentPlace::Reply {
+        number: 1,
+        thread: ThreadId::new("P1"),
+    };
+
+    db.store
+        .save_accepted_review_write(
+            (&cpython(), 1),
+            accepted_reply("P1", 93, Submission::Pending, ReviewState::Pending),
+            (&place, rev(1), at_second(60)),
+        )
+        .map(|_| ())
+        .unwrap();
+
+    let read = db
+        .reader
+        .pull_request_content(&cpython(), 1)
+        .unwrap()
+        .unwrap();
+    assert!(read.reviews.is_empty());
+    assert_eq!(read.pending.len(), 1);
+    assert_eq!(read.pending[0].comments.len(), 2);
+    assert_eq!(read.pending[0].comments[1].submission, Submission::Pending);
+    assert_eq!(read.pending[0].replies, 0);
+    db.close();
+}
+
+#[test]
+fn a_reread_reply_can_take_back_its_count_or_replace_the_opening_comment() {
+    let db = OpenStore::new("accepted-reply-reread-branches");
+    let mut existing = thread("T1", Resolution::Open, ThreadPermissions::default());
+    existing.comments[0].id = Some(ThreadCommentId::new(10));
+    existing
+        .comments
+        .push(returned_comment(93, Submission::Submitted, "Thanks"));
+    existing.replies = 1;
+    let content = with_threads(vec![existing], vec![]);
+    db.store
+        .save_pull_request_content(&cpython(), 1, (content, at_second(0)))
+        .unwrap();
+    let place = UnsentPlace::Reply {
+        number: 1,
+        thread: ThreadId::new("T1"),
+    };
+
+    db.store
+        .save_accepted_review_write(
+            (&cpython(), 1),
+            accepted_reply("T1", 93, Submission::Pending, ReviewState::Pending),
+            (&place, rev(1), at_second(60)),
+        )
+        .map(|_| ())
+        .unwrap();
+    let read = db
+        .reader
+        .pull_request_content(&cpython(), 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.reviews[0].threads[0].replies, 0);
+    assert_eq!(
+        read.reviews[0].threads[0].comments[1].submission,
+        Submission::Pending
+    );
+
+    db.store
+        .save_accepted_review_write(
+            (&cpython(), 1),
+            accepted_reply("T1", 10, Submission::Submitted, ReviewState::Commented),
+            (&place, rev(1), at_second(70)),
+        )
+        .map(|_| ())
+        .unwrap();
+    let read = db
+        .reader
+        .pull_request_content(&cpython(), 1)
+        .unwrap()
+        .unwrap();
+    let thread = &read.reviews[0].threads[0];
+    assert_eq!(thread.comments.len(), 2);
+    assert_eq!(thread.comments[0].comment.body_html, "<p>Thanks</p>");
+    assert_eq!(thread.replies, 0);
+    db.close();
+}
+
 #[test]
 fn an_accepted_review_write_without_the_pr_or_thread_refuses() {
     let db = OpenStore::new("accepted-review-missing");
@@ -1301,5 +1475,14 @@ fn an_accepted_review_write_without_the_pr_or_thread_refuses() {
         no_thread.message,
         "Tsugiki no longer holds this review thread. Reopen the PR to read it again."
     );
+    let no_thread = db
+        .store
+        .save_accepted_review_write(
+            (&cpython(), 1),
+            accepted_reply("T1", 94, Submission::Submitted, ReviewState::Commented),
+            (&place, rev(1), at_second(60)),
+        )
+        .unwrap_err();
+    assert_eq!(no_thread.kind, crate::error::ErrorKind::Conflict);
     db.close();
 }

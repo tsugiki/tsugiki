@@ -265,6 +265,18 @@ pub(crate) fn refuse_thread_updates(store: &Store) {
     refusing.unwrap().unwrap();
 }
 
+/// Has `store` refuse each new review thread row, as a full disk would.
+#[cfg(test)]
+pub(crate) fn refuse_review_writes(store: &Store) {
+    let refusing = store.call(|connection| {
+        connection.execute_batch(
+            "CREATE TRIGGER refuse_review_threads BEFORE INSERT ON review_threads
+             BEGIN SELECT RAISE(ABORT, 'full'); END;",
+        )
+    });
+    refusing.unwrap().unwrap();
+}
+
 /// Has `store` refuse to insert the Viewed state of a file named `bad.py`, as a full disk would (#582).
 #[cfg(test)]
 pub(crate) fn refuse_bad_viewed_file(store: &Store) {

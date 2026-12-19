@@ -11,7 +11,8 @@ use crate::facts::pull_request_content::{
 use crate::facts::pull_requests::NodeId;
 use crate::facts::unsent::{SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision, UnsentState};
 use crate::github::testing::{
-    RATE_LIMIT, WrittenThread, answer, written_comment, written_thread as written_thread_json,
+    RATE_LIMIT, WrittenThread, answer, reply_ok, written_comment,
+    written_thread as written_thread_json,
 };
 use crate::github::{Reply, Selection, Transport, Unreachable};
 use crate::latest;
@@ -656,6 +657,142 @@ fn a_reply_is_refused_while_the_thread_has_a_pending_read_back() {
         ["Viewer", "ResolveReviewThread", "ReadBackThread"],
         "the reply is not sent while the thread is read back"
     );
+}
+
+#[test]
+fn review_writes_without_a_token_report_why_nothing_was_sent() {
+    let (folders, _folder) = seeded_pr(
+        "review-no-token",
+        vec![submitted_review(vec![thread_line(
+            THREAD,
+            Submission::Submitted,
+        )])],
+        vec![],
+    );
+    let (session, changes, asked) = no_token_session(folders);
+    let target = single_target();
+
+    let thread_problem =
+        send_new_thread(&session, &target, ("Looks good", 1), hours_ago(1)).unwrap_err();
+    assert_eq!(thread_problem.kind, ErrorKind::NoToken);
+    assert_eq!(
+        thread_problem.message,
+        "Tsugiki needs a GitHub token to send a review comment."
+    );
+    let reply_problem = send_reply(&session, THREAD, ("Thanks", 1), hours_ago(1)).unwrap_err();
+    assert_eq!(reply_problem.kind, ErrorKind::NoToken);
+    assert_eq!(
+        reply_problem.message,
+        "Tsugiki needs a GitHub token to send a review comment."
+    );
+    assert!(asked.try_recv().is_err());
+    assert!(changes.try_recv().is_err());
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_permission_refusal_reports_githubs_reason_and_keeps_both_texts() {
+    let (folders, _folder) = seeded_pr(
+        "review-permission-refused",
+        vec![submitted_review(vec![thread_line(
+            THREAD,
+            Submission::Submitted,
+        )])],
+        vec![],
+    );
+    let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
+    let target = single_target();
+    let place = new_thread_place(&target);
+    draft_new_thread(&folders, &target, "Looks good", 1);
+    draft_reply(&folders, THREAD, "Thanks", 1);
+    let refusal =
+        || reply_ok(r#"{"errors":[{"type":"FORBIDDEN","message":"Resource not accessible"}]}"#);
+    let (session, changes, asked) = write_session(folders, vec![signed_in(), refusal(), refusal()]);
+
+    let thread_problem =
+        send_new_thread(&session, &target, ("Looks good", 1), sent_at).unwrap_err();
+    assert_eq!(thread_problem.kind, ErrorKind::WriteRefused);
+    assert_eq!(
+        thread_problem.message,
+        "GitHub said: Resource not accessible"
+    );
+    let reply_problem = send_reply(&session, THREAD, ("Thanks", 1), sent_at).unwrap_err();
+    assert_eq!(reply_problem.kind, ErrorKind::WriteRefused);
+    assert_eq!(
+        reply_problem.message,
+        "GitHub said: Resource not accessible"
+    );
+
+    assert!(changes.try_recv().is_err());
+    assert!(matches!(
+        saved_text(&session, &place).unwrap().state,
+        UnsentState::Draft { .. }
+    ));
+    assert_eq!(
+        gcmon_write_marks(&session),
+        (Some(earlier), true, Some(earlier), Some(flagged))
+    );
+    assert_eq!(
+        asked_operations(&asked),
+        [
+            "Viewer",
+            "AddPullRequestReviewThread",
+            "AddPullRequestReviewThreadReply"
+        ]
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_review_write_the_store_cannot_save_reports_unknown_and_keeps_its_text() {
+    let (folders, _folder) = seeded_pr("review-save-failed", vec![], vec![]);
+    let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
+    let target = single_target();
+    let place = new_thread_place(&target);
+    draft_new_thread(&folders, &target, "Looks good", 1);
+    let store = Store::open(&folders.database()).unwrap();
+    crate::store::testing::refuse_review_writes(&store);
+    store.close();
+    let (session, changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            new_thread_answer(written_thread(
+                NEW_THREAD,
+                "PRR_2",
+                "PENDING",
+                line_subject(),
+            )),
+        ],
+    );
+
+    let problem = send_new_thread(&session, &target, ("Looks good", 1), sent_at).unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
+    assert_eq!(
+        problem.message,
+        concat!(
+            "GitHub accepted the review comment, but Tsugiki couldn't save it. ",
+            "Tsugiki can't write to its database"
+        )
+    );
+    assert_eq!(
+        saved_text(&session, &place).unwrap().state,
+        UnsentState::Draft {
+            body: "Looks good".to_owned(),
+            not_sent: false,
+        }
+    );
+    assert_eq!(
+        gcmon_write_marks(&session),
+        (Some(earlier), true, Some(earlier), Some(flagged))
+    );
+    assert!(changes.try_recv().is_err());
+    assert_eq!(
+        asked_operations(&asked),
+        ["Viewer", "AddPullRequestReviewThread"]
+    );
+    session.stop(PLENTY);
 }
 
 #[test]
@@ -1315,6 +1452,19 @@ fn an_invalid_target_or_a_thread_of_another_pr_is_refused_before_transport() {
                 head: head(),
             },
             "A review thread's range must start at or before its end line.",
+        ),
+        (
+            NewThreadTarget::Line {
+                path: PATH.to_owned(),
+                side: Side::Right,
+                line: 5,
+                start: Some(NewThreadStart {
+                    side: Side::Left,
+                    line: 0,
+                }),
+                head: head(),
+            },
+            "A review thread's start line must be between 1 and 2147483647.",
         ),
     ] {
         let problem =

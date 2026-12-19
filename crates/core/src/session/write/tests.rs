@@ -6,12 +6,14 @@ use super::*;
 use crate::facts::CommitSha;
 use crate::facts::issue_content::IssueContent;
 use crate::facts::pull_request_content::{
-    Resolution, ThreadId, ThreadPermissions, ThreadState, Viewed, ViewedAction, ViewedSnapshot,
+    Resolution, Side, ThreadId, ThreadPermissions, ThreadState, Viewed, ViewedAction,
+    ViewedSnapshot,
 };
 use crate::facts::pull_requests::NodeId;
 use crate::github::testing::{
-    COMMENT_ID, RATE_LIMIT, Scripted, answer, fine_grained_token, github, pr_content,
-    pull_request_answer, replied, reply_ok, thanks, viewed_conversation,
+    COMMENT_ID, RATE_LIMIT, Scripted, WrittenThread, answer, fine_grained_token, github,
+    pr_content, pull_request_answer, replied, reply_ok, thanks, viewed_conversation,
+    written_comment, written_thread,
 };
 use crate::github::{Grant, Reply, Unreachable};
 use crate::latest;
@@ -492,6 +494,95 @@ fn the_recording_path_resolves_and_unresolves_a_fixture_thread() {
             );
         }
     }
+}
+
+#[test]
+fn the_recording_path_posts_a_fixture_review_thread() {
+    let folder = crate::testing::temp_path("record-fixture-review-thread");
+    std::fs::create_dir_all(&folder).unwrap();
+    let target = NewThreadTarget::Line {
+        path: "test-fixture.txt".to_owned(),
+        side: Side::Right,
+        line: 1,
+        start: None,
+        head: CommitSha::parse(VIEWED_HEAD).unwrap(),
+    };
+    let subject = json!({
+        "path": "test-fixture.txt",
+        "line": 1,
+        "originalLine": 1,
+        "diffSide": "RIGHT",
+        "subjectType": "LINE",
+    });
+    let thread = written_thread(WrittenThread {
+        id: "PRRT_new",
+        review: "R1",
+        review_state: "PENDING",
+        head: VIEWED_HEAD,
+        subject,
+    });
+    let (transport, asked) = Scripted::new(vec![
+        pull_request_answer(fixture_pr(Resolution::Open), RATE_LIMIT),
+        answer(
+            json!({ "addPullRequestReviewThread": { "thread": thread } }),
+            RATE_LIMIT,
+        ),
+    ]);
+    record_fixture_review_thread(
+        &github(transport),
+        &folder.join("store.db"),
+        (target, "A note"),
+    )
+    .unwrap();
+    let (read, variables) = asked.recv().unwrap();
+    assert_eq!(read, "FetchPullRequestContent");
+    assert_eq!(variables["number"], 1173);
+    let (write, variables) = asked.recv().unwrap();
+    assert_eq!(write, "AddPullRequestReviewThread");
+    assert_eq!(variables["input"]["path"], "test-fixture.txt");
+}
+
+#[test]
+fn the_recording_path_posts_a_fixture_review_reply() {
+    let folder = crate::testing::temp_path("record-fixture-review-reply");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut comment = written_comment("92", "R1", "COMMENTED", "A note");
+    comment["pullRequest"] = json!({ "headRefOid": VIEWED_HEAD });
+    let (transport, asked) = Scripted::new(vec![
+        pull_request_answer(fixture_pr(Resolution::Open), RATE_LIMIT),
+        answer(
+            json!({ "addPullRequestReviewThreadReply": { "comment": comment } }),
+            RATE_LIMIT,
+        ),
+    ]);
+    record_fixture_review_reply(&github(transport), &folder.join("store.db"), "A note").unwrap();
+    let (read, variables) = asked.recv().unwrap();
+    assert_eq!(read, "FetchPullRequestContent");
+    assert_eq!(variables["number"], 1173);
+    let (write, variables) = asked.recv().unwrap();
+    assert_eq!(write, "AddPullRequestReviewThreadReply");
+    assert_eq!(
+        variables["input"]["pullRequestReviewThreadId"],
+        "PRRT_fixture"
+    );
+}
+
+#[test]
+fn the_reply_recorder_reports_a_fixture_with_no_review_thread() {
+    let folder = crate::testing::temp_path("record-fixture-reply-no-thread");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (transport, _) = Scripted::new(vec![pull_request_answer(
+        pr_content(&json!({})),
+        RATE_LIMIT,
+    )]);
+    let problem =
+        record_fixture_review_reply(&github(transport), &folder.join("store.db"), "A note")
+            .unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::Conflict);
+    assert_eq!(
+        problem.message,
+        "The fixture PR has no review thread to reply in."
+    );
 }
 
 #[test]

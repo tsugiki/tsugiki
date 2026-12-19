@@ -43,7 +43,7 @@ On macOS, `Cmd` replaces `Ctrl` in Tsugiki's keys.
    shows the first sync's progress, and the Workbench fills in within about a minute.
 10. `↑` and `↓` move through the Workbench, `Enter` opens an Issue, and `Cmd+Shift+G` opens that Issue in your
     browser.
-11. Turn Wi-Fi off and click the sync time at the right of the status bar. The status bar says
+11. Turn Wi-Fi off and click the refresh control at the right of the status bar. The status bar says
     `<your login> · Offline: read-only`. Turn Wi-Fi on and click it again: your login comes back.
 12. With CPython loaded, measure the performance budgets with `Cmd+Shift+H`, the other part of step 3 of
     [Making a release](releasing.md).

@@ -551,7 +551,7 @@ test("a change that moves the focused row under the cursor off the screen scroll
   await expect(page.getByRole("heading", { name: /Item 1020/ })).toBeVisible();
 });
 
-test("the status bar says when the Repository last synced, and a click asks again", async ({ page }) => {
+test("the status bar offers Refresh after the Repository syncs, and a click asks again", async ({ page }) => {
   await mockCore(page, {
     home,
     workbench: workbenchPage([]),
@@ -560,13 +560,19 @@ test("the status bar says when the Repository last synced, and a click asks agai
   });
   await page.goto("/");
 
+  const before = await callsOf(page, "refresh");
   await page.getByRole("button", { name: "Not synced yet" }).click();
+  await expect.poll(() => callsOf(page, "refresh")).toBe(before + 1);
   await emitFromCore(page, "last-sync-changed", {
     repository: repository.name,
     at: new Date().toISOString(),
   });
 
-  await expect(page.getByRole("button", { name: "Synced just now" })).toBeVisible();
+  const refresh = page.getByRole("button", { name: "Refresh" });
+  await expect(refresh).toBeVisible();
+  const afterSync = await callsOf(page, "refresh");
+  await refresh.click();
+  await expect.poll(() => callsOf(page, "refresh")).toBe(afterSync + 1);
 });
 
 test("the status bar shows the hour's points from GitHub's first answer, and each answer after, until the reset", async ({

@@ -50,24 +50,29 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
     answers or the request fails, and the status shows a failure, such as Offline. While Tsugiki asks `gh`
     for the token, which no request can go without, it says "Waiting for gh to give the token, 4 s" in
     the same place ([token.md](token.md)).
-  - Sync status, which a click refreshes: "Synced 2 min ago", with the date and time of the last sync in
-    its tooltip, or "Not synced yet" for the open Repository, and a first sync's part and progress in its
-    place ([sync.md](sync.md)). Once the open Repository has a scheduled automatic Workbench refresh, a
-    small decorative ring beside the sync time fills across the interval until the next refresh, and the
-    tooltip adds the coarse time remaining ("Next automatic refresh in about 1 min", or "in under 1 min"
-    below a minute), which is also exposed to assistive technology while keeping the item keyboard-usable
-    for Refresh. At the deadline, or while the refresh waits its turn, "Refresh queued" replaces the ring
-    with no elapsed timer; once the refresh starts, "Refreshing · 8 s elapsed" replaces it and counts up
-    from when work began; and finishing, failing, or pausing clears the active timer before the ring draws
-    from the scheduler's next window. During a first sync, the bar keeps the phase and existing counts, and
-    the tooltip shows elapsed time plus a coarse remaining-time estimate for phases with a stable total and
-    enough samples, naming its scope ("Recent Issues · about 1 min left") while PR loading still has work.
-    Phases with growing counts or fewer than three completed units show progress and elapsed time without an
-    estimate. The ring, estimate, and active elapsed display hide while Offline or paused at the rate limit,
-    leaving the existing reason in place, and resume when the same sync continues; a new sync starts a new
-    timer. The ring also hides on Home, when no automatic Workbench refresh is scheduled, and while waiting
-    for a token. The background work follows ("· python/peps syncing", "· Cloning python/cpython 42%",
-    "· Cloning python/cpython starts once GitHub answers"). It shows once a Repository is open.
+  - Sync control, which a click refreshes: "Not synced yet" for the open Repository before its first sync,
+    or a first sync's part and progress in its place ([sync.md](sync.md)). After a successful sync no
+    relative age shows: the control shows the foreground sync's progress if one runs, draws the ring while
+    a refresh counts down, and shows the text "Refresh" as the fallback control when neither the ring nor
+    foreground progress is available. Its tooltip carries the last successful sync's absolute date and
+    time. The background work follows ("· python/peps syncing", "· Cloning python/cpython 42%",
+    "· Cloning python/cpython starts once GitHub answers"), even beside the fallback. It shows once a
+    Repository is open. Once the open Repository has a scheduled automatic Workbench refresh, a small
+    decorative ring fills across the interval until the next refresh. The ring is hidden from assistive
+    technology and is the refresh control itself: the native button's accessible name is "Refresh", with
+    the last sync's date and time and the coarse countdown ("Next automatic refresh in about 1 min", or
+    "in under 1 min" below a minute) as both its tooltip and accessible description, while Enter and Space
+    keep activating it. At the deadline, or while the refresh waits its turn, "Refresh queued" replaces the
+    ring with no elapsed timer; once the refresh starts, "Refreshing · 8 s elapsed" replaces it and counts
+    up from when work began; and finishing, failing, or pausing clears the active timer before the ring
+    draws from the scheduler's next window. During a first sync, the bar keeps the phase and existing
+    counts, and the tooltip shows elapsed time plus a coarse remaining-time estimate for phases with a
+    stable total and enough samples, naming its scope ("Recent Issues · about 1 min left") while PR loading
+    still has work. Phases with growing counts or fewer than three completed units show progress and
+    elapsed time without an estimate. The ring, estimate, and active elapsed display hide while Offline or
+    paused at the rate limit, leaving the existing reason in place, and resume when the same sync
+    continues; a new sync starts a new timer. The ring also hides on Home, when no automatic Workbench
+    refresh is scheduled, and while waiting for a token.
   - Unsent **Pending reviews** in any Repository, which a click opens on the PR.
   - The hour's GitHub points ("1,240 points left · resets 14:32"). The part shows from GitHub's first answer
     of the run, since until then Tsugiki doesn't know them, and goes at the reset, by GitHub's clock, until

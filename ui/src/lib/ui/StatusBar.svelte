@@ -32,10 +32,9 @@
     pausedWords,
     pointsBackWords,
     questionWords,
-    syncedWords,
     syncingWords,
   } from "./synced";
-  import { minuteClock, monotonicSecondClock, secondClock, type MonotonicWindow } from "./clock.svelte";
+  import { monotonicSecondClock, secondClock, type MonotonicWindow } from "./clock.svelte";
   import { inFlightWords, SLOW_MS } from "./in-flight";
 
   const GIT_DOWNLOADS = "https://git-scm.com/downloads";
@@ -138,8 +137,6 @@
   /** Opens the new version's release page, and keeps what kept the browser from it until the next try. */
   const releasePage = new LinkOpener();
 
-  // "Synced 2 min ago" has to move on by itself between syncs.
-  const clock = minuteClock();
   // The core says only when a request goes and ends, as its thread waits meanwhile, so the bar counts.
   // It ticks only once the part can show: on a bar the settings show, from the request's third second.
   const seconds = secondClock(() => (visible ? (inFlight?.since ?? null) : null), SLOW_MS);
@@ -266,17 +263,24 @@
   // The core says a clone waits for the network only while none is under way.
   const clone = $derived(cloningWords(cloning) ?? offlineCloneWords(mirrorStates));
   const lastSyncAt = $derived(lastSync?.at ?? null);
-  const syncWords = $derived(
-    [
-      lastSyncAt === null ? (syncing ?? syncedWords(null, clock.now)) : syncedWords(lastSyncAt, clock.now),
+  const ringProgress = $derived(refresh?.kind === "counting" ? refresh.progress : null);
+  // After a successful sync no relative age shows: the foreground sync's progress if one runs, otherwise
+  // the ring while it counts down, or "Refresh" when neither is available (#1271). The background work
+  // follows whatever the control shows.
+  const syncWords = $derived.by(() => {
+    if (lastSyncAt === null) {
+      return [syncing ?? "Not synced yet", clone, elsewhere].filter((words) => words !== null).join(" · ");
+    }
+    return [
       refresh === null || refresh.kind === "counting" ? null : refresh.text,
-      lastSyncAt === null ? null : syncing,
+      syncing,
+      refresh === null && syncing === null ? "Refresh" : null,
       clone,
       elsewhere,
     ]
       .filter((words) => words !== null)
-      .join(" · "),
-  );
+      .join(" · ");
+  });
   const syncTip = $derived(syncStatusTip(lastSyncAt, refresh, firstSync));
 </script>
 
@@ -330,12 +334,18 @@
       ><span class="asking">{waiting.asking}</span><span class="waited">{waiting.waited}</span></span
     >
   {/if}
-  <!-- Outside the live region, or a screen reader would read this out each minute, and each page of a
-       sync. The ring is decorative; its next-refresh text stays in the button's accessible name. -->
+  <!-- Outside the live region, or a screen reader would read this out each page of a sync. The ring is
+       the refresh control while it counts down, with the sync time and countdown as its tooltip and
+       accessible description; it stays hidden from assistive technology (#1271). -->
   {#if lastSync !== null && showStatus}
-    <button class="sync-status" class:offline title={syncTip} onclick={onrefresh}
-      ><span aria-hidden={refresh?.kind === "counting" ? "true" : undefined}>{syncWords}</span
-      >{#if refresh?.kind === "counting"}<svg
+    <button
+      class="sync-status"
+      class:offline
+      title={syncTip}
+      aria-label={ringProgress === null ? undefined : "Refresh"}
+      onclick={onrefresh}
+      >{#if syncWords !== ""}<span aria-hidden={ringProgress === null ? undefined : "true"}>{syncWords}</span
+        >{/if}{#if ringProgress !== null}<svg
           class="refresh-ring"
           width="12"
           height="12"
@@ -347,11 +357,16 @@
             cy="6"
             r={RING_RADIUS}
             stroke-dasharray={RING_CIRCUMFERENCE}
-            stroke-dashoffset={ringOffset(refresh.progress)}
+            stroke-dashoffset={ringOffset(ringProgress)}
             transform="rotate(-90 6 6)"
           /></svg
-        ><span class="for-screen-readers">{`${syncWords} · ${refresh.tip}`}</span>{/if}</button
+        >{/if}</button
     >
+    <!-- The button's name says the action and its description the sync time and countdown, so a reader
+         gets the foreground progress and background notices from a copy of its own. -->
+    {#if ringProgress !== null && syncWords !== ""}
+      <span class="for-screen-readers">{syncWords}</span>
+    {/if}
   {/if}
   <!-- Outside the live region too, as it changes with each answer from GitHub. A screen reader can't reach a
        tooltip, so it reads the words and the tooltip from a copy of its own, once. -->

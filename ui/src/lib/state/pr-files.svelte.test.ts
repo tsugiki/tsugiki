@@ -712,6 +712,16 @@ it("waits for the core to accept the diff before the read finishes", async () =>
   expect(finished).toBe(true);
 });
 
+it("finishes the read when the core rejects the accepted diff", async () => {
+  core.pullRequestFiles.mockResolvedValueOnce(ok(ready("abc", 3)));
+  core.acceptDiff.mockRejectedValueOnce(new Error("gone"));
+  const files = new PrFilesState("python/cpython", 11, new PanesState());
+
+  await files.ask();
+
+  expect(files.view).toEqual(ready("abc", 3));
+});
+
 it("asks for the chunks near what shows, and the one after, once each", async () => {
   const files = await loaded(ready("abc", 3 * CHUNK + 10));
 

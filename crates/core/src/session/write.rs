@@ -31,7 +31,7 @@ use crate::repository::RepositoryName;
 use crate::repository_settings::RepositorySettings;
 use crate::settings::SettingsView;
 use crate::status::StatusBoard;
-use crate::store::{Store, StoreReader};
+use crate::store::{ConversationSaved, Store, StoreReader};
 
 use super::read_only::{ThreadParts, mark_token_read_only};
 
@@ -593,7 +593,7 @@ pub(super) fn save_review_write(
     item: &Item,
     accepted: AcceptedReviewWrite,
     (place, revision, seen_at): (&UnsentPlace, UnsentRevision, OffsetDateTime),
-) -> Result<(), Error> {
+) -> Result<ConversationSaved, Error> {
     store
         .save_accepted_review_write(
             (&item.repository, item.number),
@@ -812,6 +812,7 @@ pub fn record_fixture_review_thread(
             accepted,
             (&place, UnsentRevision::new(1), OffsetDateTime::now_utc()),
         )
+        .map(|_| ())
     });
     open.close();
     store.close();
@@ -875,6 +876,7 @@ pub fn record_fixture_review_reply(
             accepted,
             (&place, UnsentRevision::new(1), OffsetDateTime::now_utc()),
         )
+        .map(|_| ())
     });
     open.close();
     store.close();

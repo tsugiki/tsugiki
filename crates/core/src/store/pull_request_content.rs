@@ -313,9 +313,9 @@ fn save_reviews_in(
 }
 
 /// The outcome of saving GitHub's accepted review thread write in the store.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ReviewWriteSaved {
-    Saved,
+    Saved(ConversationSaved),
     NoContent,
     NoThread,
 }
@@ -325,8 +325,7 @@ pub(super) enum ReviewWriteSaved {
 fn place_submitted_thread(
     content: &mut PullRequestContent,
     thread: ThreadLine,
-    state: ReviewState,
-    head: &CommitSha,
+    (state, head, submitted_at): (ReviewState, &CommitSha, OffsetDateTime),
 ) {
     if let Some(kept) = content
         .reviews
@@ -343,9 +342,7 @@ fn place_submitted_thread(
         author: first.and_then(|comment| comment.comment.author.clone()),
         state,
         commit: Some(head.clone()),
-        submitted_at: first
-            .map(|comment| comment.comment.created_at)
-            .unwrap_or(OffsetDateTime::UNIX_EPOCH),
+        submitted_at,
         body_html: String::new(),
         hidden: None,
         threads: vec![thread],
@@ -354,7 +351,7 @@ fn place_submitted_thread(
 }
 
 /// Applies GitHub's accepted reply `comment` to `thread`, replacing the cached comment with its GitHub
-/// identity or keeping the newest 100 comments, and counting a submitted reply once.
+/// identity or keeping the first 100 cached comments and counting a submitted reply once.
 fn apply_reply(thread: &mut ThreadLine, comment: &ThreadComment) {
     let existing = comment.id.and_then(|id| {
         thread
@@ -414,6 +411,15 @@ pub(super) fn save_accepted_review(
     let Some(mut content) = read(&transaction, repository, number)? else {
         return Ok(ReviewWriteSaved::NoContent);
     };
+    let reviewed_before = reviewed_commit(&transaction, repository, number)?;
+    let submitted_at = match accepted {
+        AcceptedReviewWrite::NewThread { thread, .. } => thread
+            .comments
+            .first()
+            .map(|comment| comment.comment.created_at)
+            .unwrap_or(seen_at),
+        AcceptedReviewWrite::Reply { comment, .. } => comment.comment.created_at,
+    };
     match accepted {
         AcceptedReviewWrite::NewThread {
             thread,
@@ -434,7 +440,11 @@ pub(super) fn save_accepted_review(
                 }
             } else {
                 content.pending.retain(|kept| kept.id != thread.id);
-                place_submitted_thread(&mut content, thread.clone(), review.state, head);
+                place_submitted_thread(
+                    &mut content,
+                    thread.clone(),
+                    (review.state, head, submitted_at),
+                );
             }
         }
         AcceptedReviewWrite::Reply {
@@ -472,16 +482,24 @@ pub(super) fn save_accepted_review(
                     apply_reply(&mut moved, comment);
                     submission_of(&mut moved);
                     moved.action = moved.permissions.action(moved.resolution);
-                    place_submitted_thread(&mut content, moved, review.state, head);
+                    place_submitted_thread(&mut content, moved, (review.state, head, submitted_at));
                 }
             }
         }
     }
+    let kept = match &content.head {
+        Some(commit) => head_kept(&transaction, repository, number, (commit, submitted_at))?,
+        None => HeadKept::Unnamed,
+    };
+    let reviewed_moved = reviewed_commit(&transaction, repository, number)? != reviewed_before;
     save_reviews_in(&transaction, repository, number, &content)?;
     unsent::clear_accepted(&transaction, repository, place, revision)?;
     activity::seen_by_write_in(&transaction, repository, number, seen_at)?;
     transaction.commit()?;
-    Ok(ReviewWriteSaved::Saved)
+    Ok(ReviewWriteSaved::Saved(ConversationSaved {
+        head: kept,
+        reviewed_moved,
+    }))
 }
 
 /// What saving a PR's Conversation changed beside it: the head in the PR's facts, and whether the commit the

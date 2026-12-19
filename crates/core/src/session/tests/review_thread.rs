@@ -616,6 +616,49 @@ fn a_submitted_reply_moves_a_cached_pending_thread_into_its_returned_review() {
 }
 
 #[test]
+fn a_reply_is_refused_while_the_thread_has_a_pending_read_back() {
+    let mut thread = thread_line(THREAD, Submission::Submitted);
+    thread.permissions.can_resolve = true;
+    thread.action = Some(ThreadAction::Resolve);
+    let (folders, _folder) = seeded_pr(
+        "review-reply-read-back",
+        vec![submitted_review(vec![thread])],
+        vec![],
+    );
+    draft_reply(&folders, THREAD, "Thanks", 1);
+    let steps = vec![
+        signed_in(),
+        Err(Unreachable::WriteOutcomeUnknown),
+        replied(503, "Unavailable"),
+    ];
+    let (script, asked) = Scripted::new(steps);
+    let session = Session::start(quiet_board(), Ok(folders), reaching(access(script)), HOURLY);
+    let fetching = session.fetching();
+    let (checking, waiting) = mpsc::channel();
+    let resolve = std::thread::spawn(move || {
+        fetching.change_thread(
+            (gcmon(), 8),
+            (ThreadId::new(THREAD), ThreadAction::Resolve, hours_ago(1)),
+            Some(Box::new(move || checking.send(()).unwrap_or(()))),
+        )
+    });
+    waiting.recv_timeout(WAIT).unwrap();
+
+    let problem = send_reply(&session, THREAD, ("Thanks", 1), hours_ago(1)).unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
+    session.stop(PLENTY);
+    let failure = resolve.join().unwrap().unwrap_err();
+    assert_eq!(failure.kind, ErrorKind::WriteOutcomeUnknown);
+    let operations: Vec<_> = asked.try_iter().map(|(operation, _)| operation).collect();
+    assert_eq!(
+        operations.iter().map(String::as_str).collect::<Vec<_>>(),
+        ["Viewer", "ResolveReviewThread", "ReadBackThread"],
+        "the reply is not sent while the thread is read back"
+    );
+}
+
+#[test]
 #[expect(
     clippy::cognitive_complexity,
     reason = "a test checks both refused write kinds and their retained text and marks"

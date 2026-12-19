@@ -697,13 +697,14 @@ impl Store {
     }
 
     /// Keeps GitHub's accepted review thread write, clears the matching Unsent text revision and advances
-    /// Last seen to `seen_at` while clearing Marked unseen, in one transaction (#400).
+    /// Last seen to `seen_at` while clearing Marked unseen, in one transaction (#400). Says what it did to
+    /// the head in the PR's facts and to the commit the user's latest Review covered.
     pub(crate) fn save_accepted_review_write(
         &self,
         (repository, number): (&RepositoryName, u32),
         accepted: AcceptedReviewWrite,
         (place, revision, seen_at): (&UnsentPlace, UnsentRevision, OffsetDateTime),
-    ) -> Result<(), Error> {
+    ) -> Result<ConversationSaved, Error> {
         let repository = repository.clone();
         let place = place.clone();
         let save = move |connection: &mut Connection| {
@@ -716,7 +717,7 @@ impl Store {
         };
         let saved = self.call(save)?;
         match saved.map_err(saying(CANT_WRITE))? {
-            pull_request_content::ReviewWriteSaved::Saved => Ok(()),
+            pull_request_content::ReviewWriteSaved::Saved(saved) => Ok(saved),
             pull_request_content::ReviewWriteSaved::NoContent => Err(Error::new(
                 ErrorKind::Conflict,
                 "Tsugiki no longer holds this PR's Conversation. Open the PR again to read it.",

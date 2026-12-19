@@ -840,6 +840,7 @@ fn an_accepted_new_thread_clears_its_revision_and_advances_last_seen() {
             accepted_new_thread("T2", ReviewState::Pending),
             (&place, rev(1), at_second(60)),
         )
+        .map(|_| ())
         .unwrap();
 
     let read = db
@@ -916,6 +917,7 @@ fn an_accepted_write_preserves_newer_text_and_a_later_last_seen() {
             accepted_new_thread("T2", ReviewState::Pending),
             (&place, rev(1), at_second(60)),
         )
+        .map(|_| ())
         .unwrap();
 
     assert_eq!(
@@ -952,6 +954,7 @@ fn an_accepted_new_thread_joins_the_pending_review_and_replaces_a_reread_copy() 
                 accepted_new_thread("T2", ReviewState::Pending),
                 (&place, rev(1), at_second(60)),
             )
+            .map(|_| ())
             .unwrap();
     }
 
@@ -990,6 +993,7 @@ fn a_reply_uses_the_returned_state_even_when_a_pending_review_is_cached() {
             accepted_reply("T1", 92, Submission::Submitted, ReviewState::Commented),
             (&place, rev(1), at_second(60)),
         )
+        .map(|_| ())
         .unwrap();
     db.store
         .save_accepted_review_write(
@@ -997,6 +1001,7 @@ fn a_reply_uses_the_returned_state_even_when_a_pending_review_is_cached() {
             accepted_reply("T1", 92, Submission::Submitted, ReviewState::Commented),
             (&place, rev(1), at_second(60)),
         )
+        .map(|_| ())
         .unwrap();
 
     let read = db
@@ -1042,6 +1047,7 @@ fn a_pending_reply_adds_a_draft_without_counting_a_reply() {
             accepted_reply("T1", 93, Submission::Pending, ReviewState::Pending),
             (&place, rev(1), at_second(60)),
         )
+        .map(|_| ())
         .unwrap();
 
     let read = db
@@ -1088,6 +1094,7 @@ fn a_submitted_reply_moves_a_cached_pending_thread_into_its_submitted_review() {
             accepted_reply("P1", 92, Submission::Submitted, ReviewState::Commented),
             (&place, rev(1), at_second(60)),
         )
+        .map(|_| ())
         .unwrap();
 
     let read = db
@@ -1099,6 +1106,11 @@ fn a_submitted_reply_moves_a_cached_pending_thread_into_its_submitted_review() {
     assert_eq!(read.reviews.len(), 1);
     assert_eq!(read.reviews[0].state, ReviewState::Commented);
     assert_eq!(read.reviews[0].commit, Some(sha("ddddddd")));
+    assert_eq!(
+        read.reviews[0].submitted_at,
+        at_second(60),
+        "the Review is dated when its reply submitted it, not when its first comment was drafted"
+    );
     let thread = &read.reviews[0].threads[0];
     assert_eq!(thread.id, ThreadId::new("P1"));
     assert_eq!(
@@ -1135,6 +1147,7 @@ fn a_reread_of_a_pending_reply_counts_it_submitted_once() {
             accepted_reply("T1", 93, Submission::Pending, ReviewState::Pending),
             (&place, rev(1), at_second(60)),
         )
+        .map(|_| ())
         .unwrap();
     assert_eq!(
         db.reader
@@ -1152,6 +1165,7 @@ fn a_reread_of_a_pending_reply_counts_it_submitted_once() {
             accepted_reply("T1", 93, Submission::Submitted, ReviewState::Commented),
             (&place, rev(1), at_second(70)),
         )
+        .map(|_| ())
         .unwrap();
 
     let read = db
@@ -1198,6 +1212,7 @@ fn a_submitted_reply_to_a_full_thread_still_counts_it() {
             accepted_reply("T1", 94, Submission::Submitted, ReviewState::Commented),
             (&place, rev(1), at_second(60)),
         )
+        .map(|_| ())
         .unwrap();
 
     let read = db
@@ -1209,6 +1224,44 @@ fn a_submitted_reply_to_a_full_thread_still_counts_it() {
     assert_eq!(thread.comments.len(), 100);
     assert_eq!(thread.replies, 100);
     db.close();
+}
+
+#[test]
+fn an_accepted_review_write_keeps_its_head_in_the_pr_facts() {
+    let world = World::new("accepted-review-head");
+    world.has(vec![PullRequestFacts {
+        number: 1,
+        updated_at: at_second(10),
+        head: Some(sha("bbbbbbb")),
+        ..pr_facts(1)
+    }]);
+    let mut content = with_reviews(vec![]);
+    content.head = Some(sha("bbbbbbb"));
+    world
+        .db
+        .store
+        .save_pull_request_content(&cpython(), 1, (content, at_second(10)))
+        .unwrap();
+    let key = UnsentKey::new_thread(cpython(), 1, new_thread_target());
+    let place = key.place.clone();
+
+    let saved = world
+        .db
+        .store
+        .save_accepted_review_write(
+            (&cpython(), 1),
+            accepted_new_thread("T2", ReviewState::Pending),
+            (&place, rev(1), at_second(60)),
+        )
+        .unwrap();
+
+    assert_eq!(saved.head, HeadKept::Moved(head_of(1, "ddddddd")));
+    assert!(!saved.reviewed_moved);
+    assert_eq!(
+        heads(&world, 1),
+        (Some(sha("ddddddd")), Some(sha("ddddddd")))
+    );
+    world.finish();
 }
 
 #[test]

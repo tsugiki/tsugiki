@@ -833,7 +833,7 @@ export type Asking =
 { kind: "comment"; repository: RepositoryName; number: number } | 
 /**  An Issue or PR the user asked to close. */
 { kind: "close"; repository: RepositoryName; number: number } | 
-/**  A review thread of a PR that the user asked to resolve or unresolve (#399). */
+/**  A review thread write on a PR: a resolve, unresolve, new thread or reply (#399, #400). */
 { kind: "thread"; repository: RepositoryName; number: number } | 
 /**  A file's Viewed mark of a PR that the user asked to change (#583). */
 { kind: "viewed"; repository: RepositoryName; number: number } | 

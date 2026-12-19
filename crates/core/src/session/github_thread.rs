@@ -1218,7 +1218,8 @@ impl ReadBackQueue {
                     ReadBack::Thread {
                         thread: pending, ..
                     },
-                    WriteAction::Thread { thread: asked, .. },
+                    WriteAction::Thread { thread: asked, .. }
+                    | WriteAction::Reply { thread: asked, .. },
                 ) => check.item.is(&ask.item) && pending == asked,
                 (
                     ReadBack::Viewed { path: pending, .. },
@@ -1617,8 +1618,12 @@ fn keep_viewed(
 }
 
 fn keep_review_write(
-    board: &mut StatusBoard,
-    store: &Store,
+    ThreadParts {
+        board,
+        store,
+        github,
+    }: ThreadParts<'_>,
+    context: &WriteContext<'_>,
     item: &Item,
     (accepted, place, revision, seen_at): (
         AcceptedReviewWrite,
@@ -1627,7 +1632,13 @@ fn keep_review_write(
         OffsetDateTime,
     ),
 ) -> Result<(), Error> {
-    write::save_review_write(store, item, accepted, (place, revision, seen_at))?;
+    let saved = write::save_review_write(store, item, accepted, (place, revision, seen_at))?;
+    let read = Reading {
+        github,
+        queue: context.refreshes,
+        syncs: &*context.syncs,
+    };
+    hand_over_head(&read, item, &saved);
     board.changed(&written_item(item));
     Ok(())
 }
@@ -1662,8 +1673,12 @@ fn send_new_thread(
                 target,
             };
             keep_review_write(
-                env.board,
-                store,
+                ThreadParts {
+                    board: env.board,
+                    store,
+                    github,
+                },
+                context,
                 item,
                 (accepted, &place, revision, sent_at),
             )
@@ -1706,8 +1721,12 @@ fn send_review_reply(
                 thread,
             };
             keep_review_write(
-                env.board,
-                store,
+                ThreadParts {
+                    board: env.board,
+                    store,
+                    github,
+                },
+                context,
                 item,
                 (accepted, &place, revision, sent_at),
             )

@@ -25,8 +25,14 @@ use crate::facts::pull_requests::{MergeObservation, MergeableState, NodeId, Revi
 use crate::repository::RepositoryName;
 
 /// The review thread fields a read and the resolve and unresolve mutations both select.
-pub(crate) const THREAD_STATE_FRAGMENT: &str = "fragment ThreadState on PullRequestReviewThread { id isResolved viewerCanResolve \
-     viewerCanUnresolve }";
+macro_rules! thread_state_fragment {
+    () => {
+        "fragment ThreadState on PullRequestReviewThread { id isResolved viewerCanResolve \
+         viewerCanUnresolve }"
+    };
+}
+
+pub(crate) const THREAD_STATE_FRAGMENT: &str = thread_state_fragment!();
 
 /// The payload and fragment of a mutation that changes a review thread's resolution.
 pub(crate) const THREAD_STATE: Selection<'static> = Selection {
@@ -41,19 +47,22 @@ pub(crate) const FILE_VIEWED: Selection<'static> = Selection {
 };
 
 /// The comment fields a review thread write returns, including the states the read query leaves out.
-pub(crate) const WRITTEN_COMMENT_FRAGMENT: &str = "fragment WrittenReviewComment on \
-    PullRequestReviewComment { fullDatabaseId state pullRequestReview { id state } author { login } \
-    createdAt bodyHTML bodyText isMinimized minimizedReason diffHunk }";
+macro_rules! written_comment_fragment {
+    () => {
+        "fragment WrittenReviewComment on PullRequestReviewComment { fullDatabaseId state \
+         pullRequestReview { id state } author { login } createdAt bodyHTML bodyText isMinimized \
+         minimizedReason diffHunk }"
+    };
+}
+
+pub(crate) const WRITTEN_COMMENT_FRAGMENT: &str = written_comment_fragment!();
 
 /// The payload and fragments of a mutation that adds a review thread.
 pub(crate) const ADDED_REVIEW_THREAD: Selection<'static> = Selection {
     payload: "{ thread { ...ThreadState path line originalLine diffSide subjectType isOutdated \
               pullRequest { headRefOid } comments(first: 100) { totalCount nodes { \
               ...WrittenReviewComment } } } }",
-    fragments: "fragment ThreadState on PullRequestReviewThread { id isResolved viewerCanResolve \
-                viewerCanUnresolve } fragment WrittenReviewComment on PullRequestReviewComment { \
-                fullDatabaseId state pullRequestReview { id state } author { login } createdAt \
-                bodyHTML bodyText isMinimized minimizedReason diffHunk }",
+    fragments: concat!(thread_state_fragment!(), " ", written_comment_fragment!()),
 };
 
 /// The payload and fragments of a mutation that adds a reply to a review thread.

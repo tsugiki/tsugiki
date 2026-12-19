@@ -72,6 +72,10 @@ pub enum Miss {
     IssueFromDatabase { number: u32, ms: f64 },
     /// From the click on an Issue to its text arriving from GitHub.
     IssueFromGithub { number: u32, ms: f64 },
+    /// From the click on a PR to the window showing what the database held of it.
+    PullRequestFromDatabase { number: u32, ms: f64 },
+    /// From the click on a PR to its text arriving from GitHub.
+    PullRequestFromGithub { number: u32, ms: f64 },
     /// From a scroll in a PR's diff to the rows it hadn't held on screen (#180).
     Jump { ms: f64 },
     /// From a key or click to the next paint.
@@ -97,6 +101,8 @@ pub enum MissKind {
     ViewQuery,
     IssueFromDatabase,
     IssueFromGithub,
+    PullRequestFromDatabase,
+    PullRequestFromGithub,
     Jump,
     Input,
     LongFrame,
@@ -127,10 +133,16 @@ impl Miss {
             }
             Self::ViewQuery { ms } => format!("Slow view query: {ms:.1} ms"),
             Self::IssueFromDatabase { number, ms } => {
-                format!("Slow opening of #{number} from the database: {ms:.1} ms")
+                format!("Slow opening of Issue #{number} from the database: {ms:.1} ms")
             }
             Self::IssueFromGithub { number, ms } => {
-                format!("Slow opening of #{number} from GitHub: {ms:.0} ms")
+                format!("Slow opening of Issue #{number} from GitHub: {ms:.0} ms")
+            }
+            Self::PullRequestFromDatabase { number, ms } => {
+                format!("Slow opening of PR #{number} from the database: {ms:.1} ms")
+            }
+            Self::PullRequestFromGithub { number, ms } => {
+                format!("Slow opening of PR #{number} from GitHub: {ms:.0} ms")
             }
             Self::Jump { ms } => format!("Slow jump in a diff: {ms:.1} ms to its rows"),
             Self::Input { input, ms } => {
@@ -155,8 +167,10 @@ impl Miss {
             Self::Capped { of, limit } => {
                 let misses = match of {
                     MissKind::ViewQuery => "slow view queries",
-                    MissKind::IssueFromDatabase => "slow openings from the database",
-                    MissKind::IssueFromGithub => "slow openings from GitHub",
+                    MissKind::IssueFromDatabase => "slow Issue openings from the database",
+                    MissKind::IssueFromGithub => "slow Issue openings from GitHub",
+                    MissKind::PullRequestFromDatabase => "slow PR openings from the database",
+                    MissKind::PullRequestFromGithub => "slow PR openings from GitHub",
                     MissKind::Jump => "slow jumps in a diff",
                     MissKind::Input => "slow keys and clicks",
                     MissKind::LongFrame => "long frames",

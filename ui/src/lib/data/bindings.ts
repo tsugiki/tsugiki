@@ -915,7 +915,9 @@ export type Case = "ignored" | "matched";
  */
 export type Cause = { kind: "key" } | { kind: "click" } | { kind: "view_query" } | 
 /**  An Issue's description and comments arrived from GitHub. */
-{ kind: "issue_text"; number: number };
+{ kind: "issue_text"; number: number } | 
+/**  A PR's description and comments arrived from GitHub. */
+{ kind: "pull_request_text"; number: number };
 
 /**  What a sync changed in a Repository's stored facts (ADR 0008). */
 export type Change = {
@@ -2294,25 +2296,6 @@ export type IssueItem_Serialize = {
 	pinned: boolean,
 };
 
-/**  The Issues opened while recording, from the click to the Issue on screen. */
-export type IssueOpenings = IssueOpenings_Serialize | IssueOpenings_Deserialize;
-
-/**  The Issues opened while recording, from the click to the Issue on screen. */
-export type IssueOpenings_Deserialize = {
-	/**  Each Issue, until the window showed what the database held. */
-	from_database: Slowest,
-	/**  The ones whose text the database didn't hold, until that text arrived from GitHub. */
-	from_github?: Slowest | null,
-};
-
-/**  The Issues opened while recording, from the click to the Issue on screen. */
-export type IssueOpenings_Serialize = {
-	/**  Each Issue, until the window showed what the database held. */
-	from_database: Slowest,
-	/**  The ones whose text the database didn't hold, until that text arrived from GitHub. */
-	from_github: Slowest | null,
-};
-
 /**  Whether an Issue is open, and how it closed, as GitHub draws it (#188). */
 export type IssueState = "OPEN" | 
 /**  Closed as completed, or closed before GitHub said why. */
@@ -2398,6 +2381,25 @@ export type ItemFetch =
  *  Dependency updates join it as a kind of their own.
  */
 export type ItemKey = { kind: "issue"; number: number } | { kind: "pull_request"; number: number };
+
+/**  The Issues or PRs of one kind opened while recording, from the click to the item on screen. */
+export type ItemOpenings = ItemOpenings_Serialize | ItemOpenings_Deserialize;
+
+/**  The Issues or PRs of one kind opened while recording, from the click to the item on screen. */
+export type ItemOpenings_Deserialize = {
+	/**  Each item, until the window showed what the database held. */
+	from_database: Slowest,
+	/**  The ones whose text the database didn't hold, until that text arrived from GitHub. */
+	from_github?: Slowest | null,
+};
+
+/**  The Issues or PRs of one kind opened while recording, from the click to the item on screen. */
+export type ItemOpenings_Serialize = {
+	/**  Each item, until the window showed what the database held. */
+	from_database: Slowest,
+	/**  The ones whose text the database didn't hold, until that text arrived from GitHub. */
+	from_github: Slowest | null,
+};
 
 /**  Why a fetch of an Issue or a PR the database lacks brought nothing. */
 export type ItemUnfetched = 
@@ -2705,7 +2707,9 @@ export type Measurement_Deserialize = {
 	view_queries?: Slowest | null,
 	refreshes?: Refreshes | null,
 	/**  The Issues opened while recording, if any. */
-	issues?: IssueOpenings_Deserialize | null,
+	issues?: ItemOpenings_Deserialize | null,
+	/**  The PRs opened while recording, if any. */
+	pull_requests?: ItemOpenings_Deserialize | null,
 	/**  The jumps in a PR's diff while recording, if any. */
 	jumps?: Jumps | null,
 	/**  Each frame over the limit, in the order they came. */
@@ -2725,7 +2729,9 @@ export type Measurement_Serialize = {
 	view_queries: Slowest | null,
 	refreshes: Refreshes | null,
 	/**  The Issues opened while recording, if any. */
-	issues: IssueOpenings_Serialize | null,
+	issues: ItemOpenings_Serialize | null,
+	/**  The PRs opened while recording, if any. */
+	pull_requests: ItemOpenings_Serialize | null,
 	/**  The jumps in a PR's diff while recording, if any. */
 	jumps: Jumps | null,
 	/**  Each frame over the limit, in the order they came. */
@@ -2873,7 +2879,7 @@ export type MirrorsHeldChanged = boolean;
 export type Miss = Miss_Serialize | Miss_Deserialize;
 
 /**  A kind of miss that can repeat. A launch has one start-up. */
-export type MissKind = "view_query" | "issue_from_database" | "issue_from_github" | "jump" | "input" | "long_frame";
+export type MissKind = "view_query" | "issue_from_database" | "issue_from_github" | "pull_request_from_database" | "pull_request_from_github" | "jump" | "input" | "long_frame";
 
 /**
  *  One budget the window missed, or the start-up time, which it logs each launch. Each time is in
@@ -2888,6 +2894,10 @@ export type Miss_Deserialize =
 { kind: "issue_from_database"; number: number; ms: number | null } | 
 /**  From the click on an Issue to its text arriving from GitHub. */
 { kind: "issue_from_github"; number: number; ms: number | null } | 
+/**  From the click on a PR to the window showing what the database held of it. */
+{ kind: "pull_request_from_database"; number: number; ms: number | null } | 
+/**  From the click on a PR to its text arriving from GitHub. */
+{ kind: "pull_request_from_github"; number: number; ms: number | null } | 
 /**  From a scroll in a PR's diff to the rows it hadn't held on screen (#180). */
 { kind: "jump"; ms: number | null } | 
 /**  From a key or click to the next paint. */
@@ -2910,6 +2920,10 @@ export type Miss_Serialize =
 { kind: "issue_from_database"; number: number; ms: number | null } | 
 /**  From the click on an Issue to its text arriving from GitHub. */
 { kind: "issue_from_github"; number: number; ms: number | null } | 
+/**  From the click on a PR to the window showing what the database held of it. */
+{ kind: "pull_request_from_database"; number: number; ms: number | null } | 
+/**  From the click on a PR to its text arriving from GitHub. */
+{ kind: "pull_request_from_github"; number: number; ms: number | null } | 
 /**  From a scroll in a PR's diff to the rows it hadn't held on screen (#180). */
 { kind: "jump"; ms: number | null } | 
 /**  From a key or click to the next paint. */

@@ -1,11 +1,12 @@
 // The performance HUD (ADR 0017): what the window measures of itself against the stage 1 budgets, so the
 // maintainer can measure a release build before tagging it. It starts hidden each run, and while hidden it
-// runs no frame loop and hears no keys. It still times the start-up, view queries, the Issues the user opens
-// and the jumps in a diff then, at the cost of reading the clock and of a frame for each part of an Issue or
-// a jump, and logs the times that miss their budgets (#151).
+// runs no frame loop and hears no keys. It still times the start-up, view queries, the Issues and PRs the
+// user opens and the jumps in a diff then, at the cost of reading the clock and of a frame for each part of
+// an item or a jump, and logs the times that miss their budgets (#151).
 import {
   commands,
-  type IssueOpenings_Deserialize as IssueOpenings,
+  type ItemKey,
+  type ItemOpenings_Deserialize as ItemOpenings,
   type Jumps,
   type Measurement_Deserialize as Measurement,
   type StartupBreakdown,
@@ -17,15 +18,18 @@ import { type Cause, causeOf, type Happening } from "./frame-causes";
 import { droppedFrames, type Frame, frameInterval, frameStats, type FrameStats, recent } from "./frames";
 import { type MissCore, MissLog, type ObserverClass } from "./misses";
 
+/** Whether the HUD times an Issue or a PR. */
+export type ItemKind = ItemKey["kind"];
+
 /**
- * ADR 0017's budgets, in milliseconds. A key's budget is the next frame, which `nextFrameLimit` sets, and an
- * Issue's text read from GitHub has none, since it waits on the network.
+ * ADR 0017's budgets, in milliseconds. A key's budget is the next frame, which `nextFrameLimit` sets, and
+ * an Issue's or PR's text read from GitHub has none, since it waits on the network.
  */
 export const BUDGETS = {
   startup: 1000,
   frame: 25,
   viewQuery: 50,
-  issueFromDatabase: 200,
+  itemFromDatabase: 200,
   jump: 100,
 } as const;
 
@@ -34,7 +38,7 @@ export function hudBottom(statusBarHeight: number): number {
   return statusBarHeight + 8;
 }
 
-/** The time an Issue's text from GitHub can take before the log mentions it. No budget says this. */
+/** The time an Issue's or PR's text from GitHub can take before the log mentions it. No budget says this. */
 const SLOW_FROM_GITHUB = 2000;
 
 /** The time a happening can still be a long frame's cause, so the HUD keeps no more than this of them. */
@@ -46,14 +50,14 @@ export interface LongFrame extends Frame {
 }
 
 /**
- * The last Issue opened while the HUD showed, timed from the click: until the window showed what the
+ * The last Issue or PR opened while the HUD showed, timed from the click: until the window showed what the
  * database held, and until its text arrived from GitHub if the database didn't hold it.
  */
-export type IssueOpening =
-  | { stage: "database"; number: number }
-  | { stage: "github"; number: number; fromDatabase: number }
-  | { stage: "held"; number: number; fromDatabase: number }
-  | { stage: "read"; number: number; fromDatabase: number; fromGitHub: number };
+export type ItemOpening =
+  | { stage: "database"; kind: ItemKind; number: number }
+  | { stage: "github"; kind: ItemKind; number: number; fromDatabase: number }
+  | { stage: "held"; kind: ItemKind; number: number; fromDatabase: number }
+  | { stage: "read"; kind: ItemKind; number: number; fromDatabase: number; fromGitHub: number };
 
 /**
  * A jump in a PR's diff: a scroll that shows rows the window doesn't hold. The HUD times it from the scroll
@@ -78,21 +82,27 @@ export interface JumpTimes {
   spans: number | null;
 }
 
-/** One Issue's times in a recording. `github` is null until its text arrives, and stays null when the
+/** One item's times in a recording. `github` is null until its text arrives, and stays null when the
  * database held it. */
-interface IssueTimes {
+interface ItemTimes {
   database: number;
   github: number | null;
 }
 
 /**
- * An Issue being opened. `reading` waits for its text from GitHub, and `times` settles once the database's
- * part has been painted, which comes first.
+ * An Issue or PR being opened. `reading` waits for its text from GitHub, and `times` settles once the
+ * database's part has been painted, which comes first.
  */
 type Opening =
-  | { stage: "clicked"; number: number; start: number }
-  | { stage: "reading"; number: number; start: number; times: Promise<IssueTimes> }
-  | { stage: "done"; number: number };
+  | { stage: "clicked"; kind: ItemKind; number: number; start: number }
+  | {
+      stage: "reading";
+      kind: ItemKind;
+      number: number;
+      start: number;
+      times: Promise<ItemTimes>;
+    }
+  | { stage: "done"; kind: ItemKind; number: number };
 
 /** The span the HUD's frame numbers cover. */
 const RECENT = 10_000;
@@ -128,7 +138,7 @@ export interface HudCore extends MissCore {
   recordMeasurement(measurement: Measurement): Promise<string>;
 }
 
-/** The frames, keys, queries, refreshes and Issues a recording has seen since Start. */
+/** The frames, keys, queries, refreshes and item openings a recording has seen since Start. */
 interface Recording {
   started: number;
   frames: Frame[];
@@ -136,7 +146,8 @@ interface Recording {
   keys: number[];
   viewQueries: number[];
   refreshes: number[];
-  issues: IssueTimes[];
+  issues: ItemTimes[];
+  pullRequests: ItemTimes[];
   jumps: { rows: number; plain: boolean }[];
 }
 
@@ -147,15 +158,21 @@ function slowest(times: number[]) {
     : { count: times.length, worst_ms: times.reduce((worst, time) => Math.max(worst, time)) };
 }
 
-/** The Issues a recording opened, as the log has them. */
-function issueTimes(issues: readonly IssueTimes[]): IssueOpenings | null {
-  const fromDatabase = slowest(issues.map((issue) => issue.database));
+/** The Issues or PRs a recording opened, as the log has them. */
+function openingTimes(items: readonly ItemTimes[]): ItemOpenings | null {
+  const fromDatabase = slowest(items.map((item) => item.database));
   if (fromDatabase === null) return null;
   return {
     from_database: fromDatabase,
-    from_github: slowest(issues.flatMap((issue) => (issue.github === null ? [] : [issue.github]))),
+    from_github: slowest(items.flatMap((item) => (item.github === null ? [] : [item.github]))),
   };
 }
+
+/** The miss kind the log writes for opening an Issue or PR from `source`. */
+const OPENING_MISS = {
+  issue: { database: "issue_from_database", github: "issue_from_github" },
+  pull_request: { database: "pull_request_from_database", github: "pull_request_from_github" },
+} as const satisfies Record<ItemKind, Record<"database" | "github", string>>;
 
 /** The jumps a recording saw, as the log has them. */
 function jumpTimes(jumps: readonly { rows: number; plain: boolean }[]): Jumps | null {
@@ -224,7 +241,8 @@ export class HudState implements JumpTimer {
   lastRefresh = $state<number>();
   /** The last frame over the limit since the HUD showed. */
   longFrame = $state<LongFrame>();
-  issue = $state<IssueOpening>();
+  /** The last Issue or PR opened, and the stages it has reached. */
+  item = $state<ItemOpening>();
   /** The last jump in a PR's diff. */
   jump = $state<JumpTimes>();
   /** The time of the HUD's last update, so a line can say how long ago something was. */
@@ -300,44 +318,62 @@ export class HudState implements JumpTimer {
     });
   }
 
-  /** Starts timing the opening of Issue `number`, which the user has clicked. */
-  issueOpened(number: number) {
-    this.#opening = { stage: "clicked", number, start: this.#clock.now() };
-    this.issue = { stage: "database", number };
+  /** Starts timing the opening of the Issue or PR at `number`, which the user has clicked. */
+  itemOpened(kind: ItemKind, number: number) {
+    this.#opening = { stage: "clicked", kind, number, start: this.#clock.now() };
+    this.item = { stage: "database", kind, number };
   }
 
-  /** Says the window now shows Issue `number`, and whether that includes its text. */
-  issueShown(number: number, hasText: boolean) {
+  /** Says the window now shows the Issue or PR at `number`, and whether that includes its text. */
+  itemShown(kind: ItemKind, number: number, hasText: boolean) {
     const opening = this.#opening;
-    if (opening?.number !== number) return;
+    if (opening?.kind !== kind || opening.number !== number) return;
     if (opening.stage === "clicked") {
       const recording = this.#recording;
-      // A recording holds the Issue from here, so one still waiting for its text counts.
-      const times = new Promise<IssueTimes>((resolve) => {
+      // A recording holds the item from here, so one still waiting for its text counts.
+      const times = new Promise<ItemTimes>((resolve) => {
         this.#whenPainted((painted) => {
           const fromDatabase = painted - opening.start;
-          if (fromDatabase > BUDGETS.issueFromDatabase) {
-            this.#misses.missed({ kind: "issue_from_database", number, ms: fromDatabase });
+          if (fromDatabase > BUDGETS.itemFromDatabase) {
+            this.#misses.missed({
+              kind: OPENING_MISS[kind].database,
+              number,
+              ms: fromDatabase,
+            });
           }
-          this.issue = { stage: hasText ? "held" : "github", number, fromDatabase };
+          this.item = { stage: hasText ? "held" : "github", kind, number, fromDatabase };
           const shown = { database: fromDatabase, github: null };
-          recording?.issues.push(shown);
+          const openings = kind === "issue" ? recording?.issues : recording?.pullRequests;
+          openings?.push(shown);
           resolve(shown);
         });
       });
       this.#opening = hasText
-        ? { stage: "done", number }
-        : { stage: "reading", number, start: opening.start, times };
+        ? { stage: "done", kind, number }
+        : { stage: "reading", kind, number, start: opening.start, times };
     } else if (opening.stage === "reading" && hasText) {
-      this.#opening = { stage: "done", number };
-      this.#happened({ at: this.#clock.now(), cause: { kind: "issue_text", number } });
+      this.#opening = { stage: "done", kind, number };
+      this.#happened({
+        at: this.#clock.now(),
+        cause: kind === "issue" ? { kind: "issue_text", number } : { kind: "pull_request_text", number },
+      });
       this.#whenPainted((painted) => {
         void opening.times.then((times) => {
           times.github = painted - opening.start;
           if (times.github > SLOW_FROM_GITHUB) {
-            this.#misses.missed({ kind: "issue_from_github", number, ms: times.github });
+            this.#misses.missed({
+              kind: OPENING_MISS[kind].github,
+              number,
+              ms: times.github,
+            });
           }
-          this.issue = { stage: "read", number, fromDatabase: times.database, fromGitHub: times.github };
+          this.item = {
+            stage: "read",
+            kind,
+            number,
+            fromDatabase: times.database,
+            fromGitHub: times.github,
+          };
         });
       });
     }
@@ -538,6 +574,7 @@ export class HudState implements JumpTimer {
       viewQueries: [],
       refreshes: [],
       issues: [],
+      pullRequests: [],
       jumps: [],
     };
     this.recording = true;
@@ -582,7 +619,8 @@ export class HudState implements JumpTimer {
               count: recording.refreshes.length,
               dropped_frames: recording.refreshes.reduce((sum, dropped) => sum + dropped, 0),
             },
-      issues: issueTimes(recording.issues),
+      issues: openingTimes(recording.issues),
+      pull_requests: openingTimes(recording.pullRequests),
       jumps: jumpTimes(recording.jumps),
       long_frames: recording.longFrames.map((frame) => ({
         at_s: (frame.end - recording.started) / 1000,
@@ -599,7 +637,7 @@ export class HudState implements JumpTimer {
     this.key = undefined;
     this.lastRefresh = undefined;
     this.longFrame = undefined;
-    this.issue = undefined;
+    this.item = undefined;
     this.jump = undefined;
     this.#recent = [];
     this.#previous = undefined;
@@ -679,7 +717,7 @@ export class HudState implements JumpTimer {
       this.#cancelPaintFrame();
       this.#afterNextPaint = [];
       this.#pendingKey = undefined;
-      if (this.#opening?.stage !== "done") this.issue = undefined;
+      if (this.#opening?.stage !== "done") this.item = undefined;
       this.#opening = undefined;
     }
   };

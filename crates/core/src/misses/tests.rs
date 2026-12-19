@@ -17,11 +17,19 @@ fn each_miss_says_what_was_slow_and_how_long_it_took() {
         ),
         (
             r#"{"kind": "issue_from_database", "number": 1234, "ms": 240.06}"#,
-            "Slow opening of #1234 from the database: 240.1 ms",
+            "Slow opening of Issue #1234 from the database: 240.1 ms",
         ),
         (
             r#"{"kind": "issue_from_github", "number": 1234, "ms": 2400.4}"#,
-            "Slow opening of #1234 from GitHub: 2400 ms",
+            "Slow opening of Issue #1234 from GitHub: 2400 ms",
+        ),
+        (
+            r#"{"kind": "pull_request_from_database", "number": 12, "ms": 240.06}"#,
+            "Slow opening of PR #12 from the database: 240.1 ms",
+        ),
+        (
+            r#"{"kind": "pull_request_from_github", "number": 12, "ms": 2400.4}"#,
+            "Slow opening of PR #12 from GitHub: 2400 ms",
         ),
         (
             r#"{"kind": "jump", "ms": 140.25}"#,
@@ -108,8 +116,16 @@ fn a_long_frame_with_no_script_says_so() {
 fn a_cap_says_which_misses_stop_being_logged() {
     let lines = [
         ("view_query", "slow view queries"),
-        ("issue_from_database", "slow openings from the database"),
-        ("issue_from_github", "slow openings from GitHub"),
+        (
+            "issue_from_database",
+            "slow Issue openings from the database",
+        ),
+        ("issue_from_github", "slow Issue openings from GitHub"),
+        (
+            "pull_request_from_database",
+            "slow PR openings from the database",
+        ),
+        ("pull_request_from_github", "slow PR openings from GitHub"),
         ("jump", "slow jumps in a diff"),
         ("input", "slow keys and clicks"),
         ("long_frame", "long frames"),

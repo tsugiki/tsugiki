@@ -35,6 +35,8 @@ export function describeCause(cause: Cause | undefined): string {
     case "view_query":
       return "after a view's answer";
     case "issue_text":
-      return `after #${String(cause.number)}'s text arrived from GitHub`;
+      return `after Issue #${String(cause.number)}'s text arrived from GitHub`;
+    case "pull_request_text":
+      return `after PR #${String(cause.number)}'s text arrived from GitHub`;
   }
 }

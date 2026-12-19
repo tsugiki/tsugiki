@@ -4,7 +4,7 @@
 // An Issue view stays hidden while a PR from its tree is on show, and asks the core nothing until it shows.
 import { commands, events, type ReadFailure, type SavedUnsent } from "$lib/data/bindings";
 import { ask, problemIn } from "./answer";
-import { hud } from "./hud.svelte";
+import { hud, type ItemKind } from "./hud.svelte";
 
 export type { ReadFailure };
 
@@ -28,6 +28,7 @@ export class DetailState<View extends { content: unknown; unsent?: SavedUnsent |
    * read saves an item Tsugiki didn't hold. A view that holds what the item says shows that instead. */
   failedRead = $state<ReadFailure>();
   readonly number: number;
+  readonly kind: ItemKind;
   #repository: string;
   #commands: DetailCommands<View>;
   #lastQuestion = 0;
@@ -41,9 +42,10 @@ export class DetailState<View extends { content: unknown; unsent?: SavedUnsent |
   /** The last thing this view told the core, once the core has answered it. */
   #told: Promise<unknown> = Promise.resolve();
 
-  constructor(repository: string, number: number, commands: DetailCommands<View>) {
+  constructor(repository: string, number: number, kind: ItemKind, commands: DetailCommands<View>) {
     this.#repository = repository;
     this.number = number;
+    this.kind = kind;
     this.#commands = commands;
   }
 
@@ -167,7 +169,7 @@ export class DetailState<View extends { content: unknown; unsent?: SavedUnsent |
       this.error = undefined;
       // A view that has stopped or hidden is no longer on screen, though its last answer can still arrive.
       if (!this.#stopped && !this.#hidden)
-        hud.issueShown(this.number, answer.data !== null && answer.data.content !== null);
+        hud.itemShown(this.kind, this.number, answer.data !== null && answer.data.content !== null);
     } else {
       this.error = answer.error.message;
     }

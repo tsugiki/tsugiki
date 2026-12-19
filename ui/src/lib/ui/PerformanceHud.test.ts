@@ -172,27 +172,55 @@ it("says what went wrong", () => {
 
 it("shows the last Issue opened, from the database and from GitHub", async () => {
   const { hud } = shownHud();
-  hud.issue = { stage: "github", number: 1234, fromDatabase: 240 };
+  hud.item = { stage: "github", kind: "issue", number: 1234, fromDatabase: 240 };
   render(PerformanceHud, { hud, refreshing: false });
-  expect(line("Issue from the database")).toEqual({ value: "240.0 ms", budget: "200 ms", missed: true });
-  expect(line("Issue from GitHub")).toEqual({ value: "waiting", budget: "none set", missed: false });
-  hud.issue = { stage: "read", number: 1234, fromDatabase: 12, fromGitHub: 640 };
+  expect(line("Issue #1234 from the database")).toEqual({
+    value: "240.0 ms",
+    budget: "200 ms",
+    missed: true,
+  });
+  expect(line("Issue #1234 from GitHub")).toEqual({
+    value: "waiting",
+    budget: "none set",
+    missed: false,
+  });
+  hud.item = { stage: "read", kind: "issue", number: 1234, fromDatabase: 12, fromGitHub: 640 };
   await Promise.resolve();
-  expect(line("Issue from the database")).toEqual({ value: "12.0 ms", budget: "200 ms", missed: false });
-  expect(line("Issue from GitHub").value).toBe("640.0 ms");
+  expect(line("Issue #1234 from the database")).toEqual({
+    value: "12.0 ms",
+    budget: "200 ms",
+    missed: false,
+  });
+  expect(line("Issue #1234 from GitHub").value).toBe("640.0 ms");
 });
 
-it("says when the database held the Issue's text, and before one opens", async () => {
+it("shows the last PR opened as a PR, at both its stages", async () => {
+  const { hud } = shownHud();
+  hud.item = { stage: "github", kind: "pull_request", number: 12, fromDatabase: 240 };
+  render(PerformanceHud, { hud, refreshing: false });
+  expect(line("PR #12 from the database")).toEqual({
+    value: "240.0 ms",
+    budget: "200 ms",
+    missed: true,
+  });
+  expect(line("PR #12 from GitHub")).toEqual({
+    value: "waiting",
+    budget: "none set",
+    missed: false,
+  });
+});
+
+it("says when the database held the item's text, and before one opens", async () => {
   const { hud } = shownHud();
   render(PerformanceHud, { hud, refreshing: false });
-  expect(line("Issue from the database").value).toBe("—");
-  expect(line("Issue from GitHub").value).toBe("—");
-  hud.issue = { stage: "database", number: 1 };
+  expect(line("Item from the database").value).toBe("—");
+  expect(line("Item from GitHub").value).toBe("—");
+  hud.item = { stage: "database", kind: "issue", number: 1 };
   await Promise.resolve();
-  expect(line("Issue from the database").value).toBe("waiting");
-  hud.issue = { stage: "held", number: 1, fromDatabase: 5 };
+  expect(line("Issue #1 from the database").value).toBe("waiting");
+  hud.item = { stage: "held", kind: "issue", number: 1, fromDatabase: 5 };
   await Promise.resolve();
-  expect(line("Issue from GitHub").value).toBe("held");
+  expect(line("Issue #1 from GitHub").value).toBe("held");
 });
 
 it("shows the last long frame, how long ago it was, and its cause", async () => {

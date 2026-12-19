@@ -115,3 +115,6 @@ impl RefreshTiming {
         Some(line)
     }
 }
+
+#[cfg(test)]
+mod tests;

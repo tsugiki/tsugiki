@@ -651,12 +651,11 @@ impl UserWorkSync {
         deps: &mut StepDeps<'_, F>,
         (settings, mut displayed): (&RepositorySettings, DisplayedProbe<'_>),
     ) -> Result<Step, Error> {
+        let mut phase = self.refresh_phase();
         // Starting asks only the store which phase comes next, and makes no request to GitHub.
         if matches!(self.phase, Phase::Starting) {
-            match self.advance_phase(deps, (settings, &mut displayed))? {
-                PhaseOutcome::More => {}
-                PhaseOutcome::Step(step) => return Ok(step),
-            }
+            let _starting = self.advance_phase(deps, (settings, &mut displayed))?;
+            phase = self.refresh_phase();
         }
         let start_active_now = (deps.now)();
         let start_active = self.pace.elapsed_at(start_active_now);
@@ -664,7 +663,6 @@ impl UserWorkSync {
         let before_completed = self.window_issues_read();
         let mut before = start_active_now;
         loop {
-            let phase = self.refresh_phase();
             let requests_before = deps.github.requests_sent();
             let outcome = deps.github.asking(self.asked(), || {
                 self.advance_phase(deps, (settings, &mut displayed))
@@ -678,7 +676,10 @@ impl UserWorkSync {
                     .record(phase, after.saturating_duration_since(before), requests);
             }
             match outcome? {
-                PhaseOutcome::More => before = after,
+                PhaseOutcome::More => {
+                    before = after;
+                    phase = self.refresh_phase();
+                }
                 PhaseOutcome::Step(step) => {
                     self.pace.record_step(StepRecord {
                         now: after,

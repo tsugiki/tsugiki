@@ -580,13 +580,6 @@ pub(super) fn read_heads(
 const SELECT_HEADS: &str = "SELECT number, head_sha FROM issue_content
                             WHERE repository = :repository AND head_sha IS NOT NULL";
 
-fn earlier_in(row: &Row<'_>) -> rusqlite::Result<(u32, Option<CommitSha>)> {
-    Ok((row.get("earlier_reviews")?, row.get("head_sha")?))
-}
-
-const SELECT_EARLIER: &str = "SELECT earlier_reviews, head_sha FROM issue_content
-                              WHERE repository = :repository AND number = :number";
-
 const SELECT_REVIEWS: &str =
     "SELECT position, database_id, author, state, commit_sha, submitted_at, body_html, hidden FROM pr_reviews
      WHERE repository = :repository AND number = :number ORDER BY position";
@@ -607,11 +600,12 @@ pub(super) fn read(
     repository: &RepositoryName,
     number: u32,
 ) -> rusqlite::Result<Option<PullRequestContent>> {
-    let Some(conversation) = issue_content::read(connection, repository, number)? else {
+    let Some((conversation, earlier_reviews, head)) =
+        issue_content::read_for_pull_request(connection, repository, number)?
+    else {
         return Ok(None);
     };
     let asked = named_params! { ":repository": repository, ":number": number };
-    let (earlier_reviews, head) = connection.query_row(SELECT_EARLIER, asked, earlier_in)?;
     let mut comments: BTreeMap<(u32, u32), Vec<ThreadComment>> = BTreeMap::new();
     let mut statement = connection.prepare(SELECT_COMMENTS)?;
     for read in statement.query_map(asked, comment_in)? {

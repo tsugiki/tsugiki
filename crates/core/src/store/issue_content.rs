@@ -9,6 +9,7 @@ use super::Connection;
 use super::activity;
 use super::columns::{EventColumn, NodeColumn, UnixTime};
 use super::unsent;
+use crate::facts::CommitSha;
 use crate::facts::activity::{Activity, ActivityKind};
 use crate::facts::issue_content::{Comment, IssueComment, IssueContent, IssueEvent};
 use crate::facts::pull_requests::NodeId;
@@ -261,13 +262,68 @@ fn event_in(row: &Row<'_>) -> rusqlite::Result<IssueEvent> {
 }
 
 const SELECT_BODY: &str =
-    "SELECT node_id, body_html, earlier_comments, earlier_events, opened_at FROM issue_content
-     WHERE repository = :repository AND number = :number";
+    "SELECT node_id, body_html, earlier_comments, earlier_events, opened_at, earlier_reviews, head_sha
+     FROM issue_content WHERE repository = :repository AND number = :number";
 const SELECT_COMMENTS: &str =
     "SELECT database_id, author, created_at, body_html, hidden FROM issue_comments
      WHERE repository = :repository AND number = :number ORDER BY position";
 const SELECT_EVENTS: &str = "SELECT event FROM issue_events
                              WHERE repository = :repository AND number = :number ORDER BY position";
+
+fn body_in(row: &Row<'_>) -> rusqlite::Result<IssueContent> {
+    let id: Option<NodeColumn> = row.get("node_id")?;
+    let body_html = row.get("body_html")?;
+    let earlier_comments = row.get("earlier_comments")?;
+    let earlier_events = row.get("earlier_events")?;
+    let opened_at: Option<UnixTime> = row.get("opened_at")?;
+    Ok(IssueContent {
+        id: id.map(|NodeColumn(id)| id),
+        body_html,
+        comments: Vec::new(),
+        earlier_comments,
+        events: Vec::new(),
+        earlier_events,
+        opened_at: opened_at.map(|UnixTime(at)| at),
+    })
+}
+
+fn read_details(
+    connection: &Connection,
+    repository: &RepositoryName,
+    number: u32,
+    content: &mut IssueContent,
+) -> rusqlite::Result<()> {
+    let asked = named_params! { ":repository": repository, ":number": number };
+    let mut statement = connection.prepare(SELECT_COMMENTS)?;
+    content.comments = statement
+        .query_map(asked, comment_in)?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut statement = connection.prepare(SELECT_EVENTS)?;
+    content.events = statement
+        .query_map(asked, event_in)?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(())
+}
+
+/// The content kept for item `number`, with the count of older Reviews and the head its thread lines count
+/// in from the same row (#206). Nothing, until Tsugiki has read it once.
+fn content_in(
+    connection: &Connection,
+    repository: &RepositoryName,
+    number: u32,
+) -> rusqlite::Result<Option<(IssueContent, u32, Option<CommitSha>)>> {
+    let asked = named_params! { ":repository": repository, ":number": number };
+    let mut statement = connection.prepare(SELECT_BODY)?;
+    let mut found = statement.query(asked)?;
+    let Some(row) = found.next()? else {
+        return Ok(None);
+    };
+    let earlier_reviews = row.get("earlier_reviews")?;
+    let head = row.get("head_sha")?;
+    let mut content = body_in(row)?;
+    read_details(connection, repository, number, &mut content)?;
+    Ok(Some((content, earlier_reviews, head)))
+}
 
 /// The content kept for Issue `number`. Nothing, until Tsugiki has read it once.
 pub(super) fn read(
@@ -275,30 +331,17 @@ pub(super) fn read(
     repository: &RepositoryName,
     number: u32,
 ) -> rusqlite::Result<Option<IssueContent>> {
-    let asked = named_params! { ":repository": repository, ":number": number };
-    let mut statement = connection.prepare(SELECT_BODY)?;
-    let mut found = statement.query(asked)?;
-    let Some(row) = found.next()? else {
-        return Ok(None);
-    };
-    let id: Option<NodeColumn> = row.get("node_id")?;
-    let body_html = row.get("body_html")?;
-    let earlier_comments = row.get("earlier_comments")?;
-    let earlier_events = row.get("earlier_events")?;
-    let opened_at: Option<UnixTime> = row.get("opened_at")?;
-    let mut statement = connection.prepare(SELECT_COMMENTS)?;
-    let comments = statement.query_map(asked, comment_in)?;
-    let mut statement = connection.prepare(SELECT_EVENTS)?;
-    let events = statement.query_map(asked, event_in)?;
-    Ok(Some(IssueContent {
-        id: id.map(|NodeColumn(id)| id),
-        body_html,
-        comments: comments.collect::<rusqlite::Result<_>>()?,
-        earlier_comments,
-        events: events.collect::<rusqlite::Result<_>>()?,
-        earlier_events,
-        opened_at: opened_at.map(|UnixTime(at)| at),
-    }))
+    Ok(content_in(connection, repository, number)?.map(|(content, _, _)| content))
+}
+
+/// The content kept for PR `number`, with the count of older Reviews and the head its thread lines count
+/// in, from one read of the row (#206).
+pub(super) fn read_for_pull_request(
+    connection: &Connection,
+    repository: &RepositoryName,
+    number: u32,
+) -> rusqlite::Result<Option<(IssueContent, u32, Option<CommitSha>)>> {
+    content_in(connection, repository, number)
 }
 
 /// GitHub's ID of Issue or PR `number` of `repository`, from its last read. Nothing, before Tsugiki has read

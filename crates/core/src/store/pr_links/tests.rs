@@ -2,7 +2,8 @@ use std::collections::BTreeSet;
 
 use super::super::testing::{
     OLDER_RULES, at_second, database_before, keep_old_links, kept_fixes, migrated,
-    name_a_newer_rule, refuse_new_links, store_with_old_links, stored_texts, temp_database,
+    name_a_newer_rule, record_statements, recorded_statements, refuse_new_links,
+    store_with_old_links, stored_texts, temp_database,
 };
 use super::super::{Connection, MIGRATIONS, Store, issues, open_with, pull_requests};
 use super::*;
@@ -800,14 +801,7 @@ fn each_read_and_write_of_the_links_finds_its_rows_by_a_key_or_an_index() {
             on_branch(12, "Fix it on 3.13", "", &["aaaa111"]),
         ],
     );
-    let (seen, statements) = std::sync::mpsc::channel();
-    let trace = move |event: rusqlite::trace::TraceEvent<'_>| {
-        if let rusqlite::trace::TraceEvent::Stmt(_, sql) = event {
-            seen.send(sql.to_owned()).unwrap();
-        }
-    };
-    let codes = rusqlite::trace::TraceEventCodes::SQLITE_TRACE_STMT;
-    connection.trace_v2(codes, Some(trace)).unwrap();
+    let recording = record_statements(&mut connection);
 
     save(
         &mut connection,
@@ -824,9 +818,7 @@ fn each_read_and_write_of_the_links_finds_its_rows_by_a_key_or_an_index() {
         at_least: 1,
     };
     let walked = updated(&connection, &name, before).unwrap();
-    connection
-        .trace_v2(codes, None::<fn(rusqlite::trace::TraceEvent<'_>)>)
-        .unwrap();
+    let statements = recorded_statements(&mut connection, recording);
 
     assert_eq!(
         (
@@ -838,7 +830,7 @@ fn each_read_and_write_of_the_links_finds_its_rows_by_a_key_or_an_index() {
         ),
         (2, 2, 2, 2, 1)
     );
-    for sql in statements.try_iter() {
+    for sql in statements {
         assert_eq!(whole_reads(&connection, &sql), [""; 0], "{sql}");
     }
 }

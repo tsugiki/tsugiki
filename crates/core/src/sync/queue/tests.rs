@@ -1787,3 +1787,410 @@ fn begin_step_and_pause_all_track_active_refresh_elapsed_and_ignore_queued_work(
     );
     harness.finish();
 }
+
+/// Lines the capture logger collected, serialized with the other tests that read the log.
+static CAPTURED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+static CAPTURE_ORDER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+struct CaptureLogger;
+
+impl log::Log for CaptureLogger {
+    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+        metadata.level() <= log::Level::Info
+    }
+
+    fn log(&self, record: &log::Record<'_>) {
+        if self.enabled(record.metadata())
+            && let Ok(mut lines) = CAPTURED.lock()
+        {
+            lines.push(record.args().to_string());
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+/// Runs `run` while recording the log's lines, and answers with what `run` returned and those lines.
+fn capturing<T>(run: impl FnOnce() -> T) -> (T, Vec<String>) {
+    static INSTALL: std::sync::Once = std::sync::Once::new();
+    INSTALL.call_once(|| {
+        let _installed = log::set_logger(&CaptureLogger);
+        log::set_max_level(log::LevelFilter::Info);
+    });
+    let _order = CAPTURE_ORDER.lock().unwrap();
+    CAPTURED.lock().unwrap().clear();
+    let result = run();
+    let lines = CAPTURED.lock().unwrap().clone();
+    (result, lines)
+}
+
+/// The refresh summaries the capture logger holds.
+fn refresh_summaries(lines: &[String]) -> Vec<String> {
+    lines
+        .iter()
+        .filter(|line| line.starts_with("refresh python/cpython "))
+        .cloned()
+        .collect()
+}
+
+/// A clock that advances by the step's tick once each phase completes, leaving pauses to the test.
+struct TestClock {
+    now: Instant,
+    calls: u32,
+    tick: Duration,
+}
+
+impl TestClock {
+    fn new() -> Self {
+        Self {
+            now: Instant::now(),
+            calls: 0,
+            tick: Duration::ZERO,
+        }
+    }
+
+    fn read(&mut self) -> Instant {
+        self.calls += 1;
+        if self.calls >= 4 {
+            self.now += self.tick;
+        }
+        self.now
+    }
+
+    fn begin(&mut self, tick: Duration) {
+        self.calls = 0;
+        self.tick = tick;
+    }
+
+    fn step(
+        &mut self,
+        syncs: &mut Syncs,
+        github: &crate::github::GitHub,
+        store: &Store,
+    ) -> Result<Option<Progress>, StepFailure> {
+        let mut read_now = || self.read();
+        syncs.step_with_clock(github, store, &mut read_now)
+    }
+}
+
+/// A poll of a large Repository that says nothing changed.
+fn quiet_refresh_poll() -> Result<Reply, Unreachable> {
+    let page = || json!({ "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] });
+    answer(
+        json!({ "repository": {
+            "openIssues": { "totalCount": 10 },
+            "openPrs": { "totalCount": 0 },
+            "issues": page(),
+            "pullRequests": page(),
+        } }),
+        RATE_LIMIT,
+    )
+}
+
+/// A harness whose Repository finished a sync, so the next sync is a refresh with these replies.
+fn refreshable(name: &str, replies: Vec<Result<Reply, Unreachable>>) -> Harness {
+    let harness = Harness::new(name, replies);
+    harness
+        .db
+        .store
+        .save_sync_state(
+            &cpython(),
+            crate::store::SyncState {
+                started_at: crate::testing::moment("2026-11-04T10:00:00Z"),
+                finished_at: crate::testing::moment("2026-11-04T10:00:00Z"),
+                check: crate::store::ChangeCheck::Skipped,
+                refresh_under_way: false,
+            },
+        )
+        .unwrap();
+    harness
+}
+
+/// Runs `syncs` to the end, ticking each step by `tick(step)`.
+fn run_clocked(
+    syncs: &mut Syncs,
+    harness: &Harness,
+    clock: &mut TestClock,
+    mut tick: impl FnMut(usize) -> Duration,
+) -> Vec<Progress> {
+    let mut progress = Vec::new();
+    let mut step = 0;
+    while syncs.ready_at().is_some() {
+        clock.begin(tick(step));
+        if let Some(reported) = clock
+            .step(syncs, &harness.github, &harness.db.store)
+            .unwrap()
+        {
+            progress.push(reported);
+        }
+        step += 1;
+    }
+    progress
+}
+
+/// A summary line's `key=value` part.
+fn summary_part<'a>(line: &'a str, key: &str) -> &'a str {
+    line.split(' ')
+        .find(|part| part.starts_with(&format!("{key}=")))
+        .unwrap_or_else(|| panic!("{key} missing from {line}"))
+}
+
+#[test]
+fn a_refresh_at_30_seconds_writes_one_summary_and_a_shorter_one_writes_none() {
+    let (_slow, slow_lines) = capturing(|| {
+        let harness = refreshable("slow-refresh-threshold", vec![quiet_refresh_poll()]);
+        let mut syncs = Syncs::default();
+        syncs.add_listed(plain(cpython()));
+        let mut clock = TestClock::new();
+        drop(run_clocked(&mut syncs, &harness, &mut clock, |_| {
+            Duration::from_secs(2)
+        }));
+        harness.finish();
+    });
+
+    let slow = refresh_summaries(&slow_lines);
+    assert_eq!(slow.len(), 1, "{slow_lines:?}");
+    assert!(
+        slow[0].starts_with("refresh python/cpython active=30.0s rebuild_filters=0 "),
+        "{}",
+        slow[0]
+    );
+    assert_eq!(summary_part(&slow[0], "poll"), "poll=6.0s/1req");
+
+    let (_fast, fast_lines) = capturing(|| {
+        let harness = refreshable("quick-refresh-threshold", vec![quiet_refresh_poll()]);
+        let mut syncs = Syncs::default();
+        syncs.add_listed(plain(cpython()));
+        let mut clock = TestClock::new();
+        drop(run_clocked(&mut syncs, &harness, &mut clock, |_| {
+            Duration::from_secs(1)
+        }));
+        harness.finish();
+    });
+
+    assert!(refresh_summaries(&fast_lines).is_empty(), "{fast_lines:?}");
+}
+
+#[test]
+fn a_long_pause_does_not_make_a_short_refresh_qualify_and_a_first_sync_never_logs() {
+    let (_paused, paused_lines) = capturing(|| {
+        let harness = refreshable("paused-refresh-threshold", vec![quiet_refresh_poll()]);
+        let mut syncs = Syncs::default();
+        syncs.add_listed(plain(cpython()));
+        let mut clock = TestClock::new();
+        let mut steps = 0;
+        while syncs.ready_at().is_some() {
+            if steps == 3 {
+                syncs.pause_all(clock.now);
+                clock.now += Duration::from_secs(300);
+            }
+            clock.begin(Duration::from_secs(1));
+            drop(
+                clock
+                    .step(&mut syncs, &harness.github, &harness.db.store)
+                    .unwrap(),
+            );
+            steps += 1;
+        }
+        harness.finish();
+    });
+
+    assert!(
+        refresh_summaries(&paused_lines).is_empty(),
+        "{paused_lines:?}"
+    );
+
+    let (wall, first_lines) = capturing(|| {
+        let harness = Harness::new("slow-first-sync-threshold", searches_finding(&[]));
+        let mut syncs = Syncs::default();
+        syncs.add_listed(plain(cpython()));
+        let mut clock = TestClock::new();
+        let start = clock.now;
+        drop(run_clocked(&mut syncs, &harness, &mut clock, |_| {
+            Duration::from_secs(10)
+        }));
+        let wall = clock.now.saturating_duration_since(start);
+        harness.finish();
+        wall
+    });
+
+    assert!(wall >= Duration::from_secs(30), "{wall:?}");
+    assert!(
+        refresh_summaries(&first_lines).is_empty(),
+        "{first_lines:?}"
+    );
+}
+
+#[test]
+fn a_slow_refresh_counts_both_filter_searches_once_each_and_keeps_same_turn_phases_apart() {
+    use crate::facts::filters::FilterResults;
+    use crate::github::testing::{pr_content, pull_request_answer};
+    use crate::store::testing::store_before_filter_rebuild;
+
+    let query_a: FilterQuery = "a".to_owned().try_into().unwrap();
+    let query_b: FilterQuery = "b".to_owned().try_into().unwrap();
+    let db = store_before_filter_rebuild("slow-filter-summary", |store| {
+        store
+            .save_filter_results(
+                &cpython(),
+                &query_a,
+                FilterResults {
+                    numbers: BTreeSet::from([2]),
+                    problem: None,
+                },
+            )
+            .unwrap();
+        let mut pr = crate::testing::pr_facts(2);
+        pr.author = Some(crate::testing::me());
+        pr.updated_at = crate::testing::moment("2026-11-01T10:00:00Z");
+        store.save_pull_requests(&cpython(), vec![pr]).unwrap();
+    });
+    let probe = json!({
+        "number": 2,
+        "reviewRequests": { "nodes": [] },
+        "timelineItems": { "nodes": [] },
+        "latestReviews": { "nodes": [] },
+        "lastCommit": { "nodes": [
+            { "commit": { "statusCheckRollup": { "state": "SUCCESS" } } }
+        ] },
+    });
+    let replies = vec![
+        quiet_refresh_poll(),
+        answer(json!({ "repository": { "p2": probe } }), RATE_LIMIT),
+        filter_page(0, &[], None, RATE_LIMIT),
+        filter_page(0, &[], None, RATE_LIMIT),
+        pull_request_answer(pr_content(&json!({})), RATE_LIMIT),
+    ];
+    let harness = Harness::over_db(db, replies);
+    harness
+        .db
+        .store
+        .save_sync_state(
+            &cpython(),
+            crate::store::SyncState {
+                started_at: crate::testing::moment("2026-11-04T10:00:00Z"),
+                finished_at: crate::testing::moment("2026-11-04T10:00:00Z"),
+                check: crate::store::ChangeCheck::Skipped,
+                refresh_under_way: false,
+            },
+        )
+        .unwrap();
+    harness
+        .db
+        .store
+        .remember_login(&crate::testing::me())
+        .unwrap();
+    harness
+        .db
+        .store
+        .owe_read_ahead(&cpython(), vec![2])
+        .unwrap();
+    let settings = RepositorySettings {
+        filters: vec![
+            Filter {
+                name: "A".to_owned().try_into().unwrap(),
+                query: query_a,
+                on_workbench: OnWorkbench::On,
+            },
+            Filter {
+                name: "B".to_owned().try_into().unwrap(),
+                query: query_b,
+                on_workbench: OnWorkbench::On,
+            },
+        ],
+        ..plain(cpython())
+    };
+
+    let (_reported, lines) = capturing(|| {
+        let mut syncs = Syncs::default();
+        syncs.add_listed(settings);
+        let mut clock = TestClock::new();
+        drop(run_clocked(&mut syncs, &harness, &mut clock, |_| {
+            Duration::from_secs(2)
+        }));
+        harness.finish();
+    });
+
+    let summaries = refresh_summaries(&lines);
+    assert_eq!(summaries.len(), 1, "{lines:?}");
+    let line = &summaries[0];
+    assert!(line.contains("rebuild_filters=1"), "{line}");
+    assert_eq!(summary_part(line, "filters"), "filters=6.0s/2req");
+    assert_eq!(
+        summary_part(line, "lacking_issues"),
+        "lacking_issues=2.0s/0req"
+    );
+    assert_eq!(summary_part(line, "read_ahead"), "read_ahead=4.0s/1req");
+}
+
+#[test]
+fn a_failed_finish_retried_logs_one_summary() {
+    let (_reported, lines) = capturing(|| {
+        let harness = refreshable("failed-finish-retried", vec![quiet_refresh_poll()]);
+        let mut syncs = Syncs::default();
+        syncs.add_listed(plain(cpython()));
+        let mut clock = TestClock::new();
+        let mut failed = false;
+        while syncs.ready_at().is_some() {
+            let final_step = syncs.queue.front().is_some_and(|queued| {
+                matches!(
+                    queued.sync.phase,
+                    crate::sync::Phase::Resumable(crate::sync::Resumable::FetchingOrigins {
+                        why: crate::github::pull_requests::PrFetch::Tree,
+                        ..
+                    })
+                )
+            });
+            clock.begin(Duration::from_secs(3));
+            if final_step && !failed {
+                let (flaky, _calls) = harness.db.store.failing_at_call(Some(2));
+                let failure = clock.step(&mut syncs, &harness.github, &flaky).unwrap_err();
+                flaky.close();
+                assert_eq!(failure.problem.kind, ErrorKind::Internal);
+                failed = true;
+            } else {
+                drop(
+                    clock
+                        .step(&mut syncs, &harness.github, &harness.db.store)
+                        .unwrap(),
+                );
+            }
+        }
+        assert!(failed, "the finish was tried once and failed");
+        harness.finish();
+    });
+
+    let summaries = refresh_summaries(&lines);
+    assert_eq!(summaries.len(), 1, "{lines:?}");
+    assert!(
+        summaries[0].starts_with("refresh python/cpython active="),
+        "{}",
+        summaries[0]
+    );
+}
+
+#[test]
+fn a_send_that_fails_and_its_retry_are_both_counted() {
+    let (_reported, lines) = capturing(|| {
+        let harness = refreshable(
+            "failed-send-retried",
+            vec![Err(Unreachable::Offline), quiet_refresh_poll()],
+        );
+        let mut syncs = Syncs::default();
+        syncs.add_listed(plain(cpython()));
+        let mut clock = TestClock::new();
+        drop(run_clocked(&mut syncs, &harness, &mut clock, |_| {
+            Duration::from_secs(2)
+        }));
+        harness.finish();
+    });
+
+    let summaries = refresh_summaries(&lines);
+    assert_eq!(summaries.len(), 1, "{lines:?}");
+    assert!(
+        summaries[0].starts_with("refresh python/cpython active=30.0s "),
+        "{}",
+        summaries[0]
+    );
+    assert_eq!(summary_part(&summaries[0], "poll"), "poll=6.0s/2req");
+}

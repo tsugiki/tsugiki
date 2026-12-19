@@ -13,6 +13,7 @@ mod origins;
 mod pace;
 mod queue;
 mod refresh;
+mod refresh_log;
 mod searches;
 mod trees;
 
@@ -47,6 +48,7 @@ use loading::{Loading, load};
 use origins::fetch_origin;
 use pace::{StepRecord, SyncPace, UnitProgress};
 use refresh::{Changed, Poll, Probing};
+use refresh_log::{RefreshPhase, RefreshTiming};
 use searches::search;
 use trees::read_cross_references;
 
@@ -103,6 +105,8 @@ struct UserWorkSync {
     unsaved: Option<Step>,
     /// Active elapsed timer and per-phase pace samples for this sync (#1215).
     pace: SyncPace,
+    /// Per-phase elapsed time and GitHub requests, for a slow refresh's summary (#1281).
+    timing: RefreshTiming,
 }
 
 enum Phase {
@@ -374,6 +378,14 @@ struct Link<'a> {
 /// A step's result, and the phase to move to.
 type Moved = (Step, Option<Phase>);
 
+/// The outcome of one call of a phase's work.
+enum PhaseOutcome {
+    /// The phase moved straight on to another, whose work runs in the same turn.
+    More,
+    /// The step finished, with this phase's work done.
+    Step(Step),
+}
+
 impl UserWorkSync {
     fn new(repository: &RepositorySettings) -> Self {
         Self {
@@ -387,6 +399,7 @@ impl UserWorkSync {
             kind: Kind::Refresh,
             unsaved: None,
             pace: SyncPace::default(),
+            timing: RefreshTiming::default(),
         }
     }
 
@@ -611,40 +624,84 @@ impl UserWorkSync {
         }
     }
 
+    /// The phase whose work a summary records, if the sync is past `Starting` and in a phase a refresh
+    /// counts.
+    fn refresh_phase(&self) -> Option<RefreshPhase> {
+        match &self.phase {
+            Phase::Starting => None,
+            Phase::CheckingList(_) | Phase::Polling(_) => Some(RefreshPhase::Poll),
+            Phase::FetchingChanged(_) => Some(RefreshPhase::FetchChanged),
+            Phase::Probing(_) => Some(RefreshPhase::Probes),
+            Phase::FetchingLackingIssues(_) => Some(RefreshPhase::LackingIssues),
+            Phase::ReadingAhead(_) => Some(RefreshPhase::ReadAhead),
+            Phase::Resumable(Resumable::SearchingFilters(_)) => Some(RefreshPhase::Filters),
+            Phase::Resumable(Resumable::Fetching(_)) => Some(RefreshPhase::Fetch),
+            Phase::Resumable(Resumable::FetchingOrigins { .. }) => Some(RefreshPhase::Origins),
+            Phase::Resumable(Resumable::FetchingIssues { .. }) => Some(RefreshPhase::Issues),
+            Phase::Resumable(Resumable::ReadingCrossReferences(_)) => Some(RefreshPhase::Trees),
+            Phase::Resumable(Resumable::FetchingNamedIssues(_)) => Some(RefreshPhase::NamedIssues),
+            Phase::Resumable(Resumable::Searching { .. } | Resumable::Loading(_)) => None,
+        }
+    }
+
     /// Makes one request, or moves on to the next phase, as `advance_phase` says, telling GitHub's client
     /// what the request asks.
     fn advance<F: FnMut() -> Instant>(
         &mut self,
         deps: &mut StepDeps<'_, F>,
-        context: (&RepositorySettings, DisplayedProbe<'_>),
+        (settings, mut displayed): (&RepositorySettings, DisplayedProbe<'_>),
     ) -> Result<Step, Error> {
+        // Starting asks only the store which phase comes next, and makes no request to GitHub.
         if matches!(self.phase, Phase::Starting) {
-            return self.advance_phase(deps, context);
+            match self.advance_phase(deps, (settings, &mut displayed))? {
+                PhaseOutcome::More => {}
+                PhaseOutcome::Step(step) => return Ok(step),
+            }
         }
-        let start_active = self.pace.elapsed_at((deps.now)());
+        let start_active_now = (deps.now)();
+        let start_active = self.pace.elapsed_at(start_active_now);
         let step_part = self.part();
         let before_completed = self.window_issues_read();
-        let step = deps
-            .github
-            .asking(self.asked(), || self.advance_phase(deps, context))?;
-        self.pace.record_step(StepRecord {
-            now: (deps.now)(),
-            start_active,
-            before_completed,
-            step_part,
-            after_part: self.part(),
-            unit: self.unit_progress(),
-        });
-        Ok(step)
+        let mut before = start_active_now;
+        loop {
+            let phase = self.refresh_phase();
+            let requests_before = deps.github.requests_sent();
+            let outcome = deps.github.asking(self.asked(), || {
+                self.advance_phase(deps, (settings, &mut displayed))
+            });
+            let after = (deps.now)();
+            let requests = deps.github.requests_sent().saturating_sub(requests_before);
+            if let Some(phase) = phase
+                && matches!(self.kind, Kind::Refresh)
+            {
+                self.timing
+                    .record(phase, after.saturating_duration_since(before), requests);
+            }
+            match outcome? {
+                PhaseOutcome::More => before = after,
+                PhaseOutcome::Step(step) => {
+                    self.pace.record_step(StepRecord {
+                        now: after,
+                        start_active,
+                        before_completed,
+                        step_part,
+                        after_part: self.part(),
+                        unit: self.unit_progress(),
+                    });
+                    return Ok(step);
+                }
+            }
+        }
     }
 
     /// Makes one request, or moves on to the next phase. A failure leaves the place it had, so the same step
-    /// can run again.
+    /// can run again. `More` says the phase moved on to another whose work runs in the same turn; each phase
+    /// is measured once before following that transition.
     fn advance_phase<F: FnMut() -> Instant>(
         &mut self,
         deps: &mut StepDeps<'_, F>,
-        (settings, mut displayed): (&RepositorySettings, DisplayedProbe<'_>),
-    ) -> Result<Step, Error> {
+        (settings, displayed): (&RepositorySettings, &mut DisplayedProbe<'_>),
+    ) -> Result<PhaseOutcome, Error> {
         let link = Link {
             github: deps.github,
             store: deps.store,
@@ -661,16 +718,19 @@ impl UserWorkSync {
             Phase::Starting => {
                 self.started_at = deps.github.clock().now();
                 match refresh::first_phase(&link, &mut self.check)? {
-                    Some(phase) => self.phase = phase,
+                    Some((phase, rebuild_filters)) => {
+                        self.phase = phase;
+                        self.timing.set_rebuild_filters(rebuild_filters);
+                    }
                     None => self.start_first_sync(deps.store)?,
                 }
                 self.pace.sync_part(self.part());
-                return self.advance(deps, (settings, displayed));
+                return Ok(PhaseOutcome::More);
             }
             Phase::CheckingList(poll) => refresh::check_list(&link, poll, &mut self.check)?,
             Phase::Polling(poll) => refresh::poll(&link, poll, &mut self.check)?,
             Phase::FetchingChanged(changed) => {
-                refresh::fetch_changed(&link, changed, fetched, &mut displayed)?
+                refresh::fetch_changed(&link, changed, fetched, displayed)?
             }
             Phase::Probing(probing) => refresh::probe(&link, probing)?,
             Phase::FetchingLackingIssues(asked) => {
@@ -718,7 +778,7 @@ impl UserWorkSync {
             };
             if let Some(next) = next {
                 self.phase = next;
-                return self.advance(deps, (settings, displayed));
+                return Ok(PhaseOutcome::More);
             }
         }
         if let (Kind::First(first_sync), Step::Searched | Step::Saved { .. } | Step::Recounted) =
@@ -726,7 +786,7 @@ impl UserWorkSync {
         {
             first_sync.pages += 1;
         }
-        Ok(step)
+        Ok(PhaseOutcome::Step(step))
     }
 
     /// Marks read the trees of the pins this sync read (#488), so a later sync doesn't read them again.
@@ -735,6 +795,16 @@ impl UserWorkSync {
             return Ok(());
         }
         store.read_pin_trees(&self.repository, self.pin_trees.clone())
+    }
+
+    /// The log line for a slow refresh that finished with `now` active, or nothing for a fast one or a first
+    /// sync (#1281).
+    fn slow_refresh_summary(&self, now: Instant) -> Option<String> {
+        if !matches!(self.kind, Kind::Refresh) {
+            return None;
+        }
+        self.timing
+            .slow_summary(&self.repository, self.pace.elapsed_at(now))
     }
 
     /// Saves that this sync finished, and says when. The store keeps whole seconds, so the window hears what

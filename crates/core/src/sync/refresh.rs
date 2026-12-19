@@ -127,11 +127,12 @@ pub(super) struct Probing {
     walk: FilterWalk,
 }
 
-/// A later sync's first phase. A Repository with no finished sync gets `None`, and so a whole sync.
+/// A later sync's first phase, and how many of its Filters it selected for an upgrade rebuild. A Repository
+/// with no finished sync gets `None`, and so a whole sync.
 pub(super) fn first_phase(
     link: &Link<'_>,
     check: &mut ChangeCheck,
-) -> Result<Option<Phase>, Error> {
+) -> Result<Option<(Phase, u32)>, Error> {
     let Some(state) = link.store.sync_state(link.repository)? else {
         return Ok(None);
     };
@@ -144,6 +145,13 @@ pub(super) fn first_phase(
         .iter()
         .cloned()
         .partition(|query| can_narrow(stored.get(query)) && !rebuilds.contains(query));
+    let rebuild_filters = u32::try_from(
+        whole
+            .iter()
+            .filter(|query| rebuilds.contains(*query))
+            .count(),
+    )
+    .unwrap_or(u32::MAX);
     let revisit = if link.filters.is_empty() {
         Revisit::NoFilter
     } else {
@@ -168,7 +176,7 @@ pub(super) fn first_phase(
         ..state
     };
     link.store.save_sync_state(link.repository, under_way)?;
-    Ok(Some(next))
+    Ok(Some((next, rebuild_filters)))
 }
 
 /// Asks whether the list moved since its tag. After a 304 only the probe and any whole Filter search are

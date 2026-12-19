@@ -298,6 +298,8 @@ pub struct GitHub {
     announce_in_flight: RefCell<AnnounceInFlight>,
     /// What GitHub's last answer said of the token. Nothing, until GitHub first answers.
     grant: Cell<Option<Grant>>,
+    /// The number of requests sent to the transport, failed or not, for the refresh timing summary (#1281).
+    requests_sent: Cell<u64>,
 }
 
 impl GitHub {
@@ -312,7 +314,13 @@ impl GitHub {
             last_write: Cell::new(None),
             asking: RefCell::new(None),
             announce_in_flight: RefCell::new(Box::new(|_| {})),
+            requests_sent: Cell::new(0),
         }
+    }
+
+    /// The number of requests this client has sent, failed ones included.
+    pub(crate) fn requests_sent(&self) -> u64 {
+        self.requests_sent.get()
     }
 
     /// Tells `announce` of each request from now on as it goes, and nothing once it ends.
@@ -333,6 +341,8 @@ impl GitHub {
 
     /// Sends a request through `send`, announcing it while it is out, and gives what it gave.
     fn in_flight<T>(&self, send: impl FnOnce() -> T) -> T {
+        self.requests_sent
+            .set(self.requests_sent.get().saturating_add(1));
         let asked = self.asking.borrow().clone();
         let Some(asked) = asked else {
             return send();

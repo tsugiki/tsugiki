@@ -20,7 +20,7 @@ use time::OffsetDateTime;
 use crate::error::{Error, ErrorKind};
 use crate::facts::activity::{ItemKey, PutAway, ShowMuted, UndoAction};
 use crate::facts::patch_ids::PatchesOf;
-use crate::facts::pull_request_content::{ThreadAction, ThreadId, ViewedAction};
+use crate::facts::pull_request_content::{NewThreadTarget, ThreadAction, ThreadId, ViewedAction};
 use crate::facts::pull_requests::{HeadInMirror, PrHead, ReviewedCommit};
 pub use crate::facts::unsent::CloseAction;
 use crate::facts::unsent::UnsentRevision;
@@ -101,6 +101,18 @@ pub(crate) enum WriteAction {
     Viewed {
         path: String,
         action: ViewedAction,
+    },
+    /// A new review thread at `target`, with its text and Unsent text revision.
+    NewThread {
+        target: NewThreadTarget,
+        body: String,
+        revision: UnsentRevision,
+    },
+    /// A reply in existing thread `thread`, with its text and Unsent text revision.
+    Reply {
+        thread: ThreadId,
+        body: String,
+        revision: UnsentRevision,
     },
 }
 
@@ -857,6 +869,51 @@ impl Fetching {
         self.write_item(
             item,
             (WriteAction::Viewed { path, action }, sent_at),
+            checking,
+        )
+    }
+
+    pub(crate) fn send_review_thread(
+        &self,
+        item: (RepositoryName, u32),
+        (target, body, revision, sent_at): (
+            NewThreadTarget,
+            String,
+            UnsentRevision,
+            OffsetDateTime,
+        ),
+        checking: Option<Box<dyn FnOnce() + Send>>,
+    ) -> Result<(), Error> {
+        self.write_item(
+            item,
+            (
+                WriteAction::NewThread {
+                    target,
+                    body,
+                    revision,
+                },
+                sent_at,
+            ),
+            checking,
+        )
+    }
+
+    pub(crate) fn send_review_reply(
+        &self,
+        item: (RepositoryName, u32),
+        (thread, body, revision, sent_at): (ThreadId, String, UnsentRevision, OffsetDateTime),
+        checking: Option<Box<dyn FnOnce() + Send>>,
+    ) -> Result<(), Error> {
+        self.write_item(
+            item,
+            (
+                WriteAction::Reply {
+                    thread,
+                    body,
+                    revision,
+                },
+                sent_at,
+            ),
             checking,
         )
     }

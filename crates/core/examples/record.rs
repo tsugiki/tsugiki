@@ -10,10 +10,12 @@
 )]
 
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use time::{Duration, OffsetDateTime};
 use tsugiki_core::error::Error;
 use tsugiki_core::facts::issues::ListedPr;
+use tsugiki_core::facts::pull_request_content::{NewThreadStart, NewThreadTarget, Side};
 use tsugiki_core::facts::pull_requests::NodeId;
 use tsugiki_core::filters::Filter;
 use tsugiki_core::github::GitHub;
@@ -54,6 +56,11 @@ fn main() {
         read_token(TokenFrom::LIVE).expect("read the token"),
     );
     let writes = std::env::args().nth(1);
+    if writes.as_deref() == Some("review-threads") {
+        record_review_threads(&fixtures, &scout);
+        println!("Recorded to {}", fixtures.display());
+        return;
+    }
     if matches!(
         writes.as_deref(),
         Some("conversation-comment" | "thread-resolution" | "file-viewed")
@@ -100,6 +107,93 @@ fn main() {
     record_first_sync(&github, &scout);
     check_a_list(&scout);
     println!("Recorded to {}", fixtures.display());
+}
+
+/// Records review thread writes on the fixture PR: a reply with no Pending review first, then new
+/// threads on a line, a range and a file into the Pending review, and a reply that joins it. The new threads
+/// stay in the Pending review on GitHub until someone discards it there.
+fn record_review_threads(fixtures: &Path, scout: &GitHub) {
+    let repository = RepositoryName::parse("tsugiki/tsugiki").expect("a Repository's name");
+    let head = scout
+        .pull_request_content(&repository, 1173)
+        .expect("read the fixture PR")
+        .content
+        .head
+        .expect("the fixture PR has a head");
+    let viewer = scout.viewer().expect("ask GitHub who the user is");
+    let path = "test-fixture.txt".to_owned();
+    let github = |scenario: &str| {
+        let recorder = Recorder::writes_only(
+            Box::new(Https::new()),
+            fixtures.join("pr-1173").join(scenario),
+            viewer.login.as_str(),
+        );
+        GitHub::new(
+            Box::new(recorder),
+            read_token(TokenFrom::LIVE).expect("read the token"),
+        )
+    };
+    let db = |scenario: &str| {
+        let scratch =
+            tsugiki_test_git::temp_path(&format!("scratchpad/record-review-threads-{scenario}"));
+        std::fs::create_dir_all(&scratch).expect("create the recording scratch folder");
+        scratch.join("tsugiki.db")
+    };
+
+    tsugiki_core::session::write::record_fixture_review_reply(
+        &github("reply-submitted"),
+        &db("reply-submitted"),
+        "Fixture reply without a pending review.",
+    )
+    .expect("reply without a pending review on the write fixture PR");
+
+    let single = NewThreadTarget::Line {
+        path: path.clone(),
+        side: Side::Right,
+        line: 1,
+        start: None,
+        head: head.clone(),
+    };
+    tsugiki_core::session::write::record_fixture_review_thread(
+        &github("thread-single-line"),
+        &db("thread-single-line"),
+        (single, "Fixture thread on a single line."),
+    )
+    .expect("post a single-line thread on the write fixture PR");
+
+    // The fixture PR adds test-fixture.txt only, so its hunk has RIGHT lines alone here. A mixed-side
+    // recording needs a fixture hunk whose LEFT and RIGHT lines both exist.
+    let range = NewThreadTarget::Line {
+        path: path.clone(),
+        side: Side::Right,
+        line: 3,
+        start: Some(NewThreadStart {
+            side: Side::Right,
+            line: 1,
+        }),
+        head: head.clone(),
+    };
+    tsugiki_core::session::write::record_fixture_review_thread(
+        &github("thread-range"),
+        &db("thread-range"),
+        (range, "Fixture thread on a range."),
+    )
+    .expect("post a range thread on the write fixture PR");
+
+    let file = NewThreadTarget::File { path };
+    tsugiki_core::session::write::record_fixture_review_thread(
+        &github("thread-file"),
+        &db("thread-file"),
+        (file, "Fixture thread on a file."),
+    )
+    .expect("post a file thread on the write fixture PR");
+
+    tsugiki_core::session::write::record_fixture_review_reply(
+        &github("reply-pending"),
+        &db("reply-pending"),
+        "Fixture reply joining the pending review.",
+    )
+    .expect("reply in the pending review on the write fixture PR");
 }
 
 /// Reads the Conversation of a CPython PR, with its Reviews and their threads.

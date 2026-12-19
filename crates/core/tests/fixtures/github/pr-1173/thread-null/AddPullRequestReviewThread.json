@@ -1,0 +1,12 @@
+{
+  "body": {
+    "data": {
+      "addPullRequestReviewThread": {
+        "thread": null
+      }
+    }
+  },
+  "query": "mutation AddPullRequestReviewThread($input: AddPullRequestReviewThreadInput!) { addPullRequestReviewThread(input: $input) { thread { ...ThreadState path line originalLine diffSide subjectType isOutdated pullRequest { headRefOid } comments(first: 100) { totalCount nodes { ...WrittenReviewComment } } } } } fragment ThreadState on PullRequestReviewThread { id isResolved viewerCanResolve viewerCanUnresolve } fragment WrittenReviewComment on PullRequestReviewComment { fullDatabaseId state pullRequestReview { id state } author { login } createdAt bodyHTML bodyText isMinimized minimizedReason diffHunk }",
+  "reset": 1797584424,
+  "status": 200
+}

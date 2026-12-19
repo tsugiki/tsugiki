@@ -1,0 +1,1498 @@
+//! New review threads and replies to existing ones (#400): their scripted GitHub answers, Store commits,
+//! refusals and unknown outcomes.
+
+use super::*;
+use crate::facts::issue_content::Comment;
+use crate::facts::pull_request_content::{
+    Anchor, NewThreadStart, NewThreadTarget, Opening, Resolution, Review, Side, Subject,
+    Submission, ThreadAction, ThreadComment, ThreadCommentId, ThreadId, ThreadLine,
+    ThreadPermissions,
+};
+use crate::facts::pull_requests::NodeId;
+use crate::facts::unsent::{SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision, UnsentState};
+use crate::github::testing::{
+    RATE_LIMIT, WrittenThread, answer, reply_ok, written_comment,
+    written_thread as written_thread_json,
+};
+use crate::github::{Reply, Selection, Transport, Unreachable};
+use crate::latest;
+use crate::read_only::WritableRepository;
+use crate::repository_settings::RepositorySettings;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+const WAIT: Duration = Duration::from_secs(5);
+const HEAD: &str = "1111111111111111111111111111111111111111";
+const RETURNED_HEAD: &str = "2222222222222222222222222222222222222222";
+const THREAD: &str = "PRRT_existing";
+const NEW_THREAD: &str = "PRRT_new";
+const PATH: &str = "Lib/ast.py";
+
+fn head() -> CommitSha {
+    CommitSha::parse(HEAD).unwrap()
+}
+
+fn single_target() -> NewThreadTarget {
+    NewThreadTarget::Line {
+        path: PATH.to_owned(),
+        side: Side::Right,
+        line: 12,
+        start: None,
+        head: head(),
+    }
+}
+
+fn range_target() -> NewThreadTarget {
+    NewThreadTarget::Line {
+        path: PATH.to_owned(),
+        side: Side::Right,
+        line: 12,
+        start: Some(NewThreadStart {
+            side: Side::Left,
+            line: 10,
+        }),
+        head: head(),
+    }
+}
+
+fn file_target() -> NewThreadTarget {
+    NewThreadTarget::File {
+        path: PATH.to_owned(),
+    }
+}
+
+fn comment(id: u64, submission: Submission) -> ThreadComment {
+    ThreadComment {
+        id: Some(ThreadCommentId::new(id)),
+        comment: Comment {
+            author: Some(Login::new("some-reviewer")),
+            created_at: hours_ago(3),
+            body_html: "<p>Why?</p>".to_owned(),
+            hidden: None,
+        },
+        submission,
+    }
+}
+
+fn thread_line(id: &str, submission: Submission) -> ThreadLine {
+    ThreadLine {
+        id: ThreadId::new(id),
+        path: PATH.to_owned(),
+        subject: Subject::Line {
+            side: Side::Right,
+            line: Some(2),
+            original: Some(2),
+        },
+        opening: Opening::Words {
+            words: "Why?".to_owned(),
+        },
+        replies: 0,
+        resolution: Resolution::Open,
+        anchor: Anchor::Current,
+        action: Some(ThreadAction::Resolve),
+        permissions: ThreadPermissions::default(),
+        comments: vec![comment(10, submission)],
+        hunk: None,
+    }
+}
+
+fn seeded_pr(name: &str, reviews: Vec<Review>, pending: Vec<ThreadLine>) -> (Folders, TempPath) {
+    let (folders, folder) = seeded_for_writes(name);
+    let store = Store::open(&folders.database()).unwrap();
+    let content = PullRequestContent {
+        conversation: IssueContent {
+            id: Some(NodeId::new("PR_8".to_owned())),
+            ..empty_conversation()
+        },
+        reviews,
+        earlier_reviews: 0,
+        head: Some(head()),
+        pending,
+    };
+    store
+        .save_pull_request_content(&gcmon(), 8, (content, hours_ago(1)))
+        .unwrap();
+    store.close();
+    (folders, folder)
+}
+
+fn submitted_review(threads: Vec<ThreadLine>) -> Review {
+    Review {
+        id: None,
+        author: Some(Login::new("some-reviewer")),
+        state: ReviewState::Commented,
+        commit: Some(head()),
+        submitted_at: hours_ago(2),
+        body_html: String::new(),
+        hidden: None,
+        threads,
+    }
+}
+
+fn written_thread(id: &str, review: &str, review_state: &str, subject: Value) -> Value {
+    written_thread_json(WrittenThread {
+        id,
+        review,
+        review_state,
+        head: RETURNED_HEAD,
+        subject,
+    })
+}
+
+fn line_subject() -> Value {
+    json!({
+        "path": PATH,
+        "line": 12,
+        "originalLine": 12,
+        "diffSide": "RIGHT",
+        "subjectType": "LINE",
+    })
+}
+
+fn range_subject() -> Value {
+    let mut subject = line_subject();
+    subject["startLine"] = json!(10);
+    subject
+}
+
+fn file_subject() -> Value {
+    json!({
+        "path": PATH,
+        "line": 1,
+        "originalLine": 1,
+        "startLine": null,
+        "diffSide": "RIGHT",
+        "subjectType": "FILE",
+    })
+}
+
+fn new_thread_answer(thread: Value) -> Result<Reply, Unreachable> {
+    answer(
+        json!({ "addPullRequestReviewThread": { "thread": thread } }),
+        RATE_LIMIT,
+    )
+}
+
+fn reply_answer(
+    id: &str,
+    review: &str,
+    review_state: &str,
+    body: &str,
+) -> Result<Reply, Unreachable> {
+    let mut comment = written_comment(id, review, review_state, body);
+    comment["pullRequest"] = json!({ "headRefOid": RETURNED_HEAD });
+    answer(
+        json!({ "addPullRequestReviewThreadReply": { "comment": comment } }),
+        RATE_LIMIT,
+    )
+}
+
+fn saved_text(session: &Session, place: &UnsentPlace) -> Option<SavedUnsent> {
+    let place = place.clone();
+    session
+        .reader()
+        .read_snapshot(&gcmon(), move |snapshot| snapshot.unsent_text(&place))
+        .unwrap()
+}
+
+fn new_thread_place(target: &NewThreadTarget) -> UnsentPlace {
+    UnsentPlace::NewThread {
+        number: 8,
+        target: target.clone(),
+    }
+}
+
+fn reply_place(thread: &str) -> UnsentPlace {
+    UnsentPlace::Reply {
+        number: 8,
+        thread: ThreadId::new(thread),
+    }
+}
+
+fn draft_new_thread(folders: &Folders, target: &NewThreadTarget, body: &str, revision: i64) {
+    let store = Store::open(&folders.database()).unwrap();
+    let key = UnsentKey::new_thread(gcmon(), 8, target.clone());
+    store
+        .save_unsent_text(key, Some(body.to_owned()), UnsentRevision::new(revision))
+        .unwrap();
+    store.close();
+}
+
+fn draft_reply(folders: &Folders, thread: &str, body: &str, revision: i64) {
+    let store = Store::open(&folders.database()).unwrap();
+    let key = UnsentKey::reply(gcmon(), 8, ThreadId::new(thread));
+    store
+        .save_unsent_text(key, Some(body.to_owned()), UnsentRevision::new(revision))
+        .unwrap();
+    store.close();
+}
+
+fn send_new_thread(
+    session: &Session,
+    target: &NewThreadTarget,
+    (body, revision): (&str, i64),
+    sent_at: OffsetDateTime,
+) -> Result<(), Error> {
+    session.fetching().send_review_thread(
+        (gcmon(), 8),
+        (
+            target.clone(),
+            body.to_owned(),
+            UnsentRevision::new(revision),
+            sent_at,
+        ),
+        None,
+    )
+}
+
+fn send_reply(
+    session: &Session,
+    thread: &str,
+    (body, revision): (&str, i64),
+    sent_at: OffsetDateTime,
+) -> Result<(), Error> {
+    session.fetching().send_review_reply(
+        (gcmon(), 8),
+        (
+            ThreadId::new(thread),
+            body.to_owned(),
+            UnsentRevision::new(revision),
+            sent_at,
+        ),
+        None,
+    )
+}
+
+fn written_operations(asked: &Receiver<(String, Value)>) -> Vec<(String, Value)> {
+    asked.try_iter().collect()
+}
+
+fn assert_only_operation(asked: &Receiver<(String, Value)>, operation: &str) -> Value {
+    let asked = written_operations(asked);
+    assert_eq!(
+        asked
+            .iter()
+            .map(|(operation, _)| operation.as_str())
+            .collect::<Vec<_>>(),
+        ["Viewer", operation]
+    );
+    asked[1].1.clone()
+}
+
+#[test]
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "a test checks one accepted write's store, text and GitHub request together"
+)]
+fn a_single_line_thread_starts_a_pending_review_and_shows_it_before_refresh() {
+    let (folders, _folder) = seeded_pr("review-thread-single", vec![], vec![]);
+    let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
+    let target = single_target();
+    let place = new_thread_place(&target);
+    draft_new_thread(&folders, &target, "Looks good", 1);
+    let (session, changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            new_thread_answer(written_thread(
+                NEW_THREAD,
+                "PRR_2",
+                "PENDING",
+                line_subject(),
+            )),
+        ],
+    );
+
+    send_new_thread(&session, &target, ("Looks good", 1), sent_at).unwrap();
+
+    expect_written_change(&changes);
+    assert!(changes.try_recv().is_err(), "one change is published");
+    let read = session
+        .reader()
+        .pull_request_content(&gcmon(), 8)
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.head, CommitSha::parse(RETURNED_HEAD));
+    assert!(read.reviews.is_empty());
+    assert_eq!(read.pending.len(), 1);
+    let thread = &read.pending[0];
+    assert_eq!(thread.id, ThreadId::new(NEW_THREAD));
+    assert_eq!(thread.path, PATH);
+    assert_eq!(thread.action, Some(ThreadAction::Resolve));
+    assert_eq!(thread.comments.len(), 1);
+    assert_eq!(thread.comments[0].id, Some(ThreadCommentId::new(91)));
+    assert_eq!(thread.comments[0].submission, Submission::Pending);
+    assert_eq!(
+        thread.subject,
+        Subject::Line {
+            side: Side::Right,
+            line: Some(12),
+            original: Some(12),
+        }
+    );
+    assert_eq!(
+        gcmon_write_marks(&session),
+        (Some(sent_at), false, Some(earlier), Some(flagged))
+    );
+    let saved = saved_text(&session, &place).unwrap();
+    assert_eq!(saved.revision, UnsentRevision::new(2));
+    assert_eq!(saved.state, UnsentState::Empty);
+    let variables = assert_only_operation(&asked, "AddPullRequestReviewThread");
+    assert_eq!(
+        variables,
+        json!({ "input": {
+            "pullRequestId": "PR_8",
+            "path": PATH,
+            "body": "Looks good",
+            "line": 12,
+            "side": "RIGHT",
+        } })
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_range_thread_joins_a_pending_review_started_on_github() {
+    let (folders, _folder) = seeded_pr(
+        "review-thread-range",
+        vec![],
+        vec![thread_line("PRRT_github", Submission::Pending)],
+    );
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    let target = range_target();
+    let place = new_thread_place(&target);
+    draft_new_thread(&folders, &target, "Looks good", 1);
+    let (session, changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            new_thread_answer(written_thread(
+                NEW_THREAD,
+                "PRR_2",
+                "PENDING",
+                range_subject(),
+            )),
+        ],
+    );
+
+    send_new_thread(&session, &target, ("Looks good", 1), sent_at).unwrap();
+
+    expect_written_change(&changes);
+    let read = session
+        .reader()
+        .pull_request_content(&gcmon(), 8)
+        .unwrap()
+        .unwrap();
+    let ids: Vec<_> = read
+        .pending
+        .iter()
+        .map(|thread| thread.id.clone())
+        .collect();
+    assert_eq!(
+        ids,
+        [ThreadId::new("PRRT_github"), ThreadId::new(NEW_THREAD)]
+    );
+    assert_eq!(
+        read.pending[0].comments[0].id,
+        Some(ThreadCommentId::new(10))
+    );
+    assert_eq!(read.pending[1].comments[0].submission, Submission::Pending);
+    let saved = saved_text(&session, &place).unwrap();
+    assert_eq!(saved.state, UnsentState::Empty);
+    let variables = assert_only_operation(&asked, "AddPullRequestReviewThread");
+    assert_eq!(
+        variables,
+        json!({ "input": {
+            "pullRequestId": "PR_8",
+            "path": PATH,
+            "body": "Looks good",
+            "line": 12,
+            "side": "RIGHT",
+            "startLine": 10,
+            "startSide": "LEFT",
+        } })
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_file_thread_targets_the_file_without_a_line() {
+    let (folders, _folder) = seeded_pr("review-thread-file", vec![], vec![]);
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    let target = file_target();
+    let place = new_thread_place(&target);
+    draft_new_thread(&folders, &target, "Looks good", 1);
+    let (session, changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            new_thread_answer(written_thread(
+                NEW_THREAD,
+                "PRR_2",
+                "PENDING",
+                file_subject(),
+            )),
+        ],
+    );
+
+    send_new_thread(&session, &target, ("Looks good", 1), sent_at).unwrap();
+
+    expect_written_change(&changes);
+    let read = session
+        .reader()
+        .pull_request_content(&gcmon(), 8)
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.pending.len(), 1);
+    assert_eq!(read.pending[0].subject, Subject::File);
+    assert_eq!(read.pending[0].path, PATH);
+    let saved = saved_text(&session, &place).unwrap();
+    assert_eq!(saved.state, UnsentState::Empty);
+    let variables = assert_only_operation(&asked, "AddPullRequestReviewThread");
+    assert_eq!(
+        variables,
+        json!({ "input": {
+            "pullRequestId": "PR_8",
+            "path": PATH,
+            "body": "Looks good",
+            "subjectType": "FILE",
+        } })
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_reply_joins_a_pending_review_and_clears_its_revision() {
+    let (folders, _folder) = seeded_pr(
+        "review-reply-pending",
+        vec![submitted_review(vec![thread_line(
+            THREAD,
+            Submission::Submitted,
+        )])],
+        vec![],
+    );
+    let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
+    let place = reply_place(THREAD);
+    draft_reply(&folders, THREAD, "Thanks", 1);
+    let (session, changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            reply_answer("95", "PRR_pending", "PENDING", "Thanks"),
+        ],
+    );
+
+    send_reply(&session, THREAD, ("Thanks", 1), sent_at).unwrap();
+
+    expect_written_change(&changes);
+    assert!(changes.try_recv().is_err(), "one change is published");
+    let read = session
+        .reader()
+        .pull_request_content(&gcmon(), 8)
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.head, CommitSha::parse(RETURNED_HEAD));
+    assert!(read.pending.is_empty());
+    let thread = &read.reviews[0].threads[0];
+    assert_eq!(thread.comments.len(), 2);
+    assert_eq!(thread.comments[1].id, Some(ThreadCommentId::new(95)));
+    assert_eq!(thread.comments[1].submission, Submission::Pending);
+    assert_eq!(thread.replies, 0);
+    assert_eq!(
+        gcmon_write_marks(&session),
+        (Some(sent_at), false, Some(earlier), Some(flagged))
+    );
+    let saved = saved_text(&session, &place).unwrap();
+    assert_eq!(saved.revision, UnsentRevision::new(2));
+    assert_eq!(saved.state, UnsentState::Empty);
+    let variables = assert_only_operation(&asked, "AddPullRequestReviewThreadReply");
+    assert_eq!(
+        variables,
+        json!({ "input": { "pullRequestReviewThreadId": THREAD, "body": "Thanks" } })
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_reply_uses_the_returned_submitted_state_when_a_pending_review_was_cached() {
+    let (folders, _folder) = seeded_pr(
+        "review-reply-submitted",
+        vec![submitted_review(vec![thread_line(
+            THREAD,
+            Submission::Submitted,
+        )])],
+        vec![thread_line("PRRT_cached_pending", Submission::Pending)],
+    );
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    let place = reply_place(THREAD);
+    draft_reply(&folders, THREAD, "Thanks", 1);
+    let (session, changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            reply_answer("96", "PRR_commented", "COMMENTED", "Thanks"),
+        ],
+    );
+
+    send_reply(&session, THREAD, ("Thanks", 1), sent_at).unwrap();
+
+    expect_written_change(&changes);
+    let read = session
+        .reader()
+        .pull_request_content(&gcmon(), 8)
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.head, CommitSha::parse(RETURNED_HEAD));
+    assert_eq!(read.pending.len(), 1);
+    assert_eq!(read.pending[0].id, ThreadId::new("PRRT_cached_pending"));
+    assert_eq!(read.reviews.len(), 1, "a reply alone adds no Review row");
+    let thread = &read.reviews[0].threads[0];
+    assert_eq!(
+        thread
+            .comments
+            .iter()
+            .map(|comment| comment.submission)
+            .collect::<Vec<_>>(),
+        [Submission::Submitted; 2]
+    );
+    assert_eq!(thread.replies, 1);
+    let saved = saved_text(&session, &place).unwrap();
+    assert_eq!(saved.state, UnsentState::Empty);
+    let variables = assert_only_operation(&asked, "AddPullRequestReviewThreadReply");
+    assert_eq!(
+        variables,
+        json!({ "input": { "pullRequestReviewThreadId": THREAD, "body": "Thanks" } })
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_submitted_reply_moves_a_cached_pending_thread_into_its_returned_review() {
+    let (folders, _folder) = seeded_pr(
+        "review-reply-moves-pending",
+        vec![],
+        vec![thread_line(THREAD, Submission::Pending)],
+    );
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    let place = reply_place(THREAD);
+    draft_reply(&folders, THREAD, "Thanks", 1);
+    let (session, changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            reply_answer("97", "PRR_commented", "COMMENTED", "Thanks"),
+        ],
+    );
+
+    send_reply(&session, THREAD, ("Thanks", 1), sent_at).unwrap();
+
+    expect_written_change(&changes);
+    let read = session
+        .reader()
+        .pull_request_content(&gcmon(), 8)
+        .unwrap()
+        .unwrap();
+    assert!(read.pending.is_empty());
+    assert_eq!(read.reviews.len(), 1);
+    assert_eq!(read.reviews[0].state, ReviewState::Commented);
+    let thread = &read.reviews[0].threads[0];
+    assert_eq!(thread.id, ThreadId::new(THREAD));
+    assert_eq!(
+        thread
+            .comments
+            .iter()
+            .map(|comment| comment.submission)
+            .collect::<Vec<_>>(),
+        [Submission::Submitted; 2]
+    );
+    assert_eq!(thread.replies, 1);
+    let saved = saved_text(&session, &place).unwrap();
+    assert_eq!(saved.state, UnsentState::Empty);
+    drop(assert_only_operation(
+        &asked,
+        "AddPullRequestReviewThreadReply",
+    ));
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_reply_is_refused_while_the_thread_has_a_pending_read_back() {
+    let mut thread = thread_line(THREAD, Submission::Submitted);
+    thread.permissions.can_resolve = true;
+    thread.action = Some(ThreadAction::Resolve);
+    let (folders, _folder) = seeded_pr(
+        "review-reply-read-back",
+        vec![submitted_review(vec![thread])],
+        vec![],
+    );
+    draft_reply(&folders, THREAD, "Thanks", 1);
+    let steps = vec![
+        signed_in(),
+        Err(Unreachable::WriteOutcomeUnknown),
+        replied(503, "Unavailable"),
+    ];
+    let (script, asked) = Scripted::new(steps);
+    let session = Session::start(quiet_board(), Ok(folders), reaching(access(script)), HOURLY);
+    let fetching = session.fetching();
+    let (checking, waiting) = mpsc::channel();
+    let resolve = std::thread::spawn(move || {
+        fetching.change_thread(
+            (gcmon(), 8),
+            (ThreadId::new(THREAD), ThreadAction::Resolve, hours_ago(1)),
+            Some(Box::new(move || checking.send(()).unwrap_or(()))),
+        )
+    });
+    waiting.recv_timeout(WAIT).unwrap();
+
+    let problem = send_reply(&session, THREAD, ("Thanks", 1), hours_ago(1)).unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
+    session.stop(PLENTY);
+    let failure = resolve.join().unwrap().unwrap_err();
+    assert_eq!(failure.kind, ErrorKind::WriteOutcomeUnknown);
+    let operations: Vec<_> = asked.try_iter().map(|(operation, _)| operation).collect();
+    assert_eq!(
+        operations.iter().map(String::as_str).collect::<Vec<_>>(),
+        ["Viewer", "ResolveReviewThread", "ReadBackThread"],
+        "the reply is not sent while the thread is read back"
+    );
+}
+
+#[test]
+fn review_writes_without_a_token_report_why_nothing_was_sent() {
+    let (folders, _folder) = seeded_pr(
+        "review-no-token",
+        vec![submitted_review(vec![thread_line(
+            THREAD,
+            Submission::Submitted,
+        )])],
+        vec![],
+    );
+    let (session, changes, asked) = no_token_session(folders);
+    let target = single_target();
+
+    let thread_problem =
+        send_new_thread(&session, &target, ("Looks good", 1), hours_ago(1)).unwrap_err();
+    assert_eq!(thread_problem.kind, ErrorKind::NoToken);
+    assert_eq!(
+        thread_problem.message,
+        "Tsugiki needs a GitHub token to send a review comment."
+    );
+    let reply_problem = send_reply(&session, THREAD, ("Thanks", 1), hours_ago(1)).unwrap_err();
+    assert_eq!(reply_problem.kind, ErrorKind::NoToken);
+    assert_eq!(
+        reply_problem.message,
+        "Tsugiki needs a GitHub token to send a review comment."
+    );
+    assert!(asked.try_recv().is_err());
+    assert!(changes.try_recv().is_err());
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_permission_refusal_reports_githubs_reason_and_keeps_both_texts() {
+    let (folders, _folder) = seeded_pr(
+        "review-permission-refused",
+        vec![submitted_review(vec![thread_line(
+            THREAD,
+            Submission::Submitted,
+        )])],
+        vec![],
+    );
+    let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
+    let target = single_target();
+    let place = new_thread_place(&target);
+    draft_new_thread(&folders, &target, "Looks good", 1);
+    draft_reply(&folders, THREAD, "Thanks", 1);
+    let refusal =
+        || reply_ok(r#"{"errors":[{"type":"FORBIDDEN","message":"Resource not accessible"}]}"#);
+    let (session, changes, asked) = write_session(folders, vec![signed_in(), refusal(), refusal()]);
+
+    let thread_problem =
+        send_new_thread(&session, &target, ("Looks good", 1), sent_at).unwrap_err();
+    assert_eq!(thread_problem.kind, ErrorKind::WriteRefused);
+    assert_eq!(
+        thread_problem.message,
+        "GitHub said: Resource not accessible"
+    );
+    let reply_problem = send_reply(&session, THREAD, ("Thanks", 1), sent_at).unwrap_err();
+    assert_eq!(reply_problem.kind, ErrorKind::WriteRefused);
+    assert_eq!(
+        reply_problem.message,
+        "GitHub said: Resource not accessible"
+    );
+
+    assert!(changes.try_recv().is_err());
+    assert!(matches!(
+        saved_text(&session, &place).unwrap().state,
+        UnsentState::Draft { .. }
+    ));
+    assert_eq!(
+        gcmon_write_marks(&session),
+        (Some(earlier), true, Some(earlier), Some(flagged))
+    );
+    assert_eq!(
+        asked_operations(&asked),
+        [
+            "Viewer",
+            "AddPullRequestReviewThread",
+            "AddPullRequestReviewThreadReply"
+        ]
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_review_write_the_store_cannot_save_reports_unknown_and_keeps_its_text() {
+    let (folders, _folder) = seeded_pr("review-save-failed", vec![], vec![]);
+    let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
+    let target = single_target();
+    let place = new_thread_place(&target);
+    draft_new_thread(&folders, &target, "Looks good", 1);
+    let store = Store::open(&folders.database()).unwrap();
+    crate::store::testing::refuse_review_writes(&store);
+    store.close();
+    let (session, changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            new_thread_answer(written_thread(
+                NEW_THREAD,
+                "PRR_2",
+                "PENDING",
+                line_subject(),
+            )),
+        ],
+    );
+
+    let problem = send_new_thread(&session, &target, ("Looks good", 1), sent_at).unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
+    assert_eq!(
+        problem.message,
+        concat!(
+            "GitHub accepted the review comment, but Tsugiki couldn't save it. ",
+            "Tsugiki can't write to its database"
+        )
+    );
+    assert_eq!(
+        saved_text(&session, &place).unwrap().state,
+        UnsentState::Draft {
+            body: "Looks good".to_owned(),
+            not_sent: false,
+        }
+    );
+    assert_eq!(
+        gcmon_write_marks(&session),
+        (Some(earlier), true, Some(earlier), Some(flagged))
+    );
+    assert!(changes.try_recv().is_err());
+    assert_eq!(
+        asked_operations(&asked),
+        ["Viewer", "AddPullRequestReviewThread"]
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "a test checks both refused write kinds and their retained text and marks"
+)]
+fn a_null_new_thread_or_reply_refuses_and_keeps_the_text_and_last_seen() {
+    let (folders, _folder) = seeded_pr("review-null-thread", vec![], vec![]);
+    let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
+    let target = single_target();
+    let place = new_thread_place(&target);
+    draft_new_thread(&folders, &target, "Looks good", 1);
+    let (session, changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            answer(
+                json!({ "addPullRequestReviewThread": { "thread": null } }),
+                RATE_LIMIT,
+            ),
+        ],
+    );
+
+    let problem = send_new_thread(&session, &target, ("Looks good", 1), sent_at).unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::QueryRefused);
+    assert_eq!(problem.message, "GitHub returned no review thread.");
+    let saved = saved_text(&session, &place).unwrap();
+    assert_eq!(saved.revision, UnsentRevision::new(1));
+    assert_eq!(
+        saved.state,
+        UnsentState::Draft {
+            body: "Looks good".to_owned(),
+            not_sent: false,
+        }
+    );
+    assert_eq!(
+        gcmon_write_marks(&session),
+        (Some(earlier), true, Some(earlier), Some(flagged))
+    );
+    assert!(changes.try_recv().is_err());
+    drop(assert_only_operation(&asked, "AddPullRequestReviewThread"));
+    session.stop(PLENTY);
+
+    let (folders, _folder) = seeded_pr(
+        "review-null-reply",
+        vec![submitted_review(vec![thread_line(
+            THREAD,
+            Submission::Submitted,
+        )])],
+        vec![],
+    );
+    let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
+    let place = reply_place(THREAD);
+    draft_reply(&folders, THREAD, "Thanks", 1);
+    let (session, changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            answer(
+                json!({ "addPullRequestReviewThreadReply": { "comment": null } }),
+                RATE_LIMIT,
+            ),
+        ],
+    );
+
+    let problem = send_reply(&session, THREAD, ("Thanks", 1), sent_at).unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::QueryRefused);
+    assert_eq!(problem.message, "GitHub returned no review comment.");
+    let saved = saved_text(&session, &place).unwrap();
+    assert_eq!(saved.revision, UnsentRevision::new(1));
+    assert_eq!(
+        saved.state,
+        UnsentState::Draft {
+            body: "Thanks".to_owned(),
+            not_sent: false,
+        }
+    );
+    assert_eq!(
+        gcmon_write_marks(&session),
+        (Some(earlier), true, Some(earlier), Some(flagged))
+    );
+    assert!(changes.try_recv().is_err());
+    drop(assert_only_operation(
+        &asked,
+        "AddPullRequestReviewThreadReply",
+    ));
+    session.stop(PLENTY);
+}
+
+#[test]
+fn an_unknown_transport_outcome_reports_unknown_and_keeps_text_without_reading_back() {
+    let (folders, _folder) = seeded_pr("review-unknown-thread", vec![], vec![]);
+    let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
+    let target = single_target();
+    let place = new_thread_place(&target);
+    draft_new_thread(&folders, &target, "Looks good", 1);
+    let (session, changes, asked) = write_session(
+        folders,
+        vec![signed_in(), Err(Unreachable::WriteOutcomeUnknown)],
+    );
+
+    let problem = send_new_thread(&session, &target, ("Looks good", 1), sent_at).unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
+    let saved = saved_text(&session, &place).unwrap();
+    assert_eq!(saved.revision, UnsentRevision::new(1));
+    assert_eq!(
+        saved.state,
+        UnsentState::Draft {
+            body: "Looks good".to_owned(),
+            not_sent: false,
+        }
+    );
+    assert_eq!(
+        gcmon_write_marks(&session),
+        (Some(earlier), true, Some(earlier), Some(flagged))
+    );
+    assert!(changes.try_recv().is_err());
+    drop(assert_only_operation(&asked, "AddPullRequestReviewThread"));
+    session.stop(PLENTY);
+
+    let (folders, _folder) = seeded_pr(
+        "review-unknown-reply",
+        vec![submitted_review(vec![thread_line(
+            THREAD,
+            Submission::Submitted,
+        )])],
+        vec![],
+    );
+    let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
+    let place = reply_place(THREAD);
+    draft_reply(&folders, THREAD, "Thanks", 1);
+    let (session, changes, asked) = write_session(
+        folders,
+        vec![signed_in(), Err(Unreachable::WriteOutcomeUnknown)],
+    );
+
+    let problem = send_reply(&session, THREAD, ("Thanks", 1), sent_at).unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
+    let saved = saved_text(&session, &place).unwrap();
+    assert_eq!(saved.revision, UnsentRevision::new(1));
+    assert_eq!(
+        saved.state,
+        UnsentState::Draft {
+            body: "Thanks".to_owned(),
+            not_sent: false,
+        }
+    );
+    assert_eq!(
+        gcmon_write_marks(&session),
+        (Some(earlier), true, Some(earlier), Some(flagged))
+    );
+    assert!(changes.try_recv().is_err());
+    drop(assert_only_operation(
+        &asked,
+        "AddPullRequestReviewThreadReply",
+    ));
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_write_queued_behind_another_is_refused_when_the_repository_turns_read_only() {
+    let (folders, _folder) = seeded_pr("review-queued-read-only", vec![], vec![]);
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    let first_target = single_target();
+    let second_target = range_target();
+    draft_new_thread(&folders, &first_target, "First", 1);
+    draft_new_thread(&folders, &second_target, "Second", 1);
+    let (script, asked) = Scripted::new(vec![
+        signed_in(),
+        new_thread_answer(written_thread(
+            NEW_THREAD,
+            "PRR_2",
+            "PENDING",
+            line_subject(),
+        )),
+    ]);
+    let (started, started_rx) = mpsc::channel();
+    let (release, release_rx) = mpsc::channel();
+    let transport = BlockingWrite {
+        inner: script,
+        started,
+        release: Mutex::new(release_rx),
+        blocked: AtomicBool::new(false),
+    };
+    let (mut settings, view) = latest::channel(listing(vec![RepositorySettings::new(gcmon())]));
+    let connections = Connections::new(access(transport), HeardRequests::new().0, view);
+    let (board, changes) = changes_board();
+    let session = Session::start(board, Ok(folders), connections, HOURLY);
+
+    let fetching = session.fetching();
+    let first_write = first_target.clone();
+    let first = std::thread::spawn(move || {
+        fetching.send_review_thread(
+            (gcmon(), 8),
+            (
+                first_write,
+                "First".to_owned(),
+                UnsentRevision::new(1),
+                sent_at,
+            ),
+            None,
+        )
+    });
+    started_rx.recv_timeout(WAIT).unwrap();
+    settings.set(&listing(vec![RepositorySettings {
+        read_only: true,
+        ..RepositorySettings::new(gcmon())
+    }]));
+    let fetching = session.fetching();
+    let second_write = second_target.clone();
+    let second = std::thread::spawn(move || {
+        fetching.send_review_thread(
+            (gcmon(), 8),
+            (
+                second_write,
+                "Second".to_owned(),
+                UnsentRevision::new(1),
+                sent_at,
+            ),
+            None,
+        )
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    release.send(()).unwrap();
+
+    assert!(first.join().unwrap().is_ok());
+    let problem = second.join().unwrap().unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::WriteRefused);
+    assert_eq!(
+        problem.message,
+        "Tsugiki sent nothing, as you chose Read-only in some-maintainer/gcmon's settings."
+    );
+    expect_written_change(&changes);
+    assert!(changes.try_recv().is_err());
+    let first_saved = saved_text(&session, &new_thread_place(&first_target)).unwrap();
+    assert_eq!(first_saved.state, UnsentState::Empty);
+    let second_saved = saved_text(&session, &new_thread_place(&second_target)).unwrap();
+    assert_eq!(second_saved.revision, UnsentRevision::new(1));
+    assert_eq!(
+        second_saved.state,
+        UnsentState::Draft {
+            body: "Second".to_owned(),
+            not_sent: false,
+        }
+    );
+    drop(assert_only_operation(&asked, "AddPullRequestReviewThread"));
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_reply_without_a_pending_review_posts_in_a_submitted_review() {
+    let (folders, _folder) = seeded_pr(
+        "review-reply-no-pending",
+        vec![submitted_review(vec![thread_line(
+            THREAD,
+            Submission::Submitted,
+        )])],
+        vec![],
+    );
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    let place = reply_place(THREAD);
+    draft_reply(&folders, THREAD, "Thanks", 1);
+    let (session, changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            reply_answer("94", "PRR_commented", "COMMENTED", "Thanks"),
+        ],
+    );
+
+    send_reply(&session, THREAD, ("Thanks", 1), sent_at).unwrap();
+
+    expect_written_change(&changes);
+    assert!(changes.try_recv().is_err(), "one change is published");
+    let read = session
+        .reader()
+        .pull_request_content(&gcmon(), 8)
+        .unwrap()
+        .unwrap();
+    assert!(read.pending.is_empty());
+    assert_eq!(read.reviews.len(), 1);
+    let thread = &read.reviews[0].threads[0];
+    assert_eq!(
+        thread
+            .comments
+            .iter()
+            .map(|comment| comment.submission)
+            .collect::<Vec<_>>(),
+        [Submission::Submitted; 2]
+    );
+    assert_eq!(thread.replies, 1);
+    let saved = saved_text(&session, &place).unwrap();
+    assert_eq!(saved.revision, UnsentRevision::new(2));
+    assert_eq!(saved.state, UnsentState::Empty);
+    drop(assert_only_operation(
+        &asked,
+        "AddPullRequestReviewThreadReply",
+    ));
+    session.stop(PLENTY);
+}
+
+#[test]
+fn success_preserves_text_newer_than_the_submitted_revision() {
+    let (folders, _folder) = seeded_pr("review-thread-newer-text", vec![], vec![]);
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    let target = single_target();
+    let place = new_thread_place(&target);
+    draft_new_thread(&folders, &target, "Newer", 2);
+    let (session, changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            new_thread_answer(written_thread(
+                NEW_THREAD,
+                "PRR_2",
+                "PENDING",
+                line_subject(),
+            )),
+        ],
+    );
+
+    send_new_thread(&session, &target, ("Looks good", 1), sent_at).unwrap();
+
+    expect_written_change(&changes);
+    assert!(changes.try_recv().is_err(), "one change is published");
+    let saved = saved_text(&session, &place).unwrap();
+    assert_eq!(saved.revision, UnsentRevision::new(2));
+    assert_eq!(
+        saved.state,
+        UnsentState::Draft {
+            body: "Newer".to_owned(),
+            not_sent: false,
+        }
+    );
+    let read = session
+        .reader()
+        .pull_request_content(&gcmon(), 8)
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.pending.len(), 1);
+    drop(assert_only_operation(&asked, "AddPullRequestReviewThread"));
+    session.stop(PLENTY);
+}
+
+#[test]
+fn replays_the_scripted_review_thread_fixtures() {
+    for (scenario, target, subject) in [
+        (
+            "thread-single-line",
+            single_target(),
+            Subject::Line {
+                side: Side::Right,
+                line: Some(1),
+                original: Some(1),
+            },
+        ),
+        (
+            "thread-range",
+            range_target(),
+            Subject::Line {
+                side: Side::Right,
+                line: Some(3),
+                original: Some(3),
+            },
+        ),
+        ("thread-file", file_target(), Subject::File),
+    ] {
+        let (folders, _folder) = seeded_pr(&format!("replay-{scenario}"), vec![], vec![]);
+        let (_, _, sent_at) = mark_for_write_tests(&folders);
+        draft_new_thread(&folders, &target, "Fixture thread", 1);
+        let dir = recordings().join("pr-1173").join(scenario);
+        let recording: Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.join("AddPullRequestReviewThread.json")).unwrap(),
+        )
+        .unwrap();
+        let fixture_head = recording["body"]["data"]["addPullRequestReviewThread"]["thread"]
+            ["pullRequest"]["headRefOid"]
+            .as_str()
+            .and_then(CommitSha::parse)
+            .unwrap();
+        let (board, changes) = changes_board();
+        let session = Session::start(
+            board,
+            Ok(folders),
+            reaching(access(ReplayedWrites(Replayer::new(dir)))),
+            HOURLY,
+        );
+
+        send_new_thread(&session, &target, ("Fixture thread", 1), sent_at).unwrap();
+
+        expect_written_change(&changes);
+        let read = session
+            .reader()
+            .pull_request_content(&gcmon(), 8)
+            .unwrap()
+            .unwrap();
+        assert_eq!(read.head, Some(fixture_head), "{scenario}");
+        assert_eq!(read.pending.len(), 1, "{scenario}");
+        assert_eq!(read.pending[0].path, "test-fixture.txt", "{scenario}");
+        assert_eq!(read.pending[0].subject, subject, "{scenario}");
+        assert_eq!(
+            read.pending[0].comments[0].submission,
+            Submission::Pending,
+            "{scenario}"
+        );
+        assert_eq!(
+            saved_text(&session, &new_thread_place(&target))
+                .unwrap()
+                .state,
+            UnsentState::Empty,
+            "{scenario}"
+        );
+        session.stop(PLENTY);
+    }
+}
+
+#[test]
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "a test replays the reply scenarios and both null-payload fixtures"
+)]
+fn replays_the_scripted_review_reply_and_null_fixtures() {
+    for (scenario, submission, replies) in [
+        ("reply-submitted", Submission::Submitted, 1),
+        ("reply-pending", Submission::Pending, 0),
+    ] {
+        let (folders, _folder) = seeded_pr(
+            &format!("replay-{scenario}"),
+            vec![submitted_review(vec![thread_line(
+                THREAD,
+                Submission::Submitted,
+            )])],
+            vec![],
+        );
+        let (_, _, sent_at) = mark_for_write_tests(&folders);
+        draft_reply(&folders, THREAD, "Thanks", 1);
+        let dir = recordings().join("pr-1173").join(scenario);
+        let (board, changes) = changes_board();
+        let session = Session::start(
+            board,
+            Ok(folders),
+            reaching(access(ReplayedWrites(Replayer::new(dir)))),
+            HOURLY,
+        );
+
+        send_reply(&session, THREAD, ("Thanks", 1), sent_at).unwrap();
+
+        expect_written_change(&changes);
+        let read = session
+            .reader()
+            .pull_request_content(&gcmon(), 8)
+            .unwrap()
+            .unwrap();
+        let thread = &read.reviews[0].threads[0];
+        assert_eq!(thread.comments.len(), 2, "{scenario}");
+        assert_eq!(thread.comments[1].submission, submission, "{scenario}");
+        assert_eq!(thread.replies, replies, "{scenario}");
+        session.stop(PLENTY);
+    }
+
+    let (folders, _folder) = seeded_pr("replay-thread-null", vec![], vec![]);
+    let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
+    let target = single_target();
+    let place = new_thread_place(&target);
+    draft_new_thread(&folders, &target, "Looks good", 1);
+    let dir = recordings().join("pr-1173").join("thread-null");
+    let (board, changes) = changes_board();
+    let session = Session::start(
+        board,
+        Ok(folders),
+        reaching(access(ReplayedWrites(Replayer::new(dir)))),
+        HOURLY,
+    );
+
+    let problem = send_new_thread(&session, &target, ("Looks good", 1), sent_at).unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::QueryRefused);
+    assert_eq!(problem.message, "GitHub returned no review thread.");
+    assert_eq!(
+        saved_text(&session, &place).unwrap().state,
+        UnsentState::Draft {
+            body: "Looks good".to_owned(),
+            not_sent: false,
+        }
+    );
+    assert_eq!(
+        gcmon_write_marks(&session),
+        (Some(earlier), true, Some(earlier), Some(flagged))
+    );
+    assert!(changes.try_recv().is_err());
+    session.stop(PLENTY);
+
+    let (folders, _folder) = seeded_pr(
+        "replay-reply-null",
+        vec![submitted_review(vec![thread_line(
+            THREAD,
+            Submission::Submitted,
+        )])],
+        vec![],
+    );
+    let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
+    let place = reply_place(THREAD);
+    draft_reply(&folders, THREAD, "Thanks", 1);
+    let dir = recordings().join("pr-1173").join("reply-null");
+    let (board, changes) = changes_board();
+    let session = Session::start(
+        board,
+        Ok(folders),
+        reaching(access(ReplayedWrites(Replayer::new(dir)))),
+        HOURLY,
+    );
+
+    let problem = send_reply(&session, THREAD, ("Thanks", 1), sent_at).unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::QueryRefused);
+    assert_eq!(problem.message, "GitHub returned no review comment.");
+    assert_eq!(
+        saved_text(&session, &place).unwrap().state,
+        UnsentState::Draft {
+            body: "Thanks".to_owned(),
+            not_sent: false,
+        }
+    );
+    assert_eq!(
+        gcmon_write_marks(&session),
+        (Some(earlier), true, Some(earlier), Some(flagged))
+    );
+    assert!(changes.try_recv().is_err());
+    session.stop(PLENTY);
+}
+
+struct BlockingWrite {
+    inner: Scripted,
+    started: Sender<()>,
+    release: Mutex<Receiver<()>>,
+    blocked: AtomicBool,
+}
+
+impl Transport for BlockingWrite {
+    fn post(&self, token: &Token, request: &Request<'_>) -> Result<Reply, Unreachable> {
+        self.inner.post(token, request)
+    }
+
+    fn write(
+        &self,
+        token: &Token,
+        writable: &WritableRepository,
+        sent: (&crate::github::Write, Selection<'_>),
+    ) -> Result<Reply, Unreachable> {
+        if !self.blocked.swap(true, Ordering::SeqCst) {
+            self.started.send(()).unwrap_or(());
+            let release = self
+                .release
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            release.recv_timeout(WAIT).unwrap_or(());
+        }
+        self.inner.write(token, writable, sent)
+    }
+}
+
+#[test]
+fn a_mixed_side_range_may_have_a_larger_start_line_number() {
+    let mixed = NewThreadTarget::Line {
+        path: PATH.to_owned(),
+        side: Side::Right,
+        line: 5,
+        start: Some(NewThreadStart {
+            side: Side::Left,
+            line: 6,
+        }),
+        head: head(),
+    };
+    assert_eq!(mixed.refusal(), None);
+
+    let reversed = NewThreadTarget::Line {
+        path: PATH.to_owned(),
+        side: Side::Right,
+        line: 5,
+        start: Some(NewThreadStart {
+            side: Side::Right,
+            line: 6,
+        }),
+        head: head(),
+    };
+    assert_eq!(
+        reversed.refusal(),
+        Some("A review thread's range must start at or before its end line.")
+    );
+}
+
+#[test]
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "a test checks each invalid target and the thread of another PR before transport"
+)]
+fn an_invalid_target_or_a_thread_of_another_pr_is_refused_before_transport() {
+    let (folders, _folder) = seeded_pr("review-invalid-target", vec![], vec![]);
+    let store = Store::open(&folders.database()).unwrap();
+    let other = PullRequestContent {
+        conversation: IssueContent {
+            id: Some(NodeId::new("PR_9".to_owned())),
+            ..empty_conversation()
+        },
+        reviews: vec![submitted_review(vec![thread_line(
+            THREAD,
+            Submission::Submitted,
+        )])],
+        earlier_reviews: 0,
+        head: Some(head()),
+        pending: Vec::new(),
+    };
+    store
+        .save_pull_request_content(&gcmon(), 9, (other, hours_ago(1)))
+        .unwrap();
+    store.close();
+    let target = single_target();
+    draft_new_thread(&folders, &target, "Looks good", 1);
+    draft_reply(&folders, THREAD, "Thanks", 1);
+    let (session, changes, asked) = write_session(folders, vec![signed_in()]);
+
+    for (invalid, expected) in [
+        (
+            NewThreadTarget::Line {
+                path: String::new(),
+                side: Side::Right,
+                line: 1,
+                start: None,
+                head: head(),
+            },
+            "A review thread needs a file path.",
+        ),
+        (
+            NewThreadTarget::Line {
+                path: PATH.to_owned(),
+                side: Side::Right,
+                line: 0,
+                start: None,
+                head: head(),
+            },
+            "A review thread's line must be between 1 and 2147483647.",
+        ),
+        (
+            NewThreadTarget::Line {
+                path: PATH.to_owned(),
+                side: Side::Right,
+                line: 5,
+                start: Some(NewThreadStart {
+                    side: Side::Right,
+                    line: 6,
+                }),
+                head: head(),
+            },
+            "A review thread's range must start at or before its end line.",
+        ),
+        (
+            NewThreadTarget::Line {
+                path: PATH.to_owned(),
+                side: Side::Right,
+                line: 5,
+                start: Some(NewThreadStart {
+                    side: Side::Left,
+                    line: 0,
+                }),
+                head: head(),
+            },
+            "A review thread's start line must be between 1 and 2147483647.",
+        ),
+    ] {
+        let problem =
+            send_new_thread(&session, &invalid, ("Looks good", 1), hours_ago(1)).unwrap_err();
+        assert_eq!(problem.kind, ErrorKind::QueryRefused);
+        assert_eq!(problem.message, expected);
+    }
+    let problem = send_reply(&session, THREAD, ("Thanks", 1), hours_ago(1)).unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::Conflict);
+    assert_eq!(
+        problem.message,
+        "Tsugiki hasn't read this review thread from GitHub yet. Open the PR again, and try once it has."
+    );
+
+    assert!(changes.try_recv().is_err());
+    let asked = written_operations(&asked);
+    assert_eq!(
+        asked
+            .iter()
+            .map(|(operation, _)| operation.as_str())
+            .collect::<Vec<_>>(),
+        ["Viewer"]
+    );
+    let saved = saved_text(&session, &new_thread_place(&target)).unwrap();
+    assert_eq!(saved.revision, UnsentRevision::new(1));
+    assert!(matches!(saved.state, UnsentState::Draft { .. }));
+    let saved_reply = saved_text(&session, &reply_place(THREAD)).unwrap();
+    assert_eq!(saved_reply.revision, UnsentRevision::new(1));
+    assert!(matches!(saved_reply.state, UnsentState::Draft { .. }));
+    session.stop(PLENTY);
+}

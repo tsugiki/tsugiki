@@ -22,7 +22,9 @@ use tsugiki_core::definitions::{Answer, Index, ServerName, SymbolOccurrence, Wai
 use tsugiki_core::diff::{DiffRow, HeadLine};
 use tsugiki_core::error::{Error, ErrorKind};
 use tsugiki_core::facts::activity::{ActionHistory, ActionHistoryPage, ShowMuted};
-use tsugiki_core::facts::pull_request_content::{ThreadAction, ThreadId, ViewedAction};
+use tsugiki_core::facts::pull_request_content::{
+    NewThreadTarget, ThreadAction, ThreadId, ViewedAction,
+};
 use tsugiki_core::facts::unsent::{UnsentKey, UnsentRevision};
 use tsugiki_core::filters::{FilterName, FilterQuery};
 use tsugiki_core::highlight::Span;
@@ -123,6 +125,66 @@ pub(crate) async fn post_comment(
         calls.post_comment(
             (RepositoryName::parse(&repository)?, number),
             (body, revision, submitted_at, close),
+            Some(tell_checking(checking)),
+        )
+    })
+    .await?;
+    Ok(submitted_at)
+}
+
+#[derive(serde::Deserialize, specta::Type)]
+pub(crate) struct ReviewThreadInput {
+    repository: RepositoryName,
+    number: u32,
+    target: NewThreadTarget,
+    body: String,
+    revision: UnsentRevision,
+}
+
+/// Starts a new review thread and waits for GitHub and the Store off the window's thread.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn post_review_thread(
+    input: ReviewThreadInput,
+    checking: Channel<bool>,
+    calls: State<'_, Calls>,
+) -> Result<SubmittedAt, Error> {
+    let submitted_at = SubmittedAt::now();
+    let calls = calls.inner().clone();
+    check_aside(move || {
+        calls.post_review_thread(
+            (input.repository, input.number),
+            (input.target, input.body, input.revision, submitted_at),
+            Some(tell_checking(checking)),
+        )
+    })
+    .await?;
+    Ok(submitted_at)
+}
+
+#[derive(serde::Deserialize, specta::Type)]
+pub(crate) struct ReviewThreadReplyInput {
+    repository: RepositoryName,
+    number: u32,
+    thread: ThreadId,
+    body: String,
+    revision: UnsentRevision,
+}
+
+/// Replies in an existing review thread and waits for GitHub and the Store off the window's thread.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn reply_to_review_thread(
+    input: ReviewThreadReplyInput,
+    checking: Channel<bool>,
+    calls: State<'_, Calls>,
+) -> Result<SubmittedAt, Error> {
+    let submitted_at = SubmittedAt::now();
+    let calls = calls.inner().clone();
+    check_aside(move || {
+        calls.reply_to_review_thread(
+            (input.repository, input.number),
+            (input.thread, input.body, input.revision, submitted_at),
             Some(tell_checking(checking)),
         )
     })

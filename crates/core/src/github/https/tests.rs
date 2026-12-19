@@ -3,12 +3,17 @@ use std::borrow::Cow;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 use tsugiki_token::testing::refusal;
-use tsugiki_token::{NodeId as TokenNodeId, Write};
+use tsugiki_token::{
+    DiffSide as TokenSide, NodeId as TokenNodeId, ReviewLine as TokenLine,
+    ReviewThreadTarget as TokenTarget, Write,
+};
 
 use super::*;
 use crate::error::{Error, ErrorKind};
 use crate::github::issue_content::ADDED_COMMENT;
-use crate::github::pull_request_content::{FILE_VIEWED, THREAD_STATE};
+use crate::github::pull_request_content::{
+    ADDED_REVIEW_REPLY, ADDED_REVIEW_THREAD, FILE_VIEWED, THREAD_STATE,
+};
 use crate::github::testing::a_comment;
 use crate::token::WriteScope;
 
@@ -67,6 +72,7 @@ fn each_recorded_request_passes_the_token_crates_check_for_its_operation() {
     let thread = TokenNodeId::new("PRRT_1".to_owned());
     let pull_request = TokenNodeId::new("PR_1".to_owned());
     let path = "test-fixture.txt".to_owned();
+    let body = "A review comment.".to_owned();
     let writes = [
         (a_comment(), ADDED_COMMENT),
         (
@@ -75,7 +81,12 @@ fn each_recorded_request_passes_the_token_crates_check_for_its_operation() {
             },
             THREAD_STATE,
         ),
-        (Write::UnresolveReviewThread { thread }, THREAD_STATE),
+        (
+            Write::UnresolveReviewThread {
+                thread: thread.clone(),
+            },
+            THREAD_STATE,
+        ),
         (
             Write::MarkFileAsViewed {
                 pull_request: pull_request.clone(),
@@ -84,8 +95,36 @@ fn each_recorded_request_passes_the_token_crates_check_for_its_operation() {
             FILE_VIEWED,
         ),
         (
-            Write::UnmarkFileAsViewed { pull_request, path },
+            Write::UnmarkFileAsViewed {
+                pull_request,
+                path: path.clone(),
+            },
             FILE_VIEWED,
+        ),
+        (
+            Write::AddPullRequestReviewThread {
+                pull_request: TokenNodeId::new("PR_1".to_owned()),
+                target: TokenTarget::Line {
+                    path: path.clone(),
+                    start: Some(TokenLine {
+                        side: TokenSide::Left,
+                        line: 1,
+                    }),
+                    end: TokenLine {
+                        side: TokenSide::Right,
+                        line: 2,
+                    },
+                },
+                body: body.clone(),
+            },
+            ADDED_REVIEW_THREAD,
+        ),
+        (
+            Write::AddPullRequestReviewThreadReply {
+                thread: thread.clone(),
+                body: body.clone(),
+            },
+            ADDED_REVIEW_REPLY,
         ),
     ]
     .map(|(write, selection)| {

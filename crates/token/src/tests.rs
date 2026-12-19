@@ -568,6 +568,136 @@ fn viewed_mutations_use_githubs_schema() {
 }
 
 #[test]
+fn review_thread_mutations_use_githubs_schema() {
+    let schema: Value = serde_json::from_str(include_str!("tests/close-schema.json")).unwrap();
+    let pull_request = NodeId::new("PR_1".to_owned());
+    let thread = NodeId::new("PRRT_1".to_owned());
+    let selection = Selection {
+        payload: "{ thread { id } }",
+        fragments: "",
+    };
+    let side = DiffSide::Right;
+    let left = DiffSide::Left;
+    for (write, operation, input, field, schema_input, expected) in [
+        (
+            Write::AddPullRequestReviewThread {
+                pull_request: pull_request.clone(),
+                target: ReviewThreadTarget::Line {
+                    path: "src/lib.rs".to_owned(),
+                    start: None,
+                    end: ReviewLine { side, line: 12 },
+                },
+                body: "Looks good".to_owned(),
+            },
+            "AddPullRequestReviewThread",
+            "AddPullRequestReviewThreadInput",
+            "addPullRequestReviewThread",
+            "addReviewThreadInput",
+            serde_json::json!({
+                "pullRequestId": pull_request,
+                "path": "src/lib.rs",
+                "body": "Looks good",
+                "line": 12,
+                "side": schema["diffSides"][1],
+            }),
+        ),
+        (
+            Write::AddPullRequestReviewThread {
+                pull_request: pull_request.clone(),
+                target: ReviewThreadTarget::Line {
+                    path: "src/lib.rs".to_owned(),
+                    start: Some(ReviewLine {
+                        side: left,
+                        line: 10,
+                    }),
+                    end: ReviewLine { side, line: 12 },
+                },
+                body: "Looks good".to_owned(),
+            },
+            "AddPullRequestReviewThread",
+            "AddPullRequestReviewThreadInput",
+            "addPullRequestReviewThread",
+            "addReviewThreadInput",
+            serde_json::json!({
+                "pullRequestId": pull_request,
+                "path": "src/lib.rs",
+                "body": "Looks good",
+                "line": 12,
+                "side": schema["diffSides"][1],
+                "startLine": 10,
+                "startSide": schema["diffSides"][0],
+            }),
+        ),
+        (
+            Write::AddPullRequestReviewThread {
+                pull_request: pull_request.clone(),
+                target: ReviewThreadTarget::File {
+                    path: "src/lib.rs".to_owned(),
+                },
+                body: "Looks good".to_owned(),
+            },
+            "AddPullRequestReviewThread",
+            "AddPullRequestReviewThreadInput",
+            "addPullRequestReviewThread",
+            "addReviewThreadInput",
+            serde_json::json!({
+                "pullRequestId": pull_request,
+                "path": "src/lib.rs",
+                "body": "Looks good",
+                "subjectType": schema["threadSubjectTypes"][1],
+            }),
+        ),
+        (
+            Write::AddPullRequestReviewThreadReply {
+                thread: thread.clone(),
+                body: "Thanks".to_owned(),
+            },
+            "AddPullRequestReviewThreadReply",
+            "AddPullRequestReviewThreadReplyInput",
+            "addPullRequestReviewThreadReply",
+            "addReviewThreadReplyInput",
+            serde_json::json!({
+                "pullRequestReviewThreadId": thread,
+                "body": "Thanks",
+            }),
+        ),
+    ] {
+        assert_eq!(write.operation(), operation);
+        let variables = write.variables();
+        assert_eq!(variables["input"], expected);
+        assert!(
+            variables["input"].get("pullRequestReviewId").is_none(),
+            "the write names no review"
+        );
+        for (field_name, value) in expected.as_object().unwrap() {
+            let kind = &schema[schema_input][field_name];
+            assert_ne!(kind, &Value::Null, "{schema_input}.{field_name}");
+            if let Some(enum_values) = kind.as_str().and_then(|kind| schema.get(kind)) {
+                assert!(
+                    enum_values.as_array().unwrap().contains(value),
+                    "{schema_input}.{field_name}: {value}"
+                );
+            }
+        }
+        assert_eq!(
+            write.query(selection).unwrap(),
+            format!(
+                "mutation {operation}($input: {input}!) {{ {field}(input: $input) \
+                 {{ thread {{ id }} }} }}"
+            )
+        );
+    }
+    assert_eq!(
+        schema["addReviewThreadPayload"]["thread"],
+        "PullRequestReviewThread"
+    );
+    assert_eq!(
+        schema["addReviewThreadReplyPayload"]["comment"],
+        "PullRequestReviewComment"
+    );
+}
+
+#[test]
 fn a_selection_with_no_fragments_goes_out() {
     let selection = Selection {
         payload: "{ clientMutationId }",

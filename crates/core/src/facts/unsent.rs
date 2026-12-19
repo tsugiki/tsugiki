@@ -4,8 +4,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use time::OffsetDateTime;
 
-use crate::facts::CommitSha;
-use crate::facts::pull_request_content::{Side, ThreadId};
+use crate::facts::pull_request_content::{NewThreadTarget, ThreadId};
 use crate::facts::pull_requests::NodeId;
 use crate::login::Login;
 use crate::repository::RepositoryName;
@@ -71,6 +70,20 @@ impl UnsentKey {
             place: UnsentPlace::Conversation { number },
         }
     }
+
+    pub fn reply(repository: RepositoryName, number: u32, thread: ThreadId) -> Self {
+        Self {
+            repository,
+            place: UnsentPlace::Reply { number, thread },
+        }
+    }
+
+    pub fn new_thread(repository: RepositoryName, number: u32, target: NewThreadTarget) -> Self {
+        Self {
+            repository,
+            place: UnsentPlace::NewThread { number, target },
+        }
+    }
 }
 
 /// The composer within a Repository that owns an Unsent text entry (#394).
@@ -79,16 +92,12 @@ impl UnsentKey {
 pub enum UnsentPlace {
     /// An Issue's or PR's Conversation comment box.
     Conversation { number: u32 },
-    /// A reply to an existing review thread.
-    Reply { thread: ThreadId },
-    /// A new review thread placed on a line or line range of a diff at `head`.
+    /// A reply to an existing review thread on PR `number`.
+    Reply { number: u32, thread: ThreadId },
+    /// A new review thread placed on PR `number` at `target`.
     NewThread {
-        path: String,
-        side: Side,
-        line: u32,
-        start_line: Option<u32>,
-        #[specta(type = String)]
-        head: CommitSha,
+        number: u32,
+        target: NewThreadTarget,
     },
     /// An edit in progress on a draft comment in the user's Pending review.
     DraftEdit { draft: DraftId },

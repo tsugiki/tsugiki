@@ -1,0 +1,48 @@
+{
+  "body": {
+    "data": {
+      "addPullRequestReviewThread": {
+        "thread": {
+          "comments": {
+            "nodes": [
+              {
+                "author": {
+                  "login": "octocat"
+                },
+                "bodyHTML": "<p dir=\"auto\">Fixture thread on a file.</p>",
+                "bodyText": "Fixture thread on a file.",
+                "createdAt": "2026-12-19T16:08:40Z",
+                "diffHunk": "",
+                "fullDatabaseId": "4988715567",
+                "isMinimized": false,
+                "minimizedReason": null,
+                "pullRequestReview": {
+                  "id": "PRR_kwDOVfKsgM8AAAABfvIofw",
+                  "state": "PENDING"
+                },
+                "state": "PENDING"
+              }
+            ],
+            "totalCount": 1
+          },
+          "diffSide": "RIGHT",
+          "id": "PRRT_kwDOVfKsgM7GhPGI",
+          "isOutdated": false,
+          "isResolved": false,
+          "line": 1,
+          "originalLine": 1,
+          "path": "test-fixture.txt",
+          "pullRequest": {
+            "headRefOid": "8ca3cddf0d72a1dd64ae9978ab6bad133f24695d"
+          },
+          "subjectType": "FILE",
+          "viewerCanResolve": false,
+          "viewerCanUnresolve": false
+        }
+      }
+    }
+  },
+  "query": "mutation AddPullRequestReviewThread($input: AddPullRequestReviewThreadInput!) { addPullRequestReviewThread(input: $input) { thread { ...ThreadState path line originalLine diffSide subjectType isOutdated pullRequest { headRefOid } comments(first: 100) { totalCount nodes { ...WrittenReviewComment } } } } } fragment ThreadState on PullRequestReviewThread { id isResolved viewerCanResolve viewerCanUnresolve } fragment WrittenReviewComment on PullRequestReviewComment { fullDatabaseId state pullRequestReview { id state } author { login } createdAt bodyHTML bodyText isMinimized minimizedReason diffHunk }",
+  "reset": 1797698638,
+  "status": 200
+}

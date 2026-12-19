@@ -13,5 +13,25 @@
   "unresolveThreadInput": { "threadId": "ID!" },
   "markFileViewedInput": { "pullRequestId": "ID!", "path": "String!" },
   "unmarkFileViewedInput": { "pullRequestId": "ID!", "path": "String!" },
-  "fileViewedPayload": { "pullRequest": "PullRequest" }
+  "fileViewedPayload": { "pullRequest": "PullRequest" },
+  "addReviewThreadInput": {
+    "pullRequestId": "ID",
+    "pullRequestReviewId": "ID",
+    "path": "String",
+    "body": "String!",
+    "line": "Int",
+    "side": "DiffSide",
+    "startLine": "Int",
+    "startSide": "DiffSide",
+    "subjectType": "PullRequestReviewThreadSubjectType"
+  },
+  "diffSides": ["LEFT", "RIGHT"],
+  "threadSubjectTypes": ["LINE", "FILE"],
+  "addReviewThreadPayload": { "thread": "PullRequestReviewThread" },
+  "addReviewThreadReplyInput": {
+    "pullRequestReviewId": "ID",
+    "pullRequestReviewThreadId": "ID!",
+    "body": "String!"
+  },
+  "addReviewThreadReplyPayload": { "comment": "PullRequestReviewComment" }
 }

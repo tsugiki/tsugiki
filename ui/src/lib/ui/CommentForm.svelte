@@ -185,6 +185,9 @@
 
   .composer {
     display: grid;
+    /* The column can shrink below the textarea's own width, so a narrow side-by-side column holds it
+       (#406). */
+    grid-template-columns: minmax(0, 1fr);
     gap: 6px;
     margin: 6px 12px 6px 96px;
     padding: 8px 10px;
@@ -226,6 +229,7 @@
 
   .actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
     gap: 12px;
     margin-top: 8px;

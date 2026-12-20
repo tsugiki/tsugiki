@@ -54,6 +54,7 @@ fn thread_line(
             },
         }],
         hunk: None,
+        line_check: None,
     }
 }
 

@@ -50,6 +50,10 @@ fn each_mark_on_a_thread_keeps_its_text() {
     assert_eq!(stored_texts(Side::ALL), ["LEFT", "RIGHT"]);
     assert_eq!(stored_texts(Submission::ALL), ["submitted", "pending"]);
     assert_eq!(
+        stored_texts(DraftLineCheck::ALL),
+        ["check_its_line", "pending"]
+    );
+    assert_eq!(
         stored_texts(Viewed::ALL),
         ["viewed", "unviewed", "changed_since_viewed"]
     );

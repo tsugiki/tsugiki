@@ -319,10 +319,12 @@ pub(crate) fn validate_review_target(target: &NewThreadTarget) -> Result<(), Err
 }
 
 /// Sends a new review thread at `target` and gives GitHub's facts once it accepts. An invalid local target
-/// is refused before transport.
+/// is refused before transport. `before_send` runs after local checks pass and before transport accepts the
+/// mutation.
 pub(super) fn post_review_thread(
     env: &mut WriteEnv<'_>,
     (item, target, body): (&Item, &NewThreadTarget, &str),
+    before_send: impl FnOnce(&NodeId, OffsetDateTime) -> Result<(), Error>,
 ) -> Result<AcceptedReviewWrite, SendFailure> {
     validate_review_target(target).map_err(SendFailure::BeforeSend)?;
     let item_write = ItemWrite {
@@ -339,7 +341,7 @@ pub(super) fn post_review_thread(
         number: item.number,
     };
     let sent = env.github.asking(asked, || {
-        send_with::<AddedReviewThreadAnswer>(env, item_write, |_, _| Ok(()), |_, _| {})
+        send_with::<AddedReviewThreadAnswer>(env, item_write, before_send, |_, _| {})
     })?;
     sent.answer.accepted().map_err(SendFailure::Refused)
 }
@@ -800,8 +802,8 @@ pub fn record_fixture_review_thread(
             reader: &reader,
             board: &mut board,
         };
-        let accepted =
-            post_review_thread(&mut env, (&item, &target, body)).map_err(SendFailure::problem)?;
+        let accepted = post_review_thread(&mut env, (&item, &target, body), |_, _| Ok(()))
+            .map_err(SendFailure::problem)?;
         let place = UnsentPlace::NewThread {
             number: item.number,
             target,

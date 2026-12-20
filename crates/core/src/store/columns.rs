@@ -14,7 +14,7 @@ use crate::facts::issues::IssueState;
 use crate::facts::labels::Label;
 use crate::facts::patch_ids::PatchId;
 use crate::facts::pull_request_content::{
-    Anchor, Resolution, ReviewId, Side, Submission, ThreadCommentId, Viewed,
+    Anchor, DraftLineCheck, Resolution, ReviewId, Side, Submission, ThreadCommentId, Viewed,
 };
 use crate::facts::pull_requests::{CiState, Mergeable, NodeId, PrState, ReviewState};
 use crate::facts::unsent::{CloseAction, UnsentPlace, UnsentRevision};
@@ -445,6 +445,11 @@ text_column!(Side {
 
 text_column!(Submission {
     Submitted => "submitted",
+    Pending => "pending",
+});
+
+text_column!(DraftLineCheck {
+    CheckItsLine => "check_its_line",
     Pending => "pending",
 });
 

@@ -76,6 +76,7 @@ fn thread(id: &str, path: &str, side: Side, line: u32) -> ThreadLine {
         },
         comments: vec![comment(None)],
         hunk: DiffHunk::parse("@@ -1,2 +1,2 @@\n x = 1\n-y = 2\n+y = 3"),
+        line_check: None,
     }
 }
 

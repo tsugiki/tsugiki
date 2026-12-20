@@ -15,6 +15,7 @@ use specta::Type;
 
 use crate::error::{Error, ErrorKind};
 use crate::facts::CommitSha;
+use crate::facts::pull_request_content::Side;
 use crate::github::live;
 use crate::repository::RepositoryName;
 
@@ -397,6 +398,21 @@ fn note(rows: &mut Vec<DiffRow>, text: &str) {
     rows.push(DiffRow::Note {
         text: text.to_owned(),
     });
+}
+
+/// The row among `rows` that shows line `line` of `side`, if one does.
+pub(crate) fn row_of(diff: &Diff, rows: Range<u32>, side: Side, line: u32) -> Option<u32> {
+    let start = rows.start;
+    let found = diff.rows(rows).iter().position(|row| match row {
+        DiffRow::Context { old, new, .. } => match side {
+            Side::Left => *old == line,
+            Side::Right => *new == line,
+        },
+        DiffRow::Added { new, .. } => side == Side::Right && *new == line,
+        DiffRow::Removed { old, .. } => side == Side::Left && *old == line,
+        DiffRow::File { .. } | DiffRow::Hunk { .. } | DiffRow::Note { .. } => false,
+    })?;
+    start.checked_add(u32::try_from(found).ok()?)
 }
 
 /// The first old and new line numbers of a hunk, from its header `@@ -12,7 +12,8 @@ def f():`.
@@ -846,12 +862,14 @@ impl Diffs {
 }
 
 pub use find::{Found, MOST_MATCHES, Match};
+pub(crate) use remap::{Remap, remap_new_thread};
 pub use tree::{FileNotes, FileTree, TreeRow};
 
 mod find;
 mod highlighter;
 mod news;
 mod patch_ids;
+mod remap;
 mod tree;
 
 #[cfg(test)]

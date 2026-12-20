@@ -5,10 +5,10 @@
 use serde::Serialize;
 use specta::Type;
 
-use crate::diff::{Diff, DiffFile, DiffRow, FileNotes};
+use crate::diff::{Diff, DiffFile, FileNotes, row_of};
 use crate::facts::pull_request_content::{
-    Anchor, CodeRow, DiffHunk, Resolution, Side, Subject, Submission, ThreadAction, ThreadComment,
-    ThreadId, ThreadLine,
+    Anchor, CodeRow, DiffHunk, DraftLineCheck, Resolution, Side, Subject, Submission, ThreadAction,
+    ThreadComment, ThreadId, ThreadLine,
 };
 use crate::highlight::{Language, Parsed, Span};
 
@@ -26,6 +26,8 @@ pub struct DiffThread {
     pub comments: Vec<ThreadComment>,
     /// The count of later comments that only GitHub holds.
     pub later_comments: u32,
+    /// The result of checking a draft's line after the PR head moved while GitHub placed it (#401).
+    pub line_check: Option<DraftLineCheck>,
 }
 
 /// Where Files shows a thread. A file is named by its place among the diff's files.
@@ -94,6 +96,7 @@ pub(super) fn place<'a>(
                 action: thread.action,
                 comments: thread.comments.clone(),
                 later_comments: thread.later_comments(),
+                line_check: thread.line_check,
             };
             (order, shown)
         })
@@ -180,26 +183,6 @@ fn placement(diff: &Diff, thread: &ThreadLine) -> (Order, Placement) {
         side,
     };
     ((row, rank, head_line, String::new()), at)
-}
-
-/// The row among `rows` that shows line `line` of `side`, if one does.
-pub(super) fn row_of(
-    diff: &Diff,
-    rows: std::ops::Range<u32>,
-    side: Side,
-    line: u32,
-) -> Option<u32> {
-    let start = rows.start;
-    let found = diff.rows(rows).iter().position(|row| match row {
-        DiffRow::Context { old, new, .. } => match side {
-            Side::Left => *old == line,
-            Side::Right => *new == line,
-        },
-        DiffRow::Added { new, .. } => side == Side::Right && *new == line,
-        DiffRow::Removed { old, .. } => side == Side::Left && *old == line,
-        DiffRow::File { .. } | DiffRow::Hunk { .. } | DiffRow::Note { .. } => false,
-    })?;
-    start.checked_add(u32::try_from(found).ok()?)
 }
 
 /// The gap or the end of `file` that holds line `line` of `side`, which no hunk shows: the row a thread

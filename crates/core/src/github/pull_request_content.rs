@@ -544,6 +544,7 @@ impl ThreadWire {
             subject,
             comments,
             hunk,
+            line_check: None,
         };
         let head = pull_request.and_then(|head| CommitSha::parse(&head.head_ref_oid));
         Some(ParsedThread {

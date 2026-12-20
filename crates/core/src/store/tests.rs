@@ -7,14 +7,17 @@ use super::*;
 use crate::facts::CommitSha;
 use crate::facts::activity::ItemActivity;
 use crate::facts::filters::FilterProblem;
-use crate::facts::issue_content::Comment;
+use crate::facts::issue_content::{Comment, IssueContent};
 use crate::facts::issues::IssueState;
 use crate::facts::pull_request_content::{
-    Anchor, DiffHunk, Opening, Resolution, Review, ReviewId, Side, Subject, Submission,
-    ThreadAction, ThreadComment, ThreadCommentId, ThreadId, ThreadLine, ThreadPermissions,
+    Anchor, DiffHunk, Opening, PullRequestContent, Resolution, Review, ReviewId, Side, Subject,
+    Submission, ThreadAction, ThreadComment, ThreadCommentId, ThreadId, ThreadLine,
+    ThreadPermissions,
 };
-use crate::facts::pull_requests::{CiState, LatestReview, OffDefault, PrState, ReviewState};
-use crate::testing::{cpython, issue_facts, pr_facts};
+use crate::facts::pull_requests::{
+    CiState, LatestReview, NodeId, OffDefault, PrState, PullRequestFacts, ReviewState,
+};
+use crate::testing::{cpython, empty_conversation, issue_facts, pr_facts, sha_of};
 use time::OffsetDateTime;
 
 #[test]
@@ -308,6 +311,7 @@ fn view_statements(connection: &mut Connection) -> Vec<String> {
                 submission: Submission::Submitted,
             }],
             hunk: None,
+            line_check: None,
         }],
     };
     // The user's draft, on a line, with the code it was written against.
@@ -338,6 +342,7 @@ fn view_statements(connection: &mut Connection) -> Vec<String> {
             submission: Submission::Pending,
         }],
         hunk: DiffHunk::parse("@@ -1,2 +1,2 @@\n x\n+y"),
+        line_check: None,
     };
     // The user's own Review, whose commit and the head the Stale review check compares.
     let mine = Review {
@@ -552,7 +557,7 @@ fn a_row_for_an_item_the_store_doesnt_hold_is_refused() {
             "INSERT INTO issue_comments VALUES ('python/cpython', 7, 0, 'someone', 0, '<p>Hi</p>', NULL, 1)",
             "INSERT INTO pr_reviews VALUES ('python/cpython', 1, 0, 'someone', 'APPROVED', NULL, 0, '', NULL, 1)",
             "INSERT INTO review_threads VALUES ('python/cpython', 1, 0, 0, 'T1', 'a.py', 1, 'RIGHT', 1, 'Hm', NULL, 0,
-                                                'open', 'current', NULL, 0, 0)",
+                                                'open', 'current', NULL, 0, 0, NULL)",
             "INSERT INTO review_thread_comments VALUES ('python/cpython', 1, 0, 0, 0, 'someone', 0, '<p>Hm</p>', NULL,
                                                         'submitted', 1)",
         ];
@@ -694,4 +699,53 @@ fn a_placeholder_pr_updated_since_the_last_sync_may_have_opened() {
             .any(|pr| pr.number == 9)
     );
     store.close();
+}
+
+#[test]
+fn pull_request_head_falls_back_to_its_conversation_head() {
+    let (path, _folder) = temp_database("head-fallback");
+    let (to_open, reader) = reader();
+    let store = Store::open(&path).unwrap();
+    let open = to_open.open(&path).unwrap();
+    let repository = cpython();
+    let content = PullRequestContent {
+        conversation: IssueContent {
+            id: Some(NodeId::new("PR_8".to_owned())),
+            ..empty_conversation()
+        },
+        reviews: Vec::new(),
+        earlier_reviews: 0,
+        head: Some(sha_of('a')),
+        pending: Vec::new(),
+    };
+    store
+        .save_pull_request_content(&repository, 8, (content, OffsetDateTime::UNIX_EPOCH))
+        .unwrap();
+    let facts = PullRequestFacts {
+        head: None,
+        target_branch: "main".to_owned(),
+        ..pr_facts(8)
+    };
+    store.save_pull_requests(&repository, vec![facts]).unwrap();
+
+    let stored = reader.pull_request_head(&repository, 8).unwrap().unwrap();
+
+    assert_eq!(stored.head, Some(sha_of('a')));
+    assert_eq!(stored.target_branch.as_deref(), Some("main"));
+    open.close();
+    store.close();
+}
+
+#[test]
+fn a_store_handle_reports_a_closed_store() {
+    let (path, _folder) = temp_database("handle-closed");
+    let store = Store::open(&path).unwrap();
+    let handle = store.handle();
+    store.close();
+
+    let problem = handle
+        .set_review_line_check((&cpython(), 8), &ThreadId::new("PRRT_1"), None)
+        .unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::Internal);
 }

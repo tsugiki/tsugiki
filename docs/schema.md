@@ -134,6 +134,7 @@ erDiagram
         TEXT diff_hunk "nullable"
         INTEGER can_resolve
         INTEGER can_unresolve
+        TEXT line_check "nullable"
     }
     review_thread_comments {
         TEXT repository PK, FK

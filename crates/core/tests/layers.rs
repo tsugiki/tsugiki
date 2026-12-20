@@ -354,9 +354,11 @@ const LAYERS: &[Layer] = &[
     Layer {
         module: "fetching",
         uses: &[
+            "diff",
             "error",
             "facts",
             "filters",
+            "folders",
             "login",
             "mirror",
             "mirror_source",
@@ -364,6 +366,7 @@ const LAYERS: &[Layer] = &[
             "repository",
             "repository_settings",
             "status",
+            "store",
             "work",
             "workbench",
         ],
@@ -372,7 +375,9 @@ const LAYERS: &[Layer] = &[
               above can take them. A Mark Seen names what `work` marks, and Mute author the `login` it \
               mutes. A PR whose Conversation read failed keeps the `status` failure, for its Files tab. An \
               action carries the `Asked`, the number and the `workbench` view the core answers with. A saved \
-              Filter's first search carries the `filters` query it searches.",
+              Filter's first search carries the `filters` query it searches. A new review thread's line is \
+              mapped to the PR's latest stored head through `diff`, `folders` and `store`, and checked after \
+              GitHub places it.",
     },
     Layer {
         module: "sync",

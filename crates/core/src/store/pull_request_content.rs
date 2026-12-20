@@ -12,8 +12,9 @@ use super::{activity, issue_content, pull_requests, sync_state, unsent};
 use crate::facts::CommitSha;
 use crate::facts::issue_content::Comment;
 use crate::facts::pull_request_content::{
-    AcceptedReviewWrite, DiffHunk, Opening, PullRequestContent, Review, Side, Subject, Submission,
-    ThreadComment, ThreadId, ThreadLine, ThreadPermissions, ThreadState, Viewed, ViewedSnapshot,
+    AcceptedReviewWrite, DiffHunk, DraftLineCheck, Opening, PullRequestContent, Review, Side,
+    Subject, Submission, ThreadComment, ThreadId, ThreadLine, ThreadPermissions, ThreadState,
+    Viewed, ViewedSnapshot,
 };
 use crate::facts::pull_requests::{MergeObservation, PrHead, ReviewState, ReviewedCommit};
 use crate::facts::unsent::{UnsentPlace, UnsentRevision};
@@ -136,6 +137,11 @@ pub(super) const VIEWED_FILES: &str = "
         PRIMARY KEY (repository, number, path),
         FOREIGN KEY (repository, number) REFERENCES pr_viewed (repository, number)
     ) WITHOUT ROWID;
+";
+
+/// The result of checking a new draft's line after the PR head moved while GitHub placed it (#401).
+pub(super) const LINE_CHECK: &str = "
+    ALTER TABLE review_threads ADD COLUMN line_check TEXT;
 ";
 
 /// Replaces PR `number`'s Viewed snapshot with `snapshot` in one transaction, and clears the read-ahead
@@ -262,6 +268,7 @@ fn save_reviews_in(
     content: &PullRequestContent,
 ) -> rusqlite::Result<()> {
     let asked = named_params! { ":repository": repository, ":number": number };
+    let mut checks = read_line_checks(transaction, repository, number)?;
     transaction.execute(
         "DELETE FROM review_thread_comments WHERE repository = :repository AND number = :number",
         asked,
@@ -292,7 +299,13 @@ fn save_reviews_in(
         .map(drop)?;
     let mut position = 0_u32;
     for review in &content.reviews {
-        save_review(transaction, repository, (number, position), review)?;
+        let saved = save_review(
+            transaction,
+            (repository, &mut checks),
+            (number, position),
+            review,
+        );
+        saved.map(drop)?;
         position += 1;
     }
     if !content.pending.is_empty() {
@@ -307,9 +320,36 @@ fn save_reviews_in(
             },
         ).map(drop)?;
         let pending = (number, position);
-        save_threads(transaction, repository, pending, &content.pending)?;
+        save_threads(
+            transaction,
+            (repository, &mut checks),
+            pending,
+            &content.pending,
+        )?;
     }
     Ok(())
+}
+
+/// The line check of each thread of PR `number` that has one, by its node ID, before a save replaces them.
+fn read_line_checks(
+    transaction: &Transaction<'_>,
+    repository: &RepositoryName,
+    number: u32,
+) -> rusqlite::Result<BTreeMap<String, DraftLineCheck>> {
+    let asked = named_params! { ":repository": repository, ":number": number };
+    let prepared = transaction.prepare(
+        "SELECT node_id, line_check FROM review_threads
+         WHERE repository = :repository AND number = :number AND line_check IS NOT NULL",
+    );
+    let mut statement = prepared?;
+    let checks = statement.query_map(asked, line_check_in)?;
+    checks.collect()
+}
+
+fn line_check_in(row: &Row<'_>) -> rusqlite::Result<(String, DraftLineCheck)> {
+    let node_id = row.get("node_id")?;
+    let line_check = row.get("line_check")?;
+    Ok((node_id, line_check))
 }
 
 /// The outcome of saving GitHub's accepted review thread write in the store.
@@ -578,7 +618,7 @@ fn stored_head(
 
 fn save_review(
     transaction: &Transaction<'_>,
-    repository: &RepositoryName,
+    (repository, checks): (&RepositoryName, &mut BTreeMap<String, DraftLineCheck>),
     (number, position): (u32, u32),
     review: &Review,
 ) -> rusqlite::Result<()> {
@@ -600,28 +640,41 @@ fn save_review(
             ":hidden": review.hidden,
         },
     ).map(drop)?;
-    save_threads(transaction, repository, (number, position), &review.threads)
+    save_threads(
+        transaction,
+        (repository, &mut *checks),
+        (number, position),
+        &review.threads,
+    )
 }
 
 /// Keeps `threads`, which Review `review` started.
 fn save_threads(
     transaction: &Transaction<'_>,
-    repository: &RepositoryName,
+    (repository, checks): (&RepositoryName, &mut BTreeMap<String, DraftLineCheck>),
     (number, review): (u32, u32),
     threads: &[ThreadLine],
 ) -> rusqlite::Result<()> {
     for (at, thread) in (0_u32..).zip(threads) {
-        save_thread(transaction, repository, (number, review, at), thread)?;
+        save_thread(
+            transaction,
+            (repository, &mut *checks),
+            (number, review, at),
+            thread,
+        )?;
     }
     Ok(())
 }
 
 fn save_thread(
     transaction: &Transaction<'_>,
-    repository: &RepositoryName,
+    (repository, checks): (&RepositoryName, &mut BTreeMap<String, DraftLineCheck>),
     (number, review, position): (u32, u32, u32),
     thread: &ThreadLine,
 ) -> rusqlite::Result<()> {
+    let line_check = thread
+        .line_check
+        .or_else(|| checks.remove(thread.id.as_str()));
     let (words, hidden) = match &thread.opening {
         Opening::Words { words } => (Some(words), None),
         Opening::Hidden { reason } => (None, Some(reason)),
@@ -637,10 +690,10 @@ fn save_thread(
     transaction.execute(
         "INSERT INTO review_threads (repository, number, review, position, node_id, path, side, line,
                                      original_line, words, hidden, replies, resolution, anchor, diff_hunk,
-                                     can_resolve, can_unresolve)
+                                     can_resolve, can_unresolve, line_check)
          VALUES (:repository, :number, :review, :position, :node_id, :path, :side, :line, :original,
                  :words, :hidden, :replies, :resolution, :anchor, :diff_hunk, :can_resolve,
-                 :can_unresolve)",
+                 :can_unresolve, :line_check)",
         named_params! {
             ":repository": repository,
             ":number": number,
@@ -659,6 +712,7 @@ fn save_thread(
             ":diff_hunk": thread.hunk.as_ref().map(DiffHunk::as_str),
             ":can_resolve": thread.permissions.can_resolve,
             ":can_unresolve": thread.permissions.can_unresolve,
+            ":line_check": line_check,
         },
     ).map(drop)?;
     for (
@@ -744,6 +798,7 @@ fn thread_in(row: &Row<'_>) -> rusqlite::Result<((u32, u32), ThreadLine)> {
             .get_ref("diff_hunk")?
             .as_str_or_null()?
             .and_then(DiffHunk::parse),
+        line_check: row.get("line_check")?,
     };
     Ok(((row.get("review")?, row.get("position")?), thread))
 }
@@ -783,7 +838,7 @@ const SELECT_REVIEWS: &str =
 
 const SELECT_THREADS: &str =
     "SELECT review, position, node_id, path, side, line, original_line, words, hidden, replies, resolution,
-            anchor, diff_hunk, can_resolve, can_unresolve FROM review_threads
+            anchor, diff_hunk, can_resolve, can_unresolve, line_check FROM review_threads
      WHERE repository = :repository AND number = :number ORDER BY review, position";
 
 const SELECT_COMMENTS: &str =
@@ -960,6 +1015,28 @@ pub(super) fn update_viewed(
         sync_state::forget_read_ahead_of(connection, repository, number)?;
     }
     Ok(changed > 0)
+}
+
+/// Replaces thread `thread`'s pending line check of PR `number` with `check`, once a background check
+/// finishes (#401). Gives whether the thread still had a pending check.
+pub(super) fn update_line_check(
+    connection: &Connection,
+    (repository, number): (&RepositoryName, u32),
+    thread: &ThreadId,
+    check: Option<DraftLineCheck>,
+) -> rusqlite::Result<bool> {
+    let updated = connection.execute(
+        "UPDATE review_threads SET line_check = :line_check
+         WHERE repository = :repository AND number = :number AND node_id = :node_id
+           AND line_check = 'pending'",
+        named_params! {
+            ":repository": repository,
+            ":number": number,
+            ":node_id": thread.as_str(),
+            ":line_check": check,
+        },
+    );
+    updated.map(|changed| changed > 0)
 }
 
 #[cfg(test)]

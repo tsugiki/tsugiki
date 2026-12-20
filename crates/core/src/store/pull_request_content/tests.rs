@@ -379,6 +379,7 @@ fn thread(id: &str, resolution: Resolution, permissions: ThreadPermissions) -> T
             submission: Submission::Submitted,
         }],
         hunk: None,
+        line_check: None,
     }
 }
 
@@ -760,6 +761,7 @@ fn returned_thread(id: &str, submission: Submission) -> ThreadLine {
         },
         comments: vec![returned_comment(91, submission, "A note")],
         hunk: None,
+        line_check: None,
     }
 }
 
@@ -1484,5 +1486,77 @@ fn an_accepted_review_write_without_the_pr_or_thread_refuses() {
         )
         .unwrap_err();
     assert_eq!(no_thread.kind, crate::error::ErrorKind::Conflict);
+    db.close();
+}
+
+#[test]
+fn a_reread_of_pending_threads_keeps_their_line_checks() {
+    let db = OpenStore::new("line-check-kept");
+    let mut pending = returned_thread("PRRT_1", Submission::Pending);
+    pending.line_check = Some(DraftLineCheck::CheckItsLine);
+    db.store
+        .save_pull_request_content(
+            &cpython(),
+            1,
+            (with_threads(vec![], vec![pending]), at_second(0)),
+        )
+        .unwrap();
+    let reread = returned_thread("PRRT_1", Submission::Pending);
+    db.store
+        .save_pull_request_content(
+            &cpython(),
+            1,
+            (with_threads(vec![], vec![reread]), at_second(1)),
+        )
+        .unwrap();
+
+    let read = db
+        .reader
+        .pull_request_content(&cpython(), 1)
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(
+        read.pending[0].line_check,
+        Some(DraftLineCheck::CheckItsLine)
+    );
+    db.close();
+}
+
+#[test]
+fn a_pending_line_check_is_replaced_once() {
+    let db = OpenStore::new("line-check-pending");
+    let mut pending = returned_thread("PRRT_1", Submission::Pending);
+    pending.line_check = Some(DraftLineCheck::Pending);
+    db.store
+        .save_pull_request_content(
+            &cpython(),
+            1,
+            (with_threads(vec![], vec![pending]), at_second(0)),
+        )
+        .unwrap();
+    let handle = db.store.handle();
+    let thread = ThreadId::new("PRRT_1");
+
+    assert!(
+        handle
+            .set_review_line_check((&cpython(), 1), &thread, Some(DraftLineCheck::CheckItsLine),)
+            .unwrap()
+    );
+    assert!(
+        !handle
+            .set_review_line_check((&cpython(), 1), &thread, None)
+            .unwrap()
+    );
+    let read = db
+        .reader
+        .pull_request_content(&cpython(), 1)
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(
+        read.pending[0].line_check,
+        Some(DraftLineCheck::CheckItsLine)
+    );
     db.close();
 }

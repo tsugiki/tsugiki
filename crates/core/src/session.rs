@@ -172,10 +172,12 @@ impl Session {
         let shown = board.shown();
         mirrors.size_through(sizes_through(to_github.clone(), shown.clone()));
         let (messages, incoming) = mpsc::channel();
-        let fetching = Fetching::new(messages, mirrors, Headless::default());
+        let (to_open, reader) = store::reader();
+        let mirror_folders = folders.as_ref().ok().cloned();
+        let fetching = Fetching::new(messages, mirrors, Headless::default())
+            .with_review_lines(mirror_folders, reader.clone());
         fetching.hand_patch_ids_to_session();
         let (finishing, finished) = mpsc::channel::<()>();
-        let (to_open, reader) = store::reader();
         let (writer_to_open, unsent_writer) = store::writer();
         let database = Database {
             folders,

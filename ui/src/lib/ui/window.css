@@ -10,6 +10,8 @@
      window.test.ts fails on any other z-index of 10 or more. */
   --layer-overlay: 10;
   --layer-hud: 20;
+  /* A code line's number gutter, which a thread, peek or composer side by side also steps past. */
+  --gutter: 48px;
 }
 
 /* The window doesn't scroll (#619): the screen takes the room above the status bar, and each pane in it
@@ -57,7 +59,7 @@ samp,
 
 .code-lines .number {
   flex: none;
-  width: 48px;
+  width: var(--gutter);
   padding-right: 8px;
   box-sizing: border-box;
   text-align: right;

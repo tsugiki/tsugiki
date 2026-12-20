@@ -96,17 +96,19 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   the original submission time, runs the returned-placement check, and clears the record and submitted
   revision; a completed check with no match clears the record and keeps the submitted text editable with
   “Not sent”. Checks send no mutation.
-- A click on a commentable line number in the Files tab's unified diff opens one new-thread composer below
+- A click on a commentable line number in the Files tab's diff opens one new-thread composer below
   that row, in the diff's layout, so the row takes its space and scrolls with the file. An added or context
   line targets the RIGHT side at the new line, a removed line the LEFT side at the old line, and the target
-  carries the diff head on screen. Expanded hidden lines and the side-by-side view open no composer. The
-  composer sends on its button or `Ctrl+Enter` and shows “Start a review” when the PR has no **Pending
-  review**, or “Add to
-  review” with “joins your Pending review” when one exists, including a Pending review begun on github.com,
-  read from the cached review. Escape or Cancel closes the composer and keeps the text. The text saves as
-  Unsent text scoped to the PR and the line target, so opening the line again restores it after navigation
-  or reload. It shares the body limit and Send stays disabled while empty or over it. Once GitHub accepts
-  it and the Files data refreshes, the pending comment shows in place as the thread card.
+  carries the diff head on screen. Expanded hidden lines open no composer. Side by side, a left number
+  targets LEFT, a right one RIGHT, and a context line's left number counts as RIGHT; the composer opens in
+  its target's column, as a thread does, and switching between the views keeps an open composer and its
+  text. The composer sends on its button or `Ctrl+Enter` and shows “Start a review” when the PR has no
+  **Pending review**, or “Add to review” with “joins your Pending review” when one exists, including a
+  Pending review begun on github.com, read from the cached review. Escape or Cancel closes the composer
+  and keeps the text. The text saves as Unsent text scoped to the PR and the line target, so opening the
+  line again restores it after navigation or reload. It shares the body limit and Send stays disabled while
+  empty or over it. Once GitHub accepts it and the Files data refreshes, the pending comment shows in place
+  as the thread card, in its side's column side by side.
 - While a new thread sends, the composer locks its text and buttons with “Sending…”. A known refusal gives
   its reason and offers “Try again” with the text kept. A changed-line refusal keeps the Unsent text and
   anchor for re-placement. An unknown outcome follows the Sending and read-back rules above; the composer

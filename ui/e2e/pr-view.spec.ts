@@ -273,6 +273,70 @@ const threaded = async (page: Page, at: DiffThread["at"], words: string) => {
   return page.getByRole("region", { name: "PR view" });
 };
 
+test("a right-side composer keeps its box and controls in its column in a narrow pane (#406)", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 420, height: 800 });
+  await mockCore(page, {
+    themes: ok(themes),
+    home,
+    workbench: workbenchPage([issue]),
+    openIssue: done,
+    issue: ok(issueView),
+    openPullRequest: done,
+    pullRequest: ok(view),
+    pullRequestFiles: ok(
+      readyFiles(3, {
+        ...heads,
+        files: [
+          diffFile("NEWS", 0, {
+            columns: 400,
+            pairs: [{ row: 2, removed: 0, added: 1 }],
+          }),
+        ],
+      }),
+    ),
+    pullRequestRows: ok([
+      { kind: "file", path: "NEWS", old_path: null, change: { kind: "lines", added: 1, removed: 0 } },
+      { kind: "hunk", text: "@@ -0,0 +1 @@" },
+      { kind: "added", new: 1, text: "The fix" },
+    ]),
+    pullRequestSpans: ok([[], [], []]),
+  });
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "#7 Issue 7" })).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("button", { name: "#10 gh-7: Fix it" })).toBeFocused();
+  await page.keyboard.press("Enter");
+
+  const pane = page.getByRole("region", { name: "PR view" });
+  await expect(pane).toContainText("The fix");
+  await page.keyboard.press("ControlOrMeta+PageDown");
+  await page.keyboard.press("ControlOrMeta+Alt+u");
+  const sideBySide = pane.getByRole("region", { name: "Side-by-side diff" });
+  await expect(sideBySide).toBeVisible();
+  await sideBySide.getByRole("button", { name: "Comment on line 1" }).click();
+  await expect(page.getByRole("textbox", { name: "Comment" })).toBeVisible();
+
+  // The box and both buttons end inside the diff region, however far the code scrolls.
+  const inside = await page.evaluate(() => {
+    const region = document.querySelector("[aria-label='Side-by-side diff']")?.getBoundingClientRect();
+    const block = document.querySelector(".composer-block.right");
+    const rightOf = (element: Element | null | undefined) => {
+      const box = element?.getBoundingClientRect();
+      return region === undefined || box === undefined ? Number.NaN : box.right - region.right;
+    };
+    return [
+      rightOf(block?.querySelector("textarea")),
+      rightOf(block?.querySelector("form")),
+      ...[...(block?.querySelectorAll("button") ?? [])].map((button) => rightOf(button)),
+    ];
+  });
+  for (const past of inside) expect(past).toBeLessThanOrEqual(0);
+});
+
 test("a thread's place in the Conversation opens it in Files, under its line in either view", async ({
   page,
 }) => {

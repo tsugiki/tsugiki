@@ -103,11 +103,14 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   ([research](https://github.com/tsugiki/tsugiki/blob/research/expanded-line-comments/research/expanded-line-comments.md)).
   Expanded lines show no + in the gutter, and hovering it says why: reply to a thread there, or comment on the
   PR.
-- In the unified view, a commentable line number is a button that opens the new-thread composer under its row
+- A commentable line number is a button that opens the new-thread composer under its row
   ([#404](https://github.com/tsugiki/tsugiki/issues/404)). Its button says “Start a review”, or “Add to
   review” with a note that it joins the user's Pending review when one exists, and `Ctrl+Enter` sends.
-  Escape or Cancel closes it and keeps the text, and reopening the line restores it. Expanded lines and the
-  side-by-side view keep their existing gutters and open no composer.
+  Escape or Cancel closes it and keeps the text, and reopening the line restores it. Expanded lines keep
+  their plain numbers and open no composer. Side by side, a left number targets `LEFT`, a right one
+  `RIGHT`, and a context line's left number counts as `RIGHT` on its new line
+  ([#406](https://github.com/tsugiki/tsugiki/issues/406)). The composer stays in its target's column there,
+  as a thread does, and switching between the views keeps an open composer and its text.
 - Each file's header has a ▸/▾ chevron that collapses the file to its header or opens it, as on github.com.
   Generated files start collapsed and shown with line counts, and the rest start open. Whether a file is
   generated comes from `.gitattributes` on the PR's **Target branch**. Tsugiki saves nothing of a click and

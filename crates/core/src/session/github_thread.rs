@@ -936,7 +936,8 @@ impl PendingWrite {
                             target,
                         },
                     )
-                })?;
+                });
+                let found = found?;
                 match found {
                     Some(mut accepted) => {
                         let mut pending_check = None;
@@ -1012,7 +1013,8 @@ impl PendingWrite {
                             account: account.as_ref(),
                         },
                     )
-                })?;
+                });
+                let found = found?;
                 match found {
                     Some(accepted) => {
                         let place = UnsentPlace::Reply {

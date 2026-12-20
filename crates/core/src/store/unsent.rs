@@ -146,10 +146,8 @@ pub(super) fn read_new_threads(
              ORDER BY rowid"
         );
         let mut statement = connection.prepare(&sql)?;
-        let rows = statement.query_map(
-            named_params! { ":repository": repository, ":number": number },
-            |row| row.get::<_, PlaceColumn>("place"),
-        )?;
+        let asked = named_params! { ":repository": repository, ":number": number };
+        let rows = statement.query_map(asked, place_in)?;
         for row in rows {
             let PlaceColumn(place) = row?;
             if let UnsentPlace::NewThread { target, .. } = place
@@ -173,6 +171,11 @@ pub(super) fn read_new_threads(
         }
     }
     Ok(saved)
+}
+
+/// A `place` column's saved composer place.
+fn place_in(row: &Row<'_>) -> rusqlite::Result<PlaceColumn> {
+    row.get("place")
 }
 
 /// Clears saved Unsent text and any pending read-back for `place` in `transaction` when their stored revision

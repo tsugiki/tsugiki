@@ -847,9 +847,8 @@ export class PrFilesState {
 
   /** Opens the composer under row `row`, unless it is already open there. */
   openLine(row: number, readOnly = false) {
-    if (!this.canOpenLine(row, readOnly)) return;
     const target = this.lineTarget(row);
-    if (target === undefined) return;
+    if (target === undefined || (readOnly && !hasText(this.unsentFor(target)))) return;
     if (this.composer?.row === row && sameTarget(this.composer.target, target)) return;
     this.#measured.delete(this.#key(COMPOSER_ID));
     this.composer = { row, target };

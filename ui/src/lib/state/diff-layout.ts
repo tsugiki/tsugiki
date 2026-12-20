@@ -67,13 +67,15 @@ export interface LaidThread {
 
 /** `threads`, in the order they show, with `added` among them right under its row or line, above any thread
  * there, or last at the end. */
-export function withUnder<T extends LaidThread>(threads: readonly T[], added: T): T[] {
+export function withUnder<T extends LaidThread>(
+  threads: readonly T[],
+  added: T & { at: { kind: "row"; row: number } | { kind: "line"; file: number; line: number } },
+): T[] {
   const at = added.at;
   const after = threads.findIndex((thread) => {
     const other = thread.at;
     if (at.kind === "row") return other.kind === "row" && other.row >= at.row;
-    if (at.kind === "line") return other.kind === "line" && other.file === at.file && other.line >= at.line;
-    return false;
+    return other.kind === "line" && other.file === at.file && other.line >= at.line;
   });
   return after === -1 ? [...threads, added] : [...threads.slice(0, after), added, ...threads.slice(after)];
 }

@@ -87,12 +87,6 @@
     onsend();
   }
 
-  function cancel() {
-    if (view.busy) return;
-    void draft.flushSave();
-    oncancel?.();
-  }
-
   $effect(() => {
     if (view.readOnly && draft.body === "") untrack(() => oncleared?.());
   });
@@ -177,7 +171,7 @@
           <button type="button" onclick={() => void clearDraft()}>Discard</button>
         {/if}
         {#if oncancel !== undefined}
-          <button type="button" disabled={view.busy} onclick={cancel}>Cancel</button>
+          <button type="button" disabled={view.busy} onclick={() => oncancel?.()}>Cancel</button>
         {/if}
       {/if}
     </div>
@@ -194,7 +188,7 @@
     gap: 6px;
     margin: 6px 12px 6px 96px;
     padding: 8px 10px;
-    font: 13px var(--sans);
+    font-size: 13px;
     border: 1px solid var(--accent);
     border-radius: 6px;
     background: var(--bg);

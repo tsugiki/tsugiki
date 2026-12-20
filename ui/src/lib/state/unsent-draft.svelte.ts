@@ -52,10 +52,10 @@ export class UnsentDraft {
     this.id = id;
     this.key = key;
     this.#onsaved = onsaved;
-    const initialLive = activeSends.get(id);
     const initialUnsent = untrack(() => unsent);
     this.saved = initialUnsent;
-    this.revision = Math.max(initialUnsent?.revision ?? 0, initialLive?.revision ?? 0);
+    this.revision = Math.max(initialUnsent?.revision ?? 0, activeSends.get(id)?.revision ?? 0);
+    const initialLive = this.live;
     this.body =
       initialLive &&
       (initialLive.kind === "sending" || initialLive.kind === "checking" || initialLive.kind === "uncertain")

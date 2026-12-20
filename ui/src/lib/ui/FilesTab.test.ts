@@ -10,6 +10,7 @@ import {
   CHUNK,
   COMPOSER_ROWS,
   DiffViewChoice,
+  newThreadKey,
   PrFilesState,
   type DiffFile,
   type DiffRow,
@@ -3701,6 +3702,46 @@ describe("the new review thread composer", () => {
     );
   });
 
+  it("ignores rows that take no comment and keeps one composer open on a second click", async () => {
+    const files = await tab(nextNumber()).shown(ready(rows.length));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    expect(files.lineTarget(0)).toBeUndefined();
+    expect(files.lineTarget(1)).toBeUndefined();
+    expect(files.lineTarget(99)).toBeUndefined();
+    files.openLine(0);
+    files.openLine(4, true);
+    expect(files.composer).toBeUndefined();
+
+    await fireEvent.click(commentButton("2+new line")!);
+    const first = files.composer;
+    await fireEvent.click(commentButton("2+new line")!);
+    expect(files.composer).toEqual(first);
+    expect(composer()).not.toBeNull();
+
+    const view = files.view;
+    if (view?.state === "ready") files.view = { ...view, files: [] };
+    expect(files.lineTarget(4)).toBeUndefined();
+    files.view = view;
+    await tick();
+
+    const bare = new PrFilesState("python/cpython", nextNumber(), new PanesState(), untimed);
+    expect(bare.lineTarget(4)).toBeUndefined();
+    expect(bare.unsentFor(addedTarget)).toBeUndefined();
+    expect(newThreadKey({ kind: "file", path: "news.txt" })).toBe('["file","news.txt"]');
+    expect(
+      newThreadKey({
+        kind: "line",
+        path: "news.txt",
+        side: "RIGHT",
+        line: 2,
+        start: { side: "LEFT", line: 1 },
+        head: "abc",
+      }),
+    ).toContain('"LEFT",1');
+  });
+
   it("adds to a Pending review while the diff's threads are held back", async () => {
     await tab(nextNumber()).shown(ready(rows.length, { waiting: 1, pending_review: true }));
     await vi.waitFor(() => {
@@ -3787,7 +3828,7 @@ describe("the new review thread composer", () => {
   it("keeps text on Escape or Cancel and restores it when the line opens again or after a reload", async () => {
     const save = vi.mocked(saveUnsentText);
     const number = nextNumber();
-    await tab(number).shown(ready(rows.length));
+    const files = await tab(number).shown(ready(rows.length));
     await vi.waitFor(() => {
       expect(lines()[4]).toBe("2+new line");
     });
@@ -3805,6 +3846,16 @@ describe("the new review thread composer", () => {
     expect(composer()).toBeNull();
     await fireEvent.click(commentButton("2+new line")!);
     expect(box()!.value).toBe("Remember me");
+
+    const newer: SavedUnsent = {
+      revision: 4,
+      state: { kind: "draft", body: "From store", not_sent: false },
+    };
+    core.pullRequestFiles.mockResolvedValueOnce(
+      ok(ready(rows.length, { unsent: [{ target: addedTarget, saved: newer }] })),
+    );
+    await files.ask();
+    await vi.waitFor(() => expect(box()!.value).toBe("From store"));
 
     cleanup();
     const saved: SavedUnsent = {
@@ -3902,6 +3953,33 @@ describe("the new review thread composer", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Discard" }));
     await vi.waitFor(() => expect(composer()).toBeNull());
     expect(save).toHaveBeenLastCalledWith(keyFor(number, addedTarget), null, 2);
+  });
+
+  it("ignores Enter and other keys, and keeps Escape from closing a sending composer", async () => {
+    const post = vi.mocked(postReviewThread);
+    const answer = Promise.withResolvers<Awaited<ReturnType<typeof postReviewThread>>>();
+    post.mockReturnValueOnce(answer.promise);
+    await tab(nextNumber()).shown(ready(rows.length));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    await fireEvent.click(commentButton("2+new line")!);
+    const textbox = box()!;
+    await fireEvent.input(textbox, { target: { value: "Wait for it" } });
+    await fireEvent.keyDown(textbox, { key: "Enter" });
+    await fireEvent.keyDown(textbox, { key: "a" });
+    expect(post).not.toHaveBeenCalled();
+    expect(composer()).not.toBeNull();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Start a review" }));
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    await fireEvent.keyDown(textbox, { key: "Escape" });
+    await tick();
+    expect(composer()).not.toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("Sending…");
+
+    answer.resolve(ok("2026-11-04T10:00:00Z"));
+    await vi.waitFor(() => expect(composer()).toBeNull());
   });
 
   it("keeps the text locked while a Checking read-back waits, then uses the command's result", async () => {

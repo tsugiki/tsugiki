@@ -1,7 +1,7 @@
 //! The only code in Tsugiki that reaches the network, runs `gh` or reads `GH_TOKEN`. Tests replace all
 //! three (ADR 0009), so this file is left out of the coverage gate. No automated check reaches GitHub
 //! through it: the smoke test gives a made-up token in `GH_TOKEN`, so it runs no `gh`, and its proxy never
-//! lets TLS start. `npm run record` does reach GitHub through it.
+//! lets TLS start. `npm run record` and `just check-write` do reach GitHub through it.
 
 #![expect(
     clippy::disallowed_types,

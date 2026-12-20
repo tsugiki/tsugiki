@@ -435,6 +435,12 @@ const LAYERS: &[Layer] = &[
               first search with its `filters` query.",
     },
     Layer {
+        module: "write_check",
+        uses: &["error", "facts", "github", "read_only", "repository"],
+        why: "Checks one GitHub write before a release on the fixture PR: writes a draft thread, reads it \
+              back in the Pending review and deletes it.",
+    },
+    Layer {
         module: "calls",
         uses: &[
             "definitions",

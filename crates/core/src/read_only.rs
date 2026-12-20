@@ -97,6 +97,15 @@ impl WritableRepository {
         })
     }
 
+    /// A Repository the release write check may write to, naming its fixture PR by the ID GitHub gave.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn for_write_check(repository: RepositoryName, subject: NodeId) -> Self {
+        Self {
+            repository,
+            subject,
+        }
+    }
+
     /// The Repository the write goes to.
     pub fn repository(&self) -> &RepositoryName {
         &self.repository

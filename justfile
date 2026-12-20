@@ -205,6 +205,10 @@ record-file-viewed:
 record-review-threads:
     npm run record -- review-threads
 
+# Write one draft thread on the dedicated test PR, read it back in the Pending review and delete it
+check-write:
+    npm run check-write
+
 # Regenerate the bindings
 bindings:
     npm run bindings

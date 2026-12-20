@@ -21,6 +21,7 @@
     "e2e:local": "node scripts/e2e.ts",
     "bench": "cargo bench -p tsugiki-core --features testing && npm run bench -w ui",
     "record": "cargo run -p tsugiki-core --features testing --example record",
+    "check-write": "cargo run -p tsugiki-core --features testing --example check_write",
     "tauri": "tauri",
     "eslint": "npm run eslint -w ui && eslint scripts eslint.config.ts",
     "prettier": "npm run prettier -w ui && prettier --check scripts .github eslint.config.ts codecov.yml",

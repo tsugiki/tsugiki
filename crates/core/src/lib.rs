@@ -45,6 +45,8 @@ pub mod version;
 pub mod web;
 pub mod work;
 pub mod workbench;
+#[cfg(any(test, feature = "testing"))]
+pub mod write_check;
 
 use serde::Serialize;
 use specta::Type;

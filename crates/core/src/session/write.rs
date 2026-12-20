@@ -175,7 +175,8 @@ fn reject_closed(
         | ToItem::ResolveReviewThread { .. }
         | ToItem::UnresolveReviewThread { .. }
         | ToItem::MarkFileAsViewed { .. }
-        | ToItem::UnmarkFileAsViewed { .. } => return Ok(()),
+        | ToItem::UnmarkFileAsViewed { .. }
+        | ToItem::DeleteReviewComment { .. } => return Ok(()),
         ToItem::CloseIssue(_) => CloseTargetKind::Issue,
         ToItem::ClosePullRequest => CloseTargetKind::PullRequest,
     };

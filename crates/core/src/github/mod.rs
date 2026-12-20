@@ -84,6 +84,10 @@ pub enum ToItem {
         thread: NodeId,
         body: String,
     },
+    /// Deletes review comment `comment`, such as a draft in the user's Pending review.
+    DeleteReviewComment {
+        comment: NodeId,
+    },
 }
 
 impl ToItem {
@@ -110,6 +114,9 @@ impl ToItem {
             },
             Self::AddReviewThreadReply { thread, body } => {
                 Write::AddPullRequestReviewThreadReply { thread, body }
+            }
+            Self::DeleteReviewComment { comment } => {
+                Write::DeletePullRequestReviewComment { comment }
             }
         }
     }

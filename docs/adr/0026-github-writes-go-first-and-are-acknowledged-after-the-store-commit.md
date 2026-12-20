@@ -27,4 +27,6 @@ text scrubbed. `just record-thread-resolution` resolves and unresolves one fixtu
 responses and leaving the thread as it was. `just record-file-viewed` marks and unmarks one fixture file,
 recording both responses and leaving the mark as it was. `just record-review-threads` posts fixture review
 threads and replies, recording each response under its own scenario folder. Run any by hand when the
-response selection changes, then check the resulting fixture before committing it.
+response selection changes, then check the resulting fixture before committing it. Before a release,
+`just check-write` writes one draft thread on the fixture PR, reads it back in the Pending review and deletes
+it, leaving the PR as it was.

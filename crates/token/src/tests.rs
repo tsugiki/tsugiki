@@ -698,6 +698,39 @@ fn review_thread_mutations_use_githubs_schema() {
 }
 
 #[test]
+fn delete_review_comment_mutation_uses_githubs_schema() {
+    let schema: Value = serde_json::from_str(include_str!("tests/close-schema.json")).unwrap();
+    let comment = NodeId::new("PRRC_1".to_owned());
+    let write = Write::DeletePullRequestReviewComment {
+        comment: comment.clone(),
+    };
+    assert_eq!(write.operation(), "DeletePullRequestReviewComment");
+    assert_eq!(
+        write.variables(),
+        serde_json::json!({ "input": { "id": comment } })
+    );
+    assert_eq!(schema["deleteReviewCommentInput"]["id"], "ID!");
+    assert_eq!(
+        schema["deleteReviewCommentPayload"]["pullRequestReviewComment"],
+        "PullRequestReviewComment"
+    );
+    assert_eq!(
+        schema["deleteReviewCommentPayload"]["pullRequestReview"],
+        "PullRequestReview"
+    );
+    let selection = Selection {
+        payload: "{ pullRequestReviewComment { id } pullRequestReview { id } }",
+        fragments: "",
+    };
+    assert_eq!(
+        write.query(selection).unwrap(),
+        "mutation DeletePullRequestReviewComment($input: DeletePullRequestReviewCommentInput!) \
+         { deletePullRequestReviewComment(input: $input) \
+         { pullRequestReviewComment { id } pullRequestReview { id } } }"
+    );
+}
+
+#[test]
 fn a_selection_with_no_fragments_goes_out() {
     let selection = Selection {
         payload: "{ clientMutationId }",

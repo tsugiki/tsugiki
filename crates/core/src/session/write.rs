@@ -325,6 +325,7 @@ pub(super) fn post_review_thread(
     env: &mut WriteEnv<'_>,
     (item, target, body): (&Item, &NewThreadTarget, &str),
     before_send: impl FnOnce(&NodeId, OffsetDateTime) -> Result<(), Error>,
+    mut on_refused: impl FnMut(&mut StatusBoard, &Error),
 ) -> Result<AcceptedReviewWrite, SendFailure> {
     validate_review_target(target).map_err(SendFailure::BeforeSend)?;
     let item_write = ItemWrite {
@@ -341,17 +342,22 @@ pub(super) fn post_review_thread(
         number: item.number,
     };
     let sent = env.github.asking(asked, || {
-        send_with::<AddedReviewThreadAnswer>(env, item_write, before_send, |_, _| {})
+        send_with::<AddedReviewThreadAnswer>(env, item_write, before_send, &mut on_refused)
     })?;
-    sent.answer.accepted().map_err(SendFailure::Refused)
+    sent.answer.accepted().map_err(|problem| {
+        on_refused(env.board, &problem);
+        SendFailure::Refused(problem)
+    })
 }
 
 /// Sends a reply in `thread` of `item` and gives GitHub's facts once it accepts. A thread the store doesn't
-/// hold for the selected PR is refused before transport.
+/// hold for the selected PR is refused before transport. `before_send` runs after local checks pass and
+/// before transport accepts the mutation.
 pub(super) fn post_review_reply(
     env: &mut WriteEnv<'_>,
-    item: &Item,
-    (thread, body): (&ThreadId, &str),
+    (item, thread, body): (&Item, &ThreadId, &str),
+    before_send: impl FnOnce(&NodeId, OffsetDateTime) -> Result<(), Error>,
+    mut on_refused: impl FnMut(&mut StatusBoard, &Error),
 ) -> Result<AcceptedReviewWrite, SendFailure> {
     let _ = thread_state(env.reader, item, thread).map_err(SendFailure::BeforeSend)?;
     let item_write = ItemWrite {
@@ -368,11 +374,12 @@ pub(super) fn post_review_reply(
         number: item.number,
     };
     let sent = env.github.asking(asked, || {
-        send_with::<AddedReviewReplyAnswer>(env, item_write, |_, _| Ok(()), |_, _| {})
+        send_with::<AddedReviewReplyAnswer>(env, item_write, before_send, &mut on_refused)
     })?;
-    sent.answer
-        .accepted(thread.clone())
-        .map_err(SendFailure::Refused)
+    sent.answer.accepted(thread.clone()).map_err(|problem| {
+        on_refused(env.board, &problem);
+        SendFailure::Refused(problem)
+    })
 }
 
 pub(super) fn resolve_close(
@@ -802,8 +809,9 @@ pub fn record_fixture_review_thread(
             reader: &reader,
             board: &mut board,
         };
-        let accepted = post_review_thread(&mut env, (&item, &target, body), |_, _| Ok(()))
-            .map_err(SendFailure::problem)?;
+        let accepted =
+            post_review_thread(&mut env, (&item, &target, body), |_, _| Ok(()), |_, _| {})
+                .map_err(SendFailure::problem)?;
         let place = UnsentPlace::NewThread {
             number: item.number,
             target,
@@ -867,7 +875,8 @@ pub fn record_fixture_review_reply(
             board: &mut board,
         };
         let accepted =
-            post_review_reply(&mut env, &item, (&thread, body)).map_err(SendFailure::problem)?;
+            post_review_reply(&mut env, (&item, &thread, body), |_, _| Ok(()), |_, _| {})
+                .map_err(SendFailure::problem)?;
         let place = UnsentPlace::Reply {
             number: item.number,
             thread,

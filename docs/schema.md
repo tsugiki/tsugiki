@@ -436,6 +436,7 @@ erDiagram
         TEXT account "nullable"
         INTEGER sent_at "nullable"
         TEXT close_action "nullable"
+        TEXT target "nullable"
     }
     pending_comment_closes {
         TEXT repository PK

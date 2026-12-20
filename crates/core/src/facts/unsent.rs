@@ -140,6 +140,24 @@ pub enum UnsentState {
     Checking { body: String },
 }
 
+/// What a Sending record's read-back looks for besides the Conversation comment (#732).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PendingWriteTarget {
+    /// A Conversation comment on `PendingCommentCheck::subject`.
+    Conversation,
+    /// A new review thread on PR `PendingCommentCheck::subject`, at the target sent to GitHub. The composer
+    /// key keeps the original anchor when #401 remaps the line.
+    NewThread {
+        target: NewThreadTarget,
+        /// The PR's target branch when the write went out, for #401's returned-placement check.
+        #[serde(default)]
+        target_branch: Option<String>,
+    },
+    /// A reply in review thread `thread` of PR `PendingCommentCheck::subject`.
+    Reply { thread: ThreadId },
+}
+
 /// A comment committed as Sending before transport, or waiting for #396 read-back across restarts
 /// (#394, #397).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,6 +174,8 @@ pub struct PendingCommentCheck {
     pub body: String,
     /// The close action requested with Comment and close, if any (#397).
     pub close: Option<CloseAction>,
+    /// The review thread or reply target to read back, or the Conversation comment (#732).
+    pub target: PendingWriteTarget,
 }
 
 /// The resolved GitHub close target persisted once a Comment and close close mutation is about to go out

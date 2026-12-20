@@ -586,6 +586,36 @@ fn the_reply_recorder_reports_a_fixture_with_no_review_thread() {
 }
 
 #[test]
+fn the_review_fixture_recorders_report_a_refused_write() {
+    let folder = crate::testing::temp_path("record-refused-review");
+    std::fs::create_dir_all(&folder).unwrap();
+    let target = NewThreadTarget::Line {
+        path: "test-fixture.txt".to_owned(),
+        side: Side::Right,
+        line: 1,
+        start: None,
+        head: CommitSha::parse(VIEWED_HEAD).unwrap(),
+    };
+    let (refused, _) = Scripted::new(vec![
+        pull_request_answer(fixture_pr(Resolution::Open), RATE_LIMIT),
+        replied(403, "Forbidden"),
+    ]);
+    let result = record_fixture_review_thread(
+        &github(refused),
+        &folder.join("thread.db"),
+        (target, "A note"),
+    );
+    assert_eq!(result.unwrap_err().kind, ErrorKind::WriteRefused);
+
+    let (refused, _) = Scripted::new(vec![
+        pull_request_answer(fixture_pr(Resolution::Open), RATE_LIMIT),
+        replied(403, "Forbidden"),
+    ]);
+    let result = record_fixture_review_reply(&github(refused), &folder.join("reply.db"), "A note");
+    assert_eq!(result.unwrap_err().kind, ErrorKind::WriteRefused);
+}
+
+#[test]
 fn the_thread_recorder_reports_a_fixture_with_no_changeable_thread() {
     let folder = crate::testing::temp_path("record-fixture-no-thread");
     std::fs::create_dir_all(&folder).unwrap();

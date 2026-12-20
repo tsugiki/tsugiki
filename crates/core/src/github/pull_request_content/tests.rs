@@ -9,8 +9,9 @@ use crate::facts::pull_request_content::{CodeRow, ThreadAction, ThreadPermission
 use crate::github::replay::Replayer;
 use crate::github::testing::{
     RATE_LIMIT, Scripted, WrittenThread, answer, files_page, github, page_info, pr_content,
-    pull_request_answer, written_comment, written_thread,
+    pull_request_answer, read_back_threads_page, written_comment, written_thread,
 };
+use crate::github::{Reply, Unreachable};
 use crate::login::Login;
 use crate::testing::{cpython, moment};
 
@@ -1560,6 +1561,404 @@ fn scripted_null_review_write_fixtures_are_refused() {
     let problem = answer.accepted(ThreadId::new("PRRT_1")).unwrap_err();
     assert_eq!(problem.kind, ErrorKind::QueryRefused);
     assert_eq!(problem.message, "GitHub returned no review comment.");
+}
+
+const READ_BACK_HEAD: &str = "2222222222222222222222222222222222222222";
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a test comment names its id, body, author, time and review state in order"
+)]
+fn read_back_comment(id: &str, body: &str, author: &str, at: &str, review_state: &str) -> Value {
+    let state = if review_state == "PENDING" {
+        "PENDING"
+    } else {
+        "SUBMITTED"
+    };
+    json!({
+        "fullDatabaseId": id,
+        "state": state,
+        "pullRequestReview": { "id": "PRR_9", "state": review_state },
+        "author": { "login": author },
+        "createdAt": at,
+        "body": body,
+        "bodyHTML": format!("<p>{body}</p>"),
+        "bodyText": body,
+        "isMinimized": false,
+        "minimizedReason": null,
+        "diffHunk": "",
+        "viewerDidAuthor": author == "octocat",
+    })
+}
+
+fn read_back_thread(id: &str, comment: Value) -> Value {
+    json!({
+        "id": id,
+        "isResolved": false,
+        "viewerCanResolve": false,
+        "viewerCanUnresolve": false,
+        "isOutdated": false,
+        "path": "Lib/ast.py",
+        "line": 12,
+        "originalLine": 12,
+        "startLine": null,
+        "originalStartLine": null,
+        "diffSide": "RIGHT",
+        "startDiffSide": null,
+        "subjectType": "LINE",
+        "pullRequest": { "headRefOid": READ_BACK_HEAD },
+        "comments": { "totalCount": 1, "nodes": [comment] },
+    })
+}
+
+fn read_back_reply_page(
+    thread: &str,
+    nodes: Vec<Value>,
+    previous: Option<&str>,
+) -> Result<Reply, Unreachable> {
+    answer(
+        json!({
+            "node": {
+                "__typename": "PullRequestReviewThread",
+                "id": thread,
+                "pullRequest": { "headRefOid": READ_BACK_HEAD },
+                "comments": {
+                    "nodes": nodes,
+                    "pageInfo": {
+                        "hasPreviousPage": previous.is_some(),
+                        "startCursor": previous,
+                    },
+                },
+            },
+        }),
+        RATE_LIMIT,
+    )
+}
+
+#[test]
+fn read_back_finds_a_pending_thread_across_pages_and_normalizes_its_body() {
+    let target = NewThreadTarget::Line {
+        path: "Lib/ast.py".to_owned(),
+        side: Side::Right,
+        line: 12,
+        start: None,
+        head: CommitSha::parse(READ_BACK_HEAD).unwrap(),
+    };
+    let account = Login::new("octocat");
+    let since = moment("2026-11-04T10:00:00Z");
+    let older = read_back_thread(
+        "PRRT_other",
+        read_back_comment(
+            "70",
+            "Looks good\nsecond line",
+            "another-reviewer",
+            "2026-11-04T10:00:05Z",
+            "PENDING",
+        ),
+    );
+    let matching = read_back_thread(
+        "PRRT_new",
+        read_back_comment(
+            "71",
+            "Looks good\nsecond line",
+            "octocat",
+            "2026-11-04T10:00:05Z",
+            "PENDING",
+        ),
+    );
+    let (script, asked) = Scripted::new(vec![
+        read_back_threads_page(&[older], Some("older")),
+        read_back_threads_page(&[matching], None),
+    ]);
+    let accepted = github(script)
+        .find_posted_review_thread(
+            &NodeId::new("PR_42".to_owned()),
+            ReviewThreadMatch {
+                body: "Looks good  \r\nsecond line  ",
+                since,
+                account: Some(&account),
+                target: &target,
+            },
+        )
+        .unwrap()
+        .unwrap();
+    let AcceptedReviewWrite::NewThread {
+        thread,
+        review,
+        head,
+    } = accepted
+    else {
+        panic!("expected a new thread");
+    };
+    assert_eq!(thread.id, ThreadId::new("PRRT_new"));
+    assert_eq!(thread.comments.len(), 1);
+    assert_eq!(thread.comments[0].id, Some(ThreadCommentId::new(71)));
+    assert_eq!(thread.comments[0].submission, Submission::Pending);
+    assert_eq!(review.id, NodeId::new("PRR_9".to_owned()));
+    assert_eq!(review.state, ReviewState::Pending);
+    assert_eq!(head, CommitSha::parse(READ_BACK_HEAD).unwrap());
+    assert_eq!(
+        asked.try_iter().collect::<Vec<_>>(),
+        [
+            (
+                "ReadBackReviewThread".to_owned(),
+                json!({ "id": "PR_42", "before": null }),
+            ),
+            (
+                "ReadBackReviewThread".to_owned(),
+                json!({ "id": "PR_42", "before": "older" }),
+            ),
+        ]
+    );
+}
+
+#[test]
+fn read_back_thread_requires_a_complete_pending_review_candidate() {
+    let target = NewThreadTarget::Line {
+        path: "Lib/ast.py".to_owned(),
+        side: Side::Right,
+        line: 12,
+        start: None,
+        head: CommitSha::parse(READ_BACK_HEAD).unwrap(),
+    };
+    let account = Login::new("octocat");
+    let since = moment("2026-11-04T10:00:00Z");
+    let submitted = read_back_thread(
+        "PRRT_new",
+        read_back_comment(
+            "71",
+            "Looks good",
+            "octocat",
+            "2026-11-04T10:00:05Z",
+            "COMMENTED",
+        ),
+    );
+    let expected = |script: Scripted| {
+        github(script).find_posted_review_thread(
+            &NodeId::new("PR_42".to_owned()),
+            ReviewThreadMatch {
+                body: "Looks good",
+                since,
+                account: Some(&account),
+                target: &target,
+            },
+        )
+    };
+    assert!(
+        expected(github_for_node(json!({
+            "__typename": "PullRequest",
+            "reviewThreads": {
+                "nodes": [submitted],
+                "pageInfo": { "hasPreviousPage": false, "startCursor": null },
+            },
+        })))
+        .unwrap()
+        .is_none()
+    );
+    let mut empty = read_back_thread(
+        "PRRT_empty",
+        read_back_comment(
+            "72",
+            "Looks good",
+            "octocat",
+            "2026-11-04T10:00:05Z",
+            "PENDING",
+        ),
+    );
+    empty["comments"] = json!({ "totalCount": 0, "nodes": [] });
+    let empty_page = Scripted::new(vec![read_back_threads_page(&[empty], None)]).0;
+    assert!(expected(empty_page).unwrap().is_none());
+    let missing_cursor = answered_node(json!({
+        "__typename": "PullRequest",
+        "reviewThreads": {
+            "nodes": [],
+            "pageInfo": { "hasPreviousPage": true, "startCursor": null },
+        },
+    }));
+    let problem = expected(missing_cursor).unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::QueryRefused);
+    let repeated = Scripted::new(vec![
+        read_back_threads_page(&[], Some("same")),
+        read_back_threads_page(&[], Some("same")),
+    ])
+    .0;
+    let problem = expected(repeated).unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::QueryRefused);
+    for node in [json!({ "__typename": "Issue" }), Value::Null] {
+        let problem = expected(answered_node(node)).unwrap_err();
+        assert_eq!(problem.kind, ErrorKind::NotFound);
+    }
+}
+
+#[test]
+fn read_back_finds_a_reply_in_the_thread_and_pages_backwards() {
+    let thread = ThreadId::new("PRRT_1");
+    let account = Login::new("octocat");
+    let since = moment("2026-11-04T10:00:00Z");
+    let reply = read_back_comment(
+        "96",
+        "Thanks",
+        "octocat",
+        "2026-11-04T10:00:05Z",
+        "COMMENTED",
+    );
+    let other = read_back_comment(
+        "95",
+        "Thanks",
+        "another-reviewer",
+        "2026-11-04T10:00:05Z",
+        "COMMENTED",
+    );
+    let (script, asked) = Scripted::new(vec![
+        read_back_reply_page("PRRT_1", vec![other], Some("older")),
+        read_back_reply_page("PRRT_1", vec![reply], None),
+    ]);
+    let accepted = github(script)
+        .find_posted_review_reply(
+            &thread,
+            ReviewReplyMatch {
+                body: "Thanks",
+                since,
+                account: Some(&account),
+            },
+        )
+        .unwrap()
+        .unwrap();
+    let AcceptedReviewWrite::Reply {
+        thread: replied,
+        comment,
+        review,
+        head,
+    } = accepted
+    else {
+        panic!("expected a reply");
+    };
+    assert_eq!(replied, thread);
+    assert_eq!(comment.id, Some(ThreadCommentId::new(96)));
+    assert_eq!(comment.submission, Submission::Submitted);
+    assert_eq!(review.id, NodeId::new("PRR_9".to_owned()));
+    assert_eq!(review.state, ReviewState::Commented);
+    assert_eq!(head, CommitSha::parse(READ_BACK_HEAD).unwrap());
+    assert_eq!(
+        asked.try_iter().collect::<Vec<_>>(),
+        [
+            (
+                "ReadBackReviewReply".to_owned(),
+                json!({ "id": "PRRT_1", "before": null }),
+            ),
+            (
+                "ReadBackReviewReply".to_owned(),
+                json!({ "id": "PRRT_1", "before": "older" }),
+            ),
+        ]
+    );
+}
+
+#[test]
+fn read_back_requires_a_comment_with_its_review() {
+    let thread = ThreadId::new("PRRT_1");
+    let account = Login::new("octocat");
+    let since = moment("2026-11-04T10:00:00Z");
+    let mut reply = read_back_comment(
+        "96",
+        "Thanks",
+        "octocat",
+        "2026-11-04T10:00:05Z",
+        "COMMENTED",
+    );
+    reply["pullRequestReview"] = Value::Null;
+    let (script, _) = Scripted::new(vec![read_back_reply_page("PRRT_1", vec![reply], None)]);
+    let problem = github(script)
+        .find_posted_review_reply(
+            &thread,
+            ReviewReplyMatch {
+                body: "Thanks",
+                since,
+                account: Some(&account),
+            },
+        )
+        .unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::QueryRefused);
+}
+
+#[test]
+fn read_back_falls_back_to_viewer_did_author_when_no_account_was_saved() {
+    let target = NewThreadTarget::Line {
+        path: "Lib/ast.py".to_owned(),
+        side: Side::Right,
+        line: 12,
+        start: None,
+        head: CommitSha::parse(READ_BACK_HEAD).unwrap(),
+    };
+    let since = moment("2026-11-04T10:00:00Z");
+    let candidate = read_back_thread(
+        "PRRT_new",
+        read_back_comment(
+            "71",
+            "Looks good",
+            "octocat",
+            "2026-11-04T10:00:05Z",
+            "PENDING",
+        ),
+    );
+    let (script, _) = Scripted::new(vec![read_back_threads_page(&[candidate], None)]);
+    let accepted = github(script)
+        .find_posted_review_thread(
+            &NodeId::new("PR_42".to_owned()),
+            ReviewThreadMatch {
+                body: "Looks good",
+                since,
+                account: None,
+                target: &target,
+            },
+        )
+        .unwrap()
+        .unwrap();
+    let AcceptedReviewWrite::NewThread { thread, .. } = accepted else {
+        panic!("expected a new thread");
+    };
+    assert_eq!(thread.id, ThreadId::new("PRRT_new"));
+}
+
+#[test]
+fn read_back_reply_rejects_another_thread_and_incomplete_pages() {
+    let thread = ThreadId::new("PRRT_1");
+    let account = Login::new("octocat");
+    let since = moment("2026-11-04T10:00:00Z");
+    let expected = |script: Scripted| {
+        github(script).find_posted_review_reply(
+            &thread,
+            ReviewReplyMatch {
+                body: "Thanks",
+                since,
+                account: Some(&account),
+            },
+        )
+    };
+    let another = Scripted::new(vec![read_back_reply_page("PRRT_other", vec![], None)]).0;
+    assert!(expected(another).unwrap().is_none());
+    let missing_cursor = answered_node(json!({
+        "__typename": "PullRequestReviewThread",
+        "id": "PRRT_1",
+        "pullRequest": { "headRefOid": READ_BACK_HEAD },
+        "comments": {
+            "nodes": [],
+            "pageInfo": { "hasPreviousPage": true, "startCursor": null },
+        },
+    }));
+    let problem = expected(missing_cursor).unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::QueryRefused);
+    let repeated = Scripted::new(vec![
+        read_back_reply_page("PRRT_1", vec![], Some("same")),
+        read_back_reply_page("PRRT_1", vec![], Some("same")),
+    ])
+    .0;
+    let problem = expected(repeated).unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::QueryRefused);
+    for node in [json!({ "__typename": "Issue" }), Value::Null] {
+        let problem = expected(answered_node(node)).unwrap_err();
+        assert_eq!(problem.kind, ErrorKind::NotFound);
+    }
 }
 
 fn answered_thread(id: &str) -> crate::github::testing::Scripted {

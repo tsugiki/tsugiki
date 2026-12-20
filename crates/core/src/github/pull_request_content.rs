@@ -17,11 +17,12 @@ use crate::facts::CommitSha;
 use crate::facts::checks::PrChecks;
 use crate::facts::issue_content::Comment;
 use crate::facts::pull_request_content::{
-    AcceptedReviewWrite, Anchor, DiffHunk, Opening, PullRequestContent, Resolution, Review,
-    ReviewId, ReviewRef, Side, Subject, Submission, ThreadComment, ThreadCommentId, ThreadId,
-    ThreadLine, ThreadPermissions, ThreadState, Viewed, ViewedSnapshot,
+    AcceptedReviewWrite, Anchor, DiffHunk, NewThreadTarget, Opening, PullRequestContent,
+    Resolution, Review, ReviewId, ReviewRef, Side, Subject, Submission, ThreadComment,
+    ThreadCommentId, ThreadId, ThreadLine, ThreadPermissions, ThreadState, Viewed, ViewedSnapshot,
 };
 use crate::facts::pull_requests::{MergeObservation, MergeableState, NodeId, ReviewState};
+use crate::login::Login;
 use crate::repository::RepositoryName;
 
 /// The review thread fields a read and the resolve and unresolve mutations both select.
@@ -144,14 +145,14 @@ struct ReviewsWire {
     nodes: Vec<Option<ReviewWire>>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 enum SubjectType {
     Line,
     File,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 enum CommentStateWire {
     Pending,
@@ -180,12 +181,16 @@ struct ThreadCommentWire {
     author: Option<Person>,
     #[serde(with = "time::serde::rfc3339")]
     created_at: OffsetDateTime,
+    #[serde(default)]
+    body: String,
     #[serde(rename = "bodyHTML")]
     body_html: String,
     body_text: String,
     #[serde(flatten)]
     minimized: MinimizedWire,
     diff_hunk: String,
+    #[serde(default)]
+    viewer_did_author: bool,
 }
 
 #[derive(Deserialize)]
@@ -236,6 +241,12 @@ struct ThreadWire {
     path: String,
     line: Option<u32>,
     original_line: Option<u32>,
+    #[serde(default)]
+    start_line: Option<u32>,
+    #[serde(default)]
+    original_start_line: Option<u32>,
+    #[serde(default)]
+    start_diff_side: Option<Side>,
     diff_side: Side,
     subject_type: SubjectType,
     #[serde(rename = "isOutdated", deserialize_with = "anchor")]
@@ -440,6 +451,308 @@ pub(super) struct PullRequestWire {
     last_commit: Option<Nodes<DetailedLastCommitWire>>,
 }
 
+impl ThreadWire {
+    /// The thread's first comment, which starts it.
+    fn first_comment(&self) -> Option<&ThreadCommentWire> {
+        self.comments.nodes.iter().flatten().next()
+    }
+}
+
+impl ThreadCommentWire {
+    /// Whether this comment is a draft in the user's open Pending review.
+    fn is_pending_review(&self) -> bool {
+        self.state == Some(CommentStateWire::Pending)
+            || self
+                .pull_request_review
+                .as_ref()
+                .and_then(|review| review.state)
+                == Some(ReviewState::Pending)
+    }
+}
+
+/// Criteria used by #732 read-back to match a new review thread on GitHub.
+pub(crate) struct ReviewThreadMatch<'a> {
+    pub(crate) body: &'a str,
+    pub(crate) since: OffsetDateTime,
+    pub(crate) account: Option<&'a Login>,
+    pub(crate) target: &'a NewThreadTarget,
+}
+
+/// Criteria used by #732 read-back to match a reply in a review thread on GitHub.
+pub(crate) struct ReviewReplyMatch<'a> {
+    pub(crate) body: &'a str,
+    pub(crate) since: OffsetDateTime,
+    pub(crate) account: Option<&'a Login>,
+}
+
+/// A body to compare as GitHub stores and returns Markdown: line endings are `\n`, and no line has trailing
+/// spaces.
+fn normalized_markdown(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .split('\n')
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Whether `comment` was written by the sending account, or by the viewer when no account was recorded.
+fn authored(comment: &ThreadCommentWire, account: Option<&Login>) -> bool {
+    match account {
+        Some(login) => comment
+            .author
+            .as_ref()
+            .is_some_and(|author| &author.login == login),
+        None => comment.viewer_did_author,
+    }
+}
+
+/// Whether a thread's `first` comment matches the review write's body and author.
+fn comment_matches(comment: &ThreadCommentWire, (body, account): (&str, Option<&Login>)) -> bool {
+    authored(comment, account) && normalized_markdown(&comment.body) == normalized_markdown(body)
+}
+
+/// Whether `thread` was placed at the review write's `target`, using either its current or original
+/// coordinates.
+fn thread_matches_target(thread: &ThreadWire, target: &NewThreadTarget) -> bool {
+    match target {
+        NewThreadTarget::File { path } => {
+            thread.subject_type == SubjectType::File && thread.path == *path
+        }
+        NewThreadTarget::Line {
+            path,
+            side,
+            line,
+            start,
+            ..
+        } => {
+            if thread.subject_type != SubjectType::Line
+                || thread.path != *path
+                || thread.diff_side != *side
+                || (thread.line != Some(*line) && thread.original_line != Some(*line))
+            {
+                return false;
+            }
+            let start_side = thread.start_diff_side.unwrap_or(thread.diff_side);
+            match start {
+                Some(start) => {
+                    (thread.start_line == Some(start.line)
+                        || thread.original_start_line == Some(start.line))
+                        && start_side == start.side
+                }
+                None => thread.start_line.is_none() && thread.original_start_line.is_none(),
+            }
+        }
+    }
+}
+
+/// One page of a connection read backwards, as `reviewThreads` and `comments` give it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PreviousPage {
+    has_previous_page: bool,
+    start_cursor: Option<String>,
+}
+
+impl GitHub {
+    /// Looks for a new review thread matching `expected` in the sending user's open Pending review on PR
+    /// `pull_request` (#732).
+    pub(crate) fn find_posted_review_thread(
+        &self,
+        pull_request: &NodeId,
+        expected: ReviewThreadMatch<'_>,
+    ) -> Result<Option<AcceptedReviewWrite>, Error> {
+        #[derive(Deserialize)]
+        struct Data {
+            node: Option<ThreadSubject>,
+        }
+        #[derive(Deserialize)]
+        #[serde(tag = "__typename")]
+        enum ThreadSubject {
+            PullRequest(ThreadsPage),
+            #[serde(other)]
+            Other,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct ThreadsPage {
+            review_threads: ThreadsConnection,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct ThreadsConnection {
+            nodes: Vec<Option<ThreadWire>>,
+            page_info: PreviousPage,
+        }
+        let query = format!(
+            "query ReadBackReviewThread($id: ID!, $before: String) {{ node(id: $id) {{
+                __typename
+                ... on PullRequest {{ reviewThreads(last: 30, before: $before) {{
+                    nodes {{ ...ThreadState path line originalLine startLine originalStartLine \
+                              diffSide startDiffSide subjectType isOutdated \
+                              pullRequest {{ headRefOid }} comments(first: 100) {{ totalCount \
+                              nodes {{ ...WrittenReviewComment body viewerDidAuthor }} }} }}
+                    pageInfo {{ hasPreviousPage startCursor }}
+                }} }}
+            }} {RATE_LIMIT_FIELDS} }} {THREAD_STATE_FRAGMENT} {WRITTEN_COMMENT_FRAGMENT}"
+        );
+        let mut before = None;
+        loop {
+            let Data { node } = self.query(&Request {
+                operation: "ReadBackReviewThread",
+                query: query.as_str().into(),
+                variables: json!({ "id": pull_request, "before": before }),
+            })?;
+            let Some(ThreadSubject::PullRequest(ThreadsPage { review_threads })) = node else {
+                return Err(Error::new(
+                    ErrorKind::NotFound,
+                    "GitHub no longer returns the PR.",
+                ));
+            };
+            for thread in review_threads.nodes.into_iter().rev().flatten() {
+                let Some(comment) = thread.first_comment() else {
+                    continue;
+                };
+                if comment.created_at < expected.since {
+                    return Ok(None);
+                }
+                let matched = comment.is_pending_review()
+                    && comment_matches(comment, (expected.body, expected.account))
+                    && thread_matches_target(&thread, expected.target);
+                if !matched {
+                    continue;
+                }
+                let ParsedThread {
+                    review,
+                    review_state,
+                    head,
+                    thread,
+                } = thread.into_line(None).ok_or_else(no_review_thread)?;
+                return Ok(Some(AcceptedReviewWrite::NewThread {
+                    thread,
+                    review: ReviewRef {
+                        id: review.0,
+                        state: review_state.ok_or_else(no_review_state)?,
+                    },
+                    head: head.ok_or_else(no_review_head)?,
+                }));
+            }
+            if !review_threads.page_info.has_previous_page {
+                return Ok(None);
+            }
+            let cursor = review_threads.page_info.start_cursor;
+            if cursor.is_none() || cursor == before {
+                return Err(Error::new(
+                    ErrorKind::QueryRefused,
+                    "GitHub returned no earlier review thread page.",
+                ));
+            }
+            before = cursor;
+        }
+    }
+
+    /// Looks for a reply matching `expected` in review thread `thread` (#732), whether it is a draft in the
+    /// viewer's Pending review or a submitted reply.
+    pub(crate) fn find_posted_review_reply(
+        &self,
+        thread: &ThreadId,
+        expected: ReviewReplyMatch<'_>,
+    ) -> Result<Option<AcceptedReviewWrite>, Error> {
+        #[derive(Deserialize)]
+        struct Data {
+            node: Option<ReplySubject>,
+        }
+        #[derive(Deserialize)]
+        #[serde(tag = "__typename")]
+        enum ReplySubject {
+            PullRequestReviewThread(ReplyThread),
+            #[serde(other)]
+            Other,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct ReplyThread {
+            id: ThreadId,
+            pull_request: Option<HeadWire>,
+            comments: ReplyComments,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct ReplyComments {
+            nodes: Vec<Option<ThreadCommentWire>>,
+            page_info: PreviousPage,
+        }
+        let query = format!(
+            "query ReadBackReviewReply($id: ID!, $before: String) {{ node(id: $id) {{
+                __typename
+                ... on PullRequestReviewThread {{
+                    id
+                    pullRequest {{ headRefOid }}
+                    comments(last: 30, before: $before) {{
+                        nodes {{ ...WrittenReviewComment body viewerDidAuthor }}
+                        pageInfo {{ hasPreviousPage startCursor }}
+                    }}
+                }}
+            }} {RATE_LIMIT_FIELDS} }} {WRITTEN_COMMENT_FRAGMENT}"
+        );
+        let mut before = None;
+        loop {
+            let Data { node } = self.query(&Request {
+                operation: "ReadBackReviewReply",
+                query: query.as_str().into(),
+                variables: json!({ "id": thread.node(), "before": before }),
+            })?;
+            let Some(ReplySubject::PullRequestReviewThread(reply_thread)) = node else {
+                return Err(Error::new(
+                    ErrorKind::NotFound,
+                    "GitHub no longer returns this review thread.",
+                ));
+            };
+            if reply_thread.id != *thread {
+                // A reply in another thread cannot confirm this send.
+                return Ok(None);
+            }
+            for comment in reply_thread.comments.nodes.into_iter().rev().flatten() {
+                if comment.created_at < expected.since {
+                    return Ok(None);
+                }
+                if !comment_matches(&comment, (expected.body, expected.account)) {
+                    continue;
+                }
+                let review = comment.pull_request_review.as_ref().ok_or_else(no_review)?;
+                let state = review.state.ok_or_else(no_review_state)?;
+                let review = ReviewRef {
+                    id: review.id.0.clone(),
+                    state,
+                };
+                let head = reply_thread
+                    .pull_request
+                    .as_ref()
+                    .and_then(|head| CommitSha::parse(&head.head_ref_oid))
+                    .ok_or_else(no_review_head)?;
+                let comment = comment_from_wire(comment, None);
+                return Ok(Some(AcceptedReviewWrite::Reply {
+                    thread: thread.clone(),
+                    comment,
+                    review,
+                    head,
+                }));
+            }
+            if !reply_thread.comments.page_info.has_previous_page {
+                return Ok(None);
+            }
+            let cursor = reply_thread.comments.page_info.start_cursor;
+            if cursor.is_none() || cursor == before {
+                return Err(Error::new(
+                    ErrorKind::QueryRefused,
+                    "GitHub returned no earlier review comment page.",
+                ));
+            }
+            before = cursor;
+        }
+    }
+}
+
 /// The first line of `text` with words in it, cut to [`FIRST_WORDS`] characters.
 fn first_words(text: &str) -> String {
     let line = text.lines().map(str::trim).find(|line| !line.is_empty());
@@ -490,6 +803,9 @@ impl ThreadWire {
             path,
             line,
             original_line,
+            start_line: _,
+            original_start_line: _,
+            start_diff_side: _,
             diff_side,
             subject_type,
             anchor,
@@ -793,6 +1109,10 @@ impl AddedReviewReplyAnswer {
 
 fn no_review_thread() -> Error {
     Error::new(ErrorKind::QueryRefused, "GitHub returned no review thread.")
+}
+
+fn no_review() -> Error {
+    Error::new(ErrorKind::QueryRefused, "GitHub returned no review.")
 }
 
 fn no_review_comment() -> Error {

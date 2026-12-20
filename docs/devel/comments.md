@@ -19,8 +19,8 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   restores the box locked with “May have been sent · checking when the connection is back” and runs its
   read-back ahead of new GitHub writes once reads can run. If Offline, a rate limit or another transient read
   failure prevents a verdict, the record stays locked across restarts until a check completes. A match saves
-  the comment and clears the submitted revision without sending a second comment; a completed check with no
-  match clears the record, keeps the original text and says “Not sent”.
+  the comment or review write and clears the submitted revision without sending a second comment; a
+  completed check with no match clears the record, keeps the original text and says “Not sent”.
 - On an open Issue or PR, Comment and close records the requested close action (Completed, Not planned,
   Duplicate with its canonical Issue, or PR close) with the comment send and waits for GitHub to confirm the
   comment before sending the close. A refused or unconfirmed comment leaves the item open. Once the comment
@@ -79,6 +79,23 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   cached Pending review differs. The same commit clears the matching Unsent text revision, preserves newer
   text, advances **Last seen** for that PR and clears **Marked unseen**. Unsent text for a review write is
   keyed by the PR and the full target, including a line range's sides and whether the target is a file.
+- A new thread or reply saves a Sending record after local checks and before transport, with the original PR,
+  the target used for the write, the sending account, GitHub-clock start time, original local submission
+  time, Markdown body and submitted Unsent revision. The composer key keeps the original text key even when
+  #401 remaps the line. If that commit fails, Tsugiki reports the error, leaves the text editable and sends
+  nothing. A known refusal clears the record and keeps the text editable. On an unknown outcome, or when a
+  Sending record remains at startup, the composer stays locked in Checking and the read-back queues ahead of
+  new writes; Offline, a rate limit or an incomplete page keeps it locked across restarts. For a new thread,
+  read-back checks the sending user's open Pending review on the same PR for a thread whose first comment
+  matches the sending author, a GitHub creation time at or after the send start and the body, and whose path,
+  file or line kind, side and line match the target sent to GitHub, including both range endpoints. For a
+  reply, it checks the named thread for a comment matching the sending author, send time and body, whether in
+  the viewer's Pending review or submitted. Bodies compare as raw Markdown with line endings normalized and
+  trailing spaces removed from each line. An older comment, another author's comment, a wrong anchor or a
+  reply in another thread never confirms the send. A match saves through the accepted-write Store path with
+  the original submission time, runs the returned-placement check, and clears the record and submitted
+  revision; a completed check with no match clears the record and keeps the submitted text editable with
+  “Not sent”. Checks send no mutation.
 - A click on a commentable line number in the Files tab's unified diff opens one new-thread composer below
   that row, in the diff's layout, so the row takes its space and scrolls with the file. An added or context
   line targets the RIGHT side at the new line, a removed line the LEFT side at the old line, and the target
@@ -92,11 +109,10 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   it and the Files data refreshes, the pending comment shows in place as the thread card.
 - While a new thread sends, the composer locks its text and buttons with “Sending…”. A known refusal gives
   its reason and offers “Try again” with the text kept. A changed-line refusal keeps the Unsent text and
-  anchor for re-placement. Before read-back and restart recovery for new threads (#732), an unknown outcome
-  shows “May have been sent · check the PR on GitHub” and Discard, with Send disabled. Once #732 supplies
-  the Checking state, the composer disables Send and shows the checking message until read-back finishes,
-  and uses the command's result whichever arrives first. A draft GitHub placed on a newer push keeps its
-  card marked “check its line” and shows the warning to delete and place it again if it's wrong.
+  anchor for re-placement. An unknown outcome follows the Sending and read-back rules above; the composer
+  shows the Checking state until the verdict, and uses the command's result whichever arrives first. A draft
+  GitHub placed on a newer push keeps its card marked “check its line” and shows the warning to delete and
+  place it again if it's wrong.
 - A new-thread composer in a **Read-only** Repository opens only on a line with saved Unsent text; it shows
   the Read-only reason with “Copy and open on GitHub” and “Discard” in place of Send, and offers no composer
   on other lines. While **Offline** in a writable Repository it stays editable and saves text, with Send
@@ -118,8 +134,8 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   can't be fetched, the check stays pending. The Files tab shows the verdict on the draft card.
 - A null thread or comment in an accepted HTTP or GraphQL answer counts as a refusal. A refused review
   thread or reply write leaves the Unsent text and Last seen unchanged. If transport cannot confirm the
-  outcome, Tsugiki reports an unknown outcome and keeps the text; until read-back and restart recovery
-  (#732) handle these writes, the UI shows that the outcome is unknown, with Send disabled and Discard.
+  outcome, Tsugiki reports an unknown outcome and keeps the text locked as Checking while read-back and
+  startup recovery confirm or rule out the write.
 - Comments can cover a single line or a range of lines within one hunk. They go into the user's GitHub
   **Pending review**, which is then submitted as Approve, Request changes, or Comment.
 - The user can reply to threads, resolve and unresolve them, post `suggestion` blocks, and leave comments on

@@ -1,6 +1,7 @@
 //! New review threads and replies to existing ones (#400): their scripted GitHub answers, Store commits,
 //! refusals and unknown outcomes.
 
+use super::comment::start_watched;
 use super::*;
 use crate::facts::issue_content::Comment;
 use crate::facts::pull_request_content::{
@@ -9,9 +10,12 @@ use crate::facts::pull_request_content::{
     ThreadPermissions,
 };
 use crate::facts::pull_requests::NodeId;
-use crate::facts::unsent::{SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision, UnsentState};
+use crate::facts::unsent::{
+    PendingCommentCheck, PendingWriteTarget, SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision,
+    UnsentState,
+};
 use crate::github::testing::{
-    RATE_LIMIT, WrittenThread, answer, reply_ok, written_comment,
+    RATE_LIMIT, WrittenThread, answer, read_back_threads_page, reply_ok, written_comment,
     written_thread as written_thread_json,
 };
 use crate::github::{Reply, Selection, Transport, Unreachable};
@@ -211,6 +215,146 @@ fn reply_place(thread: &str) -> UnsentPlace {
         number: 8,
         thread: ThreadId::new(thread),
     }
+}
+
+fn after_send() -> OffsetDateTime {
+    OffsetDateTime::now_utc() + time::Duration::seconds(5)
+}
+
+fn side_name(side: Side) -> &'static str {
+    match side {
+        Side::Left => "LEFT",
+        Side::Right => "RIGHT",
+    }
+}
+
+/// A review comment as the #732 read-back asks GitHub for it. `review_state` decides whether it is a draft
+/// in a Pending review or a submitted reply.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a test comment names its id, body, author, time and review state in order"
+)]
+fn candidate_comment(
+    id: &str,
+    body: &str,
+    author: &str,
+    at: OffsetDateTime,
+    review_state: &str,
+) -> Value {
+    let state = if review_state == "PENDING" {
+        "PENDING"
+    } else {
+        "SUBMITTED"
+    };
+    json!({
+        "fullDatabaseId": id,
+        "state": state,
+        "pullRequestReview": { "id": "PRR_recovered", "state": review_state },
+        "author": { "login": author },
+        "createdAt": at.format(&time::format_description::well_known::Rfc3339).unwrap(),
+        "body": body,
+        "bodyHTML": format!("<p>{body}</p>"),
+        "bodyText": body,
+        "isMinimized": false,
+        "minimizedReason": null,
+        "diffHunk": "",
+        "viewerDidAuthor": author == "octocat",
+    })
+}
+
+fn read_back_subject(target: &NewThreadTarget) -> Value {
+    match target {
+        NewThreadTarget::File { path } => json!({
+            "path": path,
+            "line": 1,
+            "originalLine": 1,
+            "startLine": null,
+            "originalStartLine": null,
+            "diffSide": "RIGHT",
+            "startDiffSide": null,
+            "subjectType": "FILE",
+        }),
+        NewThreadTarget::Line {
+            path,
+            side,
+            line,
+            start,
+            ..
+        } => json!({
+            "path": path,
+            "line": line,
+            "originalLine": line,
+            "startLine": start.map(|start| start.line),
+            "originalStartLine": start.map(|start| start.line),
+            "diffSide": side_name(*side),
+            "startDiffSide": start.map(|start| side_name(start.side)),
+            "subjectType": "LINE",
+        }),
+    }
+}
+
+fn thread_candidate_with_subject(id: &str, subject: Value, comment: Value, comments: u32) -> Value {
+    let mut thread = json!({
+        "id": id,
+        "isResolved": false,
+        "viewerCanResolve": false,
+        "viewerCanUnresolve": false,
+        "isOutdated": false,
+        "pullRequest": { "headRefOid": RETURNED_HEAD },
+        "comments": { "totalCount": comments, "nodes": [comment] },
+    });
+    for (key, value) in subject.as_object().unwrap() {
+        thread[key] = value.clone();
+    }
+    thread
+}
+
+fn thread_candidate(id: &str, target: &NewThreadTarget, comment: Value, comments: u32) -> Value {
+    thread_candidate_with_subject(id, read_back_subject(target), comment, comments)
+}
+
+fn read_back_threads(nodes: &[Value]) -> Result<Reply, Unreachable> {
+    read_back_threads_page(nodes, None)
+}
+
+fn read_back_replies_page(
+    thread: &str,
+    nodes: &[Value],
+    previous: Option<&str>,
+) -> Result<Reply, Unreachable> {
+    answer(
+        json!({
+            "node": {
+                "__typename": "PullRequestReviewThread",
+                "id": thread,
+                "pullRequest": { "headRefOid": RETURNED_HEAD },
+                "comments": {
+                    "nodes": nodes,
+                    "pageInfo": {
+                        "hasPreviousPage": previous.is_some(),
+                        "startCursor": previous,
+                    },
+                },
+            },
+        }),
+        RATE_LIMIT,
+    )
+}
+
+fn read_back_replies(thread: &str, nodes: &[Value]) -> Result<Reply, Unreachable> {
+    read_back_replies_page(thread, nodes, None)
+}
+
+/// A saved composer's text and state before a write is read back.
+fn assert_locked(session: &Session, place: &UnsentPlace, body: &str, revision: i64) {
+    let saved = saved_text(session, place).unwrap();
+    assert_eq!(saved.revision, UnsentRevision::new(revision));
+    assert_eq!(
+        saved.state,
+        UnsentState::Checking {
+            body: body.to_owned(),
+        }
+    );
 }
 
 fn draft_new_thread(folders: &Folders, target: &NewThreadTarget, body: &str, revision: i64) {
@@ -779,11 +923,12 @@ fn a_review_write_the_store_cannot_save_reports_unknown_and_keeps_its_text() {
             "Tsugiki can't write to its database"
         )
     );
+    let saved = saved_text(&session, &place).unwrap();
+    assert_eq!(saved.revision, UnsentRevision::new(1));
     assert_eq!(
-        saved_text(&session, &place).unwrap().state,
-        UnsentState::Draft {
+        saved.state,
+        UnsentState::Checking {
             body: "Looks good".to_owned(),
-            not_sent: false,
         }
     );
     assert_eq!(
@@ -889,39 +1034,63 @@ fn a_null_new_thread_or_reply_refuses_and_keeps_the_text_and_last_seen() {
 }
 
 #[test]
-fn an_unknown_transport_outcome_reports_unknown_and_keeps_text_without_reading_back() {
-    let (folders, _folder) = seeded_pr("review-unknown-thread", vec![], vec![]);
+fn a_new_thread_after_a_lost_reply_is_read_back_and_saved_without_sending_again() {
+    let (folders, _folder) = seeded_pr("review-read-back-new-thread", vec![], vec![]);
     let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
     let target = single_target();
     let place = new_thread_place(&target);
     draft_new_thread(&folders, &target, "Looks good", 1);
+    let candidate = thread_candidate(
+        "PRRT_recovered",
+        &target,
+        candidate_comment("71", "Looks good", "octocat", after_send(), "PENDING"),
+        1,
+    );
     let (session, changes, asked) = write_session(
         folders,
-        vec![signed_in(), Err(Unreachable::WriteOutcomeUnknown)],
+        vec![
+            signed_in(),
+            Err(Unreachable::WriteOutcomeUnknown),
+            read_back_threads(&[candidate]),
+        ],
     );
 
-    let problem = send_new_thread(&session, &target, ("Looks good", 1), sent_at).unwrap_err();
+    send_new_thread(&session, &target, ("Looks good", 1), sent_at).unwrap();
 
-    assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
+    expect_written_change(&changes);
+    let read = session
+        .reader()
+        .pull_request_content(&gcmon(), 8)
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.head, CommitSha::parse(RETURNED_HEAD));
+    assert_eq!(read.pending.len(), 1);
+    let thread = &read.pending[0];
+    assert_eq!(thread.id, ThreadId::new("PRRT_recovered"));
+    assert_eq!(thread.comments[0].id, Some(ThreadCommentId::new(71)));
+    assert_eq!(thread.comments[0].submission, Submission::Pending);
     let saved = saved_text(&session, &place).unwrap();
-    assert_eq!(saved.revision, UnsentRevision::new(1));
-    assert_eq!(
-        saved.state,
-        UnsentState::Draft {
-            body: "Looks good".to_owned(),
-            not_sent: false,
-        }
-    );
+    assert_eq!(saved.revision, UnsentRevision::new(2));
+    assert_eq!(saved.state, UnsentState::Empty);
     assert_eq!(
         gcmon_write_marks(&session),
-        (Some(earlier), true, Some(earlier), Some(flagged))
+        (Some(sent_at), false, Some(earlier), Some(flagged))
     );
-    assert!(changes.try_recv().is_err());
-    drop(assert_only_operation(&asked, "AddPullRequestReviewThread"));
+    assert_eq!(
+        asked_operations(&asked),
+        [
+            "Viewer",
+            "AddPullRequestReviewThread",
+            "ReadBackReviewThread"
+        ]
+    );
     session.stop(PLENTY);
+}
 
+#[test]
+fn a_reply_in_a_pending_review_after_a_lost_reply_is_read_back_and_saved() {
     let (folders, _folder) = seeded_pr(
-        "review-unknown-reply",
+        "review-read-back-reply-pending",
         vec![submitted_review(vec![thread_line(
             THREAD,
             Submission::Submitted,
@@ -931,32 +1100,726 @@ fn an_unknown_transport_outcome_reports_unknown_and_keeps_text_without_reading_b
     let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
     let place = reply_place(THREAD);
     draft_reply(&folders, THREAD, "Thanks", 1);
+    let candidate = candidate_comment("95", "Thanks", "octocat", after_send(), "PENDING");
     let (session, changes, asked) = write_session(
         folders,
-        vec![signed_in(), Err(Unreachable::WriteOutcomeUnknown)],
+        vec![
+            signed_in(),
+            Err(Unreachable::WriteOutcomeUnknown),
+            read_back_replies(THREAD, &[candidate]),
+        ],
     );
 
-    let problem = send_reply(&session, THREAD, ("Thanks", 1), sent_at).unwrap_err();
+    send_reply(&session, THREAD, ("Thanks", 1), sent_at).unwrap();
 
-    assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
+    expect_written_change(&changes);
+    let read = session
+        .reader()
+        .pull_request_content(&gcmon(), 8)
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.head, CommitSha::parse(RETURNED_HEAD));
+    assert!(read.pending.is_empty());
+    let thread = &read.reviews[0].threads[0];
+    assert_eq!(thread.comments.len(), 2);
+    assert_eq!(thread.comments[1].id, Some(ThreadCommentId::new(95)));
+    assert_eq!(thread.comments[1].submission, Submission::Pending);
+    assert_eq!(thread.replies, 0);
     let saved = saved_text(&session, &place).unwrap();
+    assert_eq!(saved.revision, UnsentRevision::new(2));
+    assert_eq!(saved.state, UnsentState::Empty);
+    assert_eq!(
+        gcmon_write_marks(&session),
+        (Some(sent_at), false, Some(earlier), Some(flagged))
+    );
+    assert_eq!(
+        asked_operations(&asked),
+        [
+            "Viewer",
+            "AddPullRequestReviewThreadReply",
+            "ReadBackReviewReply"
+        ]
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_submitted_reply_after_a_lost_reply_is_read_back_and_saved() {
+    let (folders, _folder) = seeded_pr(
+        "review-read-back-reply-submitted",
+        vec![submitted_review(vec![thread_line(
+            THREAD,
+            Submission::Submitted,
+        )])],
+        vec![],
+    );
+    let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
+    let place = reply_place(THREAD);
+    draft_reply(&folders, THREAD, "Thanks", 1);
+    let candidate = candidate_comment("96", "Thanks", "octocat", after_send(), "COMMENTED");
+    let (session, changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            Err(Unreachable::WriteOutcomeUnknown),
+            read_back_replies(THREAD, &[candidate]),
+        ],
+    );
+
+    send_reply(&session, THREAD, ("Thanks", 1), sent_at).unwrap();
+
+    expect_written_change(&changes);
+    let read = session
+        .reader()
+        .pull_request_content(&gcmon(), 8)
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.head, CommitSha::parse(RETURNED_HEAD));
+    let thread = &read.reviews[0].threads[0];
+    assert_eq!(thread.comments.len(), 2);
+    assert_eq!(thread.comments[1].id, Some(ThreadCommentId::new(96)));
+    assert_eq!(thread.comments[1].submission, Submission::Submitted);
+    assert_eq!(thread.replies, 1);
+    let saved = saved_text(&session, &place).unwrap();
+    assert_eq!(saved.revision, UnsentRevision::new(2));
+    assert_eq!(saved.state, UnsentState::Empty);
+    assert_eq!(
+        gcmon_write_marks(&session),
+        (Some(sent_at), false, Some(earlier), Some(flagged))
+    );
+    assert_eq!(
+        asked_operations(&asked),
+        [
+            "Viewer",
+            "AddPullRequestReviewThreadReply",
+            "ReadBackReviewReply"
+        ]
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn read_back_matches_file_and_range_targets() {
+    let cases = [
+        ("file", file_target(), "Looks good"),
+        ("range", range_target(), "Looks good"),
+    ];
+    for (name, target, body) in cases {
+        let (folders, _folder) = seeded_pr(&format!("review-read-back-{name}"), vec![], vec![]);
+        let (_, _, sent_at) = mark_for_write_tests(&folders);
+        let place = new_thread_place(&target);
+        draft_new_thread(&folders, &target, body, 1);
+        let candidate = thread_candidate(
+            "PRRT_recovered",
+            &target,
+            candidate_comment("71", body, "octocat", after_send(), "PENDING"),
+            1,
+        );
+        let (session, _changes, _asked) = write_session(
+            folders,
+            vec![
+                signed_in(),
+                Err(Unreachable::WriteOutcomeUnknown),
+                read_back_threads(&[candidate]),
+            ],
+        );
+
+        send_new_thread(&session, &target, (body, 1), sent_at).unwrap();
+
+        let saved = saved_text(&session, &place).unwrap();
+        assert_eq!(saved.revision, UnsentRevision::new(2), "{name}");
+        assert_eq!(saved.state, UnsentState::Empty, "{name}");
+        session.stop(PLENTY);
+    }
+}
+
+#[test]
+fn read_back_accepts_current_or_original_coordinates() {
+    let target = range_target();
+    let (folders, _folder) = seeded_pr("review-read-back-moved", vec![], vec![]);
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    let place = new_thread_place(&target);
+    draft_new_thread(&folders, &target, "Looks good", 1);
+    let mut subject = read_back_subject(&target);
+    subject["line"] = json!(13);
+    subject["originalLine"] = json!(12);
+    subject["startLine"] = json!(11);
+    subject["originalStartLine"] = json!(10);
+    let candidate = thread_candidate_with_subject(
+        "PRRT_recovered",
+        subject,
+        candidate_comment("71", "Looks good", "octocat", after_send(), "PENDING"),
+        1,
+    );
+    let (session, _changes, _asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            Err(Unreachable::WriteOutcomeUnknown),
+            read_back_threads(&[candidate]),
+        ],
+    );
+
+    send_new_thread(&session, &target, ("Looks good", 1), sent_at).unwrap();
+
+    let saved = saved_text(&session, &place).unwrap();
+    assert_eq!(saved.revision, UnsentRevision::new(2));
+    assert_eq!(saved.state, UnsentState::Empty);
+    session.stop(PLENTY);
+}
+
+#[test]
+fn read_back_runs_the_returned_placement_check() {
+    let pr = LocalPr::build("read-back-placement", BASE_FILE, OLD_FILE, SHIFTED_FILE);
+    pr.seed_new();
+    seed_local_pr(&pr.folders, &pr.old_head, "main");
+    let (_, _, sent_at) = mark_for_write_tests(&pr.folders);
+    let target = line_target(&pr.old_head, Side::Right, 7, None);
+    draft_new_thread(&pr.folders, &target, "Looks good", 1);
+    let mut candidate = thread_candidate(
+        "PRRT_recovered",
+        &target,
+        candidate_comment("71", "Looks good", "octocat", after_send(), "PENDING"),
+        1,
+    );
+    candidate["pullRequest"]["headRefOid"] = json!(pr.new_head.as_str());
+    candidate["line"] = json!(8);
+    candidate["originalLine"] = json!(7);
+    let (session, changes, _asked) = write_session(
+        pr.folders.clone(),
+        vec![
+            signed_in(),
+            Err(Unreachable::WriteOutcomeUnknown),
+            read_back_threads(&[candidate]),
+        ],
+    );
+
+    send_new_thread(&session, &target, ("Looks good", 1), sent_at).unwrap();
+
+    expect_written_change(&changes);
+    let read = session
+        .reader()
+        .pull_request_content(&gcmon(), 8)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        read.pending[0].line_check,
+        Some(crate::facts::pull_request_content::DraftLineCheck::CheckItsLine)
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn read_back_matches_a_normalized_body() {
+    let (folders, _folder) = seeded_pr("review-read-back-normalized", vec![], vec![]);
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    let target = single_target();
+    let place = new_thread_place(&target);
+    let body = "Looks good  \r\nsecond line  ";
+    draft_new_thread(&folders, &target, body, 1);
+    let candidate = thread_candidate(
+        "PRRT_recovered",
+        &target,
+        candidate_comment(
+            "71",
+            "Looks good\nsecond line",
+            "octocat",
+            after_send(),
+            "PENDING",
+        ),
+        1,
+    );
+    let (session, _changes, _asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            Err(Unreachable::WriteOutcomeUnknown),
+            read_back_threads(&[candidate]),
+        ],
+    );
+
+    send_new_thread(&session, &target, (body, 1), sent_at).unwrap();
+
+    let saved = saved_text(&session, &place).unwrap();
+    assert_eq!(saved.revision, UnsentRevision::new(2));
+    assert_eq!(saved.state, UnsentState::Empty);
+    session.stop(PLENTY);
+}
+
+#[test]
+fn read_back_rejects_another_author_older_comment_or_wrong_anchor() {
+    let single = single_target();
+    let range = range_target();
+    let after_send = after_send();
+    let older = hours_ago(2);
+    let wrong_line = {
+        let mut subject = read_back_subject(&single);
+        subject["line"] = json!(13);
+        subject["originalLine"] = json!(13);
+        thread_candidate_with_subject(
+            "PRRT_recovered",
+            subject,
+            candidate_comment("71", "Looks good", "octocat", after_send, "PENDING"),
+            1,
+        )
+    };
+    let wrong_endpoint = {
+        let mut subject = read_back_subject(&range);
+        subject["startDiffSide"] = json!("RIGHT");
+        thread_candidate_with_subject(
+            "PRRT_recovered",
+            subject,
+            candidate_comment("71", "Looks good", "octocat", after_send, "PENDING"),
+            1,
+        )
+    };
+    let wrong_kind = thread_candidate_with_subject(
+        "PRRT_recovered",
+        json!({
+            "path": PATH,
+            "line": 1,
+            "originalLine": 1,
+            "diffSide": "RIGHT",
+            "subjectType": "FILE",
+        }),
+        candidate_comment("71", "Looks good", "octocat", after_send, "PENDING"),
+        1,
+    );
+    let cases = [
+        (
+            "another-author",
+            single.clone(),
+            thread_candidate(
+                "PRRT_recovered",
+                &single,
+                candidate_comment(
+                    "71",
+                    "Looks good",
+                    "another-reviewer",
+                    after_send,
+                    "PENDING",
+                ),
+                1,
+            ),
+        ),
+        (
+            "older",
+            single.clone(),
+            thread_candidate(
+                "PRRT_recovered",
+                &single,
+                candidate_comment("71", "Looks good", "octocat", older, "PENDING"),
+                1,
+            ),
+        ),
+        ("wrong-line", single.clone(), wrong_line),
+        ("wrong-kind", single.clone(), wrong_kind),
+        ("wrong-range-endpoint", range.clone(), wrong_endpoint),
+    ];
+    for (name, target, candidate) in cases {
+        let (folders, _folder) = seeded_pr(&format!("review-read-back-{name}"), vec![], vec![]);
+        let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
+        let place = new_thread_place(&target);
+        draft_new_thread(&folders, &target, "Looks good", 1);
+        let (session, _changes, asked) = write_session(
+            folders,
+            vec![
+                signed_in(),
+                Err(Unreachable::WriteOutcomeUnknown),
+                read_back_threads(&[candidate]),
+            ],
+        );
+
+        let problem = send_new_thread(&session, &target, ("Looks good", 1), sent_at).unwrap_err();
+
+        assert_eq!(problem.kind, ErrorKind::WriteRefused, "{name}");
+        assert_eq!(problem.message, "Not sent", "{name}");
+        let saved = saved_text(&session, &place).unwrap();
+        assert_eq!(saved.revision, UnsentRevision::new(1), "{name}");
+        assert_eq!(
+            saved.state,
+            UnsentState::Draft {
+                body: "Looks good".to_owned(),
+                not_sent: true,
+            },
+            "{name}"
+        );
+        assert_eq!(
+            gcmon_write_marks(&session),
+            (Some(earlier), true, Some(earlier), Some(flagged)),
+            "{name}"
+        );
+        assert_eq!(
+            asked_operations(&asked),
+            [
+                "Viewer",
+                "AddPullRequestReviewThread",
+                "ReadBackReviewThread"
+            ],
+            "{name}"
+        );
+        session.stop(PLENTY);
+    }
+}
+
+#[test]
+fn read_back_rejects_another_author_older_comment_or_another_thread() {
+    let after_send = after_send();
+    let older = hours_ago(2);
+    let cases = [
+        (
+            "reply-another-author",
+            THREAD,
+            candidate_comment("95", "Thanks", "another-reviewer", after_send, "PENDING"),
+        ),
+        (
+            "reply-older",
+            THREAD,
+            candidate_comment("95", "Thanks", "octocat", older, "PENDING"),
+        ),
+        (
+            "reply-other-thread",
+            "PRRT_other",
+            candidate_comment("95", "Thanks", "octocat", after_send, "PENDING"),
+        ),
+    ];
+    for (name, returned_thread, candidate) in cases {
+        let (folders, _folder) = seeded_pr(
+            &format!("review-read-back-{name}"),
+            vec![submitted_review(vec![thread_line(
+                THREAD,
+                Submission::Submitted,
+            )])],
+            vec![],
+        );
+        let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
+        let place = reply_place(THREAD);
+        draft_reply(&folders, THREAD, "Thanks", 1);
+        let (session, _changes, asked) = write_session(
+            folders,
+            vec![
+                signed_in(),
+                Err(Unreachable::WriteOutcomeUnknown),
+                read_back_replies(returned_thread, &[candidate]),
+            ],
+        );
+
+        let problem = send_reply(&session, THREAD, ("Thanks", 1), sent_at).unwrap_err();
+
+        assert_eq!(problem.kind, ErrorKind::WriteRefused, "{name}");
+        assert_eq!(problem.message, "Not sent", "{name}");
+        let saved = saved_text(&session, &place).unwrap();
+        assert_eq!(saved.revision, UnsentRevision::new(1), "{name}");
+        assert_eq!(
+            saved.state,
+            UnsentState::Draft {
+                body: "Thanks".to_owned(),
+                not_sent: true,
+            },
+            "{name}"
+        );
+        assert_eq!(
+            gcmon_write_marks(&session),
+            (Some(earlier), true, Some(earlier), Some(flagged)),
+            "{name}"
+        );
+        assert_eq!(
+            asked_operations(&asked),
+            [
+                "Viewer",
+                "AddPullRequestReviewThreadReply",
+                "ReadBackReviewReply"
+            ],
+            "{name}"
+        );
+        session.stop(PLENTY);
+    }
+}
+
+#[test]
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "a restart test checks the saved record, locked state and resumed recovery in one flow"
+)]
+fn a_stalled_new_thread_check_restores_locked_and_resumes_without_sending_again() {
+    let (folders, _folder) = seeded_pr("review-stall-new-thread", vec![], vec![]);
+    let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
+    let target = single_target();
+    let place = new_thread_place(&target);
+    draft_new_thread(&folders, &target, "Looks good", 1);
+    let before_check = OffsetDateTime::now_utc() - time::Duration::seconds(1);
+    let (session1, _changes1, _asked1) = write_session(
+        folders.clone(),
+        vec![
+            signed_in(),
+            Err(Unreachable::WriteOutcomeUnknown),
+            Err(Unreachable::Offline),
+        ],
+    );
+    let fetching1 = session1.fetching();
+    let (checking, waiting) = mpsc::channel();
+    let write_target = target.clone();
+    let send = std::thread::spawn(move || {
+        fetching1.send_review_thread(
+            (gcmon(), 8),
+            (
+                write_target,
+                "Looks good".to_owned(),
+                UnsentRevision::new(1),
+                sent_at,
+            ),
+            Some(Box::new(move || checking.send(()).unwrap())),
+        )
+    });
+    let problem = stop_after_checking(session1, waiting, send);
+    assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
+
+    // The Sending record kept every field read-back needs after a restart.
+    let store = Store::open(&folders.database()).unwrap();
+    let checks = store.pending_comment_checks().unwrap();
+    assert_eq!(checks.len(), 1);
+    let check = &checks[0];
+    assert_eq!(check.key, UnsentKey::new_thread(gcmon(), 8, target.clone()));
+    assert_eq!(check.revision, UnsentRevision::new(1));
+    assert_eq!(check.subject, NodeId::new("PR_8".to_owned()));
+    assert_eq!(check.account, Some(Login::new("octocat")));
+    assert!(check.since >= before_check);
+    assert!(check.since <= OffsetDateTime::now_utc());
+    assert_eq!(check.sent_at, sent_at);
+    assert_eq!(check.body, "Looks good");
+    assert!(matches!(
+        &check.target,
+        PendingWriteTarget::NewThread { target: saved, .. } if saved == &target
+    ));
+    store.close();
+
+    let candidate = thread_candidate(
+        "PRRT_recovered",
+        &target,
+        candidate_comment("71", "Looks good", "octocat", after_send(), "PENDING"),
+        1,
+    );
+    let (session2, changed2, asked2) = start_watched(
+        folders.clone(),
+        vec![
+            Err(Unreachable::Offline),
+            signed_in(),
+            read_back_threads(&[candidate]),
+        ],
+    );
+    assert_locked(&session2, &place, "Looks good", 1);
+    assert!(changed2.try_recv().is_err(), "no verdict while offline");
+    let duplicate = send_new_thread(&session2, &target, ("Looks good", 1), sent_at).unwrap_err();
+    assert_eq!(duplicate.kind, ErrorKind::WriteOutcomeUnknown);
+
+    session2.fetching().refresh();
+    assert_eq!(changed2.recv_timeout(WAIT).unwrap().items, vec![8]);
+    let saved = saved_text(&session2, &place).unwrap();
+    assert_eq!(saved.revision, UnsentRevision::new(2));
+    assert_eq!(saved.state, UnsentState::Empty);
+    let read = session2
+        .reader()
+        .pull_request_content(&gcmon(), 8)
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.pending.len(), 1);
+    assert_eq!(read.pending[0].id, ThreadId::new("PRRT_recovered"));
+    assert_eq!(
+        read.pending[0].comments[0].id,
+        Some(ThreadCommentId::new(71))
+    );
+    assert_eq!(
+        gcmon_write_marks(&session2),
+        (Some(sent_at), false, Some(earlier), Some(flagged))
+    );
+    assert_eq!(
+        asked_operations(&asked2),
+        ["Viewer", "ReadBackReviewThread"]
+    );
+    session2.stop(PLENTY);
+    let store = Store::open(&folders.database()).unwrap();
+    assert!(store.pending_comment_checks().unwrap().is_empty());
+    store.close();
+}
+
+#[test]
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "a restart test checks the saved record, locked state, conflicts and no-match verdict together"
+)]
+fn a_rate_limited_reply_check_stays_locked_until_it_finds_no_match() {
+    let (folders, _folder) = seeded_pr(
+        "review-stall-reply",
+        vec![submitted_review(vec![thread_line(
+            THREAD,
+            Submission::Submitted,
+        )])],
+        vec![],
+    );
+    let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
+    let place = reply_place(THREAD);
+    draft_reply(&folders, THREAD, "Thanks", 1);
+    let reset1 = OffsetDateTime::now_utc() + time::Duration::seconds(60);
+    let (session1, _changes1, _asked1) = write_session(
+        folders.clone(),
+        vec![
+            rate_limit::signed_in_below_the_floor(reset1),
+            replied(504, "Gateway Timeout"),
+        ],
+    );
+    let fetching1 = session1.fetching();
+    let (checking, waiting) = mpsc::channel();
+    let send = std::thread::spawn(move || {
+        fetching1.send_review_reply(
+            (gcmon(), 8),
+            (
+                ThreadId::new(THREAD),
+                "Thanks".to_owned(),
+                UnsentRevision::new(1),
+                sent_at,
+            ),
+            Some(Box::new(move || checking.send(()).unwrap())),
+        )
+    });
+    let problem = stop_after_checking(session1, waiting, send);
+    assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
+    let store = Store::open(&folders.database()).unwrap();
+    let checks = store.pending_comment_checks().unwrap();
+    assert_eq!(checks.len(), 1);
+    assert_eq!(
+        checks[0].target,
+        PendingWriteTarget::Reply {
+            thread: ThreadId::new(THREAD),
+        }
+    );
+    store.close();
+
+    let reset2 = OffsetDateTime::now_utc() + time::Duration::seconds(2);
+    let (session2, changed2, asked2) = start_watched(
+        folders.clone(),
+        vec![
+            rate_limit::signed_in_below_the_floor(reset2),
+            read_back_replies(THREAD, &[]),
+        ],
+    );
+    assert_locked(&session2, &place, "Thanks", 1);
+    assert!(
+        changed2.try_recv().is_err(),
+        "no verdict while the rate limit holds"
+    );
+    let duplicate = send_reply(&session2, THREAD, ("Thanks", 1), sent_at).unwrap_err();
+    assert_eq!(duplicate.kind, ErrorKind::WriteOutcomeUnknown);
+    let resolve = session2
+        .fetching()
+        .change_thread(
+            (gcmon(), 8),
+            (ThreadId::new(THREAD), ThreadAction::Resolve, sent_at),
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(resolve.kind, ErrorKind::WriteOutcomeUnknown);
+
+    assert_eq!(changed2.recv_timeout(WAIT).unwrap().items, vec![8]);
+    let saved = saved_text(&session2, &place).unwrap();
     assert_eq!(saved.revision, UnsentRevision::new(1));
     assert_eq!(
         saved.state,
         UnsentState::Draft {
             body: "Thanks".to_owned(),
-            not_sent: false,
+            not_sent: true,
         }
+    );
+    assert_eq!(
+        gcmon_write_marks(&session2),
+        (Some(earlier), true, Some(earlier), Some(flagged))
+    );
+    assert_eq!(asked_operations(&asked2), ["ReadBackReviewReply"]);
+    session2.stop(PLENTY);
+    let store = Store::open(&folders.database()).unwrap();
+    assert!(store.pending_comment_checks().unwrap().is_empty());
+    store.close();
+}
+
+#[test]
+fn a_pending_check_with_a_mismatched_place_is_ignored_on_startup() {
+    let (folders, _folder) = seeded_pr("review-mismatched-pending", vec![], vec![]);
+    let now = OffsetDateTime::now_utc();
+    let store = Store::open(&folders.database()).unwrap();
+    store
+        .save_pending_comment_check(&PendingCommentCheck {
+            key: UnsentKey::reply(gcmon(), 8, ThreadId::new(THREAD)),
+            revision: UnsentRevision::new(1),
+            subject: NodeId::new("PR_8".to_owned()),
+            account: Some(Login::new("octocat")),
+            since: now,
+            sent_at: now,
+            body: "Mismatched".to_owned(),
+            close: None,
+            target: PendingWriteTarget::NewThread {
+                target: single_target(),
+                target_branch: None,
+            },
+        })
+        .unwrap();
+    store.close();
+
+    let (session, _changes, asked) = start_watched(folders, vec![signed_in()]);
+    assert!(asked.try_iter().next().is_none());
+    session.stop(PLENTY);
+}
+
+#[test]
+fn failed_sending_commit_for_review_writes_keeps_both_texts_and_sends_no_mutation() {
+    let (folders, _folder) = seeded_pr(
+        "review-failed-sending-commit",
+        vec![submitted_review(vec![thread_line(
+            THREAD,
+            Submission::Submitted,
+        )])],
+        vec![],
+    );
+    let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
+    let target = single_target();
+    let place = new_thread_place(&target);
+    draft_new_thread(&folders, &target, "Looks good", 2);
+    draft_reply(&folders, THREAD, "Thanks", 1);
+    let store = Store::open(&folders.database()).unwrap();
+    crate::store::testing::refuse_sending(&store);
+    store.close();
+    let (session, changes, asked) = write_session(folders, vec![signed_in()]);
+
+    let thread_problem =
+        send_new_thread(&session, &target, ("Looks good", 2), sent_at).unwrap_err();
+    assert_eq!(thread_problem.kind, ErrorKind::Internal);
+    let reply_problem = send_reply(&session, THREAD, ("Thanks", 1), sent_at).unwrap_err();
+    assert_eq!(reply_problem.kind, ErrorKind::Internal);
+
+    assert_eq!(
+        saved_text(&session, &place),
+        Some(SavedUnsent {
+            revision: UnsentRevision::new(2),
+            state: UnsentState::Draft {
+                body: "Looks good".to_owned(),
+                not_sent: false,
+            },
+        })
+    );
+    assert_eq!(
+        saved_text(&session, &reply_place(THREAD)),
+        Some(SavedUnsent {
+            revision: UnsentRevision::new(1),
+            state: UnsentState::Draft {
+                body: "Thanks".to_owned(),
+                not_sent: false,
+            },
+        })
     );
     assert_eq!(
         gcmon_write_marks(&session),
         (Some(earlier), true, Some(earlier), Some(flagged))
     );
+    assert_eq!(asked_operations(&asked), ["Viewer"]);
     assert!(changes.try_recv().is_err());
-    drop(assert_only_operation(
-        &asked,
-        "AddPullRequestReviewThreadReply",
-    ));
     session.stop(PLENTY);
 }
 

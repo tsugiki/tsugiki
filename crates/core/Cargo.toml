@@ -71,6 +71,11 @@ tsugiki-token = { workspace = true, features = ["testing"] }
 name = "record"
 required-features = ["testing"]
 
+# It writes, reads back and deletes one draft thread on the permanent fixture PR before a release.
+[[example]]
+name = "check_write"
+required-features = ["testing"]
+
 [[bench]]
 name = "about"
 harness = false

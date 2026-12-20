@@ -1166,7 +1166,132 @@ impl ViewedAnswer {
     }
 }
 
+/// The PR's ID, head and pending reviews as the release write check reads them.
+#[cfg(any(test, feature = "testing"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PendingReviewRead {
+    pub(crate) pull_request: NodeId,
+    pub(crate) head: CommitSha,
+    pub(crate) pending: Vec<PendingReview>,
+}
+
+/// A Pending review on the PR, with its draft comments.
+#[cfg(any(test, feature = "testing"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PendingReview {
+    pub(crate) id: NodeId,
+    pub(crate) comments: Vec<PendingDraft>,
+}
+
+/// A draft comment in a Pending review.
+#[cfg(any(test, feature = "testing"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PendingDraft {
+    pub(crate) id: NodeId,
+    pub(crate) body: String,
+    pub(crate) path: String,
+    pub(crate) line: Option<u32>,
+}
+
 impl GitHub {
+    /// The fixture PR's ID, head and pending reviews, which only their author sees.
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn pending_review(
+        &self,
+        repository: &RepositoryName,
+        number: u32,
+    ) -> Result<PendingReviewRead, Error> {
+        #[derive(Deserialize)]
+        struct Data {
+            repository: Holder,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Holder {
+            pull_request: Option<PrWire>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct PrWire {
+            id: NodeId,
+            head_ref_oid: String,
+            reviews: ReviewsWire,
+        }
+        #[derive(Deserialize)]
+        struct ReviewsWire {
+            nodes: Vec<Option<ReviewWire>>,
+        }
+        #[derive(Deserialize)]
+        struct ReviewWire {
+            id: NodeId,
+            comments: CommentsWire,
+        }
+        #[derive(Deserialize)]
+        struct CommentsWire {
+            nodes: Vec<Option<CommentWire>>,
+        }
+        #[derive(Deserialize)]
+        struct CommentWire {
+            id: NodeId,
+            body: String,
+            path: String,
+            line: Option<u32>,
+        }
+        let query = format!(
+            "query FetchPendingReview($owner: String!, $name: String!, $number: Int!) {{ \
+             repository(owner: $owner, name: $name) {{ pullRequest(number: $number) {{ id headRefOid \
+             reviews(first: 100, states: [PENDING]) {{ nodes {{ id comments(first: 100) {{ \
+             nodes {{ id body path line }} }} }} }} }} }} {RATE_LIMIT_FIELDS} }}"
+        );
+        let Data { repository: holder } = self.query(&Request {
+            operation: "FetchPendingReview",
+            query: query.into(),
+            variables: json!({
+                "owner": repository.owner(),
+                "name": repository.name(),
+                "number": number,
+            }),
+        })?;
+        let Some(pull_request) = holder.pull_request else {
+            return Err(Error::new(
+                ErrorKind::NotFound,
+                &format!("GitHub has no PR #{number} in {repository}."),
+            ));
+        };
+        let head = CommitSha::parse(&pull_request.head_ref_oid).ok_or_else(|| {
+            Error::new(
+                ErrorKind::QueryRefused,
+                "GitHub returned no valid head of the PR.",
+            )
+        })?;
+        let pending = pull_request
+            .reviews
+            .nodes
+            .into_iter()
+            .flatten()
+            .map(|review| PendingReview {
+                id: review.id,
+                comments: review
+                    .comments
+                    .nodes
+                    .into_iter()
+                    .flatten()
+                    .map(|comment| PendingDraft {
+                        id: comment.id,
+                        body: comment.body,
+                        path: comment.path,
+                        line: comment.line,
+                    })
+                    .collect(),
+            })
+            .collect();
+        Ok(PendingReviewRead {
+            pull_request: pull_request.id,
+            head,
+            pending,
+        })
+    }
+
     /// Reads file `path`'s Viewed state on PR `number` and the PR's head, after a write whose outcome was
     /// unknown (#583).
     pub(crate) fn read_back_file_viewed(

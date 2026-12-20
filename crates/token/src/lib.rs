@@ -436,6 +436,8 @@ pub enum Write {
     },
     /// Adds a reply to an existing review thread, without naming a review.
     AddPullRequestReviewThreadReply { thread: NodeId, body: String },
+    /// Deletes a review comment, such as a draft in the user's Pending review.
+    DeletePullRequestReviewComment { comment: NodeId },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -499,6 +501,11 @@ const ADD_PULL_REQUEST_REVIEW_THREAD_REPLY: Mutation = Mutation {
     operation: "AddPullRequestReviewThreadReply",
     input: "AddPullRequestReviewThreadReplyInput",
     field: "addPullRequestReviewThreadReply",
+};
+const DELETE_PULL_REQUEST_REVIEW_COMMENT: Mutation = Mutation {
+    operation: "DeletePullRequestReviewComment",
+    input: "DeletePullRequestReviewCommentInput",
+    field: "deletePullRequestReviewComment",
 };
 
 impl Write {
@@ -606,6 +613,9 @@ impl Write {
                     }
                 })
             }
+            Self::DeletePullRequestReviewComment { comment } => {
+                serde_json::json!({ "input": { "id": comment } })
+            }
         }
     }
 
@@ -628,6 +638,7 @@ impl Write {
             Self::UnmarkFileAsViewed { .. } => &UNMARK_FILE_AS_VIEWED,
             Self::AddPullRequestReviewThread { .. } => &ADD_PULL_REQUEST_REVIEW_THREAD,
             Self::AddPullRequestReviewThreadReply { .. } => &ADD_PULL_REQUEST_REVIEW_THREAD_REPLY,
+            Self::DeletePullRequestReviewComment { .. } => &DELETE_PULL_REQUEST_REVIEW_COMMENT,
         }
     }
 }

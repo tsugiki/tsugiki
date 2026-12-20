@@ -58,6 +58,12 @@ checks each attestation. Nothing is public until you publish.
 
 ## 3. Check the draft
 
+Before publishing, run `just check-write` by hand with your token. It writes one draft thread on the fixture
+PR [#1173](https://github.com/tsugiki/tsugiki/pull/1173), reads it back in your Pending review and deletes it.
+Deleting the last draft removes the Pending review, so the PR is left as it was and nobody is notified. It
+stops before writing if a Pending review is already open there. If it can't verify cleanup, it fails with
+the fixture URL and any draft and review IDs it knows, so you can inspect them. It does not run on CI.
+
 The workflow can't do this, so you do it on the draft's zip: measure the performance budgets in the real
 window on Windows
 ([ADR 0017](adr/0017-performance-budgets-codspeed-gates-prs-the-window-is-measured-before-release.md)).

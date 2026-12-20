@@ -343,9 +343,32 @@
 <!-- prettier-ignore -->
 {#snippet code(marker: string, text: string, spans: Span[], found: Match[], where: PickedLine, column: Column, picked: Picked | undefined, old?: number)}<span class="text" data-row={where.kind === "row" ? where.row : undefined} data-file={where.kind === "line" ? where.file : undefined} data-line={where.kind === "line" ? where.line : undefined} data-column={column ?? undefined}>{marker}<CodePieces {text} {spans} {found} {picked} caret={diff.caretIn(where, column)} occurrences={diff.occurrencesIn(where, column, old)} /></span>{/snippet}
 
-<!-- One side of a row side by side: a line's number and its code. -->
+<!-- A commentable line's number, which opens the new review thread composer under its row. The button
+     reads out the line it opens on, the target's line: a context line's left number opens on its new line
+     (#406). `picked` is the half the number sits in side by side, which says the target's side. -->
+{#snippet commentNumber(index: number, line: number, picked?: Column)}
+  {@const lines = diff.lineTarget(index, picked)}
+  {#if lines?.kind === "line" && (!readOnly || diff.canOpenLine(index, readOnly))}
+    <button
+      type="button"
+      class="number"
+      aria-label={`Comment on line ${String(lines.line)}`}
+      title={`Comment on line ${String(lines.line)}`}
+      onclick={(event) => {
+        event.stopPropagation();
+        diff.openLine(index, readOnly, picked);
+      }}>{line}</button
+    >
+  {:else}
+    <span class="number">{line}</span>
+  {/if}
+{/snippet}
+
+<!-- One side of a row side by side: a line's number and its code. Side by side, a commentable line's
+     number is a button on either side, and a context line's number on the left still counts as RIGHT on
+     the new line (#406). Expanded lines keep their plain numbers. -->
 <!-- prettier-ignore -->
-{#snippet side(kind: string, number: number, marker: string, text: string, spans: Span[], found: Match[], where: PickedLine, column: Column, old?: number)}{@const picked = diff.pickedIn(where, column)}{@const tinted = diff.tintedIn(where, column)}<span class={["side", kind, tinted && "picked-line"]}><span class="number">{number}</span><span class="clip">{@render code(marker, text, spans, found, where, column, picked, old)}</span></span>{/snippet}
+{#snippet side(kind: string, number: number, marker: string, text: string, spans: Span[], found: Match[], where: PickedLine, column: Column, old?: number)}{@const picked = diff.pickedIn(where, column)}{@const tinted = diff.tintedIn(where, column)}<span class={["side", kind, tinted && "picked-line"]}>{#if where.kind === "row"}{@render commentNumber(where.row, number, column)}{:else}<span class="number">{number}</span>{/if}<span class="clip">{@render code(marker, text, spans, found, where, column, picked, old)}</span></span>{/snippet}
 
 <!-- A side with nothing on it, as the right side of a removed row has, or one whose row hasn't come. -->
 {#snippet blank(kind: string)}<span class={`side ${kind}`}></span>{/snippet}
@@ -414,24 +437,6 @@
     >
   {:else}
     {@render blank("waiting")}
-  {/if}
-{/snippet}
-
-<!-- A commentable line's number, which opens the new review thread composer under its row. -->
-{#snippet number(index: number, line: number)}
-  {#if diff.canOpenLine(index, readOnly)}
-    <button
-      type="button"
-      class="number"
-      aria-label={`Comment on line ${String(line)}`}
-      title={`Comment on line ${String(line)}`}
-      onclick={(event) => {
-        event.stopPropagation();
-        diff.openLine(index, readOnly);
-      }}>{line}</button
-    >
-  {:else}
-    <span class="number">{line}</span>
   {/if}
 {/snippet}
 
@@ -658,7 +663,7 @@
             {:else if row?.kind === "note"}
               <span class="number"></span><span class="number"></span><span class="text">{row.text}</span>
             {:else if row?.kind === "context"}
-              {@render number(index, row.old)}{@render number(index, row.new)}{@render code(
+              {@render commentNumber(index, row.old)}{@render commentNumber(index, row.new)}{@render code(
                 " ",
                 row.text,
                 diff.spans(index) ?? [],
@@ -668,7 +673,7 @@
                 picked,
               )}
             {:else if row?.kind === "added"}
-              <span class="number"></span>{@render number(index, row.new)}{@render code(
+              <span class="number"></span>{@render commentNumber(index, row.new)}{@render code(
                 "+",
                 row.text,
                 diff.spans(index) ?? [],
@@ -678,7 +683,7 @@
                 picked,
               )}
             {:else if row?.kind === "removed"}
-              {@render number(index, row.old)}<span class="number"></span>{@render code(
+              {@render commentNumber(index, row.old)}<span class="number"></span>{@render code(
                 "-",
                 row.text,
                 diff.spans(index) ?? [],
@@ -708,8 +713,12 @@
           }}
         />
       {:else if block.kind === "composer"}
+        {@const composerSide = sideBySide && block.target.kind === "line" ? block.target.side : undefined}
         <div
-          class="composer-block sans"
+          class={[
+            "composer-block sans",
+            composerSide === "LEFT" ? "left" : composerSide === "RIGHT" ? "right" : undefined,
+          ]}
           style:top={`${String(placed.shown * ROW)}px`}
           {@attach measure(COMPOSER_ID)}
         >
@@ -794,19 +803,35 @@
   .thread.left,
   .thread.right {
     width: calc(var(--width) / 2);
-    padding-left: 48px;
+    padding-left: var(--gutter);
   }
 
   .thread.right {
     left: calc(var(--across) + var(--width) / 2);
   }
 
-  /* The new review thread composer stays as wide as the tab, however far across the code scrolls. */
+  /* The new review thread composer stays as wide as the tab, however far across the code scrolls. Side
+     by side, it stays in the column of its target's side, as wide as that column and past its 48 px gutter,
+     as a review thread does (#406, #1080). The form's own margin gives the gutter in the unified view. */
   .composer-block {
     position: absolute;
     left: var(--across);
     width: var(--width);
     box-sizing: border-box;
+  }
+
+  .composer-block.left,
+  .composer-block.right {
+    width: calc(var(--width) / 2);
+  }
+
+  .composer-block.right {
+    left: calc(var(--across) + var(--width) / 2);
+  }
+
+  .composer-block.left :global(.composer),
+  .composer-block.right :global(.composer) {
+    margin-left: var(--gutter);
   }
 
   /* A commentable line's number looks like the plain number, and shows what it offers. */

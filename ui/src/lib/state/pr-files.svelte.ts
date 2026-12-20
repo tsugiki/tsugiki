@@ -342,7 +342,7 @@ export class PrFilesState {
       block: { kind: "thread", thread, index },
     }));
     const composer = this.composer;
-    if (ready && composer !== undefined && this.shownAs === "unified") {
+    if (ready && composer !== undefined) {
       threads = withUnder(threads, {
         at: { kind: "row", row: composer.row },
         places: this.#measured.get(this.#key(COMPOSER_ID)) ?? COMPOSER_ROWS,
@@ -810,8 +810,10 @@ export class PrFilesState {
   }
 
   /** The target of a new review thread on line row `row`, or nothing when the row takes no comment. Expanded
-   * lines take none; context lines count as RIGHT, removed lines as LEFT. */
-  lineTarget(row: number): NewThreadTarget | undefined {
+   * lines take none. Side by side, `picked` is the half the number was clicked in: a removed line's number
+   * sits on the left and an added line's on the right, and a context line counts as RIGHT from either side;
+   * unified, the row's kind decides, as a removed line is LEFT and the rest RIGHT. */
+  lineTarget(row: number, picked?: Column): NewThreadTarget | undefined {
     const view = this.view;
     if (view?.state !== "ready") return undefined;
     const diffRow = this.row(row);
@@ -833,6 +835,9 @@ export class PrFilesState {
       default:
         return undefined;
     }
+    if (picked === "left") side = "LEFT";
+    else if (picked === "right") side = "RIGHT";
+    if (diffRow?.kind === "context") side = "RIGHT";
     const file = view.files[fileOf(view.files, row)];
     if (file === undefined) return undefined;
     return { kind: "line", path: file.path, side, line, start: null, head: view.head };
@@ -845,9 +850,10 @@ export class PrFilesState {
     return target !== undefined && (!readOnly || hasText(this.unsentFor(target)));
   }
 
-  /** Opens the composer under row `row`, unless it is already open there. */
-  openLine(row: number, readOnly = false) {
-    const target = this.lineTarget(row);
+  /** Opens the composer under row `row`, unless it is already open there. `picked` is the half a
+   * side-by-side number was clicked in, which says the target's side. */
+  openLine(row: number, readOnly = false, picked?: Column) {
+    const target = this.lineTarget(row, picked);
     if (target === undefined || (readOnly && !hasText(this.unsentFor(target)))) return;
     if (this.composer?.row === row && sameTarget(this.composer.target, target)) return;
     this.#measured.delete(this.#key(COMPOSER_ID));

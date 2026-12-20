@@ -3650,6 +3650,21 @@ describe("the new review thread composer", () => {
     await fireEvent.click(expanded[0]!.querySelector<HTMLElement>(".number")!);
     await tick();
     expect(composer()).toBeNull();
+
+    // Side by side they keep their plain numbers too.
+    cleanup();
+    const choice = sideBySide();
+    await shown(ready(gapped.length, { files: [gappedFile] }), choice);
+    await vi.waitFor(() => {
+      expect(lines()).toContain("↓Whole file");
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Show 20 more lines" }));
+    await vi.waitFor(() => {
+      expect(lines()).toContain("109 def f109109 def f109");
+    });
+    const splitExpanded = [...document.querySelectorAll<HTMLElement>(".side.expanded")];
+    expect(splitExpanded.length).toBeGreaterThan(0);
+    expect(splitExpanded.every((row) => row.querySelector("button.number") === null)).toBe(true);
   });
 
   it("starts a review with Ctrl+Enter, and adds to a Pending review begun on github.com", async () => {
@@ -3752,7 +3767,7 @@ describe("the new review thread composer", () => {
     expect(screen.getByText("joins your Pending review")).toBeTruthy();
   });
 
-  it("hides the composer in side-by-side view", async () => {
+  it("keeps an open composer and its text through a round trip between the views", async () => {
     const choice = new DiffViewChoice();
     const files = (
       await shownView(ready(rows.length), choice, undefined, undefined, undefined, undefined, nextNumber())
@@ -3760,13 +3775,130 @@ describe("the new review thread composer", () => {
     await vi.waitFor(() => {
       expect(lines()[4]).toBe("2+new line");
     });
+    const composerBlock = () => document.querySelector<HTMLElement>(".composer-block");
     await fireEvent.click(commentButton("2+new line")!);
     expect(composer()).not.toBeNull();
+    const textbox = box()!;
+    await fireEvent.input(textbox, { target: { value: "Round trip" } });
 
     choice.toggle();
     await tick();
+    expect(composer()).not.toBeNull();
+    expect(files.composer?.target).toEqual(addedTarget);
+    expect(composerBlock()?.classList.contains("right")).toBe(true);
+
+    choice.toggle();
+    await tick();
+    expect(composer()).not.toBeNull();
+    expect(box()!.value).toBe("Round trip");
+    expect(files.composer?.target).toEqual(addedTarget);
+    expect(composerBlock()?.classList.contains("right")).toBe(false);
+
+    // A removed line's LEFT composer takes the same round trip.
+    await fireEvent.click(commentButton("2-old line")!);
+    expect(files.composer?.target).toEqual(removedTarget);
+    await fireEvent.input(box()!, { target: { value: "Left round trip" } });
+
+    choice.toggle();
+    await tick();
+    expect(composer()).not.toBeNull();
+    expect(files.composer?.target).toEqual(removedTarget);
+    expect(composerBlock()?.classList.contains("left")).toBe(true);
+    expect(composerBlock()?.classList.contains("right")).toBe(false);
+
+    choice.toggle();
+    await tick();
+    expect(composer()).not.toBeNull();
+    expect(box()!.value).toBe("Left round trip");
+    expect(files.composer?.target).toEqual(removedTarget);
+    expect(composerBlock()?.classList.contains("left")).toBe(false);
+  });
+
+  it("opens the composer from a left or right number side by side, in its side's column", async () => {
+    const post = vi.mocked(postReviewThread);
+    const choice = sideBySide();
+    const number = nextNumber();
+    core.pullRequestRows.mockResolvedValue(ok(changed));
+    const files = (
+      await shownView(
+        ready(changed.length, { files: [changedFile] }),
+        choice,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        number,
+      )
+    ).files;
+    await vi.waitFor(() => {
+      expect(lines()[0]).toBe("▾a.py+2 −3");
+    });
+    const composerBlock = () => document.querySelector<HTMLElement>(".composer-block");
+    const addedSbs = {
+      kind: "line",
+      path: "a.py",
+      side: "RIGHT",
+      line: 2,
+      start: null,
+      head: "abc",
+    } as const;
+    const removedSbs = {
+      kind: "line",
+      path: "a.py",
+      side: "LEFT",
+      line: 2,
+      start: null,
+      head: "abc",
+    } as const;
+    const contextSbs = {
+      kind: "line",
+      path: "a.py",
+      side: "RIGHT",
+      line: 3,
+      start: null,
+      head: "abc",
+    } as const;
+
+    // A right number on an added line targets RIGHT and opens in the right column.
+    await fireEvent.click(commentButton("2-b2+B", 1)!);
+    await tick();
+    expect(files.composer?.target).toEqual(addedSbs);
+    expect(composerBlock()?.classList.contains("right")).toBe(true);
+    expect(composerBlock()?.classList.contains("left")).toBe(false);
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await tick();
     expect(composer()).toBeNull();
-    expect(files.composer).toBeDefined();
+
+    // A left number on a removed line targets LEFT and opens in the left column.
+    await fireEvent.click(commentButton("2-b2+B", 0)!);
+    await tick();
+    expect(files.composer?.target).toEqual(removedSbs);
+    expect(composerBlock()?.classList.contains("left")).toBe(true);
+    expect(composerBlock()?.classList.contains("right")).toBe(false);
+    await fireEvent.input(box()!, { target: { value: "Left side note" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Start a review" }));
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post).toHaveBeenCalledExactlyOnceWith(
+      { repository: "python/cpython", number, target: removedSbs, body: "Left side note", revision: 1 },
+      expect.any(Function),
+    );
+    await vi.waitFor(() => expect(composer()).toBeNull());
+
+    // A context line's left number counts as RIGHT on its new line, in the right column, and its button
+    // is labelled with the new line it opens on, not the old number it shows.
+    expect(commentButton("4 d3 d", 0)?.getAttribute("aria-label")).toBe("Comment on line 3");
+    await fireEvent.click(commentButton("4 d3 d", 0)!);
+    await tick();
+    expect(files.composer?.target).toEqual(contextSbs);
+    expect(composerBlock()?.classList.contains("right")).toBe(true);
+    expect(composerBlock()?.classList.contains("left")).toBe(false);
+
+    // The unified view takes the whole width again.
+    choice.toggle();
+    await tick();
+    expect(composer()).not.toBeNull();
+    expect(composerBlock()?.classList.contains("left")).toBe(false);
+    expect(composerBlock()?.classList.contains("right")).toBe(false);
   });
 
   it("keeps a switched-to composer open and returns to an empty one after an accepted send finishes away", async () => {

@@ -641,6 +641,24 @@ fn saving_a_file_viewed_reports_a_store_write_failure() {
 }
 
 #[test]
+fn pending_review_reports_a_saved_draft_comment() {
+    let db = OpenStore::new("pending-review-flag");
+    let mut pending = thread("T1", Resolution::Open, ThreadPermissions::default());
+    pending.comments[0].submission = Submission::Pending;
+    let content = with_threads(
+        vec![thread("T2", Resolution::Open, ThreadPermissions::default())],
+        vec![pending],
+    );
+    db.store
+        .save_pull_request_content(&cpython(), 1, (content, at_second(0)))
+        .unwrap();
+
+    assert!(db.reader.pending_review(&cpython(), 1).unwrap());
+    assert!(!db.reader.pending_review(&cpython(), 2).unwrap());
+    db.close();
+}
+
+#[test]
 fn a_pending_thread_can_be_resolved_without_viewer_can_resolve() {
     let db = OpenStore::new("thread-pending-action");
     let none = ThreadPermissions::default();

@@ -3,7 +3,7 @@
 // move down. Split, it shows below the code instead, which stays where it was (#459).
 
 import type { Answer, DiffPeek, Hit, Index_Deserialize, ServerName, Waiting } from "$lib/data/bindings";
-import type { LaidThread } from "./diff-layout";
+import { withUnder, type LaidThread } from "./diff-layout";
 import type { ViewLine } from "./file-view.svelte";
 import type { HitCode } from "./hit-code.svelte";
 import { actionLabel } from "./keymap.svelte";
@@ -214,12 +214,5 @@ export function peekPlaces(peek: Peek, rows: number): number {
  * The layout places threads under rows and threads under lines apart, so only those of the peek's kind
  * order it. */
 export function withPeek<T extends LaidThread>(threads: readonly T[], peek: T & { at: PickedLine }): T[] {
-  const at = peek.at;
-  const after = threads.findIndex((thread) => {
-    const other = thread.at;
-    if (at.kind === "row") return other.kind === "row" && other.row >= at.row;
-    return other.kind === "line" && other.file === at.file && other.line >= at.line;
-  });
-  const place = after === -1 ? threads.length : after;
-  return [...threads.slice(0, place), peek, ...threads.slice(place)];
+  return withUnder(threads, peek);
 }

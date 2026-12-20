@@ -66,8 +66,8 @@ use crate::facts::pull_requests::{
     MergeObservation, NodeId, PrLinks, PrState, PullRequestFacts, ReviewedCommit,
 };
 use crate::facts::unsent::{
-    CloseAction, PendingCommentCheck, PendingCommentClose, SavedCommentClose, SavedUnsent,
-    UnsentKey, UnsentPlace, UnsentRevision,
+    CloseAction, PendingCommentCheck, PendingCommentClose, SavedCommentClose, SavedThreadUnsent,
+    SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision,
 };
 use crate::facts::{CommitSha, WorkFacts};
 use crate::filters::FilterQuery;
@@ -1781,6 +1781,30 @@ impl StoreReader {
             };
             Ok(Some((pr, snapshot.pull_request_content(number)?)))
         })
+    }
+
+    /// Saved Unsent text or active uncertain check for each new review thread target of PR `number` (#404).
+    pub fn new_thread_unsent(
+        &self,
+        repository: &RepositoryName,
+        number: u32,
+    ) -> Result<Vec<SavedThreadUnsent>, Error> {
+        let repository = repository.clone();
+        let read = move |connection: &mut Connection| {
+            unsent::read_new_threads(connection, &repository, number)
+        };
+        let read = self.call(read)?;
+        read.map_err(saying(CANT_READ))
+    }
+
+    /// Whether PR `number` has a draft comment in the user's Pending review (#404).
+    pub fn pending_review(&self, repository: &RepositoryName, number: u32) -> Result<bool, Error> {
+        let repository = repository.clone();
+        let read = move |connection: &mut Connection| {
+            pull_request_content::pending_review(connection, &repository, number)
+        };
+        let read = self.call(read)?;
+        read.map_err(saying(CANT_READ))
     }
 
     /// PR `number`'s Viewed snapshot, once Tsugiki has fetched every page of it (#582).

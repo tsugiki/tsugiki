@@ -24,7 +24,7 @@ use crate::facts::pull_request_content::{
     NewThreadTarget, ThreadAction, ThreadId, Viewed, ViewedAction,
 };
 use crate::facts::pull_requests::HeadInMirror;
-use crate::facts::unsent::{COMMENT_BODY_MAX_BYTES, UnsentKey, UnsentRevision};
+use crate::facts::unsent::{COMMENT_BODY_MAX_BYTES, SavedThreadUnsent, UnsentKey, UnsentRevision};
 pub use crate::fetching::{
     CloseAction, ItemFetch, ItemUnfetched, Queued, SubmittedAt, UndoOutcome,
 };
@@ -864,6 +864,10 @@ fn on_this_machine(view: &SettingsView, folders: &Folders) -> Vec<OnThisMachine>
 }
 
 /// What the Files tab shows.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "Ready carries the diff, threads and unsent text; the other states are small placeholders"
+)]
 #[derive(Debug, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum PrFiles {
@@ -897,6 +901,10 @@ pub enum PrFiles {
         diff: ShownDiff,
         threads: DiffThreads,
         viewed: Option<Vec<Viewed>>,
+        /// Saved Unsent text or active uncertain check for each new review thread target (#404).
+        unsent: Vec<SavedThreadUnsent>,
+        /// Whether the user's Pending review has a draft comment on the PR (#404).
+        pending_review: bool,
     },
 }
 
@@ -1023,6 +1031,11 @@ impl PullRequestWork<'_> {
                     diff,
                     threads,
                     viewed: None,
+                    unsent: self
+                        .sources()?
+                        .reader
+                        .new_thread_unsent(repository, number)?,
+                    pending_review: self.sources()?.reader.pending_review(repository, number)?,
                 }
             }
             FilesRead::Held {
@@ -1035,6 +1048,11 @@ impl PullRequestWork<'_> {
                     diff,
                     threads: DiffThreads::Shown { threads },
                     viewed,
+                    unsent: self
+                        .sources()?
+                        .reader
+                        .new_thread_unsent(repository, number)?,
+                    pending_review: self.sources()?.reader.pending_review(repository, number)?,
                 }
             }
         })

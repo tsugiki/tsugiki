@@ -4,6 +4,7 @@ import {
   type CloseInput_Deserialize as CloseInput,
   type Error_Serialize,
   type FileViewedInput,
+  type ReviewThreadInput_Deserialize as ReviewThreadInput,
   type SavedCommentClose_Serialize as SavedCommentClose,
   type SavedUnsent,
   type ThreadAction,
@@ -19,6 +20,7 @@ import { ask } from "./answer";
 export type {
   CloseAction,
   FileViewedInput,
+  ReviewThreadInput,
   SavedCommentClose,
   SavedUnsent,
   ThreadAction,
@@ -54,6 +56,12 @@ export function postComment(
 /** Closes the selected item and passes on any wait to confirm GitHub's answer. */
 export function closeItem(input: CloseInput, onChecking: () => void) {
   return withWriteCheck((checking) => commands.closeOnGithub(input, checking), onChecking);
+}
+
+/** Posts a new review thread at its target, keeping the checking callback informed while a read-back
+ * waits. */
+export function postReviewThread(input: ReviewThreadInput, onChecking: () => void) {
+  return withWriteCheck((checking) => commands.postReviewThread(input, checking), onChecking);
 }
 
 /** Resolves or unresolves a review thread while keeping the checking callback informed. */

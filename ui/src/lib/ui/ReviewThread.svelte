@@ -64,7 +64,15 @@
     }
   });
   const code = $derived(thread.at.kind === "outdated" || thread.at.kind === "gone" ? thread.at.code : null);
-  const marks = $derived([where, thread.resolution === "resolved" ? "Resolved" : undefined]);
+  const checkLine = $derived(
+    thread.line_check === "check_its_line" &&
+      thread.comments.some((comment) => comment.submission === "pending"),
+  );
+  const marks = $derived([
+    where,
+    thread.resolution === "resolved" ? "Resolved" : undefined,
+    checkLine ? "check its line" : undefined,
+  ]);
   const label = $derived([summary, ...marks.filter((mark) => mark !== undefined)].join(", "));
   const later = (count: number) =>
     count === 1 ? "1 later comment is on GitHub." : `${String(count)} later comments are on GitHub.`;
@@ -75,7 +83,8 @@
     <span class="chevron">{folded ? "▸" : "▾"}</span>
   </button>{#if first}<PersonLink login={first} onopen={onperson} />{:else}deleted user{/if}<span
     >{` · ${commentCount(count)}`}</span
-  >{#each marks as mark, at (at)}{#if mark !== undefined}<span class="chip">{mark}</span
+  >{#each marks as mark, at (at)}{#if mark !== undefined}<span
+        class={["chip", mark === "check its line" && "check"]}>{mark}</span
       >{/if}{/each}<ThreadAction
     {repository}
     {number}
@@ -85,6 +94,12 @@
   />
 </div>
 {#if !folded}
+  {#if checkLine}
+    <p class="warn">
+      GitHub placed this on a newer push than the diff shows, so its line may have moved. Delete it and place
+      it again if it's wrong.
+    </p>
+  {/if}
   {#if code !== null}
     <ThreadCode
       rows={whole ? code.rows : code.rows.slice(-CODE_ROWS)}
@@ -187,10 +202,19 @@
   }
 
   /* The theme's attention colour, for a draft only the user sees. */
-  .pending {
-    margin-left: 6px;
+  .pending,
+  .check,
+  .warn {
     color: var(--attention);
     border-color: var(--attention);
+  }
+
+  .pending {
+    margin-left: 6px;
+  }
+
+  .warn {
+    margin: 4px 8px;
   }
 
   article {

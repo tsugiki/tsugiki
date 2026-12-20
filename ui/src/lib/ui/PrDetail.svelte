@@ -396,6 +396,7 @@
             {now}
             onlink={(address) => void links.openLink(address)}
             {repositoryState}
+            state={view.state}
           />
         {/if}
       </div>

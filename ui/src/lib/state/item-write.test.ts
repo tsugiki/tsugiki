@@ -1,11 +1,19 @@
 import { expect, it, vi } from "vitest";
 import { commands } from "$lib/data/bindings";
-import { closeItem, postComment, saveUnsentText, setFileViewed, setThreadResolution } from "./item-write";
+import {
+  closeItem,
+  postComment,
+  postReviewThread,
+  saveUnsentText,
+  setFileViewed,
+  setThreadResolution,
+} from "./item-write";
 
 vi.mock("$lib/data/bindings", () => ({
   commands: {
     saveUnsentText: vi.fn(),
     postComment: vi.fn(),
+    postReviewThread: vi.fn(),
     closeOnGithub: vi.fn(),
     setFileViewed: vi.fn(),
     setThreadResolution: vi.fn(),
@@ -49,6 +57,28 @@ it("passes on the close and the wait for read-back", async () => {
   } as const;
   expect(await closeItem(input, onChecking)).toEqual({ status: "ok", data: null });
   expect(commands.closeOnGithub).toHaveBeenCalledExactlyOnceWith(input, expect.anything());
+  expect(onChecking).toHaveBeenCalledOnce();
+});
+
+it("passes on a new review thread and the wait for read-back", async () => {
+  const onChecking = vi.fn();
+  const input = {
+    repository: "owner/project",
+    number: 42,
+    target: { kind: "line", path: "Lib/ast.py", side: "RIGHT", line: 12, start: null, head: "abc" },
+    body: "Looks good",
+    revision: 2,
+  } as const;
+  vi.mocked(commands.postReviewThread).mockImplementationOnce(async (_input, checking) => {
+    checking.onmessage(true);
+    return { status: "ok", data: "2026-11-04T10:00:00Z" };
+  });
+
+  expect(await postReviewThread(input, onChecking)).toEqual({
+    status: "ok",
+    data: "2026-11-04T10:00:00Z",
+  });
+  expect(commands.postReviewThread).toHaveBeenCalledExactlyOnceWith(input, expect.anything());
   expect(onChecking).toHaveBeenCalledOnce();
 });
 

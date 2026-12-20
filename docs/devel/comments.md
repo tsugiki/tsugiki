@@ -79,6 +79,28 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   cached Pending review differs. The same commit clears the matching Unsent text revision, preserves newer
   text, advances **Last seen** for that PR and clears **Marked unseen**. Unsent text for a review write is
   keyed by the PR and the full target, including a line range's sides and whether the target is a file.
+- A click on a commentable line number in the Files tab's unified diff opens one new-thread composer below
+  that row, in the diff's layout, so the row takes its space and scrolls with the file. An added or context
+  line targets the RIGHT side at the new line, a removed line the LEFT side at the old line, and the target
+  carries the diff head on screen. Expanded hidden lines and the side-by-side view open no composer. The
+  composer sends on its button or `Ctrl+Enter` and shows “Start a review” when the PR has no **Pending
+  review**, or “Add to
+  review” with “joins your Pending review” when one exists, including a Pending review begun on github.com,
+  read from the cached review. Escape or Cancel closes the composer and keeps the text. The text saves as
+  Unsent text scoped to the PR and the line target, so opening the line again restores it after navigation
+  or reload. It shares the body limit and Send stays disabled while empty or over it. Once GitHub accepts
+  it and the Files data refreshes, the pending comment shows in place as the thread card.
+- While a new thread sends, the composer locks its text and buttons with “Sending…”. A known refusal gives
+  its reason and offers “Try again” with the text kept. A changed-line refusal keeps the Unsent text and
+  anchor for re-placement. Before read-back and restart recovery for new threads (#732), an unknown outcome
+  shows “May have been sent · check the PR on GitHub” and Discard, with Send disabled. Once #732 supplies
+  the Checking state, the composer disables Send and shows the checking message until read-back finishes,
+  and uses the command's result whichever arrives first. A draft GitHub placed on a newer push keeps its
+  card marked “check its line” and shows the warning to delete and place it again if it's wrong.
+- A new-thread composer in a **Read-only** Repository opens only on a line with saved Unsent text; it shows
+  the Read-only reason with “Copy and open on GitHub” and “Discard” in place of Send, and offers no composer
+  on other lines. While **Offline** in a writable Repository it stays editable and saves text, with Send
+  disabled. On a closed or merged PR it shows the PR's note and still sends when the Repository is writable.
 - When a new thread is sent, Tsugiki compares the head its diff showed with the PR's latest stored head.
   If the head moved, it maps each selected line through the Mirror, using the diff's base for LEFT
   coordinates and its head for RIGHT coordinates, including every line inside a range, and requires each
@@ -93,12 +115,11 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   used. When the head moved, the confirmed draft stays saved where GitHub placed it, with no second
   mutation. Tsugiki fetches the returned head through the Mirror and checks that GitHub's placement still
   covers the selected code, marking the draft “check its line” when it does not. While the returned head
-  can't be fetched, the check stays pending. The Files tab exposes the verdict from the Store for the
-  draft card (#404).
+  can't be fetched, the check stays pending. The Files tab shows the verdict on the draft card.
 - A null thread or comment in an accepted HTTP or GraphQL answer counts as a refusal. A refused review
   thread or reply write leaves the Unsent text and Last seen unchanged. If transport cannot confirm the
   outcome, Tsugiki reports an unknown outcome and keeps the text; until read-back and restart recovery
-  (#732) handle these writes, the result disables Try again (#404).
+  (#732) handle these writes, the UI shows that the outcome is unknown, with Send disabled and Discard.
 - Comments can cover a single line or a range of lines within one hunk. They go into the user's GitHub
   **Pending review**, which is then submitted as Approve, Request changes, or Comment.
 - The user can reply to threads, resolve and unresolve them, post `suggestion` blocks, and leave comments on

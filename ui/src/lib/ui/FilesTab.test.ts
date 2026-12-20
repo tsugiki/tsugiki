@@ -8,7 +8,9 @@ import type { PeekLayout } from "$lib/state/peek";
 import type { RepositoryState } from "$lib/state/repository-state.svelte";
 import {
   CHUNK,
+  COMPOSER_ROWS,
   DiffViewChoice,
+  newThreadKey,
   PrFilesState,
   type DiffFile,
   type DiffRow,
@@ -17,7 +19,15 @@ import {
   type PrFiles,
 } from "$lib/state/pr-files.svelte";
 import type { YourReview } from "$lib/state/workbench.svelte";
-import { setFileViewed, setThreadResolution } from "$lib/state/item-write";
+import { copyText, openOnGitHub } from "$lib/state/browser";
+import {
+  postReviewThread,
+  saveUnsentText,
+  setFileViewed,
+  setThreadResolution,
+  type SavedUnsent,
+} from "$lib/state/item-write";
+type SavedThreadUnsent = Extract<PrFiles, { state: "ready" }>["unsent"][number];
 import {
   diffFile,
   diffThread,
@@ -28,6 +38,7 @@ import {
   ok,
   readyFiles,
   refused,
+  reviewComment,
 } from "$lib/testing/fixtures";
 import { clickAt, nextTask, pickedWords, pressed } from "$lib/testing/helpers";
 import { ChordAction } from "./chord.svelte";
@@ -87,7 +98,17 @@ vi.mock("$lib/data/channel", () => ({
   },
 }));
 
-vi.mock("$lib/state/item-write", () => ({ setFileViewed: vi.fn(), setThreadResolution: vi.fn() }));
+vi.mock("$lib/state/browser", () => ({
+  copyText: vi.fn(),
+  openOnGitHub: vi.fn(),
+}));
+
+vi.mock("$lib/state/item-write", () => ({
+  saveUnsentText: vi.fn(),
+  postReviewThread: vi.fn(),
+  setFileViewed: vi.fn(),
+  setThreadResolution: vi.fn(),
+}));
 
 vi.mock("$lib/state/mirror-source", () => ({
   pickClone: vi.fn(),
@@ -109,7 +130,14 @@ const rows: DiffRow[] = [
 
 const ready = (
   count: number,
-  more: Partial<{ files: DiffFile[]; news: NewsEntry[]; threads: DiffThread[]; waiting: number }> = {},
+  more: Partial<{
+    files: DiffFile[];
+    news: NewsEntry[];
+    threads: DiffThread[];
+    waiting: number;
+    unsent: SavedThreadUnsent[];
+    pending_review: boolean;
+  }> = {},
 ): PrFiles =>
   readyFiles(count, {
     news: more.news ?? [],
@@ -117,6 +145,7 @@ const ready = (
       more.waiting === undefined
         ? { kind: "shown", threads: more.threads ?? [] }
         : { kind: "held_back", newer: "def5678def", count: more.waiting },
+    pending_review: more.pending_review ?? false,
     files: more.files ?? [
       diffFile("news.txt", 0, {
         old_path: "notes.txt",
@@ -125,6 +154,7 @@ const ready = (
       }),
       diffFile("logo.png", 5, { change: { kind: "binary" }, columns: 19 }),
     ],
+    unsent: more.unsent ?? [],
   });
 
 const onlink = vi.fn();
@@ -136,17 +166,19 @@ const untimed = { jumped: () => ({ rowsShown: () => undefined, spansShown: () =>
 
 /** The Files tab of PR 11 once the core answered `answer`, in the view `choice` holds, with the user's
  * Review `review`, and each Definition peek where `peekLayout` says as it opens. */
-const shown = async (
+const shownView = async (
   answer: PrFiles | null,
   choice = new DiffViewChoice(),
   review?: YourReview,
   peekLayout?: () => PeekLayout,
   repositoryState?: RepositoryState,
+  prState?: "OPEN" | "CLOSED" | "MERGED",
+  number = 11,
 ) => {
   core.pullRequestFiles.mockResolvedValue(ok(answer));
   const files = new PrFilesState(
     "python/cpython",
-    11,
+    number,
     new PanesState(),
     untimed,
     choice,
@@ -156,9 +188,25 @@ const shown = async (
   );
   files.followReview(review);
   await files.load();
-  render(FilesTab, { files, now: NOW, onlink, onperson, repositoryState });
-  return files;
+  const view = render(FilesTab, {
+    files,
+    now: NOW,
+    onlink,
+    onperson,
+    repositoryState,
+    state: prState,
+  });
+  return { files, ...view };
 };
+
+const shown = async (
+  answer: PrFiles | null,
+  choice = new DiffViewChoice(),
+  review?: YourReview,
+  peekLayout?: () => PeekLayout,
+  repositoryState?: RepositoryState,
+  number = 11,
+) => (await shownView(answer, choice, review, peekLayout, repositoryState, undefined, number)).files;
 
 const lines = () => [...document.querySelectorAll(".row")].map((row) => row.textContent);
 
@@ -173,6 +221,10 @@ beforeEach(() => {
   core.definitionSpans.mockResolvedValue(ok([]));
   core.documentHighlights.mockResolvedValue(ok([]));
   core.cancelHighlights.mockResolvedValue();
+  vi.mocked(saveUnsentText).mockResolvedValue(done);
+  vi.mocked(postReviewThread).mockResolvedValue(ok("2026-11-04T10:00:00Z"));
+  vi.mocked(copyText).mockResolvedValue(undefined);
+  vi.mocked(openOnGitHub).mockResolvedValue(undefined);
 });
 
 it("waits for the mirror's clone, and says how far it got", async () => {
@@ -3483,4 +3535,609 @@ it("offers a thread's action in Files and sends its node ID to its Repository an
     { repository: "python/cpython", number: 11, thread: "T1", action: "resolve" },
     expect.any(Function),
   );
+});
+
+describe("the new review thread composer", () => {
+  const addedTarget = {
+    kind: "line",
+    path: "news.txt",
+    side: "RIGHT",
+    line: 2,
+    start: null,
+    head: "abc",
+  } as const;
+  const removedTarget = {
+    kind: "line",
+    path: "news.txt",
+    side: "LEFT",
+    line: 2,
+    start: null,
+    head: "abc",
+  } as const;
+  const contextTarget = {
+    kind: "line",
+    path: "news.txt",
+    side: "RIGHT",
+    line: 1,
+    start: null,
+    head: "abc",
+  } as const;
+  let nextPr = 11;
+  const nextNumber = () => (nextPr += 1);
+  const tab = (number: number) => ({
+    shown: (answer: PrFiles, repositoryState?: RepositoryState) =>
+      shown(answer, undefined, undefined, undefined, repositoryState, number),
+    view: (answer: PrFiles, repositoryState?: RepositoryState, prState?: "OPEN" | "CLOSED" | "MERGED") =>
+      shownView(answer, undefined, undefined, undefined, repositoryState, prState, number),
+  });
+  const keyFor = (number: number, target: typeof addedTarget) => ({
+    repository: "python/cpython",
+    kind: "new_thread" as const,
+    number,
+    target,
+  });
+  const rowByText = (text: string) =>
+    [...document.querySelectorAll<HTMLElement>(".row")].find((row) => row.textContent === text);
+  const numberIn = (rowText: string, at = 0) =>
+    rowByText(rowText)?.querySelectorAll<HTMLElement>(".number")[at];
+  const commentButton = (rowText: string, at = 0) =>
+    rowByText(rowText)?.querySelectorAll<HTMLButtonElement>("button.number")[at];
+  const composer = () => document.querySelector<HTMLElement>(".composer");
+  const box = () => screen.queryByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
+
+  it("opens one inline composer under a clicked added, removed, or context line and sends its target", async () => {
+    const post = vi.mocked(postReviewThread);
+    const number = nextNumber();
+    const files = await tab(number).shown(ready(rows.length));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+
+    // Either number of a context line counts as RIGHT on its new line.
+    await fireEvent.click(commentButton("11 Notes", 0)!);
+    expect(files.composer?.target).toEqual(contextTarget);
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await tick();
+    expect(composer()).toBeNull();
+
+    const beforeLogo = Number.parseInt(rowByText("▾logo.pngbinary")!.style.top, 10);
+    const cases = [
+      { row: "2+new line", at: 0, target: addedTarget, body: "Added comment" },
+      { row: "2-old line", at: 0, target: removedTarget, body: "Removed comment" },
+      { row: "11 Notes", at: 1, target: contextTarget, body: "Context comment" },
+    ];
+    for (const one of cases) {
+      post.mockClear();
+      const row = rowByText(one.row)!;
+      const rowTop = Number.parseInt(row.style.top, 10);
+      await fireEvent.click(commentButton(one.row, one.at)!);
+      await tick();
+      const block = document.querySelector<HTMLElement>(".composer-block");
+      expect(block?.style.top).toBe(`${String(rowTop + 20)}px`);
+      if (one === cases[0]) {
+        expect(Number.parseInt(rowByText("▾logo.pngbinary")!.style.top, 10)).toBe(
+          beforeLogo + COMPOSER_ROWS * 20,
+        );
+      }
+
+      const textbox = box()!;
+      expect(textbox.value).toBe("");
+      await fireEvent.input(textbox, { target: { value: one.body } });
+      await fireEvent.click(screen.getByRole("button", { name: "Start a review" }));
+      await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+      expect(post).toHaveBeenCalledExactlyOnceWith(
+        { repository: "python/cpython", number, target: one.target, body: one.body, revision: 1 },
+        expect.any(Function),
+      );
+      await vi.waitFor(() => expect(composer()).toBeNull());
+    }
+  });
+
+  it("opens no composer on an expanded line", async () => {
+    setUpGapped();
+    await tab(nextNumber()).shown(ready(gapped.length, { files: [gappedFile] }));
+    await vi.waitFor(() => {
+      expect(lines()[2]).toBe("5050 a");
+    });
+    await fireEvent.click(screen.getAllByRole("button", { name: "Show 20 more lines" })[0]!);
+    await vi.waitFor(() => {
+      expect(lines()).toContain("109109 def f109");
+    });
+    const expanded = [...document.querySelectorAll<HTMLElement>(".row.expanded")];
+    expect(expanded.length).toBeGreaterThan(0);
+    expect(expanded.every((row) => row.querySelector("button.number") === null)).toBe(true);
+
+    await fireEvent.click(expanded[0]!.querySelector<HTMLElement>(".number")!);
+    await tick();
+    expect(composer()).toBeNull();
+  });
+
+  it("starts a review with Ctrl+Enter, and adds to a Pending review begun on github.com", async () => {
+    const post = vi.mocked(postReviewThread);
+    const number = nextNumber();
+    await tab(number).shown(ready(rows.length));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    await fireEvent.click(commentButton("2+new line")!);
+    const textbox = box()!;
+    expect(screen.getByRole("button", { name: "Start a review" })).toBeTruthy();
+    expect(screen.queryByText("joins your Pending review")).toBeNull();
+    await fireEvent.input(textbox, { target: { value: "First note" } });
+    await fireEvent.keyDown(textbox, { key: "Enter", ctrlKey: true });
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post).toHaveBeenCalledExactlyOnceWith(
+      { repository: "python/cpython", number, target: addedTarget, body: "First note", revision: 1 },
+      expect.any(Function),
+    );
+    await vi.waitFor(() => expect(composer()).toBeNull());
+
+    cleanup();
+    post.mockClear();
+    const githubPending = {
+      ...diffThread("T1", 4),
+      comments: [reviewComment({ submission: "pending" })],
+    };
+    await tab(number).shown(ready(rows.length, { threads: [githubPending] }));
+    await vi.waitFor(() => {
+      expect(screen.getByText("Pending, yours")).toBeTruthy();
+      expect(lines()[4]).toBe("2+new line");
+    });
+    await fireEvent.click(commentButton("2+new line")!);
+    expect(screen.getByRole("button", { name: "Add to review" })).toBeTruthy();
+    expect(screen.getByText("joins your Pending review")).toBeTruthy();
+    const boxHere = box()!;
+    await fireEvent.input(boxHere, { target: { value: "Joins the review" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Add to review" }));
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post).toHaveBeenCalledExactlyOnceWith(
+      {
+        repository: "python/cpython",
+        number,
+        target: addedTarget,
+        body: "Joins the review",
+        revision: 1,
+      },
+      expect.any(Function),
+    );
+  });
+
+  it("ignores rows that take no comment and keeps one composer open on a second click", async () => {
+    const files = await tab(nextNumber()).shown(ready(rows.length));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    expect(files.lineTarget(0)).toBeUndefined();
+    expect(files.lineTarget(1)).toBeUndefined();
+    expect(files.lineTarget(99)).toBeUndefined();
+    files.openLine(0);
+    files.openLine(4, true);
+    expect(files.composer).toBeUndefined();
+
+    await fireEvent.click(commentButton("2+new line")!);
+    const first = files.composer;
+    await fireEvent.click(commentButton("2+new line")!);
+    expect(files.composer).toEqual(first);
+    expect(composer()).not.toBeNull();
+
+    const view = files.view;
+    if (view?.state === "ready") files.view = { ...view, files: [] };
+    expect(files.lineTarget(4)).toBeUndefined();
+    files.view = view;
+    await tick();
+
+    const bare = new PrFilesState("python/cpython", nextNumber(), new PanesState(), untimed);
+    expect(bare.lineTarget(4)).toBeUndefined();
+    expect(bare.unsentFor(addedTarget)).toBeUndefined();
+    expect(newThreadKey({ kind: "file", path: "news.txt" })).toBe('["file","news.txt"]');
+    expect(
+      newThreadKey({
+        kind: "line",
+        path: "news.txt",
+        side: "RIGHT",
+        line: 2,
+        start: { side: "LEFT", line: 1 },
+        head: "abc",
+      }),
+    ).toContain('"LEFT",1');
+  });
+
+  it("adds to a Pending review while the diff's threads are held back", async () => {
+    await tab(nextNumber()).shown(ready(rows.length, { waiting: 1, pending_review: true }));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    await fireEvent.click(commentButton("2+new line")!);
+    expect(screen.getByRole("button", { name: "Add to review" })).toBeTruthy();
+    expect(screen.getByText("joins your Pending review")).toBeTruthy();
+  });
+
+  it("hides the composer in side-by-side view", async () => {
+    const choice = new DiffViewChoice();
+    const files = (
+      await shownView(ready(rows.length), choice, undefined, undefined, undefined, undefined, nextNumber())
+    ).files;
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    await fireEvent.click(commentButton("2+new line")!);
+    expect(composer()).not.toBeNull();
+
+    choice.toggle();
+    await tick();
+    expect(composer()).toBeNull();
+    expect(files.composer).toBeDefined();
+  });
+
+  it("keeps a switched-to composer open and returns to an empty one after an accepted send finishes away", async () => {
+    const post = vi.mocked(postReviewThread);
+    const answer = Promise.withResolvers<Awaited<ReturnType<typeof postReviewThread>>>();
+    post.mockReturnValueOnce(answer.promise);
+    await tab(nextNumber()).shown(ready(rows.length));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    await fireEvent.click(commentButton("2+new line")!);
+    await fireEvent.input(box()!, { target: { value: "Sent elsewhere" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Start a review" }));
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+
+    await fireEvent.click(commentButton("2-old line")!);
+    await tick();
+    expect(composer()).not.toBeNull();
+    expect(box()!.value).toBe("");
+
+    answer.resolve(ok("2026-11-04T10:00:00Z"));
+    await nextTask();
+    expect(composer()).not.toBeNull();
+
+    await fireEvent.click(commentButton("2+new line")!);
+    await tick();
+    expect(composer()).not.toBeNull();
+    expect(box()!.value).toBe("");
+    await tick();
+    expect(composer()).not.toBeNull();
+  });
+
+  it("shows the saved draft as a pending thread card in place when the Files data refreshes after a write", async () => {
+    const post = vi.mocked(postReviewThread);
+    const files = await tab(nextNumber()).shown(ready(rows.length));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    await fireEvent.click(commentButton("2+new line")!);
+    await fireEvent.input(box()!, { target: { value: "Looks good" } });
+    const pending = {
+      ...diffThread("T1", 4),
+      comments: [reviewComment({ submission: "pending", body_html: "<p>Looks good</p>" })],
+    };
+    core.pullRequestFiles.mockResolvedValueOnce(ok(ready(rows.length, { threads: [pending] })));
+    await fireEvent.click(screen.getByRole("button", { name: "Start a review" }));
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(composer()).toBeNull());
+
+    await files.ask();
+    await vi.waitFor(() => expect(screen.getByText("Looks good")).toBeTruthy());
+    expect(screen.getByText("Pending, yours")).toBeTruthy();
+    const threadBox = document.querySelector<HTMLElement>(".thread")!;
+    expect(Number.parseInt(threadBox.style.top, 10)).toBe(
+      Number.parseInt(rowByText("2+new line")!.style.top, 10) + 20,
+    );
+  });
+
+  it("keeps text on Escape or Cancel and restores it when the line opens again or after a reload", async () => {
+    const save = vi.mocked(saveUnsentText);
+    const number = nextNumber();
+    const files = await tab(number).shown(ready(rows.length));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    await fireEvent.click(commentButton("2+new line")!);
+    await fireEvent.input(box()!, { target: { value: "Remember me" } });
+    await fireEvent.keyDown(box()!, { key: "Escape" });
+    await tick();
+    expect(composer()).toBeNull();
+    expect(save).toHaveBeenCalledWith(keyFor(number, addedTarget), "Remember me", 1);
+
+    await fireEvent.click(commentButton("2+new line")!);
+    expect(box()!.value).toBe("Remember me");
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await tick();
+    expect(composer()).toBeNull();
+    await fireEvent.click(commentButton("2+new line")!);
+    expect(box()!.value).toBe("Remember me");
+
+    const newer: SavedUnsent = {
+      revision: 4,
+      state: { kind: "draft", body: "From store", not_sent: false },
+    };
+    core.pullRequestFiles.mockResolvedValueOnce(
+      ok(ready(rows.length, { unsent: [{ target: addedTarget, saved: newer }] })),
+    );
+    await files.ask();
+    await vi.waitFor(() => expect(box()!.value).toBe("From store"));
+
+    cleanup();
+    const saved: SavedUnsent = {
+      revision: 3,
+      state: { kind: "draft", body: "From store", not_sent: false },
+    };
+    await tab(number).shown(ready(rows.length, { unsent: [{ target: addedTarget, saved }] }));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    await fireEvent.click(commentButton("2+new line")!);
+    expect(box()!.value).toBe("From store");
+  });
+
+  it("locks the text and buttons with Sending… until the command accepts it", async () => {
+    const post = vi.mocked(postReviewThread);
+    const save = vi.mocked(saveUnsentText);
+    const answer = Promise.withResolvers<Awaited<ReturnType<typeof postReviewThread>>>();
+    post.mockReturnValueOnce(answer.promise);
+    const number = nextNumber();
+    await tab(number).shown(ready(rows.length));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    await fireEvent.click(commentButton("2+new line")!);
+    await fireEvent.input(box()!, { target: { value: "Looks good" } });
+    const send = screen.getByRole<HTMLButtonElement>("button", { name: "Start a review" });
+    await fireEvent.click(send);
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(save).toHaveBeenCalledWith(keyFor(number, addedTarget), "Looks good", 1);
+    expect(box()!.readOnly).toBe(true);
+    expect(send.disabled).toBe(true);
+    expect(screen.getByRole("status").textContent).toBe("Sending…");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Cancel" }).disabled).toBe(true);
+
+    answer.resolve(ok("2026-11-04T10:00:00Z"));
+    await vi.waitFor(() => expect(composer()).toBeNull());
+  });
+
+  it("shows a known refusal with the reason, keeps the text, and offers Try again", async () => {
+    const post = vi.mocked(postReviewThread);
+    post.mockResolvedValueOnce({
+      status: "error",
+      error: { kind: "conflict", message: "These lines changed in the newer push." },
+    });
+    post.mockResolvedValueOnce(ok("2026-11-04T10:00:00Z"));
+    const number = nextNumber();
+    await tab(number).shown(ready(rows.length));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    await fireEvent.click(commentButton("2+new line")!);
+    await fireEvent.input(box()!, { target: { value: "Keep me" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Start a review" }));
+    await vi.waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toContain("These lines changed in the newer push.");
+    });
+    expect(box()!.value).toBe("Keep me");
+    expect(box()!.readOnly).toBe(false);
+    const retry = screen.getByRole<HTMLButtonElement>("button", { name: "Try again" });
+    expect(retry.disabled).toBe(false);
+
+    await fireEvent.click(retry);
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    expect(post).toHaveBeenLastCalledWith(
+      { repository: "python/cpython", number, target: addedTarget, body: "Keep me", revision: 1 },
+      expect.any(Function),
+    );
+    await vi.waitFor(() => expect(composer()).toBeNull());
+  });
+
+  it.each([
+    ["unknown", { kind: "write_outcome_unknown", message: "GitHub hasn't confirmed the comment." }],
+    ["unclassified", { message: "Lost the reply" }],
+  ] as const)("blocks Send with Discard after an %s outcome", async (name, error) => {
+    const post = vi.mocked(postReviewThread);
+    const save = vi.mocked(saveUnsentText);
+    post.mockResolvedValueOnce({ status: "error", error });
+    const number = nextNumber();
+    await tab(number).shown(ready(rows.length));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    await fireEvent.click(commentButton("2+new line")!);
+    await fireEvent.input(box()!, { target: { value: `Maybe ${name}` } });
+    await fireEvent.click(screen.getByRole("button", { name: "Start a review" }));
+    await vi.waitFor(() => {
+      expect(screen.getByRole("status").textContent).toBe("May have been sent · check the PR on GitHub");
+    });
+    const send = screen.getByRole<HTMLButtonElement>("button", { name: "Start a review" });
+    expect(send.disabled).toBe(true);
+    expect(box()!.readOnly).toBe(true);
+    expect(box()!.value).toBe(`Maybe ${name}`);
+
+    await fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    await vi.waitFor(() => expect(composer()).toBeNull());
+    expect(save).toHaveBeenLastCalledWith(keyFor(number, addedTarget), null, 2);
+  });
+
+  it("ignores Enter and other keys, and keeps Escape from closing a sending composer", async () => {
+    const post = vi.mocked(postReviewThread);
+    const answer = Promise.withResolvers<Awaited<ReturnType<typeof postReviewThread>>>();
+    post.mockReturnValueOnce(answer.promise);
+    await tab(nextNumber()).shown(ready(rows.length));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    await fireEvent.click(commentButton("2+new line")!);
+    const textbox = box()!;
+    await fireEvent.input(textbox, { target: { value: "Wait for it" } });
+    await fireEvent.keyDown(textbox, { key: "Enter" });
+    await fireEvent.keyDown(textbox, { key: "a" });
+    expect(post).not.toHaveBeenCalled();
+    expect(composer()).not.toBeNull();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Start a review" }));
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    await fireEvent.keyDown(textbox, { key: "Escape" });
+    await tick();
+    expect(composer()).not.toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("Sending…");
+
+    answer.resolve(ok("2026-11-04T10:00:00Z"));
+    await vi.waitFor(() => expect(composer()).toBeNull());
+  });
+
+  it("keeps the text locked while a Checking read-back waits, then uses the command's result", async () => {
+    const post = vi.mocked(postReviewThread);
+    const answer = Promise.withResolvers<Awaited<ReturnType<typeof postReviewThread>>>();
+    post.mockImplementationOnce((_input, checking) => {
+      checking();
+      return answer.promise;
+    });
+    const number = nextNumber();
+    await tab(number).shown(ready(rows.length));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    await fireEvent.click(commentButton("2+new line")!);
+    await fireEvent.input(box()!, { target: { value: "Waiting on read-back" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Start a review" }));
+    await vi.waitFor(() => {
+      expect(screen.getByRole("status").textContent).toBe(
+        "May have been sent · checking when the connection is back",
+      );
+    });
+    const send = screen.getByRole<HTMLButtonElement>("button", { name: "Start a review" });
+    expect(send.disabled).toBe(true);
+    expect(box()!.readOnly).toBe(true);
+    expect(box()!.value).toBe("Waiting on read-back");
+
+    answer.resolve({ status: "error", error: { kind: "write_refused", message: "Not sent" } });
+    await vi.waitFor(() => {
+      expect(screen.getByRole("alert").textContent?.trim()).toBe("Not sent");
+    });
+    expect(box()!.value).toBe("Waiting on read-back");
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+
+    cleanup();
+    const saved: SavedUnsent = {
+      revision: 4,
+      state: { kind: "checking", body: "Checking after restart" },
+    };
+    await tab(number).shown(ready(rows.length, { unsent: [{ target: addedTarget, saved }] }));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    await fireEvent.click(commentButton("2+new line")!);
+    expect(box()!.value).toBe("Checking after restart");
+    expect(box()!.readOnly).toBe(true);
+    expect(screen.getByRole("status").textContent).toBe(
+      "May have been sent · checking when the connection is back",
+    );
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Start a review" }).disabled).toBe(true);
+  });
+
+  it("keeps editing and saving Offline, with Send disabled until the connection is back", async () => {
+    const post = vi.mocked(postReviewThread);
+    const save = vi.mocked(saveUnsentText);
+    const offline = { read_only: [], connection: "offline" as const };
+    const number = nextNumber();
+    const { files, rerender } = await tab(number).view(ready(rows.length), offline);
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    await fireEvent.click(commentButton("2+new line")!);
+    const textbox = box()!;
+    await fireEvent.input(textbox, { target: { value: "Offline note" } });
+    expect(textbox.readOnly).toBe(false);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Start a review" }).disabled).toBe(true);
+    expect(screen.getByRole("status").textContent).toBe("Offline · send it once the connection is back");
+    await fireEvent.blur(textbox);
+    expect(save).toHaveBeenCalledWith(keyFor(number, addedTarget), "Offline note", 1);
+
+    await rerender({
+      files,
+      now: NOW,
+      onlink,
+      onperson,
+      repositoryState: { read_only: [], connection: "online" },
+    });
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Start a review" }).disabled).toBe(false);
+    await fireEvent.click(screen.getByRole("button", { name: "Start a review" }));
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  });
+
+  it("offers no new composer in a Read-only Repository, keeping saved Unsent text for Copy or Discard", async () => {
+    const save = vi.mocked(saveUnsentText);
+    const readOnly = { read_only: ["token" as const], connection: "online" as const };
+    const saved: SavedUnsent = {
+      revision: 2,
+      state: { kind: "draft", body: "Saved note", not_sent: false },
+    };
+    const answer = ready(rows.length, { unsent: [{ target: addedTarget, saved }] });
+    const number = nextNumber();
+    await tab(number).shown(answer, readOnly);
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    expect(commentButton("2-old line")).toBeUndefined();
+    expect(commentButton("11 Notes")).toBeUndefined();
+    await fireEvent.click(numberIn("2-old line")!);
+    await tick();
+    expect(composer()).toBeNull();
+
+    await fireEvent.click(commentButton("2+new line")!);
+    const textbox = box()!;
+    expect(textbox.value).toBe("Saved note");
+    expect(textbox.readOnly).toBe(true);
+    expect(screen.getByText("Read-only: your token can't write to python/cpython")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Start a review" })).toBeNull();
+    await fireEvent.input(textbox, { target: { value: "Edited" } });
+    expect(textbox.value).toBe("Saved note");
+
+    vi.mocked(copyText).mockResolvedValueOnce("Tsugiki couldn't copy the comment to the clipboard.");
+    await fireEvent.click(screen.getByRole("button", { name: "Copy and open on GitHub" }));
+    expect(screen.getByRole("alert").textContent).toBe("Tsugiki couldn't copy the comment to the clipboard.");
+    expect(textbox.value).toBe("Saved note");
+    await fireEvent.click(screen.getByRole("button", { name: "Copy and open on GitHub" }));
+    await vi.waitFor(() => expect(composer()).toBeNull());
+    expect(copyText).toHaveBeenLastCalledWith("Saved note");
+    expect(openOnGitHub).toHaveBeenLastCalledWith("python/cpython", { kind: "pull_request", number });
+    expect(save).toHaveBeenLastCalledWith(keyFor(number, addedTarget), null, 3);
+
+    cleanup();
+    await tab(number).shown(answer, readOnly);
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    await fireEvent.click(commentButton("2+new line")!);
+    await fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    await vi.waitFor(() => expect(composer()).toBeNull());
+    expect(save).toHaveBeenLastCalledWith(keyFor(number, addedTarget), null, 3);
+  });
+
+  it.each([
+    ["MERGED", "This PR is merged. GitHub still takes comments, though the author may no longer look."],
+    ["CLOSED", "This PR is closed. GitHub still takes comments, though the author may no longer look."],
+  ] as const)("shows the %s note and still sends when the Repository is writable", async (state, note) => {
+    const post = vi.mocked(postReviewThread);
+    const number = nextNumber();
+    await tab(number).view(ready(rows.length), undefined, state);
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    await fireEvent.click(commentButton("2+new line")!);
+    expect(screen.getByText(note)).toBeTruthy();
+    await fireEvent.input(box()!, { target: { value: `${state} note` } });
+    const send = screen.getByRole<HTMLButtonElement>("button", { name: "Start a review" });
+    expect(send.disabled).toBe(false);
+    await fireEvent.click(send);
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post).toHaveBeenCalledExactlyOnceWith(
+      {
+        repository: "python/cpython",
+        number,
+        target: addedTarget,
+        body: `${state} note`,
+        revision: 1,
+      },
+      expect.any(Function),
+    );
+  });
 });

@@ -5,7 +5,8 @@ use crate::facts::issue_content::{Comment, CommentId, IssueComment, IssueContent
 use crate::facts::pull_request_content::{NewThreadStart, NewThreadTarget, Side, ThreadId};
 use crate::facts::pull_requests::NodeId;
 use crate::facts::unsent::{
-    DraftId, PendingCommentCheck, SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision, UnsentState,
+    DraftId, PendingCommentCheck, SavedThreadUnsent, SavedUnsent, UnsentKey, UnsentPlace,
+    UnsentRevision, UnsentState,
 };
 use crate::login::Login;
 use crate::repository::RepositoryName;
@@ -161,6 +162,135 @@ fn all_composer_places_and_repositories_stay_separate_across_restarts() {
     );
     open.close();
     reopened.close();
+}
+
+#[test]
+fn new_thread_unsent_lists_each_target_of_one_pr_with_its_state() {
+    let db = OpenStore::new("unsent-new-threads");
+    let head = CommitSha::parse("0123abc").unwrap();
+    let target = |line, path: &str| NewThreadTarget::Line {
+        path: path.to_owned(),
+        side: Side::Right,
+        line,
+        start: None,
+        head: head.clone(),
+    };
+    let first = target(45, "Lib/ast.py");
+    let second = target(50, "Lib/ast.py");
+    let elsewhere = target(45, "Lib/os.py");
+    let other_pr = target(45, "Lib/ast.py");
+    let conversation = UnsentKey::conversation(cpython(), 42);
+    let key = |repository, number, target| UnsentKey::new_thread(repository, number, target);
+
+    db.store
+        .save_unsent_text(conversation, Some("Conversation".to_owned()), rev(1))
+        .unwrap();
+    db.store
+        .save_unsent_text(
+            key(cpython(), 42, first.clone()),
+            Some("First".to_owned()),
+            rev(2),
+        )
+        .unwrap();
+    db.store
+        .save_unsent_text(
+            key(cpython(), 42, second.clone()),
+            Some("Second".to_owned()),
+            rev(3),
+        )
+        .unwrap();
+    // Clearing leaves its tombstone, which the Files tab needs to know its revision.
+    db.store
+        .save_unsent_text(key(cpython(), 42, second.clone()), None, rev(4))
+        .unwrap();
+    db.store
+        .save_unsent_text(
+            key(cpython(), 42, elsewhere.clone()),
+            Some("Elsewhere".to_owned()),
+            rev(1),
+        )
+        .unwrap();
+    db.store
+        .save_unsent_text(
+            key(cpython(), 43, other_pr.clone()),
+            Some("Other".to_owned()),
+            rev(1),
+        )
+        .unwrap();
+    db.store
+        .save_unsent_text(
+            key(gcmon(), 42, other_pr.clone()),
+            Some("Other repo".to_owned()),
+            rev(1),
+        )
+        .unwrap();
+    let now = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
+    db.store
+        .save_pending_comment_check(&PendingCommentCheck {
+            key: key(cpython(), 42, elsewhere.clone()),
+            revision: rev(5),
+            subject: NodeId::new("PRRT_1".to_owned()),
+            account: Some(Login::new("octocat")),
+            since: now,
+            sent_at: now,
+            body: "Checking".to_owned(),
+            close: None,
+        })
+        .unwrap();
+
+    let saved = db.reader.new_thread_unsent(&cpython(), 42).unwrap();
+    assert_eq!(
+        saved,
+        vec![
+            SavedThreadUnsent {
+                target: first,
+                saved: SavedUnsent {
+                    revision: rev(2),
+                    state: UnsentState::Draft {
+                        body: "First".to_owned(),
+                        not_sent: false,
+                    },
+                },
+            },
+            SavedThreadUnsent {
+                target: second,
+                saved: SavedUnsent {
+                    revision: rev(4),
+                    state: UnsentState::Empty,
+                },
+            },
+            SavedThreadUnsent {
+                target: elsewhere,
+                saved: SavedUnsent {
+                    revision: rev(5),
+                    state: UnsentState::Checking {
+                        body: "Checking".to_owned(),
+                    },
+                },
+            },
+        ]
+    );
+    let other = db.reader.new_thread_unsent(&cpython(), 43).unwrap();
+    assert_eq!(
+        other,
+        vec![SavedThreadUnsent {
+            target: other_pr,
+            saved: SavedUnsent {
+                revision: rev(1),
+                state: UnsentState::Draft {
+                    body: "Other".to_owned(),
+                    not_sent: false,
+                },
+            },
+        }]
+    );
+    assert!(
+        db.reader
+            .new_thread_unsent(&cpython(), 7)
+            .unwrap()
+            .is_empty()
+    );
+    db.close();
 }
 
 #[test]

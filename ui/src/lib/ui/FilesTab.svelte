@@ -13,6 +13,7 @@
      tab (#453). A split Definition peek shows below the diff, which stays where it was (#459). -->
 <script lang="ts">
   import type { RepositoryState } from "$lib/state/repository-state.svelte";
+  import type { PrState } from "$lib/state/workbench.svelte";
   import type { FilesMode, Page, PrFilesState, Unfetched } from "$lib/state/pr-files.svelte";
   import DiffRows from "./DiffRows.svelte";
   import FileView from "./FileView.svelte";
@@ -29,6 +30,7 @@
     onlink,
     onperson,
     repositoryState,
+    state: prState = "OPEN",
   }: {
     files: PrFilesState;
     now: Date;
@@ -36,6 +38,7 @@
     /** Fills the Inbox's search box with the search for a clicked name (#472). */
     onperson: (login: string) => void;
     repositoryState?: RepositoryState | undefined;
+    state?: PrState | undefined;
   } = $props();
 
   /** A commit's short name, as GitHub shows it. */
@@ -183,6 +186,7 @@
           {onlink}
           {onperson}
           {repositoryState}
+          state={prState}
         />
       </div>
     </SplitPeek>

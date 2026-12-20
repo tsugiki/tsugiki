@@ -896,6 +896,21 @@ pub(super) fn read(
     }))
 }
 
+/// Whether PR `number` has a draft comment in the user's Pending review (#404).
+pub(super) fn pending_review(
+    connection: &Connection,
+    repository: &RepositoryName,
+    number: u32,
+) -> rusqlite::Result<bool> {
+    let params = named_params! { ":repository": repository, ":number": number };
+    connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM review_thread_comments
+         WHERE repository = :repository AND number = :number AND submission = 'pending')",
+        params,
+        |row| row.get(0),
+    )
+}
+
 const SELECT_REVIEWED: &str = "SELECT number, commit_sha FROM pr_reviews AS review
      WHERE repository = :repository AND author = :viewer COLLATE NOCASE AND commit_sha IS NOT NULL
        AND position = (SELECT MAX(position) FROM pr_reviews

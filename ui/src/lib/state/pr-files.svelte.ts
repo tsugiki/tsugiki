@@ -43,7 +43,10 @@ import {
   type NewsBlock,
   type NewsEntry_Serialize,
   type NewsPiece,
+  type NewThreadTarget_Serialize as NewThreadTarget,
   type PrFiles_Serialize,
+  type SavedUnsent,
+  type Side as ReviewSide,
   type Span,
   type Unfetched,
   type Viewed,
@@ -59,6 +62,7 @@ import {
   type Lines,
   type Shown,
   type ThreadAnchor,
+  withUnder,
 } from "./diff-layout";
 import { type DiffEnds, diffKey } from "./diff-ends";
 import { FilePages, samePage, type FilesMode, type Page } from "./file-pages";
@@ -118,8 +122,17 @@ type Ready = Extract<PrFiles, { state: "ready" }>;
 /** What takes places under a line of the diff, as the layout lays it: a review thread, with its place among
  * the threads, or the Definition peek. */
 export type LaidBlock = LaidThread & {
-  block: { kind: "thread"; thread: DiffThread; index: number } | { kind: "peek"; peek: Peek };
+  block:
+    | { kind: "thread"; thread: DiffThread; index: number }
+    | { kind: "peek"; peek: Peek }
+    | { kind: "composer"; target: NewThreadTarget };
 };
+/** The new review thread composer's id among the blocks under the diff's rows, distinct from GitHub's thread
+ * ids. */
+export const COMPOSER_ID = "new thread composer";
+/** The places the new thread composer guesses it takes before the tab measures it. */
+export const COMPOSER_ROWS = 12;
+export type { NewThreadTarget, ReviewSide, SavedUnsent };
 export type {
   Cloning,
   CodeRow,
@@ -322,12 +335,21 @@ export class PrFilesState {
     const view = this.view;
     const ready = view?.state === "ready";
     const files = ready ? view.files : [];
-    const threads: LaidBlock[] = this.threads.map((thread, index) => ({
+    let threads: LaidBlock[] = this.threads.map((thread, index) => ({
       at: anchor(thread, files),
       places: this.#places(thread, index),
       id: thread.id,
       block: { kind: "thread", thread, index },
     }));
+    const composer = this.composer;
+    if (ready && composer !== undefined && this.shownAs === "unified") {
+      threads = withUnder(threads, {
+        at: { kind: "row", row: composer.row },
+        places: this.#measured.get(this.#key(COMPOSER_ID)) ?? COMPOSER_ROWS,
+        id: COMPOSER_ID,
+        block: { kind: "composer", target: composer.target },
+      });
+    }
     const peek = this.#diffPeek;
     return new DiffLayout(
       ready ? view.rows : 0,
@@ -366,6 +388,8 @@ export class PrFilesState {
   searching = $state(false);
   /** The text the user searches the diff for. */
   query = $state("");
+  /** The new review thread composer open under a line of the diff, if any (#404). */
+  composer = $state<{ row: number; target: NewThreadTarget }>();
   /** Whether Ctrl+F has asked the search box for focus, until the box takes it. */
   searchWantsFocus = $state(false);
   /** Whether the search has closed and handed the diff its focus back, until the diff takes it. */
@@ -433,6 +457,8 @@ export class PrFilesState {
   #lengths = new SvelteMap<number, number>();
   /** The threads the user folded or opened, against how each starts: open, or folded once resolved. */
   #flipped = new SvelteSet<string>();
+  /** Unsent text for new review threads as the composers last saved it, before a read of the PR brings it. */
+  #lineSaved = new SvelteMap<string, SavedUnsent>();
   /** The places of each open thread the tab has measured, by its id and the view it was drawn in: a thread
    * side by side is as wide as its column, so it wraps and takes more places than in the unified view. */
   #measured = new SvelteMap<string, number>();
@@ -703,6 +729,7 @@ export class PrFilesState {
       this.#diffScrollTop = 0;
       this.#dropPeek();
       this.marked = undefined;
+      this.composer = undefined;
       // The page a move went to has its place among the pages before.
       this.#tabAt = { kind: "scrolled" };
     }
@@ -772,6 +799,84 @@ export class PrFilesState {
   get threads(): DiffThread[] {
     const view = this.view;
     return view?.state === "ready" && view.threads.kind === "shown" ? view.threads.threads : [];
+  }
+
+  /** Whether the viewer's Pending review is open, from the cached review's drafts, including those begun on
+   * github.com. */
+  get pendingReview(): boolean {
+    const view = this.view;
+    if (view?.state === "ready" && view.pending_review) return true;
+    return this.threads.some((thread) => thread.comments.some((comment) => comment.submission === "pending"));
+  }
+
+  /** The target of a new review thread on line row `row`, or nothing when the row takes no comment. Expanded
+   * lines take none; context lines count as RIGHT, removed lines as LEFT. */
+  lineTarget(row: number): NewThreadTarget | undefined {
+    const view = this.view;
+    if (view?.state !== "ready") return undefined;
+    const diffRow = this.row(row);
+    let side: ReviewSide;
+    let line: number;
+    switch (diffRow?.kind) {
+      case "added":
+        side = "RIGHT";
+        line = diffRow.new;
+        break;
+      case "removed":
+        side = "LEFT";
+        line = diffRow.old;
+        break;
+      case "context":
+        side = "RIGHT";
+        line = diffRow.new;
+        break;
+      default:
+        return undefined;
+    }
+    const file = view.files[fileOf(view.files, row)];
+    if (file === undefined) return undefined;
+    return { kind: "line", path: file.path, side, line, start: null, head: view.head };
+  }
+
+  /** Whether a click on row `row`'s line number opens the composer: a commentable row, and a writable
+   * Repository or Unsent text already saved there. */
+  canOpenLine(row: number, readOnly: boolean): boolean {
+    const target = this.lineTarget(row);
+    return target !== undefined && (!readOnly || hasText(this.unsentFor(target)));
+  }
+
+  /** Opens the composer under row `row`, unless it is already open there. */
+  openLine(row: number, readOnly = false) {
+    const target = this.lineTarget(row);
+    if (target === undefined || (readOnly && !hasText(this.unsentFor(target)))) return;
+    if (this.composer?.row === row && sameTarget(this.composer.target, target)) return;
+    this.#measured.delete(this.#key(COMPOSER_ID));
+    this.composer = { row, target };
+  }
+
+  /** Closes the composer under the diff's rows, keeping its Unsent text. */
+  closeComposer() {
+    this.#measured.delete(this.#key(COMPOSER_ID));
+    this.composer = undefined;
+  }
+
+  /** The saved state of new review thread `target`, as the view last read or a composer last saved it. */
+  unsentFor(target: NewThreadTarget): SavedUnsent | undefined {
+    const key = newThreadKey(target);
+    const local = this.#lineSaved.get(key);
+    const view = this.view;
+    const remote =
+      view?.state === "ready"
+        ? view.unsent.find((entry) => newThreadKey(entry.target) === key)?.saved
+        : undefined;
+    if (local === undefined) return remote;
+    if (remote === undefined || local.revision >= remote.revision) return local;
+    return remote;
+  }
+
+  /** Keeps the saved state a composer handed over before a read brings it back in the view. */
+  noteLineUnsent(target: NewThreadTarget, saved: SavedUnsent) {
+    this.#lineSaved.set(newThreadKey(target), saved);
   }
 
   /** The PR's newer head the mirror is fetching, and how many threads wait for its diff, while the tab
@@ -2824,6 +2929,32 @@ function pathOf(file: DiffFile, side: DiffEnd): string {
 /** The place among `files` of the file a code row `row` of the diff is in. */
 function fileOf(files: readonly DiffFile[], row: number): number {
   return files.findLastIndex((file) => file.row < row);
+}
+
+/** A key for new review thread `target`, the same whichever fields its shape leaves out. */
+export function newThreadKey(target: NewThreadTarget): string {
+  return target.kind === "file"
+    ? JSON.stringify(["file", target.path])
+    : JSON.stringify([
+        "line",
+        target.path,
+        target.side,
+        target.line,
+        target.start?.side ?? null,
+        target.start?.line ?? null,
+        target.head,
+      ]);
+}
+
+/** Whether two new review thread targets name the same place. */
+function sameTarget(one: NewThreadTarget, other: NewThreadTarget): boolean {
+  return newThreadKey(one) === newThreadKey(other);
+}
+
+/** Whether `saved` holds Unsent text a Read-only Repository still offers to copy. */
+function hasText(saved: SavedUnsent | undefined): boolean {
+  if (saved === undefined) return false;
+  return saved.state.kind === "checking" || (saved.state.kind === "draft" && saved.state.body !== "");
 }
 
 /** The page `thread` shows on one file at a time: its file's, or the last for one on no file in the diff. */

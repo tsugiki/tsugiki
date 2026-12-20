@@ -459,11 +459,12 @@ it("clears the composer on remount when a send finished while away, and when the
   await tick();
 
   // Remounting after acceptance clears even if the view still hands back the old revision.
-  render(ConversationComposer, {
+  const remounted = render(ConversationComposer, {
     ...propsA,
     unsent: { revision: 1, state: { kind: "draft", body: "  Thanks\n", not_sent: false } },
   });
   expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" }).value).toBe("");
+  remounted.unmount();
 
   // Store revision advancing before the IPC call settles clears the live send state and ignores the late ok.
   const race = Promise.withResolvers<Awaited<ReturnType<typeof post>>>();
@@ -473,9 +474,8 @@ it("clears the composer on remount when a send finished while away, and when the
     ...propsB,
     unsent: { revision: 4, state: { kind: "draft", body: "Racing", not_sent: false } },
   });
-  const boxes = screen.getAllByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
-  const boxB = boxes[1]!;
-  await fireEvent.click(screen.getAllByRole("button", { name: "Send" })[1]!);
+  const boxB = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
+  await fireEvent.click(button("Send"));
   await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
   await second.rerender({ unsent: { revision: 5, state: { kind: "empty" } } });
   expect(boxB.value).toBe("");
@@ -484,6 +484,25 @@ it("clears the composer on remount when a send finished while away, and when the
   await race.promise;
   await tick();
   expect(boxB.value).toBe("");
+  second.unmount();
+
+  // A remount whose Store revision is newer than the accepted send keeps that newer text.
+  post.mockClear();
+  const stale = Promise.withResolvers<Awaited<ReturnType<typeof post>>>();
+  post.mockReturnValueOnce(stale.promise);
+  const propsC = { ...issue, number: 67 };
+  const third = await compose(propsC);
+  await fireEvent.click(third.send);
+  await waitFor(() => expect(post).toHaveBeenCalledOnce());
+  third.unmount();
+  stale.resolve(posted);
+  await stale.promise;
+  await tick();
+  render(ConversationComposer, {
+    ...propsC,
+    unsent: { revision: 4, state: { kind: "draft", body: "Later edit", not_sent: false } },
+  });
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" }).value).toBe("Later edit");
 });
 
 it("restores persisted Comment and close states across restart and retries only the close", async () => {

@@ -65,6 +65,19 @@ export interface LaidThread {
   id: string;
 }
 
+/** `threads`, in the order they show, with `added` among them right under its row or line, above any thread
+ * there, or last at the end. */
+export function withUnder<T extends LaidThread>(threads: readonly T[], added: T): T[] {
+  const at = added.at;
+  const after = threads.findIndex((thread) => {
+    const other = thread.at;
+    if (at.kind === "row") return other.kind === "row" && other.row >= at.row;
+    if (at.kind === "line") return other.kind === "line" && other.file === at.file && other.line >= at.line;
+    return false;
+  });
+  return after === -1 ? [...threads, added] : [...threads.slice(0, after), added, ...threads.slice(after)];
+}
+
 /** The places a review thread takes: `thread` is its place among the threads, and `laid` the thread as the
  * layout was given it. */
 export interface ThreadPlaces<T extends LaidThread> {

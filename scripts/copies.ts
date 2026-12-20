@@ -126,6 +126,11 @@ export const ALLOWED: readonly Allowed[] = [
     tokens: [95],
     why: "ReviewThread tests the state reaches its action; ThreadAction tests what the state does (#399).",
   },
+  {
+    files: ["ui/src/lib/ui/ConversationComposer.test.ts", "ui/src/lib/ui/FilesTab.test.ts"],
+    tokens: [51],
+    why: "Each test file mocks the browser helpers and writes its subject calls, which #831 keeps in the file.",
+  },
 ];
 
 const jscpd = createRequire(import.meta.url).resolve("jscpd/run-jscpd.js");

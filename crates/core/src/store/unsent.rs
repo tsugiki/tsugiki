@@ -11,7 +11,8 @@ use super::columns::{CloseActionColumn, NodeColumn, PlaceColumn, UnixTime};
 use crate::facts::pull_requests::NodeId;
 use crate::facts::unsent::{
     CloseAction, PendingClosePhase, PendingCommentCheck, PendingCommentClose, ResolvedClose,
-    SavedCommentClose, SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision, UnsentState,
+    SavedCommentClose, SavedThreadUnsent, SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision,
+    UnsentState,
 };
 use crate::repository::RepositoryName;
 
@@ -124,6 +125,54 @@ pub(super) fn read(
             None => UnsentState::Empty,
         },
     }))
+}
+
+/// Reads the saved Unsent text or active uncertain check for each new review thread target of PR `number`
+/// (#404).
+pub(super) fn read_new_threads(
+    connection: &Connection,
+    repository: &RepositoryName,
+    number: u32,
+) -> rusqlite::Result<Vec<SavedThreadUnsent>> {
+    let mut targets = Vec::new();
+    for table in ["unsent_text", "pending_comment_checks"] {
+        let sql = format!(
+            "SELECT place FROM {table}
+             WHERE repository = :repository
+               AND CASE WHEN json_valid(place)
+                        THEN json_extract(place, '$.kind') = 'new_thread'
+                         AND json_extract(place, '$.number') = :number
+                        ELSE 0 END
+             ORDER BY rowid"
+        );
+        let mut statement = connection.prepare(&sql)?;
+        let rows = statement.query_map(
+            named_params! { ":repository": repository, ":number": number },
+            |row| row.get::<_, PlaceColumn>("place"),
+        )?;
+        for row in rows {
+            let PlaceColumn(place) = row?;
+            if let UnsentPlace::NewThread { target, .. } = place
+                && !targets.contains(&target)
+            {
+                targets.push(target);
+            }
+        }
+    }
+    let mut saved = Vec::new();
+    for target in targets {
+        let place = UnsentPlace::NewThread {
+            number,
+            target: target.clone(),
+        };
+        if let Some(entry) = read(connection, repository, &place)? {
+            saved.push(SavedThreadUnsent {
+                target,
+                saved: entry,
+            });
+        }
+    }
+    Ok(saved)
 }
 
 /// Clears saved Unsent text and any pending read-back for `place` in `transaction` when their stored revision

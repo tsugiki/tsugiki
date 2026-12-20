@@ -199,6 +199,23 @@ it("marks a draft from the user's Pending review as theirs", () => {
   );
 });
 
+it("marks a draft GitHub placed on a newer push with check its line and the advice", () => {
+  shown(thread({ comments: [comment({ submission: "pending" })], line_check: "check_its_line" }));
+
+  expect(screen.getAllByText("check its line")[0]!.classList.contains("check")).toBe(true);
+  expect(screen.getByText(/GitHub placed this on a newer push than the diff shows/).textContent).toMatch(
+    /Delete it and place\s+it\s+again if it's wrong\./,
+  );
+  expect(toggle().getAttribute("aria-label")).toContain("check its line");
+});
+
+it("does not show check its line on a thread that left the Pending review", () => {
+  shown(thread({ comments: [comment({ submission: "submitted" })], line_check: "check_its_line" }));
+
+  expect(screen.queryByText("check its line")).toBeNull();
+  expect(toggle().getAttribute("aria-label")).not.toContain("check its line");
+});
+
 it("offers the action on a thread without folding it", async () => {
   resolve.mockReset();
   resolve.mockResolvedValueOnce(done);

@@ -1,0 +1,277 @@
+<!-- The shared form of a comment composer: the box, byte counter, status notes, send and Read-only actions.
+     The Conversation composer and the new-line composer (#404) both render it. -->
+<script lang="ts">
+  import { onMount, untrack } from "svelte";
+  import { copyText, openOnGitHub } from "$lib/state/browser";
+  import { composerView } from "$lib/state/composer-view";
+  import type { RepositoryState } from "$lib/state/repository-state.svelte";
+  import type { UnsentDraft } from "$lib/state/unsent-draft.svelte";
+  import WriteAlert from "./WriteAlert.svelte";
+
+  let {
+    draft,
+    repository,
+    kind,
+    number,
+    repositoryState,
+    formClass = "",
+    ariaLabel,
+    focus = false,
+    keydown,
+    note,
+    uncertainStatus = false,
+    actionLabel,
+    pendingHint,
+    onsend,
+    oncancel,
+    oncleared,
+  }: {
+    draft: UnsentDraft;
+    repository: string;
+    kind: "issue" | "pull_request";
+    number: number;
+    repositoryState?: RepositoryState | undefined;
+    formClass?: string;
+    ariaLabel?: string;
+    focus?: boolean;
+    keydown?: (event: KeyboardEvent) => void;
+    note?: string | undefined;
+    uncertainStatus?: boolean;
+    actionLabel: string;
+    pendingHint?: string | undefined;
+    onsend: () => void;
+    oncancel?: (() => void) | undefined;
+    oncleared?: (() => void) | undefined;
+  } = $props();
+
+  const uid = $props.id();
+  const counterId = `${uid}-size`;
+  let box = $state<HTMLTextAreaElement>();
+  let copying = $state(false);
+  let fallbackProblem = $state<string>();
+
+  const view = $derived(composerView(draft, repositoryState, repository));
+
+  function edited(value: string) {
+    draft.body = value;
+    draft.edited();
+  }
+
+  async function clearDraft() {
+    fallbackProblem = undefined;
+    await draft.clear();
+    oncleared?.();
+  }
+
+  async function copyAndOpen() {
+    copying = true;
+    fallbackProblem = undefined;
+    const copyError = await copyText(draft.body);
+    if (copyError !== undefined) {
+      fallbackProblem = copyError;
+      copying = false;
+      return;
+    }
+    const openError = await openOnGitHub(repository, { kind, number });
+    if (openError !== undefined) {
+      fallbackProblem = openError;
+      copying = false;
+      return;
+    }
+    copying = false;
+    await clearDraft();
+  }
+
+  function submit(event: SubmitEvent) {
+    event.preventDefault();
+    onsend();
+  }
+
+  function cancel() {
+    if (view.busy) return;
+    void draft.flushSave();
+    oncancel?.();
+  }
+
+  $effect(() => {
+    if (view.readOnly && draft.body === "") untrack(() => oncleared?.());
+  });
+
+  onMount(() => {
+    if (focus) box?.focus();
+  });
+</script>
+
+<svelte:window
+  onblur={() => void draft.flushSave()}
+  onpagehide={() => void draft.flushSave()}
+  onbeforeunload={() => void draft.flushSave()}
+/>
+
+{#if view.showComposer}
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <form class={formClass} aria-label={ariaLabel} onsubmit={submit} onkeydown={(event) => keydown?.(event)}>
+    {#if note !== undefined}
+      <p class="note">{note}</p>
+    {/if}
+    <label>
+      Comment
+      <textarea
+        bind:this={box}
+        value={draft.body}
+        rows="4"
+        readonly={view.locked || view.readOnly}
+        aria-invalid={view.tooLong}
+        aria-describedby={view.size.kind === "under" ? undefined : counterId}
+        oninput={(event) => {
+          if (view.locked || view.readOnly) {
+            event.currentTarget.value = draft.body;
+            return;
+          }
+          edited(event.currentTarget.value);
+        }}
+        onblur={() => void draft.flushSave()}></textarea>
+    </label>
+    <div class="actions">
+      <div class="notes">
+        {#if view.status.kind === "sending"}
+          <span role="status">Sending…</span>
+        {:else if view.status.kind === "checking"}
+          <span role="status">May have been sent · checking when the connection is back</span>
+        {:else if uncertainStatus && view.status.kind === "uncertain" && !view.readOnly}
+          <span role="status">May have been sent · check the PR on GitHub</span>
+        {:else}
+          {#if view.readOnly}
+            <span>{view.readOnlyReason}</span>
+          {/if}
+          {#if view.readOnly && fallbackProblem !== undefined}
+            <span role="alert">{fallbackProblem}</span>
+          {:else if view.status.kind === "refused" || view.status.kind === "uncertain"}
+            <WriteAlert status={view.status} />
+          {/if}
+          {#if !view.readOnly && view.offline}
+            <span role="status">Offline · send it once the connection is back</span>
+          {/if}
+        {/if}
+        {#if view.size.kind === "over"}
+          <span id={counterId} class="size-error" role="alert">{view.size.message}</span>
+        {:else if view.size.kind === "near"}
+          <span id={counterId} class="size-count">{view.size.counter}</span>
+        {/if}
+      </div>
+      {#if view.readOnly}
+        {#if view.showReadOnlyFallback}
+          <div class="buttons">
+            <button type="button" disabled={copying} onclick={() => void copyAndOpen()}>
+              Copy and open on GitHub
+            </button>
+            <button type="button" disabled={copying} onclick={() => void clearDraft()}> Discard </button>
+          </div>
+        {/if}
+      {:else}
+        <button type="submit" disabled={view.cannotSend}>{actionLabel}</button>
+        {#if pendingHint !== undefined}
+          <span class="aside">{pendingHint}</span>
+        {/if}
+        {#if uncertainStatus && view.status.kind === "uncertain"}
+          <button type="button" onclick={() => void clearDraft()}>Discard</button>
+        {/if}
+        {#if oncancel !== undefined}
+          <button type="button" disabled={view.busy} onclick={cancel}>Cancel</button>
+        {/if}
+      {/if}
+    </div>
+  </form>
+{/if}
+
+<style>
+  form {
+    margin-block: 18px;
+  }
+
+  .composer {
+    display: grid;
+    gap: 6px;
+    margin: 6px 12px 6px 96px;
+    padding: 8px 10px;
+    font: 13px var(--sans);
+    border: 1px solid var(--accent);
+    border-radius: 6px;
+    background: var(--bg);
+  }
+
+  .note {
+    margin: 0;
+    color: var(--fg-muted);
+  }
+
+  label {
+    display: grid;
+    gap: 6px;
+  }
+
+  textarea {
+    font: inherit;
+    padding: 6px 8px;
+    resize: vertical;
+  }
+
+  textarea[aria-invalid="true"] {
+    outline: 1px solid var(--danger);
+  }
+
+  .size-count {
+    color: var(--fg-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .size-error {
+    color: var(--danger);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .actions {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    margin-top: 8px;
+  }
+
+  .composer .actions {
+    gap: 8px;
+    margin-top: 2px;
+  }
+
+  .notes {
+    display: grid;
+    gap: 4px;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .notes span {
+    overflow-wrap: anywhere;
+  }
+
+  .actions > button {
+    margin-inline-start: auto;
+  }
+
+  .composer .actions > button {
+    margin-inline-start: 0;
+  }
+
+  .aside {
+    color: var(--fg-muted);
+  }
+
+  .buttons {
+    display: flex;
+    gap: 8px;
+    margin-inline-start: auto;
+  }
+
+  .composer .buttons {
+    margin-inline-start: 0;
+  }
+</style>

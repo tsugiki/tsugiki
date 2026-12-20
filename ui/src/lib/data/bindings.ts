@@ -3488,6 +3488,10 @@ export type PrFiles_Deserialize =
 } & {
 	threads: DiffThreads_Deserialize,
 	viewed?: Viewed[] | null,
+	/**  Saved Unsent text or active uncertain check for each new review thread target (#404). */
+	unsent: SavedThreadUnsent_Deserialize[],
+	/**  Whether the user's Pending review has a draft comment on the PR (#404). */
+	pending_review: boolean,
 } & ShownDiff_Deserialize;
 
 /**  What the Files tab shows. */
@@ -3514,6 +3518,10 @@ export type PrFiles_Serialize =
 } & {
 	threads: DiffThreads_Serialize,
 	viewed: Viewed[] | null,
+	/**  Saved Unsent text or active uncertain check for each new review thread target (#404). */
+	unsent: SavedThreadUnsent_Serialize[],
+	/**  Whether the user's Pending review has a draft comment on the PR (#404). */
+	pending_review: boolean,
 } & ShownDiff_Serialize;
 
 export type PrState = "OPEN" | "CLOSED" | "MERGED";
@@ -4144,6 +4152,25 @@ export type SavedCommentClose_Serialize =
 { kind: "checking" } | 
 /**  Close failed after the comment posted; Retry close sends only the close action. */
 { kind: "failed"; action: CloseAction; message: string; resets_at: string | null };
+
+/**  Saved Unsent text or an active uncertain check for a new review thread target on a PR (#404). */
+export type SavedThreadUnsent = SavedThreadUnsent_Serialize | SavedThreadUnsent_Deserialize;
+
+/**  Saved Unsent text or an active uncertain check for a new review thread target on a PR (#404). */
+export type SavedThreadUnsent_Deserialize = {
+	/**  The line, range or file the composer opens on. */
+	target: NewThreadTarget_Deserialize,
+	/**  The saved text or active check for that target. */
+	saved: SavedUnsent,
+};
+
+/**  Saved Unsent text or an active uncertain check for a new review thread target on a PR (#404). */
+export type SavedThreadUnsent_Serialize = {
+	/**  The line, range or file the composer opens on. */
+	target: NewThreadTarget_Serialize,
+	/**  The saved text or active check for that target. */
+	saved: SavedUnsent,
+};
 
 /**  The persisted state of a composer's Unsent text, as a view model returns it (#394). */
 export type SavedUnsent = {

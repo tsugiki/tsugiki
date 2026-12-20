@@ -20,8 +20,10 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { actionOn } from "$lib/state/keymap.svelte";
+  import type { PrState } from "$lib/state/workbench.svelte";
   import type { Column, Pick, Picked, PickedLine } from "$lib/state/pick";
   import {
+    COMPOSER_ID,
     EXPAND,
     type DiffFile,
     type HiddenLines,
@@ -34,8 +36,9 @@
   import ChangeCounts from "./ChangeCounts.svelte";
   import CodePieces from "./CodePieces.svelte";
   import { SCROLL_STEP } from "./focus";
-  import NewsEntries from "./NewsEntries.svelte";
   import { currentOs, goesToDefinition, keyName } from "./keys";
+  import LineComposer from "./LineComposer.svelte";
+  import NewsEntries from "./NewsEntries.svelte";
   import PeekBox from "./PeekBox.svelte";
   import { wordPicker } from "./picking";
   import ReviewThread from "./ReviewThread.svelte";
@@ -49,6 +52,7 @@
     onlink,
     onperson,
     repositoryState,
+    state: prState = "OPEN",
   }: {
     diff: PrFilesState;
     files: DiffFile[];
@@ -58,6 +62,7 @@
     /** Fills the Inbox's search box with the search for a clicked name (#472). */
     onperson: (login: string) => void;
     repositoryState?: RepositoryState | undefined;
+    state?: PrState;
   } = $props();
 
   const os = currentOs();
@@ -245,10 +250,11 @@
   };
 
   /** Tells the tab how many places open thread `thread`, by its place among the threads, takes, as it
-   * draws and whenever its height changes. */
-  const measure = (id: string, thread: number) => (element: HTMLElement) => {
+   * draws and whenever its height changes. Without `thread`, for the new thread composer. */
+  const measure = (id: string, thread?: number) => (element: HTMLElement) => {
     const observer = new ResizeObserver(() => {
-      if (!diff.folded(thread)) diff.measured(id, Math.max(1, Math.ceil(element.offsetHeight / ROW)));
+      if (thread === undefined || !diff.folded(thread))
+        diff.measured(id, Math.max(1, Math.ceil(element.offsetHeight / ROW)));
     });
     observer.observe(element);
     return () => {
@@ -408,6 +414,24 @@
     >
   {:else}
     {@render blank("waiting")}
+  {/if}
+{/snippet}
+
+<!-- A commentable line's number, which opens the new review thread composer under its row. -->
+{#snippet number(index: number, line: number)}
+  {#if diff.canOpenLine(index, readOnly)}
+    <button
+      type="button"
+      class="number"
+      aria-label={`Comment on line ${String(line)}`}
+      title={`Comment on line ${String(line)}`}
+      onclick={(event) => {
+        event.stopPropagation();
+        diff.openLine(index, readOnly);
+      }}>{line}</button
+    >
+  {:else}
+    <span class="number">{line}</span>
   {/if}
 {/snippet}
 
@@ -634,7 +658,7 @@
             {:else if row?.kind === "note"}
               <span class="number"></span><span class="number"></span><span class="text">{row.text}</span>
             {:else if row?.kind === "context"}
-              <span class="number">{row.old}</span><span class="number">{row.new}</span>{@render code(
+              {@render number(index, row.old)}{@render number(index, row.new)}{@render code(
                 " ",
                 row.text,
                 diff.spans(index) ?? [],
@@ -644,7 +668,7 @@
                 picked,
               )}
             {:else if row?.kind === "added"}
-              <span class="number"></span><span class="number">{row.new}</span>{@render code(
+              <span class="number"></span>{@render number(index, row.new)}{@render code(
                 "+",
                 row.text,
                 diff.spans(index) ?? [],
@@ -654,7 +678,7 @@
                 picked,
               )}
             {:else if row?.kind === "removed"}
-              <span class="number">{row.old}</span><span class="number"></span>{@render code(
+              {@render number(index, row.old)}<span class="number"></span>{@render code(
                 "-",
                 row.text,
                 diff.spans(index) ?? [],
@@ -683,6 +707,22 @@
             ...(column && { column }),
           }}
         />
+      {:else if block.kind === "composer"}
+        <div
+          class="composer-block sans"
+          style:top={`${String(placed.shown * ROW)}px`}
+          {@attach measure(COMPOSER_ID)}
+        >
+          {#key block.target}
+            <LineComposer
+              {diff}
+              target={block.target}
+              {repositoryState}
+              state={prState}
+              onclose={() => diff.closeComposer()}
+            />
+          {/key}
+        </div>
       {:else}
         {@const at = block.thread.at}
         {@const side = sideBySide && (at.kind === "row" || at.kind === "outside") ? at.side : undefined}
@@ -759,6 +799,30 @@
 
   .thread.right {
     left: calc(var(--across) + var(--width) / 2);
+  }
+
+  /* The new review thread composer stays as wide as the tab, however far across the code scrolls. */
+  .composer-block {
+    position: absolute;
+    left: var(--across);
+    width: var(--width);
+    box-sizing: border-box;
+  }
+
+  /* A commentable line's number looks like the plain number, and shows what it offers. */
+  button.number {
+    height: 20px;
+    padding: 0 8px 0 0;
+    border: 0;
+    font: inherit;
+    line-height: 20px;
+    background: none;
+    cursor: pointer;
+  }
+
+  button.number:hover {
+    background: color-mix(in srgb, var(--accent) 20%, transparent);
+    color: var(--accent);
   }
 
   /* The line Go to definition landed on, in window.css's `landed` colour, which fades out. Side by side,

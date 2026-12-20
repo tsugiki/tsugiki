@@ -1,0 +1,245 @@
+// The Unsent text, edit revision, debounced save and send status of one composer (#394, #404). SQLite owns
+// the text; this keeps the live edit, the send in flight and a refusal for the session.
+import { untrack } from "svelte";
+import { SvelteMap } from "svelte/reactivity";
+import { pointsBackIn } from "./answer";
+import { saveUnsentText, type SavedUnsent, type UnsentKey, type UnsentRevision } from "./item-write";
+
+/** A composer's status: its last write state, or ready to write. */
+export type Status =
+  | { kind: "ready" | "sending" | "checking" }
+  | { kind: "refused"; message: string; resetsAt: string | null }
+  | { kind: "uncertain"; message: string };
+
+type SendState =
+  | { kind: "sending"; body: string; revision: number }
+  | { kind: "checking"; body: string; revision: number }
+  | { kind: "accepted"; revision: number }
+  | { kind: "refused"; message: string; resetsAt: string | null; revision: number }
+  | { kind: "uncertain"; message: string; body: string; revision: number };
+
+/** A command's answer, as the draft settles a send. */
+type Answer<Data> =
+  | { status: "ok"; data: Data }
+  | { status: "error"; error: { kind?: string; message: string; resets_at?: number | null } };
+
+const DEBOUNCE_MS = 500;
+
+// Tracks live send requests in flight and session-only refusal messages across composer mounts.
+const activeSends = new SvelteMap<string, SendState>();
+
+/** One composer's Unsent text and its send state, keyed by `id` in the module's live sends and by `key` in
+ * the Store. */
+export class UnsentDraft {
+  readonly id: string;
+  readonly key: UnsentKey;
+  body = $state("");
+  revision = $state(0);
+  /** The saved state the view last handed over. */
+  saved = $state<SavedUnsent | null | undefined>();
+  readonly #onsaved: ((saved: SavedUnsent) => void) | undefined;
+  #dirty = false;
+  #timer: ReturnType<typeof setTimeout> | undefined;
+  #inFlight: Promise<void> = Promise.resolve();
+  #destroyed = false;
+
+  constructor(
+    id: string,
+    key: UnsentKey,
+    unsent: SavedUnsent | null | undefined,
+    onsaved?: (saved: SavedUnsent) => void,
+  ) {
+    this.id = id;
+    this.key = key;
+    this.#onsaved = onsaved;
+    const initialLive = activeSends.get(id);
+    const initialUnsent = untrack(() => unsent);
+    this.saved = initialUnsent;
+    this.revision = Math.max(initialUnsent?.revision ?? 0, initialLive?.revision ?? 0);
+    this.body =
+      initialLive &&
+      (initialLive.kind === "sending" || initialLive.kind === "checking" || initialLive.kind === "uncertain")
+        ? initialLive.body
+        : initialLive?.kind === "accepted"
+          ? ""
+          : initialUnsent && initialUnsent.state.kind !== "empty"
+            ? initialUnsent.state.body
+            : "";
+  }
+
+  /** The live send state at this revision or a newer one, if the window holds one. */
+  get live(): SendState | undefined {
+    const entry = activeSends.get(this.id);
+    return entry !== undefined && entry.revision >= this.revision ? entry : undefined;
+  }
+
+  /** The composer's status: its last write state, or ready to write. */
+  get status(): Status {
+    const entry = this.live;
+    if (entry !== undefined && entry.kind !== "accepted") {
+      if (entry.kind === "sending" || entry.kind === "checking") return { kind: entry.kind };
+      if (entry.kind === "uncertain") return { kind: "uncertain", message: entry.message };
+      return { kind: "refused", message: entry.message, resetsAt: entry.resetsAt };
+    }
+    if (this.saved != null && this.saved.revision === this.revision) {
+      if (this.saved.state.kind === "checking") return { kind: "checking" };
+      if (this.saved.state.kind === "draft" && this.saved.state.not_sent) {
+        return { kind: "refused", message: "Not sent", resetsAt: null };
+      }
+    }
+    return { kind: "ready" };
+  }
+
+  /** The accepted entry the view hasn't settled yet, for the component's effect to clear. */
+  get accepted(): SendState | undefined {
+    const entry = activeSends.get(this.id);
+    return entry?.kind === "accepted" ? entry : undefined;
+  }
+
+  /** Clears the composer once a send answered while it was mounted or gone. */
+  settleAccepted(entry: SendState): void {
+    if (entry.revision >= this.revision) {
+      this.#clearTimer();
+      this.#dirty = false;
+      this.body = "";
+      this.revision = entry.revision;
+      this.#notify({ revision: entry.revision, state: { kind: "empty" } });
+    }
+    activeSends.delete(this.id);
+  }
+
+  /** Takes the saved state the view now holds. A newer revision replaces newer edits; delayed reads of
+   * older revisions change nothing. */
+  follow(incoming: SavedUnsent | null | undefined): void {
+    this.saved = incoming;
+    if (incoming == null) return;
+    untrack(() => {
+      if (incoming.revision <= this.revision) return;
+      this.#clearTimer();
+      this.#dirty = false;
+      this.revision = incoming.revision;
+      this.body = incoming.state.kind === "empty" ? "" : incoming.state.body;
+      const entry = activeSends.get(this.id);
+      if (entry !== undefined && entry.revision < incoming.revision) activeSends.delete(this.id);
+    });
+  }
+
+  #clearTimer(): void {
+    if (this.#timer !== undefined) {
+      clearTimeout(this.#timer);
+      this.#timer = undefined;
+    }
+  }
+
+  #notify(saved?: SavedUnsent): void {
+    const value = saved ?? {
+      revision: this.revision,
+      state:
+        this.body === ""
+          ? ({ kind: "empty" } as const)
+          : ({ kind: "draft", body: this.body, not_sent: false } as const),
+    };
+    this.saved = value;
+    this.#onsaved?.(value);
+  }
+
+  /** Flushes a pending edit straight to the Store. */
+  flushSave(): Promise<void> {
+    this.#clearTimer();
+    if (!this.#dirty) return this.#inFlight;
+    this.#dirty = false;
+    const saveRevision = this.revision;
+    const saveBody = this.body === "" ? null : this.body;
+    const run = saveUnsentText(this.key, saveBody, saveRevision).then(() => {});
+    this.#inFlight = run;
+    return run;
+  }
+
+  /** Records a new edit, notifying the view and scheduling the debounced save. */
+  edited(): void {
+    this.revision += 1;
+    this.#dirty = true;
+    if (activeSends.get(this.id)?.kind === "refused") activeSends.delete(this.id);
+    this.#notify();
+    this.#clearTimer();
+    this.#timer = setTimeout(() => {
+      this.#timer = undefined;
+      void this.flushSave();
+    }, DEBOUNCE_MS);
+  }
+
+  /** Marks the draft gone and flushes any pending edit as it unmounts. */
+  destroy(): void {
+    this.#destroyed = true;
+    void this.flushSave();
+  }
+
+  /** Clears the draft and saves the empty tombstone. */
+  clear(): Promise<void> {
+    this.#clearTimer();
+    activeSends.delete(this.id);
+    this.revision += 1;
+    this.body = "";
+    this.#dirty = true;
+    this.#notify({ revision: this.revision, state: { kind: "empty" } });
+    return this.flushSave();
+  }
+
+  /** Sends the current text through `request`, locking the composer and settling the answer. Returns the
+   * answer's data once GitHub accepted it and the Store cleared it, or null on a refusal, an unknown outcome
+   * or when `allowed` is false. */
+  async send<Data>(
+    allowed: boolean,
+    request: (body: string, revision: UnsentRevision, onChecking: () => void) => Promise<Answer<Data>>,
+  ): Promise<Data | null> {
+    if (!allowed) return null;
+    const submittedBody = this.body;
+    const submittedRevision = this.revision;
+    const sent: SendState = { kind: "sending", body: submittedBody, revision: submittedRevision };
+    activeSends.set(this.id, sent);
+    await this.flushSave();
+    const onChecking = () => {
+      if (activeSends.get(this.id) === sent) {
+        activeSends.set(this.id, {
+          kind: "checking",
+          body: submittedBody,
+          revision: submittedRevision,
+        });
+      }
+    };
+    const answer = await request(submittedBody, submittedRevision, onChecking);
+    if (answer.status === "ok") {
+      this.#accepted(submittedRevision);
+      return answer.data;
+    }
+    const { error } = answer;
+    const failed: SendState =
+      !("kind" in error) || error.kind === "write_outcome_unknown"
+        ? { kind: "uncertain", message: error.message, body: submittedBody, revision: submittedRevision }
+        : {
+            kind: "refused",
+            message: error.message,
+            resetsAt: pointsBackIn(error),
+            revision: submittedRevision,
+          };
+    if (activeSends.get(this.id)?.revision === submittedRevision) {
+      activeSends.set(this.id, failed);
+    }
+    return null;
+  }
+
+  #accepted(submittedRevision: number): void {
+    const clearedRevision = submittedRevision + 1;
+    if (activeSends.get(this.id)?.revision !== submittedRevision) return;
+    if (this.#destroyed) {
+      activeSends.set(this.id, { kind: "accepted", revision: clearedRevision });
+      return;
+    }
+    activeSends.delete(this.id);
+    this.#clearTimer();
+    this.#dirty = false;
+    this.body = "";
+    this.revision = clearedRevision;
+    this.#notify({ revision: clearedRevision, state: { kind: "empty" } });
+  }
+}

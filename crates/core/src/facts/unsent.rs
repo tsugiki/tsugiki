@@ -115,6 +115,15 @@ pub struct SavedUnsent {
     pub state: UnsentState,
 }
 
+/// Saved Unsent text or an active uncertain check for a new review thread target on a PR (#404).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct SavedThreadUnsent {
+    /// The line, range or file the composer opens on.
+    pub target: NewThreadTarget,
+    /// The saved text or active check for that target.
+    pub saved: SavedUnsent,
+}
+
 /// The state of a saved Unsent text place.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]

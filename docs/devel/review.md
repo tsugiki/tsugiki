@@ -103,6 +103,11 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   ([research](https://github.com/tsugiki/tsugiki/blob/research/expanded-line-comments/research/expanded-line-comments.md)).
   Expanded lines show no + in the gutter, and hovering it says why: reply to a thread there, or comment on the
   PR.
+- In the unified view, a commentable line number is a button that opens the new-thread composer under its row
+  ([#404](https://github.com/tsugiki/tsugiki/issues/404)). Its button says “Start a review”, or “Add to
+  review” with a note that it joins the user's Pending review when one exists, and `Ctrl+Enter` sends.
+  Escape or Cancel closes it and keeps the text, and reopening the line restores it. Expanded lines and the
+  side-by-side view keep their existing gutters and open no composer.
 - Each file's header has a ▸/▾ chevron that collapses the file to its header or opens it, as on github.com.
   Generated files start collapsed and shown with line counts, and the rest start open. Whether a file is
   generated comes from `.gitattributes` on the PR's **Target branch**. Tsugiki saves nothing of a click and
@@ -183,6 +188,9 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
 - A thread is matched to a file by its path, as the file's name or its name before a rename. A thread that
   matches no file in the diff, because a later commit took the file's change back out, goes in "On files no
   longer in the diff" at the end of the Files tab, shown like an Outdated thread.
+- A draft card whose thread GitHub placed on a newer push shows a “check its line” mark. Opened, it warns
+  that GitHub placed it on a newer push than the diff shows, so its line may have moved, and advises
+  deleting and placing it again if it's wrong.
 - A resolved thread folds to one line under its code: the first commenter, the number of comments and
   "Resolved". `Enter` or a click opens it. `F8` and `Shift+F8` go through the unresolved threads: in each file
   the threads on the file first, then the Outdated ones, then those in the diff, and last the threads on files

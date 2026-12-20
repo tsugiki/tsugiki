@@ -333,6 +333,7 @@ fn pending_comment_checks_skip_other_places_and_report_store_errors() {
             sent_at: now,
             body: "Summary".to_owned(),
             close: None,
+            target: PendingWriteTarget::Conversation,
         })
         .unwrap();
     db.store

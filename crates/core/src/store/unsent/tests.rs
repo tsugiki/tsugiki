@@ -5,8 +5,8 @@ use crate::facts::issue_content::{Comment, CommentId, IssueComment, IssueContent
 use crate::facts::pull_request_content::{NewThreadStart, NewThreadTarget, Side, ThreadId};
 use crate::facts::pull_requests::NodeId;
 use crate::facts::unsent::{
-    DraftId, PendingCommentCheck, SavedThreadUnsent, SavedUnsent, UnsentKey, UnsentPlace,
-    UnsentRevision, UnsentState,
+    DraftId, PendingCommentCheck, PendingWriteTarget, SavedThreadUnsent, SavedUnsent, UnsentKey,
+    UnsentPlace, UnsentRevision, UnsentState,
 };
 use crate::login::Login;
 use crate::repository::RepositoryName;
@@ -235,6 +235,7 @@ fn new_thread_unsent_lists_each_target_of_one_pr_with_its_state() {
             sent_at: now,
             body: "Checking".to_owned(),
             close: None,
+            target: PendingWriteTarget::Conversation,
         })
         .unwrap();
 
@@ -450,6 +451,7 @@ fn pending_checks_persist_and_unmatched_marks_not_sent() {
         sent_at: now,
         body: "Uncertain comment".to_owned(),
         close: None,
+        target: PendingWriteTarget::Conversation,
     };
 
     let (to_open, unsent_writer) = writer();
@@ -526,6 +528,68 @@ fn pending_checks_persist_and_unmatched_marks_not_sent() {
 }
 
 #[test]
+fn pending_checks_keep_review_targets_across_restart() {
+    let (path, _folder) = temp_database("unsent-review-targets");
+    let head = CommitSha::parse("0123abc").unwrap();
+    let line_target = NewThreadTarget::Line {
+        path: "Lib/ast.py".to_owned(),
+        side: Side::Right,
+        line: 45,
+        start: Some(NewThreadStart {
+            side: Side::Left,
+            line: 40,
+        }),
+        head,
+    };
+    let at = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
+    let thread_key = UnsentKey::new_thread(cpython(), 42, line_target.clone());
+    let thread_check = PendingCommentCheck {
+        key: thread_key.clone(),
+        revision: rev(2),
+        subject: NodeId::new("PR_42".to_owned()),
+        account: Some(Login::new("octocat")),
+        since: at,
+        sent_at: at - time::Duration::seconds(1),
+        body: "New thread".to_owned(),
+        close: None,
+        target: PendingWriteTarget::NewThread {
+            target: line_target,
+            target_branch: Some("main".to_owned()),
+        },
+    };
+    let reply_key = UnsentKey::reply(cpython(), 42, ThreadId::new("PRRT_7"));
+    let reply_check = PendingCommentCheck {
+        key: reply_key,
+        revision: rev(3),
+        subject: NodeId::new("PR_42".to_owned()),
+        account: Some(Login::new("octocat")),
+        since: at,
+        sent_at: at - time::Duration::seconds(2),
+        body: "Reply".to_owned(),
+        close: None,
+        target: PendingWriteTarget::Reply {
+            thread: ThreadId::new("PRRT_7"),
+        },
+    };
+
+    let store = Store::open(&path).unwrap();
+    store.save_pending_comment_check(&thread_check).unwrap();
+    store.save_pending_comment_check(&reply_check).unwrap();
+    assert_eq!(
+        store.pending_comment_checks().unwrap(),
+        vec![thread_check.clone(), reply_check.clone()]
+    );
+    store.close();
+
+    let reopened = Store::open(&path).unwrap();
+    assert_eq!(
+        reopened.pending_comment_checks().unwrap(),
+        vec![thread_check, reply_check]
+    );
+    reopened.close();
+}
+
+#[test]
 fn unsent_writer_reports_stopped_after_store_closes() {
     let (path, _folder) = temp_database("unsent-writer-stopped");
     let (to_open, unsent_writer) = writer();
@@ -555,6 +619,7 @@ fn sending_record_clears_on_refusal_and_keeps_unsent_text() {
         sent_at: now - time::Duration::seconds(3),
         body: "Keep on refusal".to_owned(),
         close: Some(crate::facts::unsent::CloseAction::Completed),
+        target: PendingWriteTarget::Conversation,
     };
     db.store.save_pending_comment_check(&check).unwrap();
     assert_eq!(db.store.pending_comment_checks().unwrap(), vec![check]);
@@ -606,6 +671,7 @@ fn pending_comment_closes_round_trip_all_phases_and_migration_50_keeps_legacy_ch
             sent_at: at,
             body: "Legacy".to_owned(),
             close: None,
+            target: PendingWriteTarget::Conversation,
         }]
     );
 

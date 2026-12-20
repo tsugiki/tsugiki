@@ -17,7 +17,7 @@ use crate::facts::pull_request_content::{
     Anchor, DraftLineCheck, Resolution, ReviewId, Side, Submission, ThreadCommentId, Viewed,
 };
 use crate::facts::pull_requests::{CiState, Mergeable, NodeId, PrState, ReviewState};
-use crate::facts::unsent::{CloseAction, UnsentPlace, UnsentRevision};
+use crate::facts::unsent::{CloseAction, PendingWriteTarget, UnsentPlace, UnsentRevision};
 use crate::filters::FilterQuery;
 use crate::github::refresh::Etag;
 use crate::login::Login;
@@ -162,6 +162,38 @@ impl ToSql for CloseActionColumn {
 
 impl FromSql for CloseActionColumn {
     fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        serde_json::from_str(value.as_str()?)
+            .map(Self)
+            .map_err(Cause::from)
+            .map_err(FromSqlError::Other)
+    }
+}
+
+/// A review write target in a column, as JSON, with nothing for a Conversation comment so existing
+/// records stay readable (#732).
+pub(super) struct PendingTargetColumn(pub(super) PendingWriteTarget);
+
+impl ToSql for PendingTargetColumn {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        match &self.0 {
+            PendingWriteTarget::Conversation => {
+                Ok(ToSqlOutput::Owned(rusqlite::types::Value::Null))
+            }
+            PendingWriteTarget::NewThread { .. } | PendingWriteTarget::Reply { .. } => {
+                serde_json::to_string(&self.0)
+                    .map(ToSqlOutput::from)
+                    .map_err(Cause::from)
+                    .map_err(rusqlite::Error::ToSqlConversionFailure)
+            }
+        }
+    }
+}
+
+impl FromSql for PendingTargetColumn {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        if let ValueRef::Null = value {
+            return Ok(Self(PendingWriteTarget::Conversation));
+        }
         serde_json::from_str(value.as_str()?)
             .map(Self)
             .map_err(Cause::from)

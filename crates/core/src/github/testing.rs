@@ -218,6 +218,29 @@ pub fn answer(data: Value, rate: &str) -> Result<Reply, Unreachable> {
     reply_ok(&with_points(data, rate).to_string())
 }
 
+/// GitHub's answer to one page of a PR's review threads as review read-back asks for it, with `previous`
+/// as the cursor for earlier pages when there is one.
+pub fn read_back_threads_page(
+    nodes: &[Value],
+    previous: Option<&str>,
+) -> Result<Reply, Unreachable> {
+    answer(
+        json!({
+            "node": {
+                "__typename": "PullRequest",
+                "reviewThreads": {
+                    "nodes": nodes,
+                    "pageInfo": {
+                        "hasPreviousPage": previous.is_some(),
+                        "startCursor": previous,
+                    },
+                },
+            },
+        }),
+        RATE_LIMIT,
+    )
+}
+
 /// GitHub's answer whose data holds the fields of `data` and [`RATE_LIMIT`], and that says the thing at
 /// `path` in it doesn't exist, as GitHub says of a number that names nothing.
 pub fn not_found(data: Value, path: Value) -> Result<Reply, Unreachable> {

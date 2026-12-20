@@ -427,6 +427,7 @@ fn view_statements(connection: &mut Connection) -> Vec<String> {
             sent_at: saved_at,
             body: "Unsent draft".to_owned(),
             close: None,
+            target: crate::facts::unsent::PendingWriteTarget::Conversation,
         },
     )
     .unwrap();

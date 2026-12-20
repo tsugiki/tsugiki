@@ -213,6 +213,17 @@ fn write_session(
     (session, changes, asked)
 }
 
+/// Stops `session` after its send reported the stalled `checking` callback, and gives the send's error.
+fn stop_after_checking(
+    session: Session,
+    waiting: Receiver<()>,
+    send: std::thread::JoinHandle<Result<(), Error>>,
+) -> Error {
+    waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+    session.stop(PLENTY);
+    send.join().unwrap().unwrap_err()
+}
+
 /// Starts a session with no token to reach GitHub, and gives it, its changes and what GitHub was asked.
 fn no_token_session(folders: Folders) -> (Session, Receiver<Change>, Receiver<(String, Value)>) {
     let (script, asked) = Scripted::new(Vec::new());

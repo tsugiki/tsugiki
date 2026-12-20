@@ -682,12 +682,8 @@ fn restart_while_uncertain_comment_waits_offline_resumes_check_and_sends_no_seco
             Some(Box::new(move || checking.send(()).unwrap())),
         )
     });
-    waiting.recv_timeout(WAIT).unwrap();
-    session1.stop(PLENTY);
-    assert_eq!(
-        send.join().unwrap().unwrap_err().kind,
-        ErrorKind::WriteOutcomeUnknown
-    );
+    let problem = stop_after_checking(session1, waiting, send);
+    assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
 
     // Second session (restart): starts Offline, restores locked state, then recovers match on Refresh.
     let (session2, changed2, asked2) = start_watched(
@@ -799,12 +795,8 @@ fn restart_while_uncertain_comment_waits_on_rate_limit_marks_not_sent_when_unmat
             Some(Box::new(move || checking.send(()).unwrap())),
         )
     });
-    waiting.recv_timeout(WAIT).unwrap();
-    session1.stop(PLENTY);
-    assert_eq!(
-        send.join().unwrap().unwrap_err().kind,
-        ErrorKind::WriteOutcomeUnknown
-    );
+    let problem = stop_after_checking(session1, waiting, send);
+    assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
 
     // Second session (restart): rate-limited for under a second, then resumes check and finds nothing.
     let reset2 = OffsetDateTime::now_utc() + time::Duration::milliseconds(800);

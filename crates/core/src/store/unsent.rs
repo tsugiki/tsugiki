@@ -7,7 +7,7 @@ use rusqlite::{OptionalExtension, Row, Transaction, named_params};
 use time::OffsetDateTime;
 
 use super::Connection;
-use super::columns::{CloseActionColumn, NodeColumn, PlaceColumn, UnixTime};
+use super::columns::{CloseActionColumn, NodeColumn, PendingTargetColumn, PlaceColumn, UnixTime};
 use crate::facts::pull_requests::NodeId;
 use crate::facts::unsent::{
     CloseAction, PendingClosePhase, PendingCommentCheck, PendingCommentClose, ResolvedClose,
@@ -55,6 +55,11 @@ pub(super) const SENDING_RECOVERY: &str = "
         PRIMARY KEY (repository, number)
     );
 ";
+
+/// Migration 58: review thread and reply targets on Sending records, with existing Conversation rows NULL
+/// (#732).
+pub(super) const REVIEW_TARGETS: &str =
+    "ALTER TABLE pending_comment_checks ADD COLUMN target TEXT;";
 
 /// Saves or clears Unsent text for `key` at `revision`. An empty string clears the text. A delayed save whose
 /// revision is not newer than what is stored changes nothing.
@@ -219,12 +224,13 @@ pub(super) fn save_pending_check(
     let transaction = connection.transaction()?;
     let place = PlaceColumn(check.key.place.clone());
     let close_action = check.close.clone().map(CloseActionColumn);
+    let target = PendingTargetColumn(check.target.clone());
     transaction
         .execute(
             "INSERT INTO pending_comment_checks
-                 (repository, place, revision, subject, account, since, sent_at, body, close_action)
+                 (repository, place, revision, subject, account, since, sent_at, body, close_action, target)
              VALUES
-                 (:repository, :place, :revision, :subject, :account, :since, :sent_at, :body, :close_action)
+                 (:repository, :place, :revision, :subject, :account, :since, :sent_at, :body, :close_action, :target)
              ON CONFLICT (repository, place) DO UPDATE SET
                  revision = excluded.revision,
                  subject = excluded.subject,
@@ -232,7 +238,8 @@ pub(super) fn save_pending_check(
                  since = excluded.since,
                  sent_at = excluded.sent_at,
                  body = excluded.body,
-                 close_action = excluded.close_action",
+                 close_action = excluded.close_action,
+                 target = excluded.target",
             named_params! {
                 ":repository": check.key.repository,
                 ":place": place,
@@ -243,6 +250,7 @@ pub(super) fn save_pending_check(
                 ":sent_at": check.sent_at.unix_timestamp(),
                 ":body": check.body,
                 ":close_action": close_action,
+                ":target": target,
             },
         )
         .map(drop)?;
@@ -292,7 +300,7 @@ pub(super) fn clear_sending(
 }
 
 const PENDING_CHECKS_SQL: &str =
-    "SELECT repository, place, revision, subject, account, since, sent_at, body, close_action
+    "SELECT repository, place, revision, subject, account, since, sent_at, body, close_action, target
      FROM pending_comment_checks
      ORDER BY rowid";
 
@@ -315,6 +323,7 @@ fn pending_check_in(row: &Row<'_>) -> rusqlite::Result<PendingCommentCheck> {
     let close = row
         .get::<_, Option<CloseActionColumn>>("close_action")?
         .map(|CloseActionColumn(action)| action);
+    let PendingTargetColumn(target) = row.get("target")?;
     Ok(PendingCommentCheck {
         key: UnsentKey {
             repository: row.get("repository")?,
@@ -327,6 +336,7 @@ fn pending_check_in(row: &Row<'_>) -> rusqlite::Result<PendingCommentCheck> {
         sent_at,
         body: row.get("body")?,
         close,
+        target,
     })
 }
 

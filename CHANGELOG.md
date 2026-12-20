@@ -7,6 +7,39 @@ release's body, and fails without it
 
 ## WIP
 
+## Version 0.3.11 (2026-12-20)
+
+Start a Pending review from the unified PR diff, or add a line comment to a review already in progress.
+
+### Added
+
+- Click a line number in the unified diff to open a comment box. Choose Start a review or Add to review,
+  or press `Ctrl+Enter` to send. Escape or Cancel keeps the text for the next time that line is opened.
+- The performance HUD, recordings and slow-open log distinguish PR opens from Issue opens.
+- Tsugiki logs the duration and GitHub request count for each phase of a successful Repository refresh
+  that took at least 30 seconds of active time.
+
+### Changed
+
+- Click the countdown ring in the status bar to refresh. Its tooltip shows the last successful sync
+  time and the countdown to the next automatic refresh.
+
+### Fixed
+
+- If a newer push moves an unchanged line, Tsugiki finds the line before sending the comment. If the
+  line changed, Tsugiki keeps the text for re-placement. If GitHub places a sent comment on a newer push
+  and the placement no longer matches, the draft shows a “check its line” warning.
+- If a review comment send is interrupted, Tsugiki checks GitHub for the comment before allowing a retry,
+  even after a restart. If GitHub has no matching comment, Tsugiki keeps the text and shows “Not sent”.
+
+### Database
+
+0.3.11 upgrades the database and keeps a backup as `tsugiki.db.v56.bak` when upgrading from 0.3.10, or
+`tsugiki.db.v<N>.bak` for the starting schema of an earlier release. The upgraded file requires 0.3.11
+or later. To go back, close Tsugiki and replace `tsugiki.db` with the backup.
+
+The existing cache stays in place and needs no full resync.
+
 ## Version 0.3.10 (2026-12-20)
 
 Mark PR files Viewed on GitHub and resolve review threads from Tsugiki. The PR header shows change counts and

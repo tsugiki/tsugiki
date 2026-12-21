@@ -90,6 +90,7 @@ pub(super) fn thread_line(id: &str, submission: Submission) -> ThreadLine {
             side: Side::Right,
             line: Some(2),
             original: Some(2),
+            start: None,
         },
         opening: Opening::Words {
             words: "Why?".to_owned(),
@@ -171,6 +172,8 @@ fn line_subject() -> Value {
 fn range_subject() -> Value {
     let mut subject = line_subject();
     subject["startLine"] = json!(10);
+    subject["originalStartLine"] = json!(10);
+    subject["startDiffSide"] = json!("LEFT");
     subject
 }
 
@@ -548,6 +551,7 @@ fn a_single_line_thread_starts_a_pending_review_and_shows_it_before_refresh() {
             side: Side::Right,
             line: Some(12),
             original: Some(12),
+            start: None,
         }
     );
     assert_eq!(
@@ -617,6 +621,18 @@ fn a_range_thread_joins_a_pending_review_started_on_github() {
         Some(ThreadCommentId::new(10))
     );
     assert_eq!(read.pending[1].comments[0].submission, Submission::Pending);
+    assert_eq!(
+        read.pending[1].subject,
+        Subject::Line {
+            side: Side::Right,
+            line: Some(12),
+            original: Some(12),
+            start: Some(NewThreadStart {
+                side: Side::Left,
+                line: 10,
+            }),
+        }
+    );
     let saved = saved_text(&session, &place).unwrap();
     assert_eq!(saved.state, UnsentState::Empty);
     let variables = assert_only_operation(&asked, "AddPullRequestReviewThread");
@@ -3187,6 +3203,7 @@ fn replays_the_scripted_review_thread_fixtures() {
                 side: Side::Right,
                 line: Some(1),
                 original: Some(1),
+                start: None,
             },
         ),
         (
@@ -3196,6 +3213,10 @@ fn replays_the_scripted_review_thread_fixtures() {
                 side: Side::Right,
                 line: Some(3),
                 original: Some(3),
+                start: Some(NewThreadStart {
+                    side: Side::Right,
+                    line: 1,
+                }),
             },
         ),
         ("thread-file", file_target(), Subject::File),
@@ -3690,13 +3711,27 @@ fn line_target(
 }
 
 fn written_thread_at(head: &CommitSha, line: u32, side: &str) -> Value {
-    let subject = json!({
+    written_thread_span_at(head, (line, side), None)
+}
+
+/// GitHub's written thread on lines `end` at `head`, starting at `start` when it covers a range.
+fn written_thread_span_at(
+    head: &CommitSha,
+    (line, side): (u32, &str),
+    start: Option<(u32, &str)>,
+) -> Value {
+    let mut subject = json!({
         "path": PATH,
         "line": line,
         "originalLine": line,
         "diffSide": side,
         "subjectType": "LINE",
     });
+    if let Some((start_line, start_side)) = start {
+        subject["startLine"] = json!(start_line);
+        subject["originalStartLine"] = json!(start_line);
+        subject["startDiffSide"] = json!(start_side);
+    }
     written_thread_json(WrittenThread {
         id: NEW_THREAD,
         review: "PRR_2",
@@ -3768,6 +3803,7 @@ fn inserted_lines_above_a_selection_shift_the_review_thread_payload() {
             side: Side::Right,
             line: Some(9),
             original: Some(9),
+            start: None,
         }
     );
     assert_eq!(thread.line_check, None);
@@ -3803,7 +3839,11 @@ fn a_mixed_range_maps_its_left_and_right_endpoints() {
         mirrors.requests(),
         vec![
             signed_in(),
-            new_thread_answer(written_thread_at(&pr.new_head, 10, "RIGHT")),
+            new_thread_answer(written_thread_span_at(
+                &pr.new_head,
+                (10, "RIGHT"),
+                Some((5, "LEFT")),
+            )),
         ],
     );
 
@@ -3821,6 +3861,10 @@ fn a_mixed_range_maps_its_left_and_right_endpoints() {
             side: Side::Right,
             line: Some(10),
             original: Some(10),
+            start: Some(NewThreadStart {
+                side: Side::Left,
+                line: 5,
+            }),
         }
     );
     let variables = assert_only_operation(&asked, "AddPullRequestReviewThread");

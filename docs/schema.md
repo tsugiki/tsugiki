@@ -136,6 +136,8 @@ erDiagram
         INTEGER can_resolve
         INTEGER can_unresolve
         TEXT line_check "nullable"
+        INTEGER start_line "nullable"
+        TEXT start_side "nullable"
     }
     review_thread_comments {
         TEXT repository PK, FK

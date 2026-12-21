@@ -16,6 +16,7 @@
     repositoryState,
     formClass = "",
     ariaLabel,
+    place,
     focus = false,
     keydown,
     note,
@@ -33,6 +34,7 @@
     repositoryState?: RepositoryState | undefined;
     formClass?: string;
     ariaLabel?: string;
+    place?: string | undefined;
     focus?: boolean;
     keydown?: (event: KeyboardEvent) => void;
     note?: string | undefined;
@@ -107,6 +109,9 @@
   <form class={formClass} aria-label={ariaLabel} onsubmit={submit} onkeydown={(event) => keydown?.(event)}>
     {#if note !== undefined}
       <p class="note">{note}</p>
+    {/if}
+    {#if place !== undefined}
+      <p class="place">{place}</p>
     {/if}
     <label>
       Comment
@@ -199,6 +204,12 @@
 
   .note {
     margin: 0;
+    color: var(--fg-muted);
+  }
+
+  .place {
+    margin: 0;
+    font-size: 12px;
     color: var(--fg-muted);
   }
 

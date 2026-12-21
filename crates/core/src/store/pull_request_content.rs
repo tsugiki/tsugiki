@@ -12,9 +12,9 @@ use super::{activity, issue_content, pull_requests, sync_state, unsent};
 use crate::facts::CommitSha;
 use crate::facts::issue_content::Comment;
 use crate::facts::pull_request_content::{
-    AcceptedReviewWrite, DiffHunk, DraftLineCheck, Opening, PullRequestContent, Review, Side,
-    Subject, Submission, SubmittedReview, ThreadComment, ThreadId, ThreadLine, ThreadPermissions,
-    ThreadState, Viewed, ViewedSnapshot,
+    AcceptedReviewWrite, DiffHunk, DraftLineCheck, NewThreadStart, Opening, PullRequestContent,
+    Review, Side, Subject, Submission, SubmittedReview, ThreadComment, ThreadId, ThreadLine,
+    ThreadPermissions, ThreadState, Viewed, ViewedSnapshot,
 };
 use crate::facts::pull_requests::{
     MergeObservation, PrHead, PullRequestFacts, ReviewState, ReviewedCommit,
@@ -149,6 +149,13 @@ pub(super) const LINE_CHECK: &str = "
 /// The first words of each review thread comment, for the rail's list of drafts (#413).
 pub(super) const COMMENT_WORDS: &str = "
     ALTER TABLE review_thread_comments ADD COLUMN words TEXT NOT NULL DEFAULT '';
+";
+
+/// The first line of a review thread's range, and its side, which a ranged thread names (#407). A thread
+/// read before this reads as one on a single line until the next read.
+pub(super) const THREAD_RANGE: &str = "
+    ALTER TABLE review_threads ADD COLUMN start_line INTEGER;
+    ALTER TABLE review_threads ADD COLUMN start_side TEXT;
 ";
 
 /// Replaces PR `number`'s Viewed snapshot with `snapshot` in one transaction, and clears the read-ahead
@@ -822,21 +829,28 @@ fn save_thread(
         Opening::Words { words } => (Some(words), None),
         Opening::Hidden { reason } => (None, Some(reason)),
     };
-    let (side, line, original) = match thread.subject {
-        Subject::File => (None, None, None),
+    let (side, line, original, start_line, start_side) = match thread.subject {
+        Subject::File => (None, None, None, None, None),
         Subject::Line {
             side,
             line,
             original,
-        } => (Some(side), line, original),
+            start,
+        } => (
+            Some(side),
+            line,
+            original,
+            start.map(|start| start.line),
+            start.map(|start| start.side),
+        ),
     };
     transaction.execute(
         "INSERT INTO review_threads (repository, number, review, position, node_id, path, side, line,
-                                     original_line, words, hidden, replies, resolution, anchor, diff_hunk,
-                                     can_resolve, can_unresolve, line_check)
+                                     original_line, start_line, start_side, words, hidden, replies,
+                                     resolution, anchor, diff_hunk, can_resolve, can_unresolve, line_check)
          VALUES (:repository, :number, :review, :position, :node_id, :path, :side, :line, :original,
-                 :words, :hidden, :replies, :resolution, :anchor, :diff_hunk, :can_resolve,
-                 :can_unresolve, :line_check)",
+                 :start_line, :start_side, :words, :hidden, :replies, :resolution, :anchor, :diff_hunk,
+                 :can_resolve, :can_unresolve, :line_check)",
         named_params! {
             ":repository": repository,
             ":number": number,
@@ -847,6 +861,8 @@ fn save_thread(
             ":side": side,
             ":line": line,
             ":original": original,
+            ":start_line": start_line,
+            ":start_side": start_side,
             ":words": words,
             ":hidden": hidden,
             ":replies": thread.replies,
@@ -920,6 +936,10 @@ fn thread_in(row: &Row<'_>) -> rusqlite::Result<((u32, u32), ThreadLine)> {
             side,
             line: row.get("line")?,
             original: row.get("original_line")?,
+            start: row
+                .get::<_, Option<u32>>("start_line")?
+                .zip(row.get::<_, Option<Side>>("start_side")?)
+                .map(|(line, side)| NewThreadStart { side, line }),
         },
     };
     let NodeColumn(node) = row.get("node_id")?;
@@ -983,9 +1003,9 @@ const SELECT_REVIEWS: &str =
      WHERE repository = :repository AND number = :number ORDER BY position";
 
 const SELECT_THREADS: &str =
-    "SELECT review, position, node_id, path, side, line, original_line, words, hidden, replies, resolution,
-            anchor, diff_hunk, can_resolve, can_unresolve, line_check FROM review_threads
-     WHERE repository = :repository AND number = :number ORDER BY review, position";
+    "SELECT review, position, node_id, path, side, line, original_line, start_line, start_side, words,
+            hidden, replies, resolution, anchor, diff_hunk, can_resolve, can_unresolve, line_check
+     FROM review_threads WHERE repository = :repository AND number = :number ORDER BY review, position";
 
 const SELECT_COMMENTS: &str =
     "SELECT review, thread, database_id, author, created_at, body_html, hidden, submission, words

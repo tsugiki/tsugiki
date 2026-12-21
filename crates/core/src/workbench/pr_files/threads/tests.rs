@@ -74,6 +74,7 @@ fn thread(id: &str, path: &str, side: Side, line: u32) -> ThreadLine {
             side,
             line: Some(line),
             original: Some(line),
+            start: None,
         },
         comments: vec![comment(None)],
         hunk: DiffHunk::parse("@@ -1,2 +1,2 @@\n x = 1\n-y = 2\n+y = 3"),
@@ -89,6 +90,7 @@ fn outdated(id: &str, path: &str) -> ThreadLine {
         side: Side::Right,
         line: None,
         original: Some(2),
+        start: None,
     };
     moved
 }
@@ -154,6 +156,45 @@ fn a_thread_sits_under_its_line_at_the_head_or_at_the_merge_base_in_row_order() 
             ("context at the head", "row 10 right".to_owned())
         ]
     );
+}
+
+#[test]
+fn a_ranged_thread_carries_its_start_and_end_and_a_single_line_thread_has_no_range() {
+    let mut ranged = thread("ranged", "Lib/ast.py", Side::Right, 3);
+    ranged.subject = Subject::Line {
+        side: Side::Right,
+        line: Some(3),
+        original: Some(3),
+        start: Some(NewThreadStart {
+            side: Side::Left,
+            line: 2,
+        }),
+    };
+    let single = thread("single", "Lib/ast.py", Side::Left, 2);
+
+    let placed = placed(&diff(), &[ranged, single]);
+    let by_id = |id: &str| {
+        placed
+            .iter()
+            .find(|thread| thread.id == ThreadId::new(id))
+            .unwrap()
+            .range
+    };
+
+    assert_eq!(
+        by_id("ranged"),
+        Some(ThreadRange {
+            start: NewThreadStart {
+                side: Side::Left,
+                line: 2,
+            },
+            end: NewThreadStart {
+                side: Side::Right,
+                line: 3,
+            },
+        })
+    );
+    assert_eq!(by_id("single"), None);
 }
 
 #[test]

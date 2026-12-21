@@ -218,7 +218,7 @@ const threaded = async (page: Page, at: DiffThread["at"], words: string) => {
   const thread = {
     id: "T1",
     path: "NEWS",
-    subject: { kind: "line", side: "RIGHT", line: 1, original: 1 },
+    subject: { kind: "line", side: "RIGHT", line: 1, original: 1, start: null },
     opening: { kind: "words", words: "Say what it fixes" },
     replies: 0,
     resolution: "open",

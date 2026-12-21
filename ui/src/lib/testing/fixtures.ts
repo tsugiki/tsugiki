@@ -312,6 +312,7 @@ export const diffThread = (
   comments: Array.from({ length: comments }, () => reviewComment()),
   later_comments: 0,
   line_check: null,
+  range: null,
 });
 
 /** A submitted comment of a review thread, by some-reviewer, with what `more` says instead. */

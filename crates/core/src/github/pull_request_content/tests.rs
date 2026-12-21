@@ -5,7 +5,9 @@ use serde_json::{Value, json};
 use super::*;
 use crate::error::ErrorKind;
 use crate::facts::issue_content::HiddenReason;
-use crate::facts::pull_request_content::{CodeRow, ThreadAction, ThreadPermissions, ThreadState};
+use crate::facts::pull_request_content::{
+    CodeRow, NewThreadStart, ThreadAction, ThreadPermissions, ThreadState,
+};
 use crate::github::replay::Replayer;
 use crate::github::testing::{
     RATE_LIMIT, Scripted, WrittenThread, answer, files_page, github, page_info, pr_content,
@@ -144,7 +146,8 @@ fn reviews_read_oldest_first_each_with_the_threads_it_started() {
                 subject: Subject::Line {
                     side: Side::Right,
                     line: Some(12),
-                    original: Some(12)
+                    original: Some(12),
+                    start: None,
                 },
                 comments: vec![read_comment("Why not a set?\nIt reads better.")],
                 hunk: DiffHunk::parse(HUNK),
@@ -164,7 +167,8 @@ fn reviews_read_oldest_first_each_with_the_threads_it_started() {
                 subject: Subject::Line {
                     side: Side::Right,
                     line: Some(40),
-                    original: Some(40)
+                    original: Some(40),
+                    start: None,
                 },
                 comments: vec![read_comment("Typo")],
                 hunk: DiffHunk::parse(HUNK),
@@ -235,7 +239,8 @@ fn a_thread_holds_its_replies_from_other_reviews_and_its_side() {
         Subject::Line {
             side: Side::Left,
             line: Some(5),
-            original: Some(5)
+            original: Some(5),
+            start: None,
         }
     );
     let mut reply = read_comment("It was dead code");
@@ -352,7 +357,8 @@ fn an_outdated_thread_keeps_its_old_line_and_a_thread_on_a_file_has_none() {
             Subject::Line {
                 side: Side::Right,
                 line: None,
-                original: Some(7)
+                original: Some(7),
+                start: None,
             },
             Anchor::Outdated,
             Resolution::Resolved
@@ -529,6 +535,7 @@ fn a_recorded_pr_reads_as_its_reviews_and_their_threads() {
                     side,
                     line,
                     original,
+                    ..
                 } => format!("{side:?} {line:?}, began at {original:?}"),
             };
             let first = thread.comments.first().and_then(|comment| comment.id);
@@ -983,6 +990,7 @@ fn added_review_thread_answers_read_their_threads_places_and_heads() {
                 side: Side::Right,
                 line: Some(12),
                 original: Some(12),
+                start: None,
             },
         ),
         (
@@ -991,6 +999,7 @@ fn added_review_thread_answers_read_their_threads_places_and_heads() {
                 "line": 12,
                 "originalLine": 12,
                 "startLine": 10,
+                "startDiffSide": "LEFT",
                 "diffSide": "RIGHT",
                 "subjectType": "LINE",
             }),
@@ -998,6 +1007,10 @@ fn added_review_thread_answers_read_their_threads_places_and_heads() {
                 side: Side::Right,
                 line: Some(12),
                 original: Some(12),
+                start: Some(NewThreadStart {
+                    side: Side::Left,
+                    line: 10,
+                }),
             },
         ),
         (

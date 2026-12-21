@@ -89,6 +89,33 @@
   let width = $state(0);
   /** How tall the NEWS entries above the rows are. */
   let newsHeight = $state(0);
+  /** The line a press on a number began on, while the user may drag across line numbers (#407). */
+  let dragging:
+    | {
+        from: number;
+        fromPicked: Column | undefined;
+        to: number;
+        toPicked: Column | undefined;
+        moved: boolean;
+      }
+    | undefined;
+  function startDrag(row: number, picked: Column | undefined) {
+    dragging = { from: row, fromPicked: picked, to: row, toPicked: picked, moved: false };
+  }
+
+  function hoverDrag(row: number, picked: Column | undefined) {
+    if (dragging === undefined) return;
+    dragging.to = row;
+    dragging.toPicked = picked;
+    if (row !== dragging.from) dragging.moved = true;
+  }
+
+  function endDrag() {
+    const active = dragging;
+    dragging = undefined;
+    if (active === undefined || !active.moved) return;
+    diff.dragLines(active.from, active.fromPicked, active.to, active.toPicked, readOnly);
+  }
   /** The NEWS entries, whose height a scroll right after the tab opens reads before `newsHeight` has it. */
   let newsBox = $state<HTMLElement>();
   const rows = $derived(diff.layout.count);
@@ -354,9 +381,16 @@
       class="number"
       aria-label={`Comment on line ${String(lines.line)}`}
       title={`Comment on line ${String(lines.line)}`}
+      onpointerdown={(event) => {
+        if (event.button !== 0 || event.shiftKey) return;
+        startDrag(index, picked);
+      }}
+      onpointerover={() => {
+        hoverDrag(index, picked);
+      }}
       onclick={(event) => {
         event.stopPropagation();
-        diff.openLine(index, readOnly, picked);
+        diff.openLine(index, readOnly, picked, event.shiftKey);
       }}>{line}</button
     >
   {:else}
@@ -487,6 +521,8 @@
     {/if}
   </span>{@render whole(hidden.file)}
 {/snippet}
+
+<svelte:window onpointerup={endDrag} onpointercancel={() => (dragging = undefined)} />
 
 <!-- A region that scrolls takes focus, so keyboard navigation moves the caret in it and the Detail pane's
      paging keys scroll it, which `data-scrolls` marks it for (#1240). `data-diff-code` lets F6 land here. -->
@@ -845,6 +881,7 @@
     line-height: 20px;
     background: none;
     cursor: pointer;
+    user-select: none;
   }
 
   button.number:hover {

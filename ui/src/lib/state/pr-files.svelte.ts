@@ -120,6 +120,8 @@ export type NewsEntry = NewsEntry_Serialize;
 export type DiffThread = DiffThread_Serialize;
 /** A diff the tab shows, from its merge base to its head. */
 type Ready = Extract<PrFiles, { state: "ready" }>;
+/** A new review thread's target on a line or range. */
+type LineTarget = Extract<NewThreadTarget, { kind: "line" }>;
 /** What takes places under a line of the diff, as the layout lays it: a review thread, with its place among
  * the threads, or the Definition peek. */
 export type LaidBlock = LaidThread & {
@@ -391,6 +393,8 @@ export class PrFilesState {
   query = $state("");
   /** The new review thread composer open under a line of the diff, if any (#404). */
   composer = $state<{ row: number; target: NewThreadTarget }>();
+  /** The last commentable gutter line clicked or dragged from, which Shift+click extends (#407). */
+  #anchor: { row: number; target: LineTarget } | undefined;
   /** The review thread whose reply composer is open, if any (#409). */
   replyThread = $state<string>();
   /** Whether Ctrl+F has asked the search box for focus, until the box takes it. */
@@ -735,6 +739,7 @@ export class PrFilesState {
       this.#dropPeek();
       this.marked = undefined;
       this.composer = undefined;
+      this.#anchor = undefined;
       this.replyThread = undefined;
       // The page a move went to has its place among the pages before.
       this.#tabAt = { kind: "scrolled" };
@@ -837,7 +842,7 @@ export class PrFilesState {
    * lines take none. Side by side, `picked` is the half the number was clicked in: a removed line's number
    * sits on the left and an added line's on the right, and a context line counts as RIGHT from either side;
    * unified, the row's kind decides, as a removed line is LEFT and the rest RIGHT. */
-  lineTarget(row: number, picked?: Column): NewThreadTarget | undefined {
+  lineTarget(row: number, picked?: Column): LineTarget | undefined {
     const view = this.view;
     if (view?.state !== "ready") return undefined;
     const diffRow = this.row(row);
@@ -867,6 +872,115 @@ export class PrFilesState {
     return { kind: "line", path: file.path, side, line, start: null, head: view.head };
   }
 
+  /** Whether rows `one` and `other` are code rows of one hunk of one file, with the rows between them in
+   * that hunk (#407). */
+  #sameHunk(one: number, other: number): boolean {
+    const [low, high] = one <= other ? [one, other] : [other, one];
+    for (let row = low + 1; row < high; row++) {
+      const kind = this.row(row)?.kind;
+      if (kind === undefined || kind === "file" || kind === "hunk") return false;
+    }
+    return true;
+  }
+
+  /** The range between two rows, whose clicked targets are `one` and `other`: its composer opens under the
+   * lower row, and its target starts at the upper one (#407). */
+  #range(
+    one: { row: number; target: LineTarget },
+    other: { row: number; target: LineTarget },
+  ): { row: number; target: LineTarget } {
+    const [first, last] = one.row < other.row ? [one, other] : [other, one];
+    return {
+      row: last.row,
+      target: {
+        kind: "line",
+        path: last.target.path,
+        side: last.target.side,
+        line: last.target.line,
+        start: { side: first.target.side, line: first.target.line },
+        head: last.target.head,
+      },
+    };
+  }
+
+  /** The line side by side shows at `place` on `side`, with its target; nothing when that half is empty
+   * or holds a note or a block that isn't a line (#407). */
+  #sideLine(place: number, side: ReviewSide): { row: number; target: LineTarget } | undefined {
+    const at = this.layout.at(place);
+    const index =
+      at.kind === "pair" ? (side === "LEFT" ? at.removed : at.added) : at.kind === "row" ? at.row : null;
+    if (index === null) return undefined;
+    const target = this.lineTarget(index);
+    return target === undefined ? undefined : { row: index, target };
+  }
+
+  /** The target for a range between `anchor` and `row`, whose clicked target is `target`, or nothing when
+   * they are not in one hunk of one file, or side by side not on one side (#407). */
+  #rangeFrom(
+    anchor: { row: number; target: LineTarget },
+    row: number,
+    target: LineTarget,
+  ): { row: number; target: LineTarget } | undefined {
+    if (anchor.target.path !== target.path || !this.#sameHunk(anchor.row, row)) return undefined;
+    if (anchor.row === row) return { row, target };
+    if (this.shownAs === "side-by-side") {
+      if (anchor.target.side !== target.side) return undefined;
+      const side = anchor.target.side;
+      const fromPlace = this.layout.placeOfRow(anchor.row) as number;
+      const toPlace = this.layout.placeOfRow(row) as number;
+      const step = fromPlace < toPlace ? 1 : -1;
+      for (let place = fromPlace + step; place !== toPlace; place += step) {
+        const found = this.#sideLine(place, side);
+        if (found !== undefined && found.target.side !== side) return undefined;
+      }
+    }
+    return this.#range(anchor, { row, target });
+  }
+
+  /** The range a drag from `from` to `to` makes (#407): it stops at the last eligible line of the starting
+   * hunk and file, and side by side before a line on another side. */
+  #dragged(
+    from: number,
+    start: LineTarget,
+    to: number,
+    toPicked: Column | undefined,
+  ): { row: number; target: LineTarget } {
+    if (to === from) return { row: from, target: start };
+    if (this.shownAs === "side-by-side") {
+      const fromPlace = this.layout.placeOfRow(from) as number;
+      const toPlace = this.layout.placeOfRow(to) as number;
+      if (fromPlace === toPlace) return { row: from, target: start };
+      const step = toPlace > fromPlace ? 1 : -1;
+      const stopBefore = this.lineTarget(to, toPicked)?.side !== start.side;
+      let last = { row: from, target: start };
+      for (let place = fromPlace + step; ; place += step) {
+        if (place === toPlace && stopBefore) break;
+        const found = this.#sideLine(place, start.side);
+        if (found !== undefined) {
+          if (!this.#sameHunk(from, found.row) || found.target.side !== start.side) break;
+          last = found;
+        }
+        if (place === toPlace) break;
+      }
+      if (last.row === from) return last;
+      return this.#range({ row: from, target: start }, last);
+    }
+    const step = to > from ? 1 : -1;
+    let last = { row: from, target: start };
+    for (let row = from + step; ; row += step) {
+      const kind = this.row(row)?.kind;
+      if (kind === undefined || kind === "file" || kind === "hunk") break;
+      if (kind !== "note") {
+        // A code row of a hunk is commentable, so lineTarget has a target for this row.
+        const at = this.lineTarget(row, row === to ? toPicked : undefined) as LineTarget;
+        last = { row, target: at };
+      }
+      if (row === to) break;
+    }
+    if (last.row === from) return last;
+    return this.#range({ row: from, target: start }, last);
+  }
+
   /** Whether a click on row `row`'s line number opens the composer: a commentable row, and a writable
    * Repository or Unsent text already saved there. */
   canOpenLine(row: number, readOnly: boolean): boolean {
@@ -874,15 +988,52 @@ export class PrFilesState {
     return target !== undefined && (!readOnly || hasText(this.unsentFor(target)));
   }
 
-  /** Opens the composer under row `row`, unless it is already open there. `picked` is the half a
-   * side-by-side number was clicked in, which says the target's side. */
-  openLine(row: number, readOnly = false, picked?: Column) {
-    const target = this.lineTarget(row, picked);
-    if (target === undefined || (readOnly && !hasText(this.unsentFor(target)))) return;
+  /** Shows the composer under row `row` for `target`, unless it is already open there. */
+  #showComposer(row: number, target: NewThreadTarget) {
     if (this.composer?.row === row && sameTarget(this.composer.target, target)) return;
     this.#measured.delete(this.#key(COMPOSER_ID));
     this.replyThread = undefined;
     this.composer = { row, target };
+  }
+
+  /** Opens the composer under row `row`, unless it is already open there. `picked` is the half a
+   * side-by-side number was clicked in, which says the target's side. With `shift`, it extends a range
+   * from the last commentable line clicked, or starts a single-line anchor where they are not in one hunk
+   * of one file or side by side not on one side (#407). */
+  openLine(row: number, readOnly = false, picked?: Column, shift = false) {
+    const target = this.lineTarget(row, picked);
+    if (target === undefined) return;
+    let chosen: NewThreadTarget = target;
+    let at = row;
+    let nextAnchor: { row: number; target: LineTarget } | undefined = { row, target };
+    if (shift && this.#anchor !== undefined) {
+      const extended = this.#rangeFrom(this.#anchor, row, target);
+      if (extended !== undefined) {
+        chosen = extended.target;
+        at = extended.row;
+        nextAnchor = undefined;
+      }
+    }
+    if (readOnly && !hasText(this.unsentFor(chosen))) return;
+    if (nextAnchor !== undefined) this.#anchor = nextAnchor;
+    this.#showComposer(at, chosen);
+  }
+
+  /** Opens the composer for a drag from the line number row `from` to row `to` (#407). The range stops at
+   * the last eligible line in the starting hunk and file, and side by side on one side. */
+  dragLines(
+    from: number,
+    fromPicked: Column | undefined,
+    to: number,
+    toPicked: Column | undefined,
+    readOnly = false,
+  ) {
+    const start = this.lineTarget(from, fromPicked);
+    if (start === undefined) return;
+    const dragged = this.#dragged(from, start, to, toPicked);
+    if (readOnly && !hasText(this.unsentFor(dragged.target))) return;
+    this.#anchor = { row: from, target: start };
+    this.#showComposer(dragged.row, dragged.target);
   }
 
   /** Closes the composer under the diff's rows, keeping its Unsent text. */

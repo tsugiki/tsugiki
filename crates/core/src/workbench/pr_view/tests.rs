@@ -306,6 +306,7 @@ fn a_pr_shows_its_pending_review_and_each_draft_in_its_threads() {
         side: Side::Right,
         line: Some(14),
         original: Some(14),
+        start: None,
     };
     pending.comments = vec![draft(77, "A draft", Submission::Pending)];
     content.pending = vec![pending];
@@ -335,6 +336,7 @@ fn a_pr_shows_its_pending_review_and_each_draft_in_its_threads() {
                     side: Side::Right,
                     line: Some(14),
                     original: Some(14),
+                    start: None,
                 },
                 words: "A draft".to_owned(),
                 id: Some(ThreadCommentId::new(77)),
@@ -346,6 +348,7 @@ fn a_pr_shows_its_pending_review_and_each_draft_in_its_threads() {
                     side: Side::Right,
                     line: Some(12),
                     original: Some(7),
+                    start: None,
                 },
                 words: "A reply".to_owned(),
                 id: Some(ThreadCommentId::new(91)),

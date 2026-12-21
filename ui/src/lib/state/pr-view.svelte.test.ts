@@ -306,7 +306,7 @@ describe("PrViewState", () => {
               {
                 id: "T1",
                 path: "Lib/ast.py",
-                subject: { kind: "line", side: "RIGHT", line: 12, original: 12 },
+                subject: { kind: "line", side: "RIGHT", line: 12, original: 12, start: null },
                 opening: { kind: "words", words: "Why?" },
                 replies: 0,
                 resolution,

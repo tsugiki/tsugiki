@@ -17,10 +17,10 @@ use crate::facts::CommitSha;
 use crate::facts::checks::PrChecks;
 use crate::facts::issue_content::Comment;
 use crate::facts::pull_request_content::{
-    AcceptedReviewWrite, Anchor, DiffHunk, NewThreadTarget, Opening, PullRequestContent,
-    Resolution, Review, ReviewId, ReviewRef, Side, Subject, Submission, SubmittedReview,
-    ThreadComment, ThreadCommentId, ThreadId, ThreadLine, ThreadPermissions, ThreadState, Viewed,
-    ViewedSnapshot,
+    AcceptedReviewWrite, Anchor, DiffHunk, NewThreadStart, NewThreadTarget, Opening,
+    PullRequestContent, Resolution, Review, ReviewId, ReviewRef, Side, Subject, Submission,
+    SubmittedReview, ThreadComment, ThreadCommentId, ThreadId, ThreadLine, ThreadPermissions,
+    ThreadState, Viewed, ViewedSnapshot,
 };
 use crate::facts::pull_requests::{
     LatestReview, MergeObservation, MergeableState, NodeId, ReviewState,
@@ -63,9 +63,9 @@ pub(crate) const WRITTEN_COMMENT_FRAGMENT: &str = written_comment_fragment!();
 
 /// The payload and fragments of a mutation that adds a review thread.
 pub(crate) const ADDED_REVIEW_THREAD: Selection<'static> = Selection {
-    payload: "{ thread { ...ThreadState path line originalLine diffSide subjectType isOutdated \
-              pullRequest { headRefOid } comments(first: 100) { totalCount nodes { \
-              ...WrittenReviewComment } } } }",
+    payload: "{ thread { ...ThreadState path line originalLine startLine originalStartLine \
+              diffSide startDiffSide subjectType isOutdated pullRequest { headRefOid } \
+              comments(first: 100) { totalCount nodes { ...WrittenReviewComment } } } }",
     fragments: concat!(thread_state_fragment!(), " ", written_comment_fragment!()),
 };
 
@@ -100,7 +100,8 @@ pub(super) const REVIEW_FIELDS: &str = " updatedAt baseRefOid headRefOid mergeab
      fullDatabaseId author { login } state submittedAt bodyHTML \
      isMinimized minimizedReason commit { oid } } } \
      reviewThreads(last: 100) { nodes { ...ThreadState path line originalLine \
-     diffSide subjectType isOutdated comments(first: 100) { \
+     startLine originalStartLine diffSide startDiffSide subjectType isOutdated \
+     comments(first: 100) { \
      totalCount nodes { fullDatabaseId pullRequestReview { id } \
      author { login } createdAt bodyHTML bodyText isMinimized \
      minimizedReason diffHunk } } } } \
@@ -832,9 +833,9 @@ impl ThreadWire {
             path,
             line,
             original_line,
-            start_line: _,
-            original_start_line: _,
-            start_diff_side: _,
+            start_line,
+            original_start_line,
+            start_diff_side,
             diff_side,
             subject_type,
             anchor,
@@ -862,6 +863,12 @@ impl ThreadWire {
                     side: diff_side,
                     line,
                     original: original_line,
+                    start: start_line
+                        .or(original_start_line)
+                        .map(|line| NewThreadStart {
+                            side: start_diff_side.unwrap_or(diff_side),
+                            line,
+                        }),
                 },
                 DiffHunk::parse(&first.diff_hunk),
             ),

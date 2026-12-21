@@ -16,7 +16,7 @@ const NOW = new Date("2026-11-04T12:00:00Z");
 const thread = (changes: Partial<ThreadLine>): ThreadLine => ({
   id: "T1",
   path: "Lib/ast.py",
-  subject: { kind: "line", side: "RIGHT", line: 12, original: 12 },
+  subject: { kind: "line", side: "RIGHT", line: 12, original: 12, start: null },
   opening: { kind: "words", words: "Why not a set?" },
   replies: 0,
   resolution: "open",
@@ -154,7 +154,7 @@ it("shows each Review as a block in time order among the comments, with a line f
         }),
         review({
           submitted_at: "2026-11-04T09:00:00Z",
-          threads: [thread({ subject: { kind: "line", side: "LEFT", line: 30, original: 28 } })],
+          threads: [thread({ subject: { kind: "line", side: "LEFT", line: 30, original: 28, start: null } })],
         }),
       ],
       {
@@ -195,7 +195,7 @@ it("opens a thread from its place, for a PR", async () => {
 });
 
 it("links every thread to Files, an Outdated one and one on the whole file too", () => {
-  const moved = { kind: "line", side: "RIGHT", line: null, original: 7 } as const;
+  const moved = { kind: "line", side: "RIGHT", line: null, original: 7, start: null } as const;
   const container = shown(
     reviewed([
       review({
@@ -203,7 +203,7 @@ it("links every thread to Files, an Outdated one and one on the whole file too",
           thread({ anchor: "outdated", subject: moved }),
           thread({ subject: moved }),
           thread({ subject: { kind: "file" } }),
-          thread({ subject: { kind: "line", side: "RIGHT", line: null, original: null } }),
+          thread({ subject: { kind: "line", side: "RIGHT", line: null, original: null, start: null } }),
         ],
       }),
     ]),

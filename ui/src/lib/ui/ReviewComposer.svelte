@@ -17,6 +17,7 @@
   import type { RepositoryState } from "$lib/state/repository-state.svelte";
   import { UnsentDraft } from "$lib/state/unsent-draft.svelte";
   import CommentForm from "./CommentForm.svelte";
+  import { rangeLabel } from "./line-range";
 
   /** The new review thread target, or the thread a reply goes in (#409). */
   type Target = NewThreadTarget | { kind: "reply"; thread: string };
@@ -67,6 +68,11 @@
     draft.status.kind === "refused" ? "Try again" : diff.pendingReview ? "Add to review" : "Start a review",
   );
   const closedNote = $derived(closedPrNote(prState));
+  const place = $derived(
+    target.kind === "line" && target.start
+      ? rangeLabel(target.start, { side: target.side, line: target.line })
+      : undefined,
+  );
 
   let alive = true;
   const stopDraft = useUnsentDraft(draft, saved);
@@ -116,6 +122,7 @@
   {repositoryState}
   formClass="composer"
   ariaLabel={target.kind === "reply" ? "Reply to review comment" : "New review comment"}
+  {place}
   focus
   {keydown}
   note={closedNote}

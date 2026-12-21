@@ -805,13 +805,16 @@ enum ReadBack {
         /// The PR's target branch when the write went out, for #401's returned-placement check.
         target_branch: Option<String>,
     },
-    /// A reply in review thread `thread` whose write may have reached GitHub (#732).
+    /// A reply in review thread `thread` of Pending review `review` whose write may have reached GitHub
+    /// (#732, #409).
     Reply {
         revision: UnsentRevision,
         account: Option<Login>,
         since: OffsetDateTime,
         body: String,
         thread: ThreadId,
+        /// The Pending review the reply was sent into, when the record saved it (#409).
+        review: Option<NodeId>,
     },
     Close {
         subject: NodeId,
@@ -1020,6 +1023,7 @@ impl PendingWrite {
                 since,
                 body,
                 thread,
+                review,
             } => {
                 let found = github.asking(thread_request(item), || {
                     github.find_posted_review_reply(
@@ -1028,6 +1032,7 @@ impl PendingWrite {
                             body,
                             since: *since,
                             account: account.as_ref(),
+                            review: review.as_ref(),
                         },
                     )
                 });
@@ -1445,7 +1450,7 @@ impl ReadBackQueue {
                             },
                         ),
                         (
-                            PendingWriteTarget::Reply { thread },
+                            PendingWriteTarget::Reply { thread, review },
                             UnsentPlace::Reply {
                                 number,
                                 thread: place_thread,
@@ -1458,6 +1463,7 @@ impl ReadBackQueue {
                                 since: check.since,
                                 body: check.body.clone(),
                                 thread: thread.clone(),
+                                review: review.clone(),
                             },
                         ),
                         (
@@ -2281,54 +2287,7 @@ fn send_review_reply(
     // A thread the store doesn't hold refuses before any request goes, so a reply can't start a Pending
     // review it can't use (#409).
     let _ = write::thread_state(reader, item, &thread)?;
-    let mut saved_review = false;
-    let review = match reader.pending_review_id(&item.repository, item.number)? {
-        Some(review) => review,
-        None => {
-            let head = reader
-                .pull_request_head(&item.repository, item.number)?
-                .and_then(|held| held.head);
-            let mut attempts = 0;
-            let find_pending = || {
-                github.asking(thread_request(item), || {
-                    github.find_pending_review(&item.repository, item.number)
-                })
-            };
-            let review = loop {
-                attempts += 1;
-                match write::start_pending_review(&mut env, item, head.as_ref(), |_, _| {}) {
-                    Ok(review) => break review.id,
-                    Err(write::SendFailure::Unconfirmed { .. }) => {
-                        // Creation may have reached GitHub. Check for the viewer's Pending review
-                        // before trying again, and never send the reply without its ID (#409).
-                        if let Some(review) = find_pending()? {
-                            break review;
-                        }
-                        if attempts >= 2 {
-                            return Err(Error::new(
-                                ErrorKind::WriteRefused,
-                                "Tsugiki couldn't confirm whether GitHub started your review. Try \
-                                 again.",
-                            ));
-                        }
-                    }
-                    Err(write::SendFailure::BeforeSend(problem)) => return Err(problem),
-                    Err(error) => {
-                        // GitHub may refuse a start because the viewer already has a Pending review
-                        // begun elsewhere. Join the one it names; otherwise the refusal stands
-                        // (#409).
-                        if let Some(review) = find_pending()? {
-                            break review;
-                        }
-                        return Err(error.problem());
-                    }
-                }
-            };
-            write::save_pending_review(store, item, &review)?;
-            saved_review = true;
-            review
-        }
-    };
+    let (review, saved_review) = review_for_reply(&mut env, item)?;
     let before_send = |subject: &NodeId, began: OffsetDateTime| {
         let sending = PendingCommentCheck {
             key: key.clone(),
@@ -2341,6 +2300,7 @@ fn send_review_reply(
             close: None,
             target: PendingWriteTarget::Reply {
                 thread: thread_for_sending.clone(),
+                review: Some(review.clone()),
             },
         };
         store.save_pending_comment_check(&sending)
@@ -2379,6 +2339,7 @@ fn send_review_reply(
                 since: whole_second_since(began, github_sent_at),
                 body,
                 thread,
+                review: Some(review),
             }))
         }
         Err(write::SendFailure::BeforeSend(problem)) => {
@@ -2389,12 +2350,13 @@ fn send_review_reply(
         }
         Err(write::SendFailure::Refused(problem)) => {
             // GitHub may refuse because the review stopped being Pending between its write and this
-            // reply. Reconcile the stored ID with GitHub's Pending review, keeping any newer ID a read
-            // saved meanwhile, and leave the reply unsent (#409).
+            // reply, or because the thread is gone. Reconcile the stored ID with GitHub's Pending review,
+            // keeping any newer ID a read saved meanwhile, and leave the reply unsent (#409). Refresh the
+            // PR's content whenever reconciliation clears or replaces the ID, since cached drafts would
+            // otherwise still look like an open review.
             let mut reconciled = saved_review;
-            if problem.kind == ErrorKind::NotFound {
-                reconciled |= clear_pending_review(env.board, store, item, &review);
-            } else if problem.kind == ErrorKind::QueryRefused {
+            let mut refresh_review = false;
+            if problem.kind == ErrorKind::NotFound || problem.kind == ErrorKind::QueryRefused {
                 let found = github.asking(thread_request(item), || {
                     github.find_pending_review(&item.repository, item.number)
                 });
@@ -2406,18 +2368,114 @@ fn send_review_reply(
                                 write::save_pending_review(store, item, &current),
                             );
                             reconciled = true;
+                            refresh_review = true;
                         }
                     } else {
-                        reconciled |= clear_pending_review(env.board, store, item, &review);
+                        let cleared = clear_pending_review(env.board, store, item, &review);
+                        reconciled |= cleared;
+                        refresh_review = cleared;
                     }
                 }
             }
             if reconciled {
                 env.board.changed(&written_item(item));
             }
+            if refresh_review {
+                context
+                    .refreshes
+                    .fetching
+                    .fetch_pull_request(item.repository.clone(), item.number);
+            }
             Err(problem)
         }
     }
+}
+
+/// The Pending review a reply on `item` goes into, starting one when needed (#409). Gives whether this call
+/// saved the review, so a later failure still tells the window it changed.
+fn review_for_reply(env: &mut write::WriteEnv<'_>, item: &Item) -> Result<(NodeId, bool), Error> {
+    if let Some(review) = env
+        .reader
+        .pending_review_id(&item.repository, item.number)?
+    {
+        return Ok((review, false));
+    }
+    let store = env.store;
+    let github = env.github;
+    let head = env
+        .reader
+        .pull_request_head(&item.repository, item.number)?
+        .and_then(|held| held.head);
+    let find_pending = || {
+        github.asking(thread_request(item), || {
+            github.find_pending_review(&item.repository, item.number)
+        })
+    };
+    // A previous start may have reached GitHub with an unknown outcome. Check for its Pending review before
+    // starting another (#409).
+    let resolved = if env
+        .reader
+        .pending_review_start_unknown(&item.repository, item.number)?
+    {
+        match find_pending()? {
+            Some(review) => Some(review),
+            None => {
+                store.clear_pending_review_start_unknown((&item.repository, item.number))?;
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let review = match resolved {
+        Some(review) => review,
+        None => {
+            let mut attempts = 0;
+            loop {
+                attempts += 1;
+                match write::start_pending_review(env, item, head.as_ref(), |_, _| {}) {
+                    Ok(review) => break review.id,
+                    Err(write::SendFailure::Unconfirmed { .. }) => {
+                        // Creation may have reached GitHub. Check for the viewer's Pending review
+                        // before trying again, and never send the reply without its ID (#409).
+                        if let Some(review) = find_pending()? {
+                            break review;
+                        }
+                        if attempts >= 2 {
+                            return Err(Error::new(
+                                ErrorKind::WriteRefused,
+                                "Tsugiki couldn't confirm whether GitHub started your review. Try \
+                                 again.",
+                            ));
+                        }
+                    }
+                    Err(write::SendFailure::BeforeSend(problem)) => return Err(problem),
+                    Err(write::SendFailure::Refused(problem)) => {
+                        // A known refusal started nothing, so forget the unresolved start before
+                        // joining any Pending review GitHub names; otherwise the refusal stands
+                        // (#409).
+                        report_store_error(
+                            env.board,
+                            store.clear_pending_review_start_unknown((
+                                &item.repository,
+                                item.number,
+                            )),
+                        );
+                        // GitHub may refuse a start because the viewer already has a Pending review
+                        // begun elsewhere. Join the one it names; otherwise the refusal stands (#409).
+                        if problem.kind == ErrorKind::QueryRefused
+                            && let Ok(Some(review)) = find_pending()
+                        {
+                            break review;
+                        }
+                        return Err(problem);
+                    }
+                }
+            }
+        }
+    };
+    write::save_pending_review(store, item, &review)?;
+    Ok((review, true))
 }
 
 /// Clears the stored Pending review ID when it is still `review`, and reports why the Store couldn't

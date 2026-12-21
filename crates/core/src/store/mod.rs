@@ -818,6 +818,33 @@ impl Store {
         cleared.map_err(saying(CANT_WRITE))
     }
 
+    /// Records that a review start on PR `number` had an unknown outcome (#409).
+    pub(crate) fn mark_pending_review_start_unknown(
+        &self,
+        (repository, number): (&RepositoryName, u32),
+    ) -> Result<(), Error> {
+        let repository = repository.clone();
+        let mark = move |connection: &mut Connection| {
+            issue_content::mark_pending_review_start_unknown(connection, &repository, number)
+        };
+        let marked = self.call(mark)?;
+        marked.map_err(saying(CANT_WRITE))
+    }
+
+    /// Forgets PR `number`'s unresolved review start once a check found no Pending review or the start was
+    /// known not to have happened (#409).
+    pub(crate) fn clear_pending_review_start_unknown(
+        &self,
+        (repository, number): (&RepositoryName, u32),
+    ) -> Result<(), Error> {
+        let repository = repository.clone();
+        let clear = move |connection: &mut Connection| {
+            issue_content::clear_pending_review_start_unknown(connection, &repository, number)
+        };
+        let cleared = self.call(clear)?;
+        cleared.map_err(saying(CANT_WRITE))
+    }
+
     /// Keeps GitHub's Viewed mark `state` for file `path` of PR `number` at `head`, without moving Last seen
     /// (#583). Gives a conflict when the store no longer keeps the snapshot of `head`.
     pub(crate) fn save_file_viewed(
@@ -1897,6 +1924,20 @@ impl StoreReader {
         let repository = repository.clone();
         let read = move |connection: &mut Connection| {
             issue_content::pending_review_id(connection, &repository, number)
+        };
+        let read = self.call(read)?;
+        read.map_err(saying(CANT_READ))
+    }
+
+    /// Whether PR `number` has a review start whose outcome is unknown (#409).
+    pub(crate) fn pending_review_start_unknown(
+        &self,
+        repository: &RepositoryName,
+        number: u32,
+    ) -> Result<bool, Error> {
+        let repository = repository.clone();
+        let read = move |connection: &mut Connection| {
+            issue_content::pending_review_start_unknown(connection, &repository, number)
         };
         let read = self.call(read)?;
         read.map_err(saying(CANT_READ))

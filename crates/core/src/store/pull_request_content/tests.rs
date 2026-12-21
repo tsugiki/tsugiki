@@ -1729,6 +1729,94 @@ fn a_content_before_the_pending_review_id_migration_has_none_until_the_next_read
 }
 
 #[test]
+fn an_unresolved_review_start_lasts_until_a_review_is_saved_or_cleared() {
+    let db = OpenStore::new("pending-review-start-unknown");
+    let mut content = with_reviews(vec![]);
+    db.store
+        .save_pull_request_content(&cpython(), 1, (content.clone(), at_second(0)))
+        .unwrap();
+    assert!(
+        !db.reader
+            .pending_review_start_unknown(&cpython(), 1)
+            .unwrap()
+    );
+
+    db.store
+        .mark_pending_review_start_unknown((&cpython(), 1))
+        .unwrap();
+    assert!(
+        db.reader
+            .pending_review_start_unknown(&cpython(), 1)
+            .unwrap()
+    );
+    // A read that finds no Pending review leaves the unresolved start for the next reply to check.
+    db.store
+        .save_pull_request_content(&cpython(), 1, (content.clone(), at_second(1)))
+        .unwrap();
+    assert!(
+        db.reader
+            .pending_review_start_unknown(&cpython(), 1)
+            .unwrap()
+    );
+
+    // Saving a Pending review ID resolves the start.
+    db.store
+        .save_pending_review_id((&cpython(), 1), &NodeId::new("PRR_1".to_owned()))
+        .unwrap();
+    assert!(
+        !db.reader
+            .pending_review_start_unknown(&cpython(), 1)
+            .unwrap()
+    );
+
+    // Clearing the marker forgets the start.
+    db.store
+        .mark_pending_review_start_unknown((&cpython(), 1))
+        .unwrap();
+    db.store
+        .clear_pending_review_start_unknown((&cpython(), 1))
+        .unwrap();
+    assert!(
+        !db.reader
+            .pending_review_start_unknown(&cpython(), 1)
+            .unwrap()
+    );
+
+    // A read that finds a Pending review resolves the start, and clearing that review forgets it too.
+    db.store
+        .mark_pending_review_start_unknown((&cpython(), 1))
+        .unwrap();
+    content.pending_review_id = Some(NodeId::new("PRR_2".to_owned()));
+    db.store
+        .save_pull_request_content(&cpython(), 1, (content, at_second(2)))
+        .unwrap();
+    assert!(
+        !db.reader
+            .pending_review_start_unknown(&cpython(), 1)
+            .unwrap()
+    );
+    db.store
+        .mark_pending_review_start_unknown((&cpython(), 1))
+        .unwrap();
+    assert!(
+        db.store
+            .clear_pending_review_id((&cpython(), 1), &NodeId::new("PRR_2".to_owned()))
+            .unwrap()
+    );
+    assert!(
+        !db.reader
+            .pending_review_start_unknown(&cpython(), 1)
+            .unwrap()
+    );
+    assert!(
+        !db.reader
+            .pending_review_start_unknown(&cpython(), 99)
+            .unwrap()
+    );
+    db.close();
+}
+
+#[test]
 fn a_submitted_save_without_the_conversation_refuses() {
     use crate::facts::activity::ItemActivity;
     use crate::facts::pull_request_content::SubmittedReview;

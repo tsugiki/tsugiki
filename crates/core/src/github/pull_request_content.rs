@@ -501,6 +501,9 @@ pub(crate) struct ReviewReplyMatch<'a> {
     pub(crate) body: &'a str,
     pub(crate) since: OffsetDateTime,
     pub(crate) account: Option<&'a Login>,
+    /// The Pending review the reply was sent into, which the matching comment must belong to (#409). Absent
+    /// only for a Sending record saved before the reply recorded its review.
+    pub(crate) review: Option<&'a NodeId>,
 }
 
 /// A body to compare as GitHub stores and returns Markdown: line endings are `\n`, and no line has trailing
@@ -670,7 +673,7 @@ impl GitHub {
     }
 
     /// Looks for a reply matching `expected` in review thread `thread` (#732), whether it is a draft in the
-    /// viewer's Pending review or a submitted reply.
+    /// viewer's Pending review or a submitted reply, in the exact review the write named (#409).
     pub(crate) fn find_posted_review_reply(
         &self,
         thread: &ThreadId,
@@ -738,6 +741,12 @@ impl GitHub {
                     continue;
                 }
                 let review = comment.pull_request_review.as_ref().ok_or_else(no_review)?;
+                if let Some(expected) = expected.review
+                    && &review.id.0 != expected
+                {
+                    // A reply in another review cannot confirm this send (#409).
+                    continue;
+                }
                 let state = review.state.ok_or_else(no_review_state)?;
                 let review = ReviewRef {
                     id: review.id.0.clone(),

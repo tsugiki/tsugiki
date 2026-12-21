@@ -31,6 +31,7 @@ use serde_json::{Value, json};
 use time::{Date, Duration, OffsetDateTime};
 
 use crate::error::{Error, ErrorKind};
+use crate::facts::CommitSha;
 use crate::facts::pull_request_content::{NewThreadTarget, Side};
 use crate::facts::pull_requests::SubmitEvent;
 use crate::github::clock::{GitHubClock, skew_warning};
@@ -77,7 +78,7 @@ pub enum ToItem {
     },
     /// Starts an empty Pending review on the PR for `commit_oid`, when it has none (#409).
     StartReview {
-        commit_oid: Option<String>,
+        commit_oid: Option<CommitSha>,
     },
     /// Adds a review thread at `target` to the PR's Pending review, or starts one.
     AddReviewThread {
@@ -121,7 +122,7 @@ impl ToItem {
             },
             Self::StartReview { commit_oid } => Write::AddPullRequestReview {
                 pull_request: subject,
-                commit_oid,
+                commit_oid: commit_oid.map(|sha| sha.as_str().to_owned()),
             },
             Self::AddReviewThread { target, body } => Write::AddPullRequestReviewThread {
                 pull_request: subject,

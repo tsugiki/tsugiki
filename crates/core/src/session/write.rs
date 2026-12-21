@@ -356,7 +356,9 @@ pub(super) fn post_review_thread(
 }
 
 /// Starts a Pending review on `item` for `commit_oid`, when it has none, and gives the review GitHub
-/// confirmed with its state Pending (#409). `on_refused` cleans up any Sending state the caller keeps.
+/// confirmed with its state Pending (#409). Records the start as unresolved before transport, so a retry
+/// checks GitHub for the review before starting another; `on_refused` cleans up any Sending state the caller
+/// keeps.
 pub(super) fn start_pending_review(
     env: &mut WriteEnv<'_>,
     item: &Item,
@@ -367,7 +369,7 @@ pub(super) fn start_pending_review(
         repository: item.repository.clone(),
         number: item.number,
         write: ToItem::StartReview {
-            commit_oid: commit_oid.map(|sha| sha.as_str().to_owned()),
+            commit_oid: commit_oid.cloned(),
         },
         selection: STARTED_REVIEW,
     };
@@ -375,8 +377,16 @@ pub(super) fn start_pending_review(
         repository: item.repository.clone(),
         number: item.number,
     };
+    let store = env.store;
+    let repository = item.repository.clone();
+    let number = item.number;
     let sent = env.github.asking(asked, || {
-        send_with::<StartedReviewAnswer>(env, item_write, |_, _| Ok(()), &mut on_refused)
+        send_with::<StartedReviewAnswer>(
+            env,
+            item_write,
+            |_, _| store.mark_pending_review_start_unknown((&repository, number)),
+            &mut on_refused,
+        )
     })?;
     sent.answer.started().map_err(|problem| {
         on_refused(env.board, &problem);

@@ -1864,6 +1864,7 @@ fn read_back_finds_a_reply_in_the_thread_and_pages_backwards() {
     let thread = ThreadId::new("PRRT_1");
     let account = Login::new("octocat");
     let since = moment("2026-11-04T10:00:00Z");
+    let review = NodeId::new("PRR_9".to_owned());
     let reply = read_back_comment(
         "96",
         "Thanks",
@@ -1889,6 +1890,7 @@ fn read_back_finds_a_reply_in_the_thread_and_pages_backwards() {
                 body: "Thanks",
                 since,
                 account: Some(&account),
+                review: Some(&review),
             },
         )
         .unwrap()
@@ -1924,10 +1926,38 @@ fn read_back_finds_a_reply_in_the_thread_and_pages_backwards() {
 }
 
 #[test]
+fn read_back_matches_a_legacy_reply_that_saved_no_review() {
+    let thread = ThreadId::new("PRRT_1");
+    let account = Login::new("octocat");
+    let since = moment("2026-11-04T10:00:00Z");
+    let reply = read_back_comment(
+        "96",
+        "Thanks",
+        "octocat",
+        "2026-11-04T10:00:05Z",
+        "COMMENTED",
+    );
+    let (script, _) = Scripted::new(vec![read_back_reply_page("PRRT_1", vec![reply], None)]);
+    let accepted = github(script)
+        .find_posted_review_reply(
+            &thread,
+            ReviewReplyMatch {
+                body: "Thanks",
+                since,
+                account: Some(&account),
+                review: None,
+            },
+        )
+        .unwrap();
+    assert!(accepted.is_some());
+}
+
+#[test]
 fn read_back_requires_a_comment_with_its_review() {
     let thread = ThreadId::new("PRRT_1");
     let account = Login::new("octocat");
     let since = moment("2026-11-04T10:00:00Z");
+    let review = NodeId::new("PRR_9".to_owned());
     let mut reply = read_back_comment(
         "96",
         "Thanks",
@@ -1944,6 +1974,7 @@ fn read_back_requires_a_comment_with_its_review() {
                 body: "Thanks",
                 since,
                 account: Some(&account),
+                review: Some(&review),
             },
         )
         .unwrap_err();
@@ -1994,6 +2025,7 @@ fn read_back_reply_rejects_another_thread_and_incomplete_pages() {
     let thread = ThreadId::new("PRRT_1");
     let account = Login::new("octocat");
     let since = moment("2026-11-04T10:00:00Z");
+    let review = NodeId::new("PRR_9".to_owned());
     let expected = |script: Scripted| {
         github(script).find_posted_review_reply(
             &thread,
@@ -2001,11 +2033,27 @@ fn read_back_reply_rejects_another_thread_and_incomplete_pages() {
                 body: "Thanks",
                 since,
                 account: Some(&account),
+                review: Some(&review),
             },
         )
     };
     let another = Scripted::new(vec![read_back_reply_page("PRRT_other", vec![], None)]).0;
     assert!(expected(another).unwrap().is_none());
+    let mut other_review = read_back_comment(
+        "96",
+        "Thanks",
+        "octocat",
+        "2026-11-04T10:00:05Z",
+        "COMMENTED",
+    );
+    other_review["pullRequestReview"]["id"] = json!("PRR_other");
+    let another_review = Scripted::new(vec![read_back_reply_page(
+        "PRRT_1",
+        vec![other_review],
+        None,
+    )])
+    .0;
+    assert!(expected(another_review).unwrap().is_none());
     let missing_cursor = answered_node(json!({
         "__typename": "PullRequestReviewThread",
         "id": "PRRT_1",

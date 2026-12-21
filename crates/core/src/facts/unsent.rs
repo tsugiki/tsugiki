@@ -163,8 +163,15 @@ pub enum PendingWriteTarget {
         #[serde(default)]
         target_branch: Option<String>,
     },
-    /// A reply in review thread `thread` of PR `PendingCommentCheck::subject`.
-    Reply { thread: ThreadId },
+    /// A reply in review thread `thread` of PR `PendingCommentCheck::subject`, sent into Pending review
+    /// `review`. The read-back requires that review, so an identical reply in a replacement review can't
+    /// confirm it (#409). A record saved before this field existed has no review and keeps the thread-only
+    /// match.
+    Reply {
+        thread: ThreadId,
+        #[serde(default)]
+        review: Option<NodeId>,
+    },
     /// A Submit of Pending review `review` on PR `PendingCommentCheck::subject`, as `event` (#402). The
     /// read-back matches that exact review's state.
     Submit { review: NodeId, event: SubmitEvent },

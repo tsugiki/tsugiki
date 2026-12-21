@@ -669,12 +669,8 @@ pub(super) fn save_accepted_review(
     let kept = head_kept(&transaction, repository, number, (head, submitted_at))?;
     let reviewed_moved = reviewed_commit(&transaction, repository, number)? != reviewed_before;
     save_reviews_in(&transaction, repository, number, &content)?;
-    issue_content::save_pending_review_id(
-        &transaction,
-        repository,
-        number,
-        content.pending_review_id.as_ref(),
-    )?;
+    let pending_id = content.pending_review_id.as_ref();
+    issue_content::save_pending_review_id(&transaction, repository, number, pending_id)?;
     unsent::clear_accepted(&transaction, repository, place, revision)?;
     activity::seen_by_write_in(&transaction, repository, number, seen_at)?;
     transaction.commit()?;

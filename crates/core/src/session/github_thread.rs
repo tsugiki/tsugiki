@@ -291,15 +291,19 @@ impl Due {
 }
 
 /// The GitHub thread's next move.
+///
+/// `Write` stays first: rustc gives the first variant whose arm doesn't return a counter expression
+/// derived by subtracting the other arms, and a panic in a test that unwinds through `run_watch` makes
+/// that subtraction negative. `Write` runs in enough tests to stay positive; `Refresh` did not.
 #[derive(Debug)]
 pub(super) enum Turn {
+    Write(WriteAsk, StoreReader),
     /// Time to ask who is signed in.
     Refresh,
     /// Time to refresh the open Repository.
     RefreshRepository,
     /// The user asked to refresh the open Repository.
     RefreshNow,
-    Write(WriteAsk, StoreReader),
     /// The window opened this Repository, so it needs to know when its last sync was.
     Opened(RepositoryName),
     /// An Issue or a PR on screen needs its conversation read from GitHub.

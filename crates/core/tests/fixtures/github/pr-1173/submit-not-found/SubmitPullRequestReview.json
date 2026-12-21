@@ -1,0 +1,22 @@
+{
+  "body": {
+    "data": {
+      "submitPullRequestReview": {
+        "pullRequestReview": null
+      }
+    },
+    "errors": [
+      {
+        "type": "NOT_FOUND",
+        "message": "Could not find pullRequestReview",
+        "path": [
+          "submitPullRequestReview",
+          "pullRequestReview"
+        ]
+      }
+    ]
+  },
+  "query": "mutation SubmitPullRequestReview($input: SubmitPullRequestReviewInput!) { submitPullRequestReview(input: $input) { pullRequestReview { id fullDatabaseId state submittedAt pullRequest { __typename ...SubmittedPr } } } } fragment SubmittedPr on PullRequest { number title state isDraft updatedAt additions deletions changedFiles baseRefName body mergeCommit { oid } baseRefOid headRefOid mergeable repository { nameWithOwner defaultBranchRef { name } } closingIssuesReferences(first: 100) { nodes { number repository { nameWithOwner } } } author { login } assignees(first: 20) { nodes { login } } labels(first: 100) { nodes { name } } reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { login } ... on Bot { login } } } } latestReviews(first: 100) { nodes { author { login } state } } reviewDecision lastCommit: commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } commits(first: 100) { totalCount nodes { commit { message parents { totalCount } committer { user { login } } } } } timelineItems(last: 50, itemTypes: [PULL_REQUEST_COMMIT, ISSUE_COMMENT, PULL_REQUEST_REVIEW, READY_FOR_REVIEW_EVENT, HEAD_REF_FORCE_PUSHED_EVENT, MENTIONED_EVENT, REVIEW_REQUESTED_EVENT, ASSIGNED_EVENT]) { nodes { __typename ... on PullRequestCommit { commit { committedDate author { name user { login } } committer { name user { login } } } } ... on IssueComment { createdAt author { __typename login } bodyText } ... on PullRequestReview { submittedAt author { __typename login } } ... on ReadyForReviewEvent { createdAt actor { __typename login } } ... on HeadRefForcePushedEvent { createdAt actor { __typename login } } ... on MentionedEvent { createdAt actor { __typename login } } ... on ReviewRequestedEvent { createdAt requestedReviewer { ... on User { login } ... on Bot { login } } } ... on AssignedEvent { createdAt assignee { ... on User { login } ... on Bot { login } } } } } }",
+  "reset": 1797698638,
+  "status": 200
+}

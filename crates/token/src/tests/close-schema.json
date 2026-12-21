@@ -38,5 +38,13 @@
   "deleteReviewCommentPayload": {
     "pullRequestReviewComment": "PullRequestReviewComment",
     "pullRequestReview": "PullRequestReview"
-  }
+  },
+  "submitReviewInput": {
+    "pullRequestId": "ID",
+    "pullRequestReviewId": "ID",
+    "event": "PullRequestReviewEvent!",
+    "body": "String"
+  },
+  "submitReviewEvents": ["COMMENT", "APPROVE", "REQUEST_CHANGES", "DISMISS"],
+  "submitReviewPayload": { "pullRequestReview": "PullRequestReview" }
 }

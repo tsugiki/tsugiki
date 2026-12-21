@@ -37,6 +37,7 @@ erDiagram
         INTEGER additions "nullable"
         INTEGER deletions "nullable"
         INTEGER changed_files "nullable"
+        TEXT review_decision "nullable"
     }
     review_requests {
         TEXT repository PK, FK
@@ -260,6 +261,7 @@ erDiagram
         INTEGER opened_at "nullable"
         TEXT node_id "nullable"
         INTEGER earlier_events
+        TEXT pending_review_id "nullable"
     }
     issue_comments {
         TEXT repository PK, FK

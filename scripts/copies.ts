@@ -102,6 +102,11 @@ export const ALLOWED: readonly Allowed[] = [
     why: "Tests run a sync, or two in a row, the same way, and each checks its own phase.",
   },
   {
+    files: ["crates/core/src/session/tests/review_thread.rs", "crates/core/src/session/tests/submit.rs"],
+    tokens: [61, 64, 67, 97],
+    why: "Restart tests for a thread write and a Submit drive the same stall and recovery, and each checks its own write kind's record and verdict (#732, #402).",
+  },
+  {
     files: ["ui/src/lib/state/hit-code.svelte.test.ts", "ui/src/lib/ui/PeekCode.test.ts"],
     tokens: [51],
     why: "Each test file mocks the commands its subject calls, which #831 keeps in the file.",

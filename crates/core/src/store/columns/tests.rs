@@ -97,6 +97,10 @@ fn each_state_keeps_the_text_earlier_versions_stored() {
         ]
     );
     assert_eq!(stored_texts(Mergeable::ALL), ["MERGEABLE", "CONFLICTING"]);
+    assert_eq!(
+        stored_texts(ReviewDecision::ALL),
+        ["CHANGES_REQUESTED", "APPROVED", "REVIEW_REQUIRED"]
+    );
 }
 
 #[test]

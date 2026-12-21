@@ -5,7 +5,7 @@ use specta::Type;
 use time::OffsetDateTime;
 
 use crate::facts::pull_request_content::{NewThreadTarget, ThreadId};
-use crate::facts::pull_requests::NodeId;
+use crate::facts::pull_requests::{NodeId, SubmitEvent};
 use crate::login::Login;
 use crate::repository::RepositoryName;
 
@@ -156,6 +156,9 @@ pub enum PendingWriteTarget {
     },
     /// A reply in review thread `thread` of PR `PendingCommentCheck::subject`.
     Reply { thread: ThreadId },
+    /// A Submit of Pending review `review` on PR `PendingCommentCheck::subject`, as `event` (#402). The
+    /// read-back matches that exact review's state.
+    Submit { review: NodeId, event: SubmitEvent },
 }
 
 /// A comment committed as Sending before transport, or waiting for #396 read-back across restarts

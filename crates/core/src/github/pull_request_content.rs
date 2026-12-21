@@ -9,7 +9,7 @@ use time::OffsetDateTime;
 
 use super::checks::{self, DetailedLastCommitWire};
 use super::issue_content::{IssueWire, MinimizedWire, Thread, big_int};
-use super::pull_requests::{Nodes, Person, RateLimit};
+use super::pull_requests::{Nodes, Person, PullRequestWire as FactsWire, RateLimit};
 use super::refresh::PageInfo;
 use super::{GitHub, RATE_LIMIT_FIELDS, Request, Selection};
 use crate::error::{Error, ErrorKind};
@@ -18,8 +18,9 @@ use crate::facts::checks::PrChecks;
 use crate::facts::issue_content::Comment;
 use crate::facts::pull_request_content::{
     AcceptedReviewWrite, Anchor, DiffHunk, NewThreadTarget, Opening, PullRequestContent,
-    Resolution, Review, ReviewId, ReviewRef, Side, Subject, Submission, ThreadComment,
-    ThreadCommentId, ThreadId, ThreadLine, ThreadPermissions, ThreadState, Viewed, ViewedSnapshot,
+    Resolution, Review, ReviewId, ReviewRef, Side, Subject, Submission, SubmittedReview,
+    ThreadComment, ThreadCommentId, ThreadId, ThreadLine, ThreadPermissions, ThreadState, Viewed,
+    ViewedSnapshot,
 };
 use crate::facts::pull_requests::{MergeObservation, MergeableState, NodeId, ReviewState};
 use crate::login::Login;
@@ -71,6 +72,15 @@ pub(crate) const ADDED_REVIEW_REPLY: Selection<'static> = Selection {
     payload: "{ comment { ...WrittenReviewComment pullRequest { headRefOid } } }",
     fragments: WRITTEN_COMMENT_FRAGMENT,
 };
+
+/// The fragment definition a Submit's answer spreads on its PR: the shared PR fields, with its review
+/// requests, latest reviews and review decision (#402).
+pub(crate) fn submitted_pr_fragment() -> String {
+    format!(
+        "fragment SubmittedPr on PullRequest {{ {} }}",
+        super::pull_requests::PULL_REQUEST_FIELDS
+    )
+}
 
 /// The Reviews, threads, and first page of files the Conversation reads beside the comments. The last 100
 /// Reviews and the last 100 threads, with the first 100 comments of each, cost GitHub about 104 requests:
@@ -927,6 +937,7 @@ impl From<PullRequestWire> for PullRequestContent {
             earlier_reviews: wire.reviews.total_count.saturating_sub(held),
             head: CommitSha::parse(&wire.head_ref_oid),
             pending: drafts,
+            pending_review_id: pending.map(|id| id.0),
         }
     }
 }
@@ -1024,6 +1035,41 @@ impl GitHub {
             )),
         }
     }
+
+    /// Reads review `review` back by its node ID after a Submit whose outcome was unknown (#402). Gives
+    /// its state, or nothing when GitHub no longer returns it: a complete read that shows the review
+    /// still Pending, gone, or in a different state gives no confirmation.
+    pub(crate) fn read_back_review(&self, review: &NodeId) -> Result<Option<ReviewState>, Error> {
+        #[derive(Deserialize)]
+        struct Data {
+            node: Option<ReviewNode>,
+        }
+        #[derive(Deserialize)]
+        #[serde(tag = "__typename")]
+        enum ReviewNode {
+            PullRequestReview(ReviewStateWire),
+            #[serde(other)]
+            Other,
+        }
+        #[derive(Deserialize)]
+        struct ReviewStateWire {
+            id: NodeId,
+            state: ReviewState,
+        }
+        let query = format!(
+            "query ReadBackReview($id: ID!) {{ node(id: $id) {{ __typename ... on \
+             PullRequestReview {{ id state }} }} {RATE_LIMIT_FIELDS} }}"
+        );
+        let data: Data = self.query(&Request {
+            operation: "ReadBackReview",
+            query: query.into(),
+            variables: json!({ "id": review }),
+        })?;
+        match data.node {
+            Some(ReviewNode::PullRequestReview(wire)) if &wire.id == review => Ok(Some(wire.state)),
+            _ => Ok(None),
+        }
+    }
 }
 
 /// GitHub's answer to a mutation that adds a review thread.
@@ -1103,6 +1149,83 @@ impl AddedReviewReplyAnswer {
             comment,
             review,
             head,
+        })
+    }
+}
+
+/// GitHub's answer to a mutation that submits a Pending review (#402).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SubmittedReviewAnswer {
+    submit_pull_request_review: Option<SubmittedReviewPayload>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SubmittedReviewPayload {
+    pull_request_review: Option<SubmittedReviewWire>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SubmittedReviewWire {
+    id: NodeId,
+    #[serde(default, deserialize_with = "big_int")]
+    full_database_id: Option<u64>,
+    state: ReviewState,
+    #[serde(with = "time::serde::rfc3339::option")]
+    submitted_at: Option<OffsetDateTime>,
+    pull_request: Option<SubmittedPrWire>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "__typename")]
+enum SubmittedPrWire {
+    PullRequest(Box<FactsWire>),
+    #[serde(other)]
+    Other,
+}
+
+impl SubmittedReviewAnswer {
+    /// The submitted Review and the PR's facts as the answer gave them, or why GitHub's answer confirms
+    /// nothing. An answer whose PR or Review doesn't match the submission confirms nothing either, so
+    /// the caller reads the review back (#402).
+    pub(crate) fn submitted(
+        self,
+        (review, event, repository, number): (
+            &NodeId,
+            crate::facts::pull_requests::SubmitEvent,
+            &RepositoryName,
+            u32,
+        ),
+    ) -> Result<SubmittedReview, Error> {
+        let unconfirmed = || {
+            Error::new(
+                ErrorKind::WriteOutcomeUnknown,
+                "GitHub returned a review that doesn't confirm the Submit.",
+            )
+        };
+        let wire = self
+            .submit_pull_request_review
+            .and_then(|payload| payload.pull_request_review)
+            .ok_or_else(unconfirmed)?;
+        if &wire.id != review || wire.state != event.state() {
+            return Err(unconfirmed());
+        }
+        let Some(SubmittedPrWire::PullRequest(pr)) = wire.pull_request else {
+            return Err(unconfirmed());
+        };
+        if pr.number() != number || !pr.repository().is_same(repository) {
+            return Err(unconfirmed());
+        }
+        let (facts, activity) = (*pr).into();
+        Ok(SubmittedReview {
+            id: wire.id,
+            database_id: wire.full_database_id.map(ReviewId::new),
+            submitted_at: wire.submitted_at.unwrap_or_else(OffsetDateTime::now_utc),
+            state: wire.state,
+            facts,
+            activity,
         })
     }
 }

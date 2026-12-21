@@ -443,6 +443,7 @@ fn a_probe_changes_only_what_it_read() {
         base: None,
         head: None,
         mergeability: None,
+        review_decision: None,
         off_default: None,
     };
     let probe = PrProbe {

@@ -81,7 +81,7 @@ fn comment(id: u64, submission: Submission) -> ThreadComment {
     }
 }
 
-fn thread_line(id: &str, submission: Submission) -> ThreadLine {
+pub(super) fn thread_line(id: &str, submission: Submission) -> ThreadLine {
     ThreadLine {
         id: ThreadId::new(id),
         path: PATH.to_owned(),
@@ -105,6 +105,15 @@ fn thread_line(id: &str, submission: Submission) -> ThreadLine {
 }
 
 fn seeded_pr(name: &str, reviews: Vec<Review>, pending: Vec<ThreadLine>) -> (Folders, TempPath) {
+    seeded_pr_named(name, reviews, pending, None)
+}
+
+pub(super) fn seeded_pr_named(
+    name: &str,
+    reviews: Vec<Review>,
+    pending: Vec<ThreadLine>,
+    pending_review_id: Option<&str>,
+) -> (Folders, TempPath) {
     let (folders, folder) = seeded_for_writes(name);
     let store = Store::open(&folders.database()).unwrap();
     let content = PullRequestContent {
@@ -116,6 +125,7 @@ fn seeded_pr(name: &str, reviews: Vec<Review>, pending: Vec<ThreadLine>) -> (Fol
         earlier_reviews: 0,
         head: Some(head()),
         pending,
+        pending_review_id: pending_review_id.map(|id| NodeId::new(id.to_owned())),
     };
     store
         .save_pull_request_content(&gcmon(), 8, (content, hours_ago(1)))
@@ -195,7 +205,7 @@ fn reply_answer(
     )
 }
 
-fn saved_text(session: &Session, place: &UnsentPlace) -> Option<SavedUnsent> {
+pub(super) fn saved_text(session: &Session, place: &UnsentPlace) -> Option<SavedUnsent> {
     let place = place.clone();
     session
         .reader()
@@ -346,7 +356,7 @@ fn read_back_replies(thread: &str, nodes: &[Value]) -> Result<Reply, Unreachable
 }
 
 /// A saved composer's text and state before a write is read back.
-fn assert_locked(session: &Session, place: &UnsentPlace, body: &str, revision: i64) {
+pub(super) fn assert_locked(session: &Session, place: &UnsentPlace, body: &str, revision: i64) {
     let saved = saved_text(session, place).unwrap();
     assert_eq!(saved.revision, UnsentRevision::new(revision));
     assert_eq!(
@@ -411,7 +421,7 @@ fn send_reply(
     )
 }
 
-fn written_operations(asked: &Receiver<(String, Value)>) -> Vec<(String, Value)> {
+pub(super) fn written_operations(asked: &Receiver<(String, Value)>) -> Vec<(String, Value)> {
     asked.try_iter().collect()
 }
 
@@ -1548,18 +1558,8 @@ fn a_stalled_new_thread_check_restores_locked_and_resumes_without_sending_again(
     let place = new_thread_place(&target);
     draft_new_thread(&folders, &target, "Looks good", 1);
     let before_check = OffsetDateTime::now_utc() - time::Duration::seconds(1);
-    let (session1, _changes1, _asked1) = write_session(
-        folders.clone(),
-        vec![
-            signed_in(),
-            Err(Unreachable::WriteOutcomeUnknown),
-            Err(Unreachable::Offline),
-        ],
-    );
-    let fetching1 = session1.fetching();
-    let (checking, waiting) = mpsc::channel();
     let write_target = target.clone();
-    let send = std::thread::spawn(move || {
+    let stalled = stalled_write(folders.clone(), move |fetching1, checking| {
         fetching1.send_review_thread(
             (gcmon(), 8),
             (
@@ -1571,7 +1571,7 @@ fn a_stalled_new_thread_check_restores_locked_and_resumes_without_sending_again(
             Some(Box::new(move || checking.send(()).unwrap())),
         )
     });
-    let problem = stop_after_checking(session1, waiting, send);
+    let problem = stop_stalled(stalled);
     assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
 
     // The Sending record kept every field read-back needs after a restart.
@@ -2275,6 +2275,7 @@ fn an_invalid_target_or_a_thread_of_another_pr_is_refused_before_transport() {
         earlier_reviews: 0,
         head: Some(head()),
         pending: Vec::new(),
+        pending_review_id: None,
     };
     store
         .save_pull_request_content(&gcmon(), 9, (other, hours_ago(1)))
@@ -2467,6 +2468,7 @@ fn seed_local_pr(folders: &Folders, head: &CommitSha, target_branch: &str) {
         earlier_reviews: 0,
         head: Some(head.clone()),
         pending: Vec::new(),
+        pending_review_id: None,
     };
     store
         .save_pull_request_content(&gcmon(), 8, (content, hours_ago(1)))

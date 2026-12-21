@@ -53,6 +53,7 @@ fn reviewed_at(commit: &CommitSha) -> PullRequestContent {
         earlier_reviews: 0,
         head: Some(commit.clone()),
         pending: vec![],
+        pending_review_id: None,
     }
 }
 

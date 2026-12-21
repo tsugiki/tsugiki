@@ -521,7 +521,8 @@
             ]
           },
           "title": "gh-112564: Fix UAF for gc debug print",
-          "updatedAt": "2026-11-04T23:30:40Z"
+          "updatedAt": "2026-11-04T23:30:40Z",
+          "reviewDecision": "REVIEW_REQUIRED"
         },
         {
           "assignees": {
@@ -1211,7 +1212,8 @@
             ]
           },
           "title": "gh-140798: Fix memory leak with `threading.local` when finalizer resurrects `threading_local_key`",
-          "updatedAt": "2026-09-04T00:16:14Z"
+          "updatedAt": "2026-09-04T00:16:14Z",
+          "reviewDecision": "REVIEW_REQUIRED"
         },
         {
           "assignees": {
@@ -1530,7 +1532,8 @@
             ]
           },
           "title": "gh-160663: Fix UAF in `visit_generation`",
-          "updatedAt": "2026-11-04T19:21:23Z"
+          "updatedAt": "2026-11-04T19:21:23Z",
+          "reviewDecision": "APPROVED"
         },
         {
           "assignees": {
@@ -2091,7 +2094,8 @@
             ]
           },
           "title": "GH-156425: Clear GC frame on early return",
-          "updatedAt": "2026-10-18T12:48:53Z"
+          "updatedAt": "2026-10-18T12:48:53Z",
+          "reviewDecision": "APPROVED"
         },
         {
           "assignees": {
@@ -2530,7 +2534,8 @@
             ]
           },
           "title": "GH-155728: Untrack tuples while unmarshalling ",
-          "updatedAt": "2026-10-20T20:37:03Z"
+          "updatedAt": "2026-10-20T20:37:03Z",
+          "reviewDecision": "APPROVED"
         },
         {
           "assignees": {
@@ -2938,7 +2943,8 @@
             ]
           },
           "title": "GH-155728: Untrack const tuples",
-          "updatedAt": "2026-11-08T11:22:55Z"
+          "updatedAt": "2026-11-08T11:22:55Z",
+          "reviewDecision": "APPROVED"
         },
         {
           "assignees": {
@@ -3077,7 +3083,8 @@
             ]
           },
           "title": "gh-155181: Untrack frozensets created from set literals when possible",
-          "updatedAt": "2026-08-10T16:07:35Z"
+          "updatedAt": "2026-08-10T16:07:35Z",
+          "reviewDecision": "APPROVED"
         },
         {
           "assignees": {
@@ -3322,7 +3329,8 @@
             ]
           },
           "title": "gh-155176: Don't track frozendicts whose contents can never be tracked by the GC",
-          "updatedAt": "2026-10-22T17:17:03Z"
+          "updatedAt": "2026-10-22T17:17:03Z",
+          "reviewDecision": "REVIEW_REQUIRED"
         },
         {
           "assignees": {
@@ -3745,7 +3753,8 @@
             ]
           },
           "title": "gh-151763: Fix crash in PyList_New() on allocation failure under low memory",
-          "updatedAt": "2026-10-24T08:59:35Z"
+          "updatedAt": "2026-10-24T08:59:35Z",
+          "reviewDecision": "APPROVED"
         },
         {
           "assignees": {
@@ -3983,7 +3992,8 @@
             ]
           },
           "title": "gh-153058: Fix weakref proxy ref leak",
-          "updatedAt": "2026-10-12T00:20:51Z"
+          "updatedAt": "2026-10-12T00:20:51Z",
+          "reviewDecision": "REVIEW_REQUIRED"
         },
         {
           "assignees": {
@@ -4225,7 +4235,8 @@
             ]
           },
           "title": "gh-151862: Fix NULL deref on non-str AttributeError when unpickling",
-          "updatedAt": "2026-08-16T15:32:48Z"
+          "updatedAt": "2026-08-16T15:32:48Z",
+          "reviewDecision": "REVIEW_REQUIRED"
         },
         {
           "assignees": {
@@ -4479,7 +4490,8 @@
             ]
           },
           "title": "gh-151815: Fix segfault in template_iter on allocation failure",
-          "updatedAt": "2026-10-18T00:16:55Z"
+          "updatedAt": "2026-10-18T00:16:55Z",
+          "reviewDecision": "APPROVED"
         },
         {
           "assignees": {
@@ -4660,7 +4672,8 @@
             ]
           },
           "title": "gh-149532: Remove `bool.__invert__` magic method",
-          "updatedAt": "2026-08-10T06:26:52Z"
+          "updatedAt": "2026-08-10T06:26:52Z",
+          "reviewDecision": "APPROVED"
         },
         {
           "assignees": {
@@ -5083,7 +5096,8 @@
             ]
           },
           "title": "GH-148937: fix for free-threaded GC (RSS based defer)",
-          "updatedAt": "2026-10-04T18:46:52Z"
+          "updatedAt": "2026-10-04T18:46:52Z",
+          "reviewDecision": null
         },
         {
           "assignees": {
@@ -6749,7 +6763,8 @@
             ]
           },
           "title": "gh-141594: A free-threaded JIT (Part 1)",
-          "updatedAt": "2026-09-15T18:07:11Z"
+          "updatedAt": "2026-09-15T18:07:11Z",
+          "reviewDecision": "REVIEW_REQUIRED"
         },
         {
           "assignees": {
@@ -7121,7 +7136,8 @@
             ]
           },
           "title": "gh-140928: Add a constant pool to all executors; Contant propagate using the pool",
-          "updatedAt": "2026-05-16T12:19:20Z"
+          "updatedAt": "2026-05-16T12:19:20Z",
+          "reviewDecision": "REVIEW_REQUIRED"
         },
         {
           "assignees": {
@@ -8181,7 +8197,8 @@
             ]
           },
           "title": "gh-140328: Use interned versions of string constants if they're already present",
-          "updatedAt": "2026-10-26T13:32:49Z"
+          "updatedAt": "2026-10-26T13:32:49Z",
+          "reviewDecision": "REVIEW_REQUIRED"
         },
         {
           "assignees": {
@@ -8835,7 +8852,8 @@
             ]
           },
           "title": "gh-140256: Populate `argrepr` for `LOAD_SMALL_INT`",
-          "updatedAt": "2026-05-01T00:32:22Z"
+          "updatedAt": "2026-05-01T00:32:22Z",
+          "reviewDecision": "APPROVED"
         },
         {
           "assignees": {
@@ -9218,7 +9236,8 @@
             ]
           },
           "title": "gh-139778: Assertion fix in `code_returns_only_none`",
-          "updatedAt": "2026-09-04T00:15:56Z"
+          "updatedAt": "2026-09-04T00:15:56Z",
+          "reviewDecision": "APPROVED"
         },
         {
           "assignees": {
@@ -9588,7 +9607,8 @@
             ]
           },
           "title": "gh-138864: Improve `SyntaxError` message for `case` with expression",
-          "updatedAt": "2026-04-29T06:49:14Z"
+          "updatedAt": "2026-04-29T06:49:14Z",
+          "reviewDecision": "REVIEW_REQUIRED"
         },
         {
           "assignees": {
@@ -11456,7 +11476,8 @@
             ]
           },
           "title": "gh-128942: make arraymodule.c free-thread safe (lock-free)",
-          "updatedAt": "2026-07-14T18:22:30Z"
+          "updatedAt": "2026-07-14T18:22:30Z",
+          "reviewDecision": "REVIEW_REQUIRED"
         }
       ],
       "rateLimit": {
@@ -11468,7 +11489,7 @@
       }
     }
   },
-  "query": "query FetchPullRequests($ids: [ID!]!) { nodes(ids: $ids) { ... on PullRequest { number title state isDraft updatedAt additions deletions changedFiles baseRefName body mergeCommit { oid } baseRefOid headRefOid mergeable repository { nameWithOwner defaultBranchRef { name } } closingIssuesReferences(first: 100) { nodes { number repository { nameWithOwner } } } author { login } assignees(first: 20) { nodes { login } } labels(first: 100) { nodes { name } } reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { login } ... on Bot { login } } } } latestReviews(first: 100) { nodes { author { login } state } } lastCommit: commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } commits(first: 100) { totalCount nodes { commit { message parents { totalCount } committer { user { login } } } } } timelineItems(last: 50, itemTypes: [PULL_REQUEST_COMMIT, ISSUE_COMMENT, PULL_REQUEST_REVIEW, READY_FOR_REVIEW_EVENT, HEAD_REF_FORCE_PUSHED_EVENT, MENTIONED_EVENT, REVIEW_REQUESTED_EVENT, ASSIGNED_EVENT]) { nodes { __typename ... on PullRequestCommit { commit { committedDate author { name user { login } } committer { name user { login } } } } ... on IssueComment { createdAt author { __typename login } bodyText } ... on PullRequestReview { submittedAt author { __typename login } } ... on ReadyForReviewEvent { createdAt actor { __typename login } } ... on HeadRefForcePushedEvent { createdAt actor { __typename login } } ... on MentionedEvent { createdAt actor { __typename login } } ... on ReviewRequestedEvent { createdAt requestedReviewer { ... on User { login } ... on Bot { login } } } ... on AssignedEvent { createdAt assignee { ... on User { login } ... on Bot { login } } } } } } } rateLimit { cost limit used remaining resetAt } }",
+  "query": "query FetchPullRequests($ids: [ID!]!) { nodes(ids: $ids) { ... on PullRequest { number title state isDraft updatedAt additions deletions changedFiles baseRefName body mergeCommit { oid } baseRefOid headRefOid mergeable repository { nameWithOwner defaultBranchRef { name } } closingIssuesReferences(first: 100) { nodes { number repository { nameWithOwner } } } author { login } assignees(first: 20) { nodes { login } } labels(first: 100) { nodes { name } } reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { login } ... on Bot { login } } } } latestReviews(first: 100) { nodes { author { login } state } } reviewDecision lastCommit: commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } commits(first: 100) { totalCount nodes { commit { message parents { totalCount } committer { user { login } } } } } timelineItems(last: 50, itemTypes: [PULL_REQUEST_COMMIT, ISSUE_COMMENT, PULL_REQUEST_REVIEW, READY_FOR_REVIEW_EVENT, HEAD_REF_FORCE_PUSHED_EVENT, MENTIONED_EVENT, REVIEW_REQUESTED_EVENT, ASSIGNED_EVENT]) { nodes { __typename ... on PullRequestCommit { commit { committedDate author { name user { login } } committer { name user { login } } } } ... on IssueComment { createdAt author { __typename login } bodyText } ... on PullRequestReview { submittedAt author { __typename login } } ... on ReadyForReviewEvent { createdAt actor { __typename login } } ... on HeadRefForcePushedEvent { createdAt actor { __typename login } } ... on MentionedEvent { createdAt actor { __typename login } } ... on ReviewRequestedEvent { createdAt requestedReviewer { ... on User { login } ... on Bot { login } } } ... on AssignedEvent { createdAt assignee { ... on User { login } ... on Bot { login } } } } } } } rateLimit { cost limit used remaining resetAt } }",
   "reset": 1794168674,
   "status": 200
 }

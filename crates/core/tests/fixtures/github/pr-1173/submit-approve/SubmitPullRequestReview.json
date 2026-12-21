@@ -1,0 +1,541 @@
+{
+  "body": {
+    "data": {
+      "submitPullRequestReview": {
+        "pullRequestReview": {
+          "id": "PRR_fixture_pending",
+          "state": "APPROVED",
+          "pullRequest": {
+            "__typename": "PullRequest",
+            "assignees": {
+              "nodes": []
+            },
+            "author": {
+              "login": "user-3"
+            },
+            "baseRefName": "main",
+            "baseRefOid": "2468c35c3b3375fe0745fa5b5429d47098ebb45e",
+            "body": "Lorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet",
+            "closingIssuesReferences": {
+              "nodes": []
+            },
+            "commits": {
+              "nodes": [
+                {
+                  "commit": {
+                    "committer": {
+                      "user": {
+                        "login": "user-3"
+                      }
+                    },
+                    "message": "",
+                    "parents": {
+                      "totalCount": 1
+                    }
+                  }
+                },
+                {
+                  "commit": {
+                    "committer": {
+                      "user": {
+                        "login": "user-3"
+                      }
+                    },
+                    "message": "",
+                    "parents": {
+                      "totalCount": 1
+                    }
+                  }
+                },
+                {
+                  "commit": {
+                    "committer": {
+                      "user": {
+                        "login": "user-3"
+                      }
+                    },
+                    "message": "",
+                    "parents": {
+                      "totalCount": 1
+                    }
+                  }
+                },
+                {
+                  "commit": {
+                    "committer": {
+                      "user": {
+                        "login": "user-3"
+                      }
+                    },
+                    "message": "",
+                    "parents": {
+                      "totalCount": 1
+                    }
+                  }
+                },
+                {
+                  "commit": {
+                    "committer": {
+                      "user": {
+                        "login": "user-3"
+                      }
+                    },
+                    "message": "",
+                    "parents": {
+                      "totalCount": 1
+                    }
+                  }
+                },
+                {
+                  "commit": {
+                    "committer": {
+                      "user": {
+                        "login": "user-3"
+                      }
+                    },
+                    "message": "",
+                    "parents": {
+                      "totalCount": 1
+                    }
+                  }
+                },
+                {
+                  "commit": {
+                    "committer": {
+                      "user": {
+                        "login": "user-3"
+                      }
+                    },
+                    "message": "",
+                    "parents": {
+                      "totalCount": 1
+                    }
+                  }
+                },
+                {
+                  "commit": {
+                    "committer": {
+                      "user": {
+                        "login": "user-3"
+                      }
+                    },
+                    "message": "",
+                    "parents": {
+                      "totalCount": 1
+                    }
+                  }
+                },
+                {
+                  "commit": {
+                    "committer": {
+                      "user": {
+                        "login": "user-3"
+                      }
+                    },
+                    "message": "",
+                    "parents": {
+                      "totalCount": 1
+                    }
+                  }
+                }
+              ],
+              "totalCount": 9
+            },
+            "headRefOid": "266e5ee85ea142279287028213b71498951ee0a0",
+            "isDraft": false,
+            "labels": {
+              "nodes": [
+                {
+                  "name": "awaiting merge"
+                }
+              ]
+            },
+            "lastCommit": {
+              "nodes": [
+                {
+                  "commit": {
+                    "statusCheckRollup": {
+                      "state": "SUCCESS"
+                    }
+                  }
+                }
+              ]
+            },
+            "latestReviews": {
+              "nodes": [
+                {
+                  "author": {
+                    "login": "octocat"
+                  },
+                  "state": "APPROVED"
+                }
+              ]
+            },
+            "mergeCommit": null,
+            "number": 8,
+            "repository": {
+              "defaultBranchRef": {
+                "name": "main"
+              },
+              "nameWithOwner": "some-maintainer/gcmon"
+            },
+            "reviewRequests": {
+              "nodes": []
+            },
+            "state": "OPEN",
+            "timelineItems": {
+              "nodes": [
+                {
+                  "__typename": "PullRequestCommit",
+                  "commit": {
+                    "author": {
+                      "name": null,
+                      "user": {
+                        "login": "user-3"
+                      }
+                    },
+                    "committedDate": "2026-10-25T12:47:32Z",
+                    "committer": {
+                      "name": null,
+                      "user": {
+                        "login": "user-3"
+                      }
+                    }
+                  }
+                },
+                {
+                  "__typename": "IssueComment",
+                  "author": {
+                    "__typename": "User",
+                    "login": "user-3"
+                  },
+                  "bodyText": "Lorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscin",
+                  "createdAt": "2026-10-25T14:21:41Z"
+                },
+                {
+                  "__typename": "ReviewRequestedEvent",
+                  "createdAt": "2026-10-25T16:49:26Z",
+                  "requestedReviewer": {
+                    "login": "octocat"
+                  }
+                },
+                {
+                  "__typename": "PullRequestReview",
+                  "author": {
+                    "__typename": "User",
+                    "login": "octocat"
+                  },
+                  "submittedAt": "2026-10-25T18:15:25Z"
+                },
+                {
+                  "__typename": "IssueComment",
+                  "author": {
+                    "__typename": "Bot",
+                    "login": "user-38"
+                  },
+                  "bodyText": "A Python core developer has requested some changes be made to your pull request before we can consider merging it. If you could please address their requests along with any other requests in other reviews from core developers that would be appreciated.\nOnce you have made the requested changes, please leave a comment on this pull request containing the phrase I have made the requested changes; please review again. I will then notify any core developers who have left a review that you're ready for them to take another look at this pull request.",
+                  "createdAt": "2026-10-25T18:15:32Z"
+                },
+                {
+                  "__typename": "PullRequestCommit",
+                  "commit": {
+                    "author": {
+                      "name": null,
+                      "user": {
+                        "login": "user-3"
+                      }
+                    },
+                    "committedDate": "2026-10-26T08:37:59Z",
+                    "committer": {
+                      "name": null,
+                      "user": {
+                        "login": "user-3"
+                      }
+                    }
+                  }
+                },
+                {
+                  "__typename": "ReviewRequestedEvent",
+                  "createdAt": "2026-10-26T08:38:08Z",
+                  "requestedReviewer": {
+                    "login": "octocat"
+                  }
+                },
+                {
+                  "__typename": "IssueComment",
+                  "author": {
+                    "__typename": "User",
+                    "login": "user-3"
+                  },
+                  "bodyText": "Lorem ipsum dolor sit amet, consectetu",
+                  "createdAt": "2026-10-26T08:42:05Z"
+                },
+                {
+                  "__typename": "PullRequestCommit",
+                  "commit": {
+                    "author": {
+                      "name": null,
+                      "user": {
+                        "login": "user-3"
+                      }
+                    },
+                    "committedDate": "2026-10-26T08:52:27Z",
+                    "committer": {
+                      "name": null,
+                      "user": {
+                        "login": "user-3"
+                      }
+                    }
+                  }
+                },
+                {
+                  "__typename": "IssueComment",
+                  "author": {
+                    "__typename": "User",
+                    "login": "octocat"
+                  },
+                  "bodyText": "Lorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r",
+                  "createdAt": "2026-10-26T09:27:38Z"
+                },
+                {
+                  "__typename": "MentionedEvent",
+                  "actor": {
+                    "__typename": "User",
+                    "login": "user-3"
+                  },
+                  "createdAt": "2026-10-26T09:27:40Z"
+                },
+                {
+                  "__typename": "PullRequestCommit",
+                  "commit": {
+                    "author": {
+                      "name": null,
+                      "user": {
+                        "login": "user-3"
+                      }
+                    },
+                    "committedDate": "2026-10-26T09:28:11Z",
+                    "committer": {
+                      "name": null,
+                      "user": {
+                        "login": "user-3"
+                      }
+                    }
+                  }
+                },
+                {
+                  "__typename": "PullRequestReview",
+                  "author": {
+                    "__typename": "User",
+                    "login": "octocat"
+                  },
+                  "submittedAt": "2026-10-26T10:22:20Z"
+                },
+                {
+                  "__typename": "IssueComment",
+                  "author": {
+                    "__typename": "User",
+                    "login": "octocat"
+                  },
+                  "bodyText": "Lorem ipsum dolor sit amet, consectetur",
+                  "createdAt": "2026-10-26T10:22:39Z"
+                },
+                {
+                  "__typename": "MentionedEvent",
+                  "actor": {
+                    "__typename": "User",
+                    "login": "user-41"
+                  },
+                  "createdAt": "2026-10-26T10:22:41Z"
+                },
+                {
+                  "__typename": "IssueComment",
+                  "author": {
+                    "__typename": "User",
+                    "login": "user-41"
+                  },
+                  "bodyText": "Lorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum d",
+                  "createdAt": "2026-10-30T18:22:30Z"
+                },
+                {
+                  "__typename": "IssueComment",
+                  "author": {
+                    "__typename": "User",
+                    "login": "user-3"
+                  },
+                  "bodyText": "Lorem ipsum dolor sit amet, consectetur adipiscing eli",
+                  "createdAt": "2026-10-30T18:55:40Z"
+                },
+                {
+                  "__typename": "MentionedEvent",
+                  "actor": {
+                    "__typename": "User",
+                    "login": "user-41"
+                  },
+                  "createdAt": "2026-10-30T18:55:41Z"
+                },
+                {
+                  "__typename": "PullRequestCommit",
+                  "commit": {
+                    "author": {
+                      "name": null,
+                      "user": {
+                        "login": "user-3"
+                      }
+                    },
+                    "committedDate": "2026-10-30T21:59:31Z",
+                    "committer": {
+                      "name": null,
+                      "user": {
+                        "login": "user-3"
+                      }
+                    }
+                  }
+                },
+                {
+                  "__typename": "IssueComment",
+                  "author": {
+                    "__typename": "User",
+                    "login": "user-3"
+                  },
+                  "bodyText": "Lorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipisc",
+                  "createdAt": "2026-10-30T22:01:12Z"
+                },
+                {
+                  "__typename": "PullRequestReview",
+                  "author": {
+                    "__typename": "User",
+                    "login": "user-3"
+                  },
+                  "submittedAt": "2026-10-30T22:03:03Z"
+                },
+                {
+                  "__typename": "PullRequestCommit",
+                  "commit": {
+                    "author": {
+                      "name": null,
+                      "user": {
+                        "login": "user-3"
+                      }
+                    },
+                    "committedDate": "2026-10-30T22:04:48Z",
+                    "committer": {
+                      "name": null,
+                      "user": {
+                        "login": "user-3"
+                      }
+                    }
+                  }
+                },
+                {
+                  "__typename": "ReviewRequestedEvent",
+                  "createdAt": "2026-10-30T22:05:16Z",
+                  "requestedReviewer": {
+                    "login": "octocat"
+                  }
+                },
+                {
+                  "__typename": "PullRequestReview",
+                  "author": {
+                    "__typename": "User",
+                    "login": "user-3"
+                  },
+                  "submittedAt": "2026-10-30T22:27:30Z"
+                },
+                {
+                  "__typename": "PullRequestCommit",
+                  "commit": {
+                    "author": {
+                      "name": null,
+                      "user": {
+                        "login": "user-3"
+                      }
+                    },
+                    "committedDate": "2026-10-31T07:47:17Z",
+                    "committer": {
+                      "name": null,
+                      "user": {
+                        "login": "user-3"
+                      }
+                    }
+                  }
+                },
+                {
+                  "__typename": "PullRequestCommit",
+                  "commit": {
+                    "author": {
+                      "name": null,
+                      "user": {
+                        "login": "user-3"
+                      }
+                    },
+                    "committedDate": "2026-10-31T07:48:53Z",
+                    "committer": {
+                      "name": null,
+                      "user": {
+                        "login": "user-3"
+                      }
+                    }
+                  }
+                },
+                {
+                  "__typename": "PullRequestCommit",
+                  "commit": {
+                    "author": {
+                      "name": null,
+                      "user": {
+                        "login": "user-3"
+                      }
+                    },
+                    "committedDate": "2026-10-31T08:03:01Z",
+                    "committer": {
+                      "name": null,
+                      "user": {
+                        "login": "user-3"
+                      }
+                    }
+                  }
+                },
+                {
+                  "__typename": "IssueComment",
+                  "author": {
+                    "__typename": "User",
+                    "login": "user-41"
+                  },
+                  "bodyText": "Lorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ",
+                  "createdAt": "2026-11-04T19:26:00Z"
+                },
+                {
+                  "__typename": "IssueComment",
+                  "author": {
+                    "__typename": "User",
+                    "login": "user-41"
+                  },
+                  "bodyText": "Lorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\n",
+                  "createdAt": "2026-11-04T19:27:01Z"
+                },
+                {
+                  "__typename": "IssueComment",
+                  "author": {
+                    "__typename": "User",
+                    "login": "user-3"
+                  },
+                  "bodyText": "Lorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing",
+                  "createdAt": "2026-11-04T23:15:46Z"
+                }
+              ]
+            },
+            "title": "gh-112564: Fix UAF for gc debug print",
+            "updatedAt": "2026-12-20T10:00:00Z",
+            "reviewDecision": "APPROVED"
+          },
+          "fullDatabaseId": "4988715264",
+          "submittedAt": "2026-12-20T10:00:00Z"
+        }
+      }
+    }
+  },
+  "query": "mutation SubmitPullRequestReview($input: SubmitPullRequestReviewInput!) { submitPullRequestReview(input: $input) { pullRequestReview { id fullDatabaseId state submittedAt pullRequest { __typename ...SubmittedPr } } } } fragment SubmittedPr on PullRequest { number title state isDraft updatedAt additions deletions changedFiles baseRefName body mergeCommit { oid } baseRefOid headRefOid mergeable repository { nameWithOwner defaultBranchRef { name } } closingIssuesReferences(first: 100) { nodes { number repository { nameWithOwner } } } author { login } assignees(first: 20) { nodes { login } } labels(first: 100) { nodes { name } } reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { login } ... on Bot { login } } } } latestReviews(first: 100) { nodes { author { login } state } } reviewDecision lastCommit: commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } commits(first: 100) { totalCount nodes { commit { message parents { totalCount } committer { user { login } } } } } timelineItems(last: 50, itemTypes: [PULL_REQUEST_COMMIT, ISSUE_COMMENT, PULL_REQUEST_REVIEW, READY_FOR_REVIEW_EVENT, HEAD_REF_FORCE_PUSHED_EVENT, MENTIONED_EVENT, REVIEW_REQUESTED_EVENT, ASSIGNED_EVENT]) { nodes { __typename ... on PullRequestCommit { commit { committedDate author { name user { login } } committer { name user { login } } } } ... on IssueComment { createdAt author { __typename login } bodyText } ... on PullRequestReview { submittedAt author { __typename login } } ... on ReadyForReviewEvent { createdAt actor { __typename login } } ... on HeadRefForcePushedEvent { createdAt actor { __typename login } } ... on MentionedEvent { createdAt actor { __typename login } } ... on ReviewRequestedEvent { createdAt requestedReviewer { ... on User { login } ... on Bot { login } } } ... on AssignedEvent { createdAt assignee { ... on User { login } ... on Bot { login } } } } } }",
+  "reset": 1797698638,
+  "status": 200
+}

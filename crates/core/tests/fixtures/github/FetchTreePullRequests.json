@@ -155,7 +155,8 @@
             ]
           },
           "title": "gh-151763: Restore exception if parser recovery path leaves none set (OOM-0021)",
-          "updatedAt": "2026-07-26T08:16:54Z"
+          "updatedAt": "2026-07-26T08:16:54Z",
+          "reviewDecision": "REVIEW_REQUIRED"
         },
         {
           "assignees": {
@@ -294,7 +295,8 @@
             ]
           },
           "title": "gh-151673: Fix crash in warnings setup_context when filename alloc fails",
-          "updatedAt": "2026-07-26T08:25:29Z"
+          "updatedAt": "2026-07-26T08:25:29Z",
+          "reviewDecision": null
         },
         {
           "assignees": {
@@ -437,7 +439,8 @@
             ]
           },
           "title": "gh-151815: Fix crash in t-string iterator on partial construction under OOM",
-          "updatedAt": "2026-07-26T08:16:46Z"
+          "updatedAt": "2026-07-26T08:16:46Z",
+          "reviewDecision": "REVIEW_REQUIRED"
         },
         {
           "assignees": {
@@ -657,7 +660,8 @@
             ]
           },
           "title": "gh-151763: Fix dealloc clears the in-flight exception in subtype_dealloc",
-          "updatedAt": "2026-09-22T05:42:40Z"
+          "updatedAt": "2026-09-22T05:42:40Z",
+          "reviewDecision": "REVIEW_REQUIRED"
         },
         {
           "assignees": {
@@ -814,7 +818,8 @@
             ]
           },
           "title": "[3.13] gh-151763: Fix OOM-0013 crash when the parser or compiler fails to allocate (GH-151968)",
-          "updatedAt": "2026-07-02T08:22:50Z"
+          "updatedAt": "2026-07-02T08:22:50Z",
+          "reviewDecision": "APPROVED"
         },
         {
           "assignees": {
@@ -962,7 +967,8 @@
             ]
           },
           "title": "[3.14] gh-151763: Fix OOM-0013 crash when the parser or compiler fails to allocate (GH-151968)",
-          "updatedAt": "2026-07-02T08:23:12Z"
+          "updatedAt": "2026-07-02T08:23:12Z",
+          "reviewDecision": "APPROVED"
         },
         {
           "assignees": {
@@ -1100,7 +1106,8 @@
             ]
           },
           "title": "[3.15] gh-151763: Fix OOM-0013 crash when the parser or compiler fails to allocate (GH-151968)",
-          "updatedAt": "2026-07-02T08:23:28Z"
+          "updatedAt": "2026-07-02T08:23:28Z",
+          "reviewDecision": "REVIEW_REQUIRED"
         },
         {
           "assignees": {
@@ -1334,7 +1341,8 @@
             ]
           },
           "title": "gh-151763: Fix OOM cleanup of initial thread state",
-          "updatedAt": "2026-10-05T06:19:20Z"
+          "updatedAt": "2026-10-05T06:19:20Z",
+          "reviewDecision": "REVIEW_REQUIRED"
         },
         {
           "assignees": {
@@ -1437,7 +1445,8 @@
             ]
           },
           "title": "gh-151763: Fix debug assertion in unicode subtype cleanup under OOM",
-          "updatedAt": "2026-10-05T06:19:18Z"
+          "updatedAt": "2026-10-05T06:19:18Z",
+          "reviewDecision": null
         },
         {
           "assignees": {
@@ -1548,7 +1557,8 @@
             ]
           },
           "title": "[3.13] gh-151763: Fix crash in `_interpqueues.create` on `MemoryError` (GH-152131)",
-          "updatedAt": "2026-06-25T07:29:37Z"
+          "updatedAt": "2026-06-25T07:29:37Z",
+          "reviewDecision": "REVIEW_REQUIRED"
         },
         {
           "assignees": {
@@ -1650,7 +1660,8 @@
             ]
           },
           "title": "[3.14] gh-151763: Fix crash in `_interpqueues.create` on `MemoryError` (GH-152131)",
-          "updatedAt": "2026-06-25T07:31:32Z"
+          "updatedAt": "2026-06-25T07:31:32Z",
+          "reviewDecision": "REVIEW_REQUIRED"
         },
         {
           "assignees": {
@@ -1752,7 +1763,8 @@
             ]
           },
           "title": "[3.15] gh-151763: Fix crash in `_interpqueues.create` on `MemoryError` (GH-152131)",
-          "updatedAt": "2026-06-25T07:32:30Z"
+          "updatedAt": "2026-06-25T07:32:30Z",
+          "reviewDecision": "REVIEW_REQUIRED"
         },
         {
           "assignees": {
@@ -1889,7 +1901,8 @@
             ]
           },
           "title": "gh-151763: Fix OOM cleanup of initial thread state",
-          "updatedAt": "2026-06-25T07:20:15Z"
+          "updatedAt": "2026-06-25T07:20:15Z",
+          "reviewDecision": "REVIEW_REQUIRED"
         },
         {
           "assignees": {
@@ -2111,7 +2124,8 @@
             ]
           },
           "title": "gh-151763: Fix crash in `_interpqueues.create` on `MemoryError`",
-          "updatedAt": "2026-06-25T07:04:32Z"
+          "updatedAt": "2026-06-25T07:04:32Z",
+          "reviewDecision": "APPROVED"
         },
         {
           "assignees": {
@@ -2479,7 +2493,8 @@
             ]
           },
           "title": "gh-152107: Fix crash when creating a dict item iterator under MemoryError",
-          "updatedAt": "2026-10-05T09:10:19Z"
+          "updatedAt": "2026-10-05T09:10:19Z",
+          "reviewDecision": "APPROVED"
         },
         {
           "assignees": {
@@ -2572,7 +2587,8 @@
             ]
           },
           "title": "[3.15] gh-151763: Fix NULL dereference in `os._path_normpath()` under OOM (GH-151779)",
-          "updatedAt": "2026-06-24T16:25:34Z"
+          "updatedAt": "2026-06-24T16:25:34Z",
+          "reviewDecision": null
         },
         {
           "assignees": {
@@ -2665,7 +2681,8 @@
             ]
           },
           "title": "[3.14] gh-151763: Fix NULL dereference in `os._path_normpath()` under OOM (GH-151779)",
-          "updatedAt": "2026-06-24T16:23:22Z"
+          "updatedAt": "2026-06-24T16:23:22Z",
+          "reviewDecision": null
         },
         {
           "assignees": {
@@ -2767,7 +2784,8 @@
             ]
           },
           "title": "[3.13] gh-151763: Fix NULL dereference in `os._path_normpath()` under OOM (GH-151779)",
-          "updatedAt": "2026-06-24T16:22:29Z"
+          "updatedAt": "2026-06-24T16:22:29Z",
+          "reviewDecision": null
         },
         {
           "assignees": {
@@ -2869,7 +2887,8 @@
             ]
           },
           "title": "[3.14] gh-151763: Fix possible crash on `CodeType` deallocation (GH-152034)",
-          "updatedAt": "2026-06-24T12:11:49Z"
+          "updatedAt": "2026-06-24T12:11:49Z",
+          "reviewDecision": "REVIEW_REQUIRED"
         },
         {
           "assignees": {
@@ -2971,7 +2990,8 @@
             ]
           },
           "title": "[3.15] gh-151763: Fix possible crash on `CodeType` deallocation (GH-152034)",
-          "updatedAt": "2026-06-24T12:17:47Z"
+          "updatedAt": "2026-06-24T12:17:47Z",
+          "reviewDecision": "REVIEW_REQUIRED"
         },
         {
           "assignees": {
@@ -3142,7 +3162,8 @@
             ]
           },
           "title": "gh-151763: Fix possible crash on `CodeType` deallocation",
-          "updatedAt": "2026-06-24T11:47:03Z"
+          "updatedAt": "2026-06-24T11:47:03Z",
+          "reviewDecision": "APPROVED"
         },
         {
           "assignees": {
@@ -3286,7 +3307,8 @@
             ]
           },
           "title": "gh-151763: Fix `_interpreters.capture_exception` crash on memory errors",
-          "updatedAt": "2026-06-23T16:41:58Z"
+          "updatedAt": "2026-06-23T16:41:58Z",
+          "reviewDecision": "REVIEW_REQUIRED"
         },
         {
           "assignees": {
@@ -3562,7 +3584,8 @@
             ]
           },
           "title": "gh-151763: Fix OOM-0013 crash when the parser or compiler fails to allocate",
-          "updatedAt": "2026-07-02T01:51:04Z"
+          "updatedAt": "2026-07-02T01:51:04Z",
+          "reviewDecision": "REVIEW_REQUIRED"
         },
         {
           "assignees": {
@@ -3802,7 +3825,8 @@
             ]
           },
           "title": "gh-151763: Fix double decref in _PyPegen_raise_error_known_location()",
-          "updatedAt": "2026-09-23T06:10:49Z"
+          "updatedAt": "2026-09-23T06:10:49Z",
+          "reviewDecision": "REVIEW_REQUIRED"
         },
         {
           "assignees": {
@@ -3964,7 +3988,8 @@
             ]
           },
           "title": "gh-151763: Fix OOM-0014 crash in _interpchannels._channel_id",
-          "updatedAt": "2026-09-23T00:16:26Z"
+          "updatedAt": "2026-09-23T00:16:26Z",
+          "reviewDecision": "REVIEW_REQUIRED"
         }
       ],
       "rateLimit": {
@@ -3976,7 +4001,7 @@
       }
     }
   },
-  "query": "query FetchTreePullRequests($ids: [ID!]!) { nodes(ids: $ids) { ... on PullRequest { number title state isDraft updatedAt additions deletions changedFiles baseRefName body mergeCommit { oid } baseRefOid headRefOid mergeable repository { nameWithOwner defaultBranchRef { name } } closingIssuesReferences(first: 100) { nodes { number repository { nameWithOwner } } } author { login } assignees(first: 20) { nodes { login } } labels(first: 100) { nodes { name } } reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { login } ... on Bot { login } } } } latestReviews(first: 100) { nodes { author { login } state } } lastCommit: commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } commits(first: 100) { totalCount nodes { commit { message parents { totalCount } committer { user { login } } } } } timelineItems(last: 50, itemTypes: [PULL_REQUEST_COMMIT, ISSUE_COMMENT, PULL_REQUEST_REVIEW, READY_FOR_REVIEW_EVENT, HEAD_REF_FORCE_PUSHED_EVENT, MENTIONED_EVENT, REVIEW_REQUESTED_EVENT, ASSIGNED_EVENT]) { nodes { __typename ... on PullRequestCommit { commit { committedDate author { name user { login } } committer { name user { login } } } } ... on IssueComment { createdAt author { __typename login } bodyText } ... on PullRequestReview { submittedAt author { __typename login } } ... on ReadyForReviewEvent { createdAt actor { __typename login } } ... on HeadRefForcePushedEvent { createdAt actor { __typename login } } ... on MentionedEvent { createdAt actor { __typename login } } ... on ReviewRequestedEvent { createdAt requestedReviewer { ... on User { login } ... on Bot { login } } } ... on AssignedEvent { createdAt assignee { ... on User { login } ... on Bot { login } } } } } } } rateLimit { cost limit used remaining resetAt } }",
+  "query": "query FetchTreePullRequests($ids: [ID!]!) { nodes(ids: $ids) { ... on PullRequest { number title state isDraft updatedAt additions deletions changedFiles baseRefName body mergeCommit { oid } baseRefOid headRefOid mergeable repository { nameWithOwner defaultBranchRef { name } } closingIssuesReferences(first: 100) { nodes { number repository { nameWithOwner } } } author { login } assignees(first: 20) { nodes { login } } labels(first: 100) { nodes { name } } reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { login } ... on Bot { login } } } } latestReviews(first: 100) { nodes { author { login } state } } reviewDecision lastCommit: commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } commits(first: 100) { totalCount nodes { commit { message parents { totalCount } committer { user { login } } } } } timelineItems(last: 50, itemTypes: [PULL_REQUEST_COMMIT, ISSUE_COMMENT, PULL_REQUEST_REVIEW, READY_FOR_REVIEW_EVENT, HEAD_REF_FORCE_PUSHED_EVENT, MENTIONED_EVENT, REVIEW_REQUESTED_EVENT, ASSIGNED_EVENT]) { nodes { __typename ... on PullRequestCommit { commit { committedDate author { name user { login } } committer { name user { login } } } } ... on IssueComment { createdAt author { __typename login } bodyText } ... on PullRequestReview { submittedAt author { __typename login } } ... on ReadyForReviewEvent { createdAt actor { __typename login } } ... on HeadRefForcePushedEvent { createdAt actor { __typename login } } ... on MentionedEvent { createdAt actor { __typename login } } ... on ReviewRequestedEvent { createdAt requestedReviewer { ... on User { login } ... on Bot { login } } } ... on AssignedEvent { createdAt assignee { ... on User { login } ... on Bot { login } } } } } } } rateLimit { cost limit used remaining resetAt } }",
   "reset": 1794168674,
   "status": 200
 }

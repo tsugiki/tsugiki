@@ -7,16 +7,18 @@ use rusqlite::{OptionalExtension, Row, Transaction, named_params};
 use time::OffsetDateTime;
 
 use super::Connection;
-use super::columns::{NodeColumn, UnixTime};
+use super::columns::{Items, NodeColumn, Numbers, UnixTime};
 use super::{activity, issue_content, pull_requests, sync_state, unsent};
 use crate::facts::CommitSha;
 use crate::facts::issue_content::Comment;
 use crate::facts::pull_request_content::{
     AcceptedReviewWrite, DiffHunk, DraftLineCheck, Opening, PullRequestContent, Review, Side,
-    Subject, Submission, ThreadComment, ThreadId, ThreadLine, ThreadPermissions, ThreadState,
-    Viewed, ViewedSnapshot,
+    Subject, Submission, SubmittedReview, ThreadComment, ThreadId, ThreadLine, ThreadPermissions,
+    ThreadState, Viewed, ViewedSnapshot,
 };
-use crate::facts::pull_requests::{MergeObservation, PrHead, ReviewState, ReviewedCommit};
+use crate::facts::pull_requests::{
+    MergeObservation, PrHead, PullRequestFacts, ReviewState, ReviewedCommit,
+};
 use crate::facts::unsent::{UnsentPlace, UnsentRevision};
 use crate::repository::RepositoryName;
 
@@ -239,6 +241,8 @@ pub(super) fn save(
     let transaction = connection.transaction()?;
     let reviewed_before = reviewed_commit(&transaction, repository, number)?;
     issue_content::save_in(&transaction, repository, number, &content.conversation)?;
+    let pending_review_id = content.pending_review_id.as_ref();
+    issue_content::save_pending_review_id(&transaction, repository, number, pending_review_id)?;
     save_reviews_in(&transaction, repository, number, content)?;
     let kept = match &content.head {
         Some(commit) => head_kept(&transaction, repository, number, (commit, updated_at))?,
@@ -390,6 +394,34 @@ fn place_submitted_thread(
     content.reviews.sort_by_key(|review| review.submitted_at);
 }
 
+/// Places the threads `threads` the user's Pending review started under one new Review in `state`
+/// (#402), as GitHub shows the submitted review. Nothing, when there are none.
+fn place_submitted_review(
+    content: &mut PullRequestContent,
+    threads: Vec<ThreadLine>,
+    submitted: &SubmittedReview,
+    head: Option<&CommitSha>,
+) {
+    if threads.is_empty() {
+        return;
+    }
+    let author = threads
+        .first()
+        .and_then(|thread| thread.comments.first())
+        .and_then(|comment| comment.comment.author.clone());
+    content.reviews.push(Review {
+        id: submitted.database_id,
+        author,
+        state: submitted.state,
+        commit: head.cloned(),
+        submitted_at: submitted.submitted_at,
+        body_html: String::new(),
+        hidden: None,
+        threads,
+    });
+    content.reviews.sort_by_key(|review| review.submitted_at);
+}
+
 /// Applies GitHub's accepted reply `comment` to `thread`, replacing the cached comment with its GitHub
 /// identity or keeping the first 100 cached comments and counting a submitted reply once.
 fn apply_reply(thread: &mut ThreadLine, comment: &ThreadComment) {
@@ -436,6 +468,82 @@ fn submission_of(thread: &mut ThreadLine) {
         }
     }
     thread.replies = thread.replies.saturating_add(revealed);
+}
+
+/// The outcome of saving a confirmed Submit in the store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum SubmittedSaved {
+    Saved(ConversationSaved),
+    NoContent,
+    /// The store holds a newer read of the PR than the Submit's facts, so saving them would keep the
+    /// stale review facts while clearing the summary (#402). Nothing commits.
+    StaleFacts,
+}
+
+/// Commits a confirmed Submit of the user's Pending review (#402): the PR's facts as GitHub's answer gave
+/// them, the cached pending threads now submitted under a Review in the submitted state, the cleared
+/// Submit summary revision and Sending record, and Last seen advanced to `seen_at`, in one transaction.
+/// The queued read of the PR's Conversation brings any draft GitHub added meanwhile and the Review's
+/// summary body.
+pub(super) fn save_submitted(
+    connection: &mut Connection,
+    (repository, number): (&RepositoryName, u32),
+    submitted: &SubmittedReview,
+    (place, revision, seen_at): (&UnsentPlace, Option<UnsentRevision>, OffsetDateTime),
+) -> rusqlite::Result<SubmittedSaved> {
+    let transaction = connection.transaction()?;
+    let Some(mut content) = read(&transaction, repository, number)? else {
+        return Ok(SubmittedSaved::NoContent);
+    };
+    // A newer synced read wins over a lagging answer's facts, as everywhere (`save_in` keeps it). Refuse
+    // the whole save then, rather than moving the threads and clearing the summary while the review
+    // facts stay stale: the Sending record stays, and the next read settles it.
+    let asked = Numbers::of(std::iter::once(number));
+    let held = pull_requests::read(&transaction, repository, Items::Numbered(&asked))?;
+    if held
+        .first()
+        .is_some_and(|held| held.updated_at > submitted.facts.updated_at)
+    {
+        return Ok(SubmittedSaved::StaleFacts);
+    }
+    let facts: &[PullRequestFacts] = std::slice::from_ref(&submitted.facts);
+    let events = std::slice::from_ref(&submitted.activity);
+    let saving = (facts, pull_requests::FirstSave::Loaded);
+    pull_requests::save_in(&transaction, repository, saving, events)?;
+    let reviewed_before = reviewed_commit(&transaction, repository, number)?;
+    // The head the submitted Review covered: the PR facts' head, or the cached Conversation's. A
+    // Conversation naming none keeps none, as `save` does.
+    let head = submitted
+        .facts
+        .head
+        .clone()
+        .or_else(|| content.head.clone());
+    for thread in &mut content.pending {
+        submission_of(thread);
+        thread.action = thread.permissions.action(thread.resolution);
+    }
+    let threads = std::mem::take(&mut content.pending);
+    place_submitted_review(&mut content, threads, submitted, head.as_ref());
+    content.pending_review_id = None;
+    let kept = match &head {
+        Some(head) => {
+            let updated_at = submitted.facts.updated_at;
+            head_kept(&transaction, repository, number, (head, updated_at))?
+        }
+        None => HeadKept::Unnamed,
+    };
+    let reviewed_moved = reviewed_commit(&transaction, repository, number)? != reviewed_before;
+    save_reviews_in(&transaction, repository, number, &content)?;
+    issue_content::save_pending_review_id(&transaction, repository, number, None)?;
+    if let Some(revision) = revision {
+        unsent::clear_accepted(&transaction, repository, place, revision)?;
+    }
+    activity::seen_by_write_in(&transaction, repository, number, seen_at)?;
+    transaction.commit()?;
+    Ok(SubmittedSaved::Saved(ConversationSaved {
+        head: kept,
+        reviewed_moved,
+    }))
 }
 
 /// Commits GitHub's accepted review thread write, clears the matching Unsent text revision and advances Last
@@ -852,7 +960,7 @@ pub(super) fn read(
     repository: &RepositoryName,
     number: u32,
 ) -> rusqlite::Result<Option<PullRequestContent>> {
-    let Some((conversation, earlier_reviews, head)) =
+    let Some((conversation, earlier_reviews, head, pending_review_id)) =
         issue_content::read_for_pull_request(connection, repository, number)?
     else {
         return Ok(None);
@@ -893,6 +1001,7 @@ pub(super) fn read(
         earlier_reviews,
         head,
         pending,
+        pending_review_id,
     }))
 }
 

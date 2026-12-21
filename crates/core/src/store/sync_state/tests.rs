@@ -126,6 +126,7 @@ fn no_conversation() -> PullRequestContent {
         earlier_reviews: 0,
         head: None,
         pending: vec![],
+        pending_review_id: None,
     }
 }
 

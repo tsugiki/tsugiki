@@ -428,7 +428,8 @@
             ]
           },
           "title": "Add ASYNC_CALL_* superinstructions for awaited calls to coroutine functions",
-          "updatedAt": "2026-11-08T19:55:20Z"
+          "updatedAt": "2026-11-08T19:55:20Z",
+          "reviewDecision": null
         },
         {
           "assignees": {
@@ -559,7 +560,8 @@
             ]
           },
           "title": "gh-161145: Test more bytes simultaneously in find_first_nonascii",
-          "updatedAt": "2026-11-08T19:55:19Z"
+          "updatedAt": "2026-11-08T19:55:19Z",
+          "reviewDecision": null
         },
         {
           "assignees": {
@@ -764,7 +766,8 @@
             ]
           },
           "title": "gh-161635: Add PyList_AsTupleAndClear() function",
-          "updatedAt": "2026-11-08T19:53:39Z"
+          "updatedAt": "2026-11-08T19:53:39Z",
+          "reviewDecision": "REVIEW_REQUIRED"
         },
         {
           "assignees": {
@@ -900,7 +903,8 @@
             ]
           },
           "title": "gh-87613: Use AC VC for io.BytesIO",
-          "updatedAt": "2026-11-08T19:45:48Z"
+          "updatedAt": "2026-11-08T19:45:48Z",
+          "reviewDecision": "APPROVED"
         },
         {
           "assignees": {
@@ -1015,7 +1019,8 @@
             ]
           },
           "title": "[3.15] gh-161625: Fix compiler warnings in _remote_debugging (GH-161626)",
-          "updatedAt": "2026-11-08T19:42:11Z"
+          "updatedAt": "2026-11-08T19:42:11Z",
+          "reviewDecision": "REVIEW_REQUIRED"
         },
         {
           "assignees": {
@@ -1121,7 +1126,8 @@
             ]
           },
           "title": "gh-161625: Fix compiler warnings in 32-bit mode",
-          "updatedAt": "2026-11-08T19:38:01Z"
+          "updatedAt": "2026-11-08T19:38:01Z",
+          "reviewDecision": "REVIEW_REQUIRED"
         },
         {
           "assignees": {
@@ -1229,7 +1235,8 @@
             ]
           },
           "title": "gh-125174: Remove internal macro _Py_IsImmortalLoose()",
-          "updatedAt": "2026-11-08T19:37:42Z"
+          "updatedAt": "2026-11-08T19:37:42Z",
+          "reviewDecision": "APPROVED"
         },
         {
           "assignees": {
@@ -1474,7 +1481,8 @@
             ]
           },
           "title": "gh-161617: Fix `test_clinic`, `test_tools`, `test_generated_cases` with lazy imports",
-          "updatedAt": "2026-11-08T19:15:16Z"
+          "updatedAt": "2026-11-08T19:15:16Z",
+          "reviewDecision": "REVIEW_REQUIRED"
         },
         {
           "assignees": {
@@ -1609,7 +1617,8 @@
             ]
           },
           "title": "gh-159452: Run the regen-configure container as the invoking user",
-          "updatedAt": "2026-11-08T19:13:14Z"
+          "updatedAt": "2026-11-08T19:13:14Z",
+          "reviewDecision": "CHANGES_REQUESTED"
         },
         {
           "assignees": {
@@ -2400,7 +2409,8 @@
             ]
           },
           "title": "gh-122901: Speed up `str` creation from non-ASCII data with a branch-free `find_max_char()`",
-          "updatedAt": "2026-11-08T19:09:58Z"
+          "updatedAt": "2026-11-08T19:09:58Z",
+          "reviewDecision": "APPROVED"
         }
       ],
       "rateLimit": {
@@ -2412,7 +2422,7 @@
       }
     }
   },
-  "query": "query FetchChangedPullRequests($ids: [ID!]!) { nodes(ids: $ids) { ... on PullRequest { number title state isDraft updatedAt additions deletions changedFiles baseRefName body mergeCommit { oid } baseRefOid headRefOid mergeable repository { nameWithOwner defaultBranchRef { name } } closingIssuesReferences(first: 100) { nodes { number repository { nameWithOwner } } } author { login } assignees(first: 20) { nodes { login } } labels(first: 100) { nodes { name } } reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { login } ... on Bot { login } } } } latestReviews(first: 100) { nodes { author { login } state } } lastCommit: commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } commits(first: 100) { totalCount nodes { commit { message parents { totalCount } committer { user { login } } } } } timelineItems(last: 50, itemTypes: [PULL_REQUEST_COMMIT, ISSUE_COMMENT, PULL_REQUEST_REVIEW, READY_FOR_REVIEW_EVENT, HEAD_REF_FORCE_PUSHED_EVENT, MENTIONED_EVENT, REVIEW_REQUESTED_EVENT, ASSIGNED_EVENT]) { nodes { __typename ... on PullRequestCommit { commit { committedDate author { name user { login } } committer { name user { login } } } } ... on IssueComment { createdAt author { __typename login } bodyText } ... on PullRequestReview { submittedAt author { __typename login } } ... on ReadyForReviewEvent { createdAt actor { __typename login } } ... on HeadRefForcePushedEvent { createdAt actor { __typename login } } ... on MentionedEvent { createdAt actor { __typename login } } ... on ReviewRequestedEvent { createdAt requestedReviewer { ... on User { login } ... on Bot { login } } } ... on AssignedEvent { createdAt assignee { ... on User { login } ... on Bot { login } } } } } } } rateLimit { cost limit used remaining resetAt } }",
+  "query": "query FetchChangedPullRequests($ids: [ID!]!) { nodes(ids: $ids) { ... on PullRequest { number title state isDraft updatedAt additions deletions changedFiles baseRefName body mergeCommit { oid } baseRefOid headRefOid mergeable repository { nameWithOwner defaultBranchRef { name } } closingIssuesReferences(first: 100) { nodes { number repository { nameWithOwner } } } author { login } assignees(first: 20) { nodes { login } } labels(first: 100) { nodes { name } } reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { login } ... on Bot { login } } } } latestReviews(first: 100) { nodes { author { login } state } } reviewDecision lastCommit: commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } commits(first: 100) { totalCount nodes { commit { message parents { totalCount } committer { user { login } } } } } timelineItems(last: 50, itemTypes: [PULL_REQUEST_COMMIT, ISSUE_COMMENT, PULL_REQUEST_REVIEW, READY_FOR_REVIEW_EVENT, HEAD_REF_FORCE_PUSHED_EVENT, MENTIONED_EVENT, REVIEW_REQUESTED_EVENT, ASSIGNED_EVENT]) { nodes { __typename ... on PullRequestCommit { commit { committedDate author { name user { login } } committer { name user { login } } } } ... on IssueComment { createdAt author { __typename login } bodyText } ... on PullRequestReview { submittedAt author { __typename login } } ... on ReadyForReviewEvent { createdAt actor { __typename login } } ... on HeadRefForcePushedEvent { createdAt actor { __typename login } } ... on MentionedEvent { createdAt actor { __typename login } } ... on ReviewRequestedEvent { createdAt requestedReviewer { ... on User { login } ... on Bot { login } } } ... on AssignedEvent { createdAt assignee { ... on User { login } ... on Bot { login } } } } } } } rateLimit { cost limit used remaining resetAt } }",
   "reset": 1794168674,
   "status": 200
 }

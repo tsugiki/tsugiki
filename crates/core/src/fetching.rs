@@ -23,7 +23,7 @@ use crate::facts::patch_ids::PatchesOf;
 use crate::facts::pull_request_content::{
     NewThreadTarget, ThreadAction, ThreadId, ThreadLine, ViewedAction,
 };
-use crate::facts::pull_requests::{HeadInMirror, PrHead, ReviewedCommit};
+use crate::facts::pull_requests::{HeadInMirror, PrHead, ReviewedCommit, SubmitEvent};
 pub use crate::facts::unsent::CloseAction;
 use crate::facts::unsent::UnsentRevision;
 use crate::filters::FilterQuery;
@@ -121,6 +121,12 @@ pub(crate) enum WriteAction {
         thread: ThreadId,
         body: String,
         revision: UnsentRevision,
+    },
+    /// A Submit of the user's Pending review on a PR, with its summary text and Unsent revision (#402).
+    Submit {
+        event: SubmitEvent,
+        body: Option<String>,
+        revision: Option<UnsentRevision>,
     },
 }
 
@@ -978,6 +984,33 @@ impl Fetching {
             (
                 WriteAction::Reply {
                     thread,
+                    body,
+                    revision,
+                },
+                sent_at,
+            ),
+            checking,
+        )
+    }
+
+    /// Submits the user's Pending review on PR `item` as `event` with an optional summary `body` (#402).
+    /// `revision` is the Submit summary's Unsent revision, or nothing when no summary was sent.
+    pub(crate) fn submit_review(
+        &self,
+        item: (RepositoryName, u32),
+        (event, body, revision, sent_at): (
+            SubmitEvent,
+            Option<String>,
+            Option<UnsentRevision>,
+            OffsetDateTime,
+        ),
+        checking: Option<Box<dyn FnOnce() + Send>>,
+    ) -> Result<(), Error> {
+        self.write_item(
+            item,
+            (
+                WriteAction::Submit {
+                    event,
                     body,
                     revision,
                 },

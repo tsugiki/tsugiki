@@ -1468,3 +1468,23 @@ fn keeping_a_prs_conversation_also_keeps_its_checks() {
     assert_eq!(db.reader.pull_request_checks(&cpython(), 7).unwrap(), None);
     db.close();
 }
+
+#[test]
+fn standing_no_author_changes_no_latest_review() {
+    let mut facts = crate::testing::pr_facts(7);
+    facts.latest_reviews = vec![crate::facts::pull_requests::LatestReview {
+        author: Login::new("someone"),
+        state: crate::facts::pull_requests::ReviewState::Commented,
+    }];
+    stand_latest_review(
+        &mut facts,
+        None,
+        crate::facts::pull_requests::ReviewState::Approved,
+    );
+    assert_eq!(facts.latest_reviews.len(), 1);
+    assert_eq!(
+        facts.latest_reviews[0].state,
+        crate::facts::pull_requests::ReviewState::Commented,
+        "no author is known, so nothing stands"
+    );
+}

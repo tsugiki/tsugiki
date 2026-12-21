@@ -49,6 +49,11 @@ pub enum Asking {
         repository: RepositoryName,
         number: u32,
     },
+    /// The user's Pending review being submitted on a PR (#402).
+    Submit {
+        repository: RepositoryName,
+        number: u32,
+    },
     /// A file's Viewed mark of a PR that the user asked to change (#583).
     Viewed {
         repository: RepositoryName,

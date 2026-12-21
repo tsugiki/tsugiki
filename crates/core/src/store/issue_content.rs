@@ -46,6 +46,11 @@ pub(super) const OPENED: &str = "ALTER TABLE issue_content ADD COLUMN opened_at 
 /// it until the next read (#914).
 pub(super) const NODE_IDS: &str = "ALTER TABLE issue_content ADD COLUMN node_id TEXT;";
 
+/// Adds GitHub's ID of the user's Pending review on each PR, which Submit names (#402). A read kept from
+/// before this step lacks it until the next read.
+pub(super) const PENDING_REVIEW_ID: &str =
+    "ALTER TABLE issue_content ADD COLUMN pending_review_id TEXT;";
+
 /// Adds the events the Issue view shows and the count of older ones GitHub holds (#1067). A read kept from
 /// before this step shows none until the next read.
 pub(super) const EVENTS: &str = "
@@ -172,6 +177,27 @@ fn save_body(
         .map(drop)
 }
 
+/// Keeps `pending_review_id`, GitHub's ID of the user's Pending review on PR `number`, until the next read
+/// replaces it (#402).
+pub(super) fn save_pending_review_id(
+    connection: &Connection,
+    repository: &RepositoryName,
+    number: u32,
+    pending_review_id: Option<&NodeId>,
+) -> rusqlite::Result<()> {
+    connection
+        .execute(
+            "UPDATE issue_content SET pending_review_id = :pending_review_id
+             WHERE repository = :repository AND number = :number",
+            named_params! {
+                ":repository": repository,
+                ":number": number,
+                ":pending_review_id": pending_review_id.cloned().map(NodeColumn),
+            },
+        )
+        .map(drop)
+}
+
 fn forget_comments(
     connection: &Connection,
     repository: &RepositoryName,
@@ -262,7 +288,8 @@ fn event_in(row: &Row<'_>) -> rusqlite::Result<IssueEvent> {
 }
 
 const SELECT_BODY: &str =
-    "SELECT node_id, body_html, earlier_comments, earlier_events, opened_at, earlier_reviews, head_sha
+    "SELECT node_id, body_html, earlier_comments, earlier_events, opened_at, earlier_reviews, head_sha, \
+     pending_review_id
      FROM issue_content WHERE repository = :repository AND number = :number";
 const SELECT_COMMENTS: &str =
     "SELECT database_id, author, created_at, body_html, hidden FROM issue_comments
@@ -305,13 +332,18 @@ fn read_details(
     Ok(())
 }
 
-/// The content kept for item `number`, with the count of older Reviews and the head its thread lines count
-/// in from the same row (#206). Nothing, until Tsugiki has read it once.
+/// The content kept for item `number`, with the count of older Reviews, the head its thread lines count
+/// in, and GitHub's ID of the user's Pending review on it, from the same row (#206, #402). Nothing, until
+/// Tsugiki has read it once.
+/// One content row with the count of older Reviews, the head its thread lines count in, and GitHub's
+/// ID of the user's Pending review on it (#206, #402).
+type ContentRow = (IssueContent, u32, Option<CommitSha>, Option<NodeId>);
+
 fn content_in(
     connection: &Connection,
     repository: &RepositoryName,
     number: u32,
-) -> rusqlite::Result<Option<(IssueContent, u32, Option<CommitSha>)>> {
+) -> rusqlite::Result<Option<ContentRow>> {
     let asked = named_params! { ":repository": repository, ":number": number };
     let mut statement = connection.prepare(SELECT_BODY)?;
     let mut found = statement.query(asked)?;
@@ -320,9 +352,15 @@ fn content_in(
     };
     let earlier_reviews = row.get("earlier_reviews")?;
     let head = row.get("head_sha")?;
+    let pending_review_id: Option<NodeColumn> = row.get("pending_review_id")?;
     let mut content = body_in(row)?;
     read_details(connection, repository, number, &mut content)?;
-    Ok(Some((content, earlier_reviews, head)))
+    Ok(Some((
+        content,
+        earlier_reviews,
+        head,
+        pending_review_id.map(|NodeColumn(id)| id),
+    )))
 }
 
 /// The content kept for Issue `number`. Nothing, until Tsugiki has read it once.
@@ -331,17 +369,33 @@ pub(super) fn read(
     repository: &RepositoryName,
     number: u32,
 ) -> rusqlite::Result<Option<IssueContent>> {
-    Ok(content_in(connection, repository, number)?.map(|(content, _, _)| content))
+    Ok(content_in(connection, repository, number)?.map(|(content, _, _, _)| content))
 }
 
-/// The content kept for PR `number`, with the count of older Reviews and the head its thread lines count
-/// in, from one read of the row (#206).
+/// The content kept for PR `number`, with the count of older Reviews, the head its thread lines count
+/// in, and GitHub's ID of the user's Pending review on it, from one read of the row (#206, #402).
 pub(super) fn read_for_pull_request(
     connection: &Connection,
     repository: &RepositoryName,
     number: u32,
-) -> rusqlite::Result<Option<(IssueContent, u32, Option<CommitSha>)>> {
+) -> rusqlite::Result<Option<ContentRow>> {
     content_in(connection, repository, number)
+}
+
+/// GitHub's ID of the user's Pending review on PR `number` of `repository`, from its last read (#402).
+/// Nothing, before Tsugiki has read it, or for a read kept from before Tsugiki asked for it.
+pub(super) fn pending_review_id(
+    connection: &Connection,
+    repository: &RepositoryName,
+    number: u32,
+) -> rusqlite::Result<Option<NodeId>> {
+    let query = "SELECT pending_review_id FROM issue_content
+                 WHERE repository = :repository AND number = :number";
+    let asked = named_params! { ":repository": repository, ":number": number };
+    let found: Option<Option<NodeColumn>> = connection
+        .query_row(query, asked, |row| row.get(0))
+        .optional()?;
+    Ok(found.flatten().map(|NodeColumn(id)| id))
 }
 
 /// GitHub's ID of Issue or PR `number` of `repository`, from its last read. Nothing, before Tsugiki has read

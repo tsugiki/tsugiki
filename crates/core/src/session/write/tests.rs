@@ -898,3 +898,162 @@ fn non_permission_write_failures_and_non_fine_grained_tokens_create_no_read_only
     assert_eq!(changes.try_iter().count(), 0);
     db.close();
 }
+
+/// The fixture PR as a read answers it with the user's Pending review open (#402).
+fn fixture_pr_pending() -> Value {
+    pr_content(&json!({
+        "reviews": {
+            "totalCount": 2,
+            "nodes": [
+                {
+                    "id": "R_submitted",
+                    "author": { "login": "octocat" },
+                    "state": "COMMENTED",
+                    "submittedAt": "2026-11-01T09:00:00Z",
+                    "bodyHTML": "<p>Notes</p>",
+                    "isMinimized": false,
+                    "minimizedReason": null,
+                    "commit": { "oid": "0123abcdef" },
+                },
+                {
+                    "id": "R_pending",
+                    "author": { "login": "octocat" },
+                    "state": "PENDING",
+                    "submittedAt": null,
+                    "bodyHTML": "",
+                    "isMinimized": false,
+                    "minimizedReason": null,
+                    "commit": null,
+                },
+            ],
+        },
+        "reviewThreads": { "nodes": [{
+            "id": "PRRT_fixture",
+            "path": "test-fixture.txt",
+            "line": 1,
+            "originalLine": 1,
+            "diffSide": "RIGHT",
+            "subjectType": "LINE",
+            "isResolved": false,
+            "viewerCanResolve": true,
+            "viewerCanUnresolve": false,
+            "isOutdated": false,
+            "comments": {
+                "totalCount": 1,
+                "nodes": [{
+                    "fullDatabaseId": "91",
+                    "state": "PENDING",
+                    "pullRequestReview": { "id": "R_pending", "state": "PENDING" },
+                    "author": { "login": "octocat" },
+                    "createdAt": "2026-11-01T09:00:00Z",
+                    "bodyHTML": "<p>Hello</p>",
+                    "bodyText": "Hello",
+                    "isMinimized": false,
+                    "minimizedReason": null,
+                    "diffHunk": "@@ -0,0 +1 @@\n+Hello",
+                }],
+            },
+        }] },
+    }))
+}
+
+fn submitted_answer(state: &str) -> Result<Reply, Unreachable> {
+    answer(
+        json!({ "submitPullRequestReview": { "pullRequestReview": {
+            "id": "R_pending",
+            "fullDatabaseId": "77",
+            "submittedAt": "2026-11-04T10:00:00Z",
+            "state": state,
+            "pullRequest": {
+                "__typename": "PullRequest",
+                "number": 1173,
+                "title": "gh-1: Fix it",
+                "state": "OPEN",
+                "isDraft": false,
+                "updatedAt": "2026-11-04T10:00:00Z",
+                "baseRefName": "main",
+                "body": "",
+                "repository": {
+                    "nameWithOwner": "tsugiki/tsugiki",
+                    "defaultBranchRef": { "name": "main" },
+                },
+                "closingIssuesReferences": { "nodes": [] },
+                "author": { "login": "some-author" },
+                "assignees": { "nodes": [] },
+                "labels": { "nodes": [] },
+                "reviewRequests": { "nodes": [] },
+                "latestReviews": { "nodes": [
+                    { "author": { "login": "octocat" }, "state": state },
+                ] },
+                "reviewDecision": "APPROVED",
+                "lastCommit": { "nodes": [] },
+                "mergeCommit": null,
+                "baseRefOid": "0123456789abcdef0123456789abcdef01234567",
+                "headRefOid": VIEWED_HEAD,
+                "commits": { "totalCount": 0, "nodes": [] },
+                "timelineItems": { "nodes": [] },
+            },
+        } } }),
+        RATE_LIMIT,
+    )
+}
+
+#[test]
+fn the_recording_path_submits_a_fixture_pending_review() {
+    let folder = crate::testing::temp_path("record-fixture-submit");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (transport, asked) = Scripted::new(vec![
+        pull_request_answer(fixture_pr_pending(), RATE_LIMIT),
+        submitted_answer("APPROVED"),
+    ]);
+    record_fixture_submit(
+        &github(transport),
+        &folder.join("store.db"),
+        (crate::facts::pull_requests::SubmitEvent::Approve, None),
+    )
+    .unwrap();
+    let (read, variables) = asked.recv().unwrap();
+    assert_eq!(read, "FetchPullRequestContent");
+    assert_eq!(variables["number"], 1173);
+    let (write, variables) = asked.recv().unwrap();
+    assert_eq!(write, "SubmitPullRequestReview");
+    assert_eq!(
+        variables,
+        json!({ "input": {
+            "pullRequestId": "PR_1",
+            "pullRequestReviewId": "R_pending",
+            "event": "APPROVE",
+        } })
+    );
+}
+
+#[test]
+fn the_submit_recorder_reports_a_refused_write_and_a_missing_pending_review() {
+    let folder = crate::testing::temp_path("record-fixture-submit-refused");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (refused, _) = Scripted::new(vec![
+        pull_request_answer(fixture_pr_pending(), RATE_LIMIT),
+        replied(403, "Forbidden"),
+    ]);
+    let result = record_fixture_submit(
+        &github(refused),
+        &folder.join("refused.db"),
+        (
+            crate::facts::pull_requests::SubmitEvent::Comment,
+            Some("A note"),
+        ),
+    );
+    assert_eq!(result.unwrap_err().kind, ErrorKind::WriteRefused);
+
+    let (no_pending, _) = Scripted::new(vec![pull_request_answer(
+        pr_content(&json!({})),
+        RATE_LIMIT,
+    )]);
+    let problem = record_fixture_submit(
+        &github(no_pending),
+        &folder.join("no-pending.db"),
+        (crate::facts::pull_requests::SubmitEvent::Approve, None),
+    )
+    .unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::Conflict);
+}

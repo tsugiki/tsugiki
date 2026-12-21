@@ -82,6 +82,7 @@ fn seeded_thread(
         earlier_reviews: 0,
         head: None,
         pending: Vec::new(),
+        pending_review_id: None,
     };
     if pending {
         content.pending.push(thread);

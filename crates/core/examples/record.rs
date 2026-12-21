@@ -16,7 +16,7 @@ use time::{Duration, OffsetDateTime};
 use tsugiki_core::error::Error;
 use tsugiki_core::facts::issues::ListedPr;
 use tsugiki_core::facts::pull_request_content::{NewThreadStart, NewThreadTarget, Side};
-use tsugiki_core::facts::pull_requests::NodeId;
+use tsugiki_core::facts::pull_requests::{NodeId, SubmitEvent};
 use tsugiki_core::filters::Filter;
 use tsugiki_core::github::GitHub;
 use tsugiki_core::github::filters::{FilterHitKind, FilterSearch};
@@ -58,6 +58,11 @@ fn main() {
     let writes = std::env::args().nth(1);
     if writes.as_deref() == Some("review-threads") {
         record_review_threads(&fixtures, &scout);
+        println!("Recorded to {}", fixtures.display());
+        return;
+    }
+    if writes.as_deref() == Some("submit-review") {
+        record_submit_review(&fixtures, &scout);
         println!("Recorded to {}", fixtures.display());
         return;
     }
@@ -194,6 +199,58 @@ fn record_review_threads(fixtures: &Path, scout: &GitHub) {
         "Fixture reply joining the pending review.",
     )
     .expect("reply in the pending review on the write fixture PR");
+}
+
+/// Records a Submit of the fixture PR's Pending review for each choice (#402). Recording starts a
+/// Pending review on github.com, or with the draft threads `record-review-threads` left there; each
+/// submit consumes it, so start a new one (a thread write) between recordings, which this command's
+/// output says when none is there.
+fn record_submit_review(fixtures: &Path, scout: &GitHub) {
+    let viewer = scout.viewer().expect("ask GitHub who the user is");
+    let github = |scenario: &str| {
+        let recorder = Recorder::writes_only(
+            Box::new(Https::new()),
+            fixtures.join("pr-1173").join(scenario),
+            viewer.login.as_str(),
+        );
+        GitHub::new(
+            Box::new(recorder),
+            read_token(TokenFrom::LIVE).expect("read the token"),
+        )
+    };
+    let db = |scenario: &str| {
+        let scratch = tsugiki_test_git::temp_path(&format!("scratchpad/record-submit-{scenario}"));
+        std::fs::create_dir_all(&scratch).expect("create the recording scratch folder");
+        scratch.join("tsugiki.db")
+    };
+
+    for (scenario, event, body) in [
+        ("submit-approve", SubmitEvent::Approve, None),
+        (
+            "submit-comment",
+            SubmitEvent::Comment,
+            Some("Fixture comment."),
+        ),
+        (
+            "submit-request-changes",
+            SubmitEvent::RequestChanges,
+            Some("Fixture changes requested."),
+        ),
+    ] {
+        match tsugiki_core::session::write::record_fixture_submit(
+            &github(scenario),
+            &db(scenario),
+            (event, body),
+        ) {
+            Ok(()) => println!("Recorded {scenario}"),
+            Err(problem) => {
+                println!(
+                    "Skipped {scenario}: {}. Start a Pending review on the fixture PR first.",
+                    problem.message
+                );
+            }
+        }
+    }
 }
 
 /// Reads the Conversation of a CPython PR, with its Reviews and their threads.

@@ -33,6 +33,11 @@ pub struct PullRequestContent {
     #[serde(skip)]
     #[specta(skip)]
     pub pending: Vec<ThreadLine>,
+    /// GitHub's node ID of the user's Pending review, which Submit names (#402). Nothing until a read
+    /// names it, as for a row kept before Tsugiki kept it.
+    #[serde(skip)]
+    #[specta(skip)]
+    pub pending_review_id: Option<NodeId>,
 }
 
 impl PullRequestContent {
@@ -147,6 +152,25 @@ impl NewThreadTarget {
 pub struct ReviewRef {
     pub id: NodeId,
     pub state: ReviewState,
+}
+
+/// The facts GitHub returned when it accepted a Submit of the user's Pending review (#402): the submitted
+/// Review and the PR's facts as the same answer gave them, which the Store commits in one transaction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubmittedReview {
+    /// The Review's node ID, which the read-back matches on.
+    pub id: NodeId,
+    /// GitHub's number for the Review, which a link names after `#pullrequestreview-`. Nothing, when
+    /// the answer or read that confirms the Submit named none.
+    pub database_id: Option<ReviewId>,
+    /// When GitHub recorded the submission, which the placed Review sorts by. The local submission
+    /// time, when neither the answer nor the read named one.
+    pub submitted_at: OffsetDateTime,
+    pub state: ReviewState,
+    /// The PR's facts, with `review_requests`, `latest_reviews` and `review_decision` as the answer gave
+    /// them.
+    pub facts: crate::facts::pull_requests::PullRequestFacts,
+    pub activity: crate::facts::activity::ItemActivity,
 }
 
 /// The facts GitHub returned when it accepted a review thread write, which the Store commits and #732's

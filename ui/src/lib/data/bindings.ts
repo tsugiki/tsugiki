@@ -385,6 +385,11 @@ export const commands = {
 	postReviewThread: (input: ReviewThreadInput_Deserialize, checking: Channel<boolean>) => typedError<SubmittedAt_Serialize, Error_Serialize>(__TAURI_INVOKE("post_review_thread", { input, checking })),
 	/**  Replies in an existing review thread and waits for GitHub and the Store off the window's thread. */
 	replyToReviewThread: (input: ReviewThreadReplyInput, checking: Channel<boolean>) => typedError<SubmittedAt_Serialize, Error_Serialize>(__TAURI_INVOKE("reply_to_review_thread", { input, checking })),
+	/**
+	 *  Submits the user's Pending review on a PR and waits for GitHub and the Store off the window's
+	 *  thread (#402).
+	 */
+	submitReview: (input: SubmitReviewInput_Deserialize, checking: Channel<boolean>) => typedError<SubmittedAt_Serialize, Error_Serialize>(__TAURI_INVOKE("submit_review", { input, checking })),
 	/**  Closes an Issue or PR and waits for GitHub and the Store off the window's thread. */
 	closeOnGithub: (input: CloseInput_Deserialize, checking: Channel<boolean>) => typedError<null, Error_Serialize>(__TAURI_INVOKE("close_on_github", { input, checking })),
 	/**
@@ -835,6 +840,8 @@ export type Asking =
 { kind: "close"; repository: RepositoryName; number: number } | 
 /**  A review thread write on a PR: a resolve, unresolve, new thread or reply (#399, #400). */
 { kind: "thread"; repository: RepositoryName; number: number } | 
+/**  The user's Pending review being submitted on a PR (#402). */
+{ kind: "submit"; repository: RepositoryName; number: number } | 
 /**  A file's Viewed mark of a PR that the user asked to change (#583). */
 { kind: "viewed"; repository: RepositoryName; number: number } | 
 /**  A search typed in the Inbox, which GitHub answers (#465). */
@@ -4819,6 +4826,33 @@ original: number | null };
  *  until they submit it on github.com.
  */
 export type Submission = "submitted" | "pending";
+
+/**  The three choices a Submit sends the user's **Pending review** as (#402). */
+export type SubmitEvent = 
+/**  Approve the PR. */
+{ kind: "approve" } | 
+/**  Request changes. */
+{ kind: "request_changes" } | 
+/**  Comment. */
+{ kind: "comment" };
+
+export type SubmitReviewInput = SubmitReviewInput_Serialize | SubmitReviewInput_Deserialize;
+
+export type SubmitReviewInput_Deserialize = {
+	repository: RepositoryName,
+	number: number,
+	event: SubmitEvent,
+	body?: string | null,
+	revision?: UnsentRevision | null,
+};
+
+export type SubmitReviewInput_Serialize = {
+	repository: RepositoryName,
+	number: number,
+	event: SubmitEvent,
+	body: string | null,
+	revision: UnsentRevision | null,
+};
 
 /**  The local moment the app accepted a write action, carried across the Comment and close steps (#395). */
 export type SubmittedAt = SubmittedAt_Serialize | SubmittedAt_Deserialize;

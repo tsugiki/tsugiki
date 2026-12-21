@@ -205,6 +205,10 @@ record-file-viewed:
 record-review-threads:
     npm run record -- review-threads
 
+# Record a Submit of the fixture PR's Pending review as Approve, Comment and Request changes
+record-submit-review:
+    npm run record -- submit-review
+
 # Write one draft thread on the dedicated test PR, read it back in the Pending review and delete it
 check-write:
     npm run check-write

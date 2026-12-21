@@ -142,6 +142,11 @@ pub(super) const TOTALS: &str = "
     ALTER TABLE pull_requests ADD COLUMN changed_files INTEGER;
 ";
 
+/// GitHub's `reviewDecision` of each PR, which a Submit's answer gives (#402). A PR stored before this
+/// has none until the next fetch brings it.
+pub(super) const REVIEW_DECISION: &str =
+    "ALTER TABLE pull_requests ADD COLUMN review_decision TEXT;";
+
 /// Results of saving a batch of probed PRs (#1213).
 pub(super) struct ProbedSaved {
     /// PR numbers whose stored facts changed (CI, reviews, review requests, base, or mergeability).
@@ -286,13 +291,13 @@ fn save_pull_request(
         "INSERT INTO pull_requests
                  (repository, number, title, state, is_draft, author, target_branch, ci, updated_at,
                   off_default_description, merge_commit, base, ci_finished_at,
-                  additions, deletions, changed_files)
+                  additions, deletions, changed_files, review_decision)
              VALUES (:repository, :number, :title, :state, :is_draft, :author, :target_branch, :ci,
                      :updated_at, :off_default_description, :merge_commit, :base, CASE
                          WHEN :ci IN ('SUCCESS', 'FAILURE', 'ERROR')
                              AND EXISTS (SELECT 1 FROM first_syncs WHERE repository = :repository)
                          THEN :now END,
-                     :additions, :deletions, :changed_files)
+                     :additions, :deletions, :changed_files, :review_decision)
              ON CONFLICT (repository, number) DO UPDATE SET
                  title = excluded.title,
                  state = excluded.state,
@@ -324,7 +329,10 @@ fn save_pull_request(
                      ELSE COALESCE(excluded.deletions, pull_requests.deletions) END,
                  changed_files = CASE
                      WHEN excluded.updated_at > pull_requests.updated_at THEN excluded.changed_files
-                     ELSE COALESCE(excluded.changed_files, pull_requests.changed_files) END
+                     ELSE COALESCE(excluded.changed_files, pull_requests.changed_files) END,
+                 review_decision = CASE
+                     WHEN excluded.updated_at > pull_requests.updated_at THEN excluded.review_decision
+                     ELSE COALESCE(excluded.review_decision, pull_requests.review_decision) END
              WHERE excluded.updated_at >= pull_requests.updated_at",
         named_params! {
             ":repository": repository,
@@ -343,6 +351,7 @@ fn save_pull_request(
             ":additions": facts.totals.map(|totals| totals.additions),
             ":deletions": facts.totals.map(|totals| totals.deletions),
             ":changed_files": facts.totals.map(|totals| totals.changed_files),
+            ":review_decision": facts.review_decision,
         },
     );
     saved.map(|written| written > 0)
@@ -1014,6 +1023,7 @@ struct PullRequestColumns {
     additions: usize,
     deletions: usize,
     changed_files: usize,
+    review_decision: usize,
 }
 
 impl PullRequestColumns {
@@ -1037,6 +1047,7 @@ impl PullRequestColumns {
             additions: statement.column_index("additions")?,
             deletions: statement.column_index("deletions")?,
             changed_files: statement.column_index("changed_files")?,
+            review_decision: statement.column_index("review_decision")?,
         })
     }
 }
@@ -1098,7 +1109,7 @@ pub(super) fn read(
         "SELECT number, title, state, is_draft, author, target_branch, ci, updated_at,
                 off_default_description, merge_commit, base, head,
                 mergeable, mergeable_head, mergeable_base,
-                additions, deletions, changed_files
+                additions, deletions, changed_files, review_decision
          FROM pull_requests
          WHERE repository = :repository {condition}
          ORDER BY +updated_at DESC, number DESC"
@@ -1150,6 +1161,7 @@ pub(super) fn read(
             base: row.get(column.base)?,
             head: row.get(column.head)?,
             mergeability,
+            review_decision: row.get(column.review_decision)?,
             off_default: description.map(|description| OffDefault {
                 description,
                 cherry_picked_from: picks.remove(&number).unwrap_or_default(),

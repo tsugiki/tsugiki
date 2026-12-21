@@ -105,6 +105,7 @@ fn submitted_answer_for(
     answer(
         json!({ "submitPullRequestReview": { "pullRequestReview": {
             "id": review,
+            "author": { "login": "octocat" },
             "fullDatabaseId": "77",
             "state": event_state,
             "submittedAt": "2026-11-04T10:00:00Z",
@@ -1441,6 +1442,67 @@ fn a_confirmed_read_back_keeps_a_review_request_made_since_the_send() {
             state: ReviewState::Approved,
         }],
         "the review the read-back confirmed stands as the latest"
+    );
+    assert_eq!(
+        asked_operations(&asked),
+        [
+            "Viewer",
+            "SubmitPullRequestReview",
+            "ReadBackReview",
+            "FetchPullRequestContent"
+        ],
+        "one mutation, the read-back, and the read that confirms it"
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_confirmed_read_back_keeps_a_newer_latest_review_of_the_senders() {
+    // The lost Submit was an approval; since then the same reviewer requested changes. GitHub's
+    // latest review is the newer one, and the fallback that stands the confirmed state must not
+    // overwrite it (#402).
+    let (folders, _folder) = seeded_submit("submit-readback-newer-state");
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    draft_summary(&folders, SUMMARY, 1);
+    let store = Store::open(&folders.database()).unwrap();
+    let mut facts = crate::testing::pr_facts(8);
+    facts.author = Some(Login::new("some-author"));
+    facts.review_requests = vec![Login::new("octocat")];
+    facts.updated_at = crate::testing::moment("2026-11-01T10:00:00Z");
+    store.save_pull_requests(&gcmon(), vec![facts]).unwrap();
+    store.close();
+    let newer = read_back_review_answer_with(
+        PENDING,
+        "APPROVED",
+        &[],
+        &[("octocat", "CHANGES_REQUESTED")],
+    );
+    let (session, _changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            Err(Unreachable::WriteOutcomeUnknown),
+            newer,
+            submitted_content("APPROVED"),
+        ],
+    );
+
+    send_submit(
+        &session,
+        SubmitEvent::Approve,
+        (Some(SUMMARY), Some(1)),
+        sent_at,
+    )
+    .unwrap();
+
+    let facts = store_facts(&session);
+    assert_eq!(
+        facts.latest_reviews,
+        vec![LatestReview {
+            author: Login::new("octocat"),
+            state: ReviewState::ChangesRequested,
+        }],
+        "the newer review GitHub named stands over the confirmed Submit's state"
     );
     assert_eq!(
         asked_operations(&asked),

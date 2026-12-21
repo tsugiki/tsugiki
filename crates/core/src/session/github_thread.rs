@@ -2049,10 +2049,13 @@ fn submitted_from_read(
         .iter()
         .rev()
         .find(|shown| shown.state == state && shown.author.as_ref() == author);
+    // Stand the confirmed state only when GitHub's answer names no latest review of the author's
+    // (#402): a lagging answer may not show the just-submitted review yet, but one naming a newer
+    // review in another state is newer than the Submit, and must not be overwritten by it.
     if !facts
         .latest_reviews
         .iter()
-        .any(|latest| Some(&latest.author) == author && latest.state == state)
+        .any(|latest| Some(&latest.author) == author)
     {
         stand_latest_review(&mut facts, author.cloned(), state);
     }
@@ -2064,6 +2067,7 @@ fn submitted_from_read(
         id: review,
         database_id: shown.and_then(|shown| shown.id),
         submitted_at: shown.map_or(read.updated_at, |shown| shown.submitted_at),
+        author: author.cloned(),
         state,
         facts,
         activity: crate::facts::activity::ItemActivity {

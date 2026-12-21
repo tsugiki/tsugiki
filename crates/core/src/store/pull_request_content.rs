@@ -406,23 +406,9 @@ fn place_submitted_review(
 ) {
     // A Review that only replied on existing threads hasn't a thread of its own in the Conversation,
     // and GitHub still shows it as the user's latest Review. `submission_of` moved those replies onto
-    // the existing threads; the Review stands on its own here, with `author` fixing who it is: the
-    // pending threads' author when any started one of its own, else the author of a pending reply it
-    // moved onto an existing thread — a viewer-authored reply is the one that stood until now.
-    let author = threads
-        .first()
-        .and_then(|thread| thread.comments.first())
-        .and_then(|comment| comment.comment.author.clone())
-        .or_else(|| {
-            content
-                .reviews
-                .iter()
-                .rev()
-                .flat_map(|review| review.threads.iter())
-                .flat_map(|thread| thread.comments.iter())
-                .find(|comment| comment.submission == Submission::Submitted)
-                .and_then(|comment| comment.comment.author.clone())
-        });
+    // the existing threads; the Review stands on its own here, under the author GitHub confirmed for
+    // it (#402) — never one guessed from a thread it merely touched, which may be a colleague's.
+    let author = submitted.author.clone();
     content.reviews.push(Review {
         id: submitted.database_id,
         author,
@@ -532,23 +518,31 @@ pub(super) fn save_submitted(
         .head
         .clone()
         .or_else(|| content.head.clone());
-    for thread in &mut content.pending {
-        submission_of(thread);
-        thread.action = thread.permissions.action(thread.resolution);
-    }
-    // Pending replies the Pending review holds on existing threads go out with it too (#402):
-    // a reply Tsugiki saved under its Pending review lands in a thread `content.reviews` already
-    // keeps, so marking it submitted is enough; the reply counts stay true because `submission_of`
-    // adds each revealed reply once.
-    for review in &mut content.reviews {
-        for thread in &mut review.threads {
+    // Only the drafts of the Pending review this Submit confirms go out with it (#402). A refresh
+    // may since have cached a replacement Pending review B, whose drafts are still unpublished:
+    // recovering A must not mark B's comments submitted, nor clear B's ID, nor place A's threads
+    // over them. B's drafts stand until their own Submit or the queued read settles them.
+    let confirmed = content.pending_review_id.as_ref() == Some(&submitted.id);
+    let mut threads = Vec::new();
+    if confirmed {
+        for thread in &mut content.pending {
             submission_of(thread);
             thread.action = thread.permissions.action(thread.resolution);
         }
+        // Pending replies the confirmed review holds on existing threads go out with it too
+        // (#402): a reply Tsugiki saved under its Pending review lands in a thread
+        // `content.reviews` already keeps, so marking it submitted is enough; the reply counts
+        // stay true because `submission_of` adds each revealed reply once.
+        for review in &mut content.reviews {
+            for thread in &mut review.threads {
+                submission_of(thread);
+                thread.action = thread.permissions.action(thread.resolution);
+            }
+        }
+        threads = std::mem::take(&mut content.pending);
+        content.pending_review_id = None;
     }
-    let threads = std::mem::take(&mut content.pending);
     place_submitted_review(&mut content, threads, submitted, head.as_ref());
-    content.pending_review_id = None;
     let kept = match &head {
         Some(head) => {
             let updated_at = submitted.facts.updated_at;
@@ -558,7 +552,8 @@ pub(super) fn save_submitted(
     };
     let reviewed_moved = reviewed_commit(&transaction, repository, number)? != reviewed_before;
     save_reviews_in(&transaction, repository, number, &content)?;
-    issue_content::save_pending_review_id(&transaction, repository, number, None)?;
+    let kept_id = content.pending_review_id.as_ref();
+    issue_content::save_pending_review_id(&transaction, repository, number, kept_id)?;
     if let Some(revision) = revision {
         unsent::clear_accepted(&transaction, repository, place, revision)?;
     }

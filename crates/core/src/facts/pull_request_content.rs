@@ -166,6 +166,9 @@ pub struct SubmittedReview {
     /// When GitHub recorded the submission, which the placed Review sorts by. The local submission
     /// time, when neither the answer nor the read named one.
     pub submitted_at: OffsetDateTime,
+    /// The Review's author as GitHub confirmed it, which the placed Review stands under (#402).
+    /// Nothing, when neither the answer nor the read named one.
+    pub author: Option<Login>,
     pub state: ReviewState,
     /// The PR's facts, with `review_requests`, `latest_reviews` and `review_decision` as the answer gave
     /// them.

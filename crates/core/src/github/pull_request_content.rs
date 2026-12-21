@@ -1232,6 +1232,8 @@ struct SubmittedReviewPayload {
 #[serde(rename_all = "camelCase")]
 struct SubmittedReviewWire {
     id: NodeId,
+    #[serde(default)]
+    author: Option<Person>,
     #[serde(default, deserialize_with = "big_int")]
     full_database_id: Option<u64>,
     state: ReviewState,
@@ -1285,6 +1287,7 @@ impl SubmittedReviewAnswer {
             id: wire.id,
             database_id: wire.full_database_id.map(ReviewId::new),
             submitted_at: wire.submitted_at.unwrap_or_else(OffsetDateTime::now_utc),
+            author: wire.author.map(|person| person.login),
             state: wire.state,
             facts,
             activity,

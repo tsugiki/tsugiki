@@ -2278,9 +2278,8 @@ fn send_review_reply(
         reader,
         board,
     };
-    // A Read-only Repository, a write gate or a thread the store doesn't hold refuses before any request
-    // goes, so a reply can't start a Pending review it can't use (#409).
-    write::check_write_allowed(&env, item)?;
+    // A thread the store doesn't hold refuses before any request goes, so a reply can't start a Pending
+    // review it can't use (#409).
     let _ = write::thread_state(reader, item, &thread)?;
     let mut saved_review = false;
     let review = match reader.pending_review_id(&item.repository, item.number)? {
@@ -2313,6 +2312,7 @@ fn send_review_reply(
                             ));
                         }
                     }
+                    Err(write::SendFailure::BeforeSend(problem)) => return Err(problem),
                     Err(error) => {
                         // GitHub may refuse a start because the viewer already has a Pending review
                         // begun elsewhere. Join the one it names; otherwise the refusal stands

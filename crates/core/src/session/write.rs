@@ -355,14 +355,6 @@ pub(super) fn post_review_thread(
     })
 }
 
-/// The local checks a reply makes before it may start a Pending review: a Repository that takes writes and
-/// the write gate (#409).
-pub(super) fn check_write_allowed(env: &WriteEnv<'_>, item: &Item) -> Result<(), Error> {
-    let _ = writable(env.settings, env.reader, &item.repository, item.number)?;
-    env.github.check_write_gate()?;
-    Ok(())
-}
-
 /// Starts a Pending review on `item` for `commit_oid`, when it has none, and gives the review GitHub
 /// confirmed with its state Pending (#409). `on_refused` cleans up any Sending state the caller keeps.
 pub(super) fn start_pending_review(

@@ -13,7 +13,7 @@ use crate::facts::pull_request_content::{
     Opening, PullRequestContent, Subject, Submission, ThreadCommentId, ThreadId, ThreadLine,
 };
 use crate::facts::pull_requests::{NodeId, PrTotals};
-use crate::facts::unsent::{SavedCommentClose, SavedThreadUnsent, SavedUnsent};
+use crate::facts::unsent::{SavedCommentClose, SavedReplyUnsent, SavedThreadUnsent, SavedUnsent};
 use crate::repository_settings::RepositorySettings;
 use crate::store::{Snapshot, StoreReader};
 use crate::work::{Causes, Hiding, SharedReviews};
@@ -49,6 +49,9 @@ pub struct PrView {
     /// Persisted Unsent text or active uncertain check for each new review thread composer of this PR
     /// (#404, #413).
     pub unsent_threads: Vec<SavedThreadUnsent>,
+    /// Persisted Unsent text or active uncertain check for each review thread reply composer of this PR
+    /// (#409).
+    pub unsent_replies: Vec<SavedReplyUnsent>,
     /// Persisted follow-up close state from Comment and close after the comment was confirmed (#397).
     pub pending_close: Option<SavedCommentClose>,
 }
@@ -156,6 +159,7 @@ impl PrView {
                 snapshot.pull_request_content(number)?,
                 snapshot.pull_request_checks(number)?,
                 snapshot.new_thread_unsent(number)?,
+                snapshot.reply_unsent(number)?,
             ))
         };
         let Some(read) = ItemRead::read(reader, (repository, number), trees_of, more)? else {
@@ -166,7 +170,7 @@ impl PrView {
             links,
             unsent,
             pending_close,
-            more: (content, checks, unsent_threads),
+            more: (content, checks, unsent_threads, unsent_replies),
         } = read;
         let pr = facts.pull_requests.iter().find(|pr| pr.number == number);
         let head = pr.and_then(|pr| pr.head.clone());
@@ -210,6 +214,7 @@ impl PrView {
             holding,
             unsent,
             unsent_threads,
+            unsent_replies,
             pending_close,
         }))
     }

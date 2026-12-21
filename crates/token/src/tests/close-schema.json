@@ -28,6 +28,15 @@
   "diffSides": ["LEFT", "RIGHT"],
   "threadSubjectTypes": ["LINE", "FILE"],
   "addReviewThreadPayload": { "thread": "PullRequestReviewThread" },
+  "addPullRequestReviewInput": {
+    "pullRequestId": "ID!",
+    "commitOID": "GitObjectID",
+    "body": "String",
+    "event": "PullRequestReviewEvent",
+    "comments": "[DraftPullRequestReviewComment]",
+    "threads": "[DraftPullRequestReviewThread]"
+  },
+  "addPullRequestReviewPayload": { "pullRequestReview": "PullRequestReview" },
   "addReviewThreadReplyInput": {
     "pullRequestReviewId": "ID",
     "pullRequestReviewThreadId": "ID!",

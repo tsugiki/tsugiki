@@ -103,7 +103,7 @@ export const ALLOWED: readonly Allowed[] = [
   },
   {
     files: ["crates/core/src/session/tests/review_thread.rs", "crates/core/src/session/tests/submit.rs"],
-    tokens: [61, 64, 67, 97],
+    tokens: [61, 67, 97],
     why: "Restart tests for a thread write and a Submit drive the same stall and recovery, and each checks its own write kind's record and verdict (#732, #402).",
   },
   {

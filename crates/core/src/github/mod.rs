@@ -75,13 +75,18 @@ pub enum ToItem {
     UnmarkFileAsViewed {
         path: String,
     },
+    /// Starts an empty Pending review on the PR for `commit_oid`, when it has none (#409).
+    StartReview {
+        commit_oid: Option<String>,
+    },
     /// Adds a review thread at `target` to the PR's Pending review, or starts one.
     AddReviewThread {
         target: NewThreadTarget,
         body: String,
     },
-    /// Adds a reply to review thread `thread`.
+    /// Adds a reply to review thread `thread` in Pending review `review` (#409).
     AddReviewThreadReply {
+        review: NodeId,
         thread: NodeId,
         body: String,
     },
@@ -114,14 +119,24 @@ impl ToItem {
                 pull_request: subject,
                 path,
             },
+            Self::StartReview { commit_oid } => Write::AddPullRequestReview {
+                pull_request: subject,
+                commit_oid,
+            },
             Self::AddReviewThread { target, body } => Write::AddPullRequestReviewThread {
                 pull_request: subject,
                 target: review_target(target),
                 body,
             },
-            Self::AddReviewThreadReply { thread, body } => {
-                Write::AddPullRequestReviewThreadReply { thread, body }
-            }
+            Self::AddReviewThreadReply {
+                review,
+                thread,
+                body,
+            } => Write::AddPullRequestReviewThreadReply {
+                review,
+                thread,
+                body,
+            },
             Self::SubmitReview {
                 review,
                 event,

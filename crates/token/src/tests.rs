@@ -571,6 +571,7 @@ fn viewed_mutations_use_githubs_schema() {
 fn review_thread_mutations_use_githubs_schema() {
     let schema: Value = serde_json::from_str(include_str!("tests/close-schema.json")).unwrap();
     let pull_request = NodeId::new("PR_1".to_owned());
+    let review = NodeId::new("PRR_1".to_owned());
     let thread = NodeId::new("PRRT_1".to_owned());
     let selection = Selection {
         payload: "{ thread { id } }",
@@ -648,7 +649,33 @@ fn review_thread_mutations_use_githubs_schema() {
             }),
         ),
         (
+            Write::AddPullRequestReview {
+                pull_request: pull_request.clone(),
+                commit_oid: None,
+            },
+            "AddPullRequestReview",
+            "AddPullRequestReviewInput",
+            "addPullRequestReview",
+            "addPullRequestReviewInput",
+            serde_json::json!({ "pullRequestId": pull_request }),
+        ),
+        (
+            Write::AddPullRequestReview {
+                pull_request: pull_request.clone(),
+                commit_oid: Some("0123456789abcdef0123456789abcdef01234567".to_owned()),
+            },
+            "AddPullRequestReview",
+            "AddPullRequestReviewInput",
+            "addPullRequestReview",
+            "addPullRequestReviewInput",
+            serde_json::json!({
+                "pullRequestId": pull_request,
+                "commitOID": "0123456789abcdef0123456789abcdef01234567",
+            }),
+        ),
+        (
             Write::AddPullRequestReviewThreadReply {
+                review: review.clone(),
                 thread: thread.clone(),
                 body: "Thanks".to_owned(),
             },
@@ -657,6 +684,7 @@ fn review_thread_mutations_use_githubs_schema() {
             "addPullRequestReviewThreadReply",
             "addReviewThreadReplyInput",
             serde_json::json!({
+                "pullRequestReviewId": review,
                 "pullRequestReviewThreadId": thread,
                 "body": "Thanks",
             }),
@@ -665,10 +693,6 @@ fn review_thread_mutations_use_githubs_schema() {
         assert_eq!(write.operation(), operation);
         let variables = write.variables();
         assert_eq!(variables["input"], expected);
-        assert!(
-            variables["input"].get("pullRequestReviewId").is_none(),
-            "the write names no review"
-        );
         for (field_name, value) in expected.as_object().unwrap() {
             let kind = &schema[schema_input][field_name];
             assert_ne!(kind, &Value::Null, "{schema_input}.{field_name}");
@@ -690,6 +714,10 @@ fn review_thread_mutations_use_githubs_schema() {
     assert_eq!(
         schema["addReviewThreadPayload"]["thread"],
         "PullRequestReviewThread"
+    );
+    assert_eq!(
+        schema["addPullRequestReviewPayload"]["pullRequestReview"],
+        "PullRequestReview"
     );
     assert_eq!(
         schema["addReviewThreadReplyPayload"]["comment"],

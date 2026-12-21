@@ -94,6 +94,7 @@ export const prView = (reviews: Review[] = []): PrView => ({
   },
   pending_review: null,
   unsent_threads: [],
+  unsent_replies: [],
   totals: null,
   checks: null,
   shares_review_of: null,

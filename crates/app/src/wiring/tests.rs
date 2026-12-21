@@ -2768,7 +2768,7 @@ fn opening_a_pr_fetches_its_head_first_and_its_files_tab_then_reads_its_diff_in_
     });
     assert_eq!(
         ready,
-        json!({ "state": "ready", "head": commit, "base": base, "files": [news], "tree": tree, "rows": 3, "news": [], "threads": { "kind": "shown", "threads": [] }, "viewed": null, "unsent": [], "pending_review": false })
+        json!({ "state": "ready", "head": commit, "base": base, "files": [news], "tree": tree, "rows": 3, "news": [], "threads": { "kind": "shown", "threads": [] }, "viewed": null, "unsent": [], "unsent_replies": [], "pending_review": false })
     );
     assert!(CommitSha::parse(&base).is_some_and(|base| base.as_str() != commit));
     assert_eq!(

@@ -173,6 +173,7 @@ test("an item with nothing waiting sits in the one list below what does, and Alt
     holding: { key: own.key, mark: own.seen.mark },
     unsent: null,
     unsent_threads: [],
+    unsent_replies: [],
     pending_close: null,
   };
   await mockCore(page, {
@@ -426,6 +427,7 @@ async function openFarDown(page: Page) {
       content: null,
       pending_review: null,
       unsent_threads: [],
+      unsent_replies: [],
       totals: null,
       checks: null,
       shares_review_of: null,

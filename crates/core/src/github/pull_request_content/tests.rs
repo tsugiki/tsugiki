@@ -1231,6 +1231,76 @@ fn an_added_review_reply_answer_with_no_comment_is_refused() {
 }
 
 #[test]
+fn a_started_review_answer_needs_a_pending_review() {
+    let answer: StartedReviewAnswer = serde_json::from_value(json!({
+        "addPullRequestReview": { "pullRequestReview": { "id": "PRR_1", "state": "PENDING" } }
+    }))
+    .unwrap();
+    let review = answer.started().unwrap();
+    assert_eq!(review.id, NodeId::new("PRR_1".to_owned()));
+    assert_eq!(review.state, ReviewState::Pending);
+    for (value, message) in [
+        (
+            json!({ "addPullRequestReview": { "pullRequestReview": null } }),
+            "GitHub returned no review.",
+        ),
+        (
+            json!({ "addPullRequestReview": null }),
+            "GitHub returned no review.",
+        ),
+        (
+            json!({
+                "addPullRequestReview": {
+                    "pullRequestReview": { "id": "PRR_2", "state": "COMMENTED" }
+                }
+            }),
+            "GitHub returned a review that isn't pending.",
+        ),
+    ] {
+        let answer: StartedReviewAnswer = serde_json::from_value(value).unwrap();
+        let problem = answer.started().unwrap_err();
+        assert_eq!(problem.kind, ErrorKind::QueryRefused);
+        assert_eq!(problem.message, message);
+    }
+}
+
+#[test]
+fn find_pending_review_returns_the_viewers_pending_review_or_none() {
+    let (script, asked) = Scripted::new(vec![
+        answer(
+            json!({ "repository": { "pullRequest": { "reviews": { "nodes": [
+                { "id": "PRR_other", "state": "COMMENTED" },
+                null,
+                { "id": "PRR_pending", "state": "PENDING" },
+            ] } } } }),
+            RATE_LIMIT,
+        ),
+        answer(
+            json!({ "repository": { "pullRequest": { "reviews": { "nodes": [] } } } }),
+            RATE_LIMIT,
+        ),
+        answer(json!({ "repository": { "pullRequest": null } }), RATE_LIMIT),
+    ]);
+    let github = github(script);
+    assert_eq!(
+        github.find_pending_review(&cpython(), 7).unwrap(),
+        Some(NodeId::new("PRR_pending".to_owned()))
+    );
+    assert_eq!(github.find_pending_review(&cpython(), 7).unwrap(), None);
+    let problem = github.find_pending_review(&cpython(), 7).unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::NotFound);
+    assert_eq!(problem.message, "GitHub has no PR #7 in python/cpython.");
+    let asked: Vec<_> = asked.try_iter().collect();
+    assert_eq!(
+        asked
+            .iter()
+            .map(|(operation, _)| operation.as_str())
+            .collect::<Vec<_>>(),
+        ["FindPendingReview"; 3]
+    );
+}
+
+#[test]
 fn recorded_thread_mutation_answers_read_the_changed_thread() {
     for (file, resolution, can_resolve, can_unresolve) in [
         (
@@ -1498,15 +1568,12 @@ fn scripted_review_reply_fixtures_replay_as_submitted_and_pending() {
     use tsugiki_token::NodeId;
 
     let write = crate::github::Write::AddPullRequestReviewThreadReply {
+        review: NodeId::new("PRR_1".to_owned()),
         thread: NodeId::new("PRRT_1".to_owned()),
         body: "Thanks".to_owned(),
     };
     for (scenario, submission, state) in [
-        (
-            "reply-submitted",
-            Submission::Submitted,
-            ReviewState::Commented,
-        ),
+        ("reply-start", Submission::Pending, ReviewState::Pending),
         ("reply-pending", Submission::Pending, ReviewState::Pending),
     ] {
         let data = replay_review_write(scenario, &write, ADDED_REVIEW_REPLY);
@@ -1550,6 +1617,7 @@ fn scripted_null_review_write_fixtures_are_refused() {
     assert_eq!(problem.message, "GitHub returned no review thread.");
 
     let reply = crate::github::Write::AddPullRequestReviewThreadReply {
+        review: NodeId::new("PRR_1".to_owned()),
         thread: NodeId::new("PRRT_1".to_owned()),
         body: "Thanks".to_owned(),
     };

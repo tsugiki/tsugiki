@@ -1,0 +1,15 @@
+{
+  "body": {
+    "data": {
+      "addPullRequestReview": {
+        "pullRequestReview": {
+          "id": "PRR_kwDOVfKsgM8AAAABf8DP8Q",
+          "state": "PENDING"
+        }
+      }
+    }
+  },
+  "query": "mutation AddPullRequestReview($input: AddPullRequestReviewInput!) { addPullRequestReview(input: $input) { pullRequestReview { id state } } }",
+  "reset": 1797849930,
+  "status": 200
+}

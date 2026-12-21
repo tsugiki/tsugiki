@@ -12,8 +12,8 @@ use crate::facts::CommitSha;
 use crate::facts::issue_content::IssueComment;
 use crate::facts::issues::IssueState;
 use crate::facts::pull_request_content::{
-    AcceptedReviewWrite, NewThreadTarget, SubmittedReview, ThreadAction, ThreadId, ThreadState,
-    Viewed, ViewedAction,
+    AcceptedReviewWrite, NewThreadTarget, ReviewRef, SubmittedReview, ThreadAction, ThreadId,
+    ThreadState, Viewed, ViewedAction,
 };
 use crate::facts::pull_requests::{NodeId, PrState, SubmitEvent};
 use crate::facts::unsent::{CloseAction, UnsentPlace, UnsentRevision};
@@ -23,8 +23,8 @@ use crate::github::in_flight::Asking;
 use crate::github::issue_content::{ADDED_COMMENT, AddedComment};
 use crate::github::pull_request_content::{
     ADDED_REVIEW_REPLY, ADDED_REVIEW_THREAD, AddedReviewReplyAnswer, AddedReviewThreadAnswer,
-    FILE_VIEWED, SubmittedReviewAnswer, THREAD_STATE, ThreadAnswer, ViewedAnswer,
-    submitted_pr_fragment,
+    FILE_VIEWED, STARTED_REVIEW, StartedReviewAnswer, SubmittedReviewAnswer, THREAD_STATE,
+    ThreadAnswer, ViewedAnswer, submitted_pr_fragment,
 };
 use crate::github::{GitHub, IssueCloseReason, Selection, ToItem, WriteError};
 use crate::latest::LatestReader;
@@ -172,6 +172,7 @@ fn reject_closed(
 ) -> Result<(), Error> {
     let target = match write {
         ToItem::AddComment { .. }
+        | ToItem::StartReview { .. }
         | ToItem::AddReviewThread { .. }
         | ToItem::AddReviewThreadReply { .. }
         | ToItem::ResolveReviewThread { .. }
@@ -354,12 +355,69 @@ pub(super) fn post_review_thread(
     })
 }
 
-/// Sends a reply in `thread` of `item` and gives GitHub's facts once it accepts. A thread the store doesn't
-/// hold for the selected PR is refused before transport. `before_send` runs after local checks pass and
-/// before transport accepts the mutation.
+/// The local checks a reply makes before it may start a Pending review: a Repository that takes writes and
+/// the write gate (#409).
+pub(super) fn check_write_allowed(env: &WriteEnv<'_>, item: &Item) -> Result<(), Error> {
+    let _ = writable(env.settings, env.reader, &item.repository, item.number)?;
+    env.github.check_write_gate()?;
+    Ok(())
+}
+
+/// Starts a Pending review on `item` for `commit_oid`, when it has none, and gives the review GitHub
+/// confirmed with its state Pending (#409). `on_refused` cleans up any Sending state the caller keeps.
+pub(super) fn start_pending_review(
+    env: &mut WriteEnv<'_>,
+    item: &Item,
+    commit_oid: Option<&CommitSha>,
+    mut on_refused: impl FnMut(&mut StatusBoard, &Error),
+) -> Result<ReviewRef, SendFailure> {
+    let item_write = ItemWrite {
+        repository: item.repository.clone(),
+        number: item.number,
+        write: ToItem::StartReview {
+            commit_oid: commit_oid.map(|sha| sha.as_str().to_owned()),
+        },
+        selection: STARTED_REVIEW,
+    };
+    let asked = Asking::Thread {
+        repository: item.repository.clone(),
+        number: item.number,
+    };
+    let sent = env.github.asking(asked, || {
+        send_with::<StartedReviewAnswer>(env, item_write, |_, _| Ok(()), &mut on_refused)
+    })?;
+    sent.answer.started().map_err(|problem| {
+        on_refused(env.board, &problem);
+        SendFailure::Refused(problem)
+    })
+}
+
+/// Saves `review` as `item`'s Pending review ID, so a reply that fails keeps the review for the next try
+/// (#409).
+pub(super) fn save_pending_review(
+    store: &Store,
+    item: &Item,
+    review: &NodeId,
+) -> Result<(), Error> {
+    store
+        .save_pending_review_id((&item.repository, item.number), review)
+        .map_err(|problem| {
+            Error::new(
+                problem.kind,
+                &format!(
+                    "GitHub started a Pending review, but Tsugiki couldn't save it. {}",
+                    problem.message
+                ),
+            )
+        })
+}
+
+/// Sends a reply in `thread` of `item` into Pending review `review`, and gives GitHub's facts once it
+/// accepts. A thread the store doesn't hold for the selected PR is refused before transport. `before_send`
+/// runs after local checks pass and before transport accepts the mutation.
 pub(super) fn post_review_reply(
     env: &mut WriteEnv<'_>,
-    (item, thread, body): (&Item, &ThreadId, &str),
+    (item, review, thread, body): (&Item, &NodeId, &ThreadId, &str),
     before_send: impl FnOnce(&NodeId, OffsetDateTime) -> Result<(), Error>,
     mut on_refused: impl FnMut(&mut StatusBoard, &Error),
 ) -> Result<AcceptedReviewWrite, SendFailure> {
@@ -368,6 +426,7 @@ pub(super) fn post_review_reply(
         repository: item.repository.clone(),
         number: item.number,
         write: ToItem::AddReviewThreadReply {
+            review: review.clone(),
             thread: thread.node().clone(),
             body: body.to_owned(),
         },
@@ -947,6 +1006,10 @@ pub fn record_fixture_review_reply(
                 "The fixture PR has no review thread to reply in.",
             )
         })?;
+    let (pending_review, head) = (
+        read.content.pending_review_id.clone(),
+        read.content.head.clone(),
+    );
     let store = Store::open(path)?;
     let (to_open, reader) = crate::store::reader();
     let open = to_open.open(path)?;
@@ -967,9 +1030,22 @@ pub fn record_fixture_review_reply(
             reader: &reader,
             board: &mut board,
         };
-        let accepted =
-            post_review_reply(&mut env, (&item, &thread, body), |_, _| Ok(()), |_, _| {})
-                .map_err(SendFailure::problem)?;
+        let review = match pending_review {
+            Some(review) => review,
+            None => {
+                let review = start_pending_review(&mut env, &item, head.as_ref(), |_, _| {})
+                    .map_err(SendFailure::problem)?;
+                store.save_pending_review_id((&item.repository, item.number), &review.id)?;
+                review.id
+            }
+        };
+        let accepted = post_review_reply(
+            &mut env,
+            (&item, &review, &thread, body),
+            |_, _| Ok(()),
+            |_, _| {},
+        )
+        .map_err(SendFailure::problem)?;
         let place = UnsentPlace::Reply {
             number: item.number,
             thread,

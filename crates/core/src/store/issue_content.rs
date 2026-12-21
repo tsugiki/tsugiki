@@ -198,6 +198,26 @@ pub(super) fn save_pending_review_id(
         .map(drop)
 }
 
+/// Forgets PR `number`'s Pending review ID when it is still `review` (#409).
+pub(super) fn clear_pending_review_id(
+    connection: &Connection,
+    repository: &RepositoryName,
+    number: u32,
+    review: &NodeId,
+) -> rusqlite::Result<bool> {
+    connection
+        .execute(
+            "UPDATE issue_content SET pending_review_id = NULL
+             WHERE repository = :repository AND number = :number AND pending_review_id = :review",
+            named_params! {
+                ":repository": repository,
+                ":number": number,
+                ":review": NodeColumn(review.clone()),
+            },
+        )
+        .map(|updated| updated > 0)
+}
+
 fn forget_comments(
     connection: &Connection,
     repository: &RepositoryName,

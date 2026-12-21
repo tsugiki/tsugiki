@@ -124,6 +124,15 @@ pub struct SavedThreadUnsent {
     pub saved: SavedUnsent,
 }
 
+/// Saved Unsent text or an active uncertain check for a reply in review thread `thread` (#409).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct SavedReplyUnsent {
+    /// The review thread the reply composer opens in.
+    pub thread: ThreadId,
+    /// The saved text or active check for that thread.
+    pub saved: SavedUnsent,
+}
+
 /// The state of a saved Unsent text place.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]

@@ -192,6 +192,7 @@ const row = {
   totals: null,
   pending_review: null,
   unsent_threads: [],
+  unsent_replies: [],
 };
 
 const issue = {

@@ -5,6 +5,7 @@ import {
   type Error_Serialize,
   type FileViewedInput,
   type ReviewThreadInput_Deserialize as ReviewThreadInput,
+  type ReviewThreadReplyInput,
   type SavedCommentClose_Serialize as SavedCommentClose,
   type SavedUnsent,
   type ThreadAction,
@@ -21,6 +22,7 @@ export type {
   CloseAction,
   FileViewedInput,
   ReviewThreadInput,
+  ReviewThreadReplyInput,
   SavedCommentClose,
   SavedUnsent,
   ThreadAction,
@@ -62,6 +64,12 @@ export function closeItem(input: CloseInput, onChecking: () => void) {
  * waits. */
 export function postReviewThread(input: ReviewThreadInput, onChecking: () => void) {
   return withWriteCheck((checking) => commands.postReviewThread(input, checking), onChecking);
+}
+
+/** Replies in review thread `thread`, keeping the checking callback informed while a read-back waits
+ * (#409). */
+export function replyToReviewThread(input: ReviewThreadReplyInput, onChecking: () => void) {
+  return withWriteCheck((checking) => commands.replyToReviewThread(input, checking), onChecking);
 }
 
 /** Resolves or unresolves a review thread while keeping the checking callback informed. */

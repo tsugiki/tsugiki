@@ -440,14 +440,23 @@ pub enum Write {
     MarkFileAsViewed { pull_request: NodeId, path: String },
     /// Takes the Viewed mark off a file of a PR.
     UnmarkFileAsViewed { pull_request: NodeId, path: String },
+    /// Starts a Pending review on a PR, optionally for `commit_oid`, without submitting it (#409).
+    AddPullRequestReview {
+        pull_request: NodeId,
+        commit_oid: Option<String>,
+    },
     /// Adds a thread to the user's Pending review on a PR, without naming a review.
     AddPullRequestReviewThread {
         pull_request: NodeId,
         target: ReviewThreadTarget,
         body: String,
     },
-    /// Adds a reply to an existing review thread, without naming a review.
-    AddPullRequestReviewThreadReply { thread: NodeId, body: String },
+    /// Adds a reply to an existing review thread in the named Pending review (#409).
+    AddPullRequestReviewThreadReply {
+        review: NodeId,
+        thread: NodeId,
+        body: String,
+    },
     /// Submits the named Pending review on a PR as `event`, with an optional summary `body` (#402).
     SubmitPullRequestReview {
         pull_request: NodeId,
@@ -510,6 +519,11 @@ const UNMARK_FILE_AS_VIEWED: Mutation = Mutation {
     operation: "UnmarkFileAsViewed",
     input: "UnmarkFileAsViewedInput",
     field: "unmarkFileAsViewed",
+};
+const ADD_PULL_REQUEST_REVIEW: Mutation = Mutation {
+    operation: "AddPullRequestReview",
+    input: "AddPullRequestReviewInput",
+    field: "addPullRequestReview",
 };
 const ADD_PULL_REQUEST_REVIEW_THREAD: Mutation = Mutation {
     operation: "AddPullRequestReviewThread",
@@ -575,6 +589,24 @@ impl Write {
             | Self::UnmarkFileAsViewed { pull_request, path } => {
                 serde_json::json!({ "input": { "pullRequestId": pull_request, "path": path } })
             }
+            Self::AddPullRequestReview {
+                pull_request,
+                commit_oid,
+            } => {
+                #[derive(Serialize)]
+                #[serde(rename_all = "camelCase")]
+                struct Input<'a> {
+                    pull_request_id: &'a NodeId,
+                    #[serde(rename = "commitOID", skip_serializing_if = "Option::is_none")]
+                    commit_oid: Option<&'a str>,
+                }
+                serde_json::json!({
+                    "input": Input {
+                        pull_request_id: pull_request,
+                        commit_oid: commit_oid.as_deref(),
+                    }
+                })
+            }
             Self::AddPullRequestReviewThread {
                 pull_request,
                 target,
@@ -623,15 +655,21 @@ impl Write {
                     }),
                 }
             }
-            Self::AddPullRequestReviewThreadReply { thread, body } => {
+            Self::AddPullRequestReviewThreadReply {
+                review,
+                thread,
+                body,
+            } => {
                 #[derive(Serialize)]
                 #[serde(rename_all = "camelCase")]
                 struct ReplyInput<'a> {
+                    pull_request_review_id: &'a NodeId,
                     pull_request_review_thread_id: &'a NodeId,
                     body: &'a str,
                 }
                 serde_json::json!({
                     "input": ReplyInput {
+                        pull_request_review_id: review,
                         pull_request_review_thread_id: thread,
                         body,
                     }
@@ -684,6 +722,7 @@ impl Write {
             Self::UnresolveReviewThread { .. } => &UNRESOLVE_REVIEW_THREAD,
             Self::MarkFileAsViewed { .. } => &MARK_FILE_AS_VIEWED,
             Self::UnmarkFileAsViewed { .. } => &UNMARK_FILE_AS_VIEWED,
+            Self::AddPullRequestReview { .. } => &ADD_PULL_REQUEST_REVIEW,
             Self::AddPullRequestReviewThread { .. } => &ADD_PULL_REQUEST_REVIEW_THREAD,
             Self::AddPullRequestReviewThreadReply { .. } => &ADD_PULL_REQUEST_REVIEW_THREAD_REPLY,
             Self::SubmitPullRequestReview { .. } => &SUBMIT_PULL_REQUEST_REVIEW,

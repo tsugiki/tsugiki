@@ -114,9 +114,9 @@ fn main() {
     println!("Recorded to {}", fixtures.display());
 }
 
-/// Records review thread writes on the fixture PR: a reply with no Pending review first, then new
-/// threads on a line, a range and a file into the Pending review, and a reply that joins it. The new threads
-/// stay in the Pending review on GitHub until someone discards it there.
+/// Records review thread writes on the fixture PR: a reply that starts a Pending review, then new threads
+/// on a line, a range and a file into it, and a reply that joins it. The Pending review and the new threads
+/// stay on GitHub until someone discards them there.
 fn record_review_threads(fixtures: &Path, scout: &GitHub) {
     let repository = RepositoryName::parse("tsugiki/tsugiki").expect("a Repository's name");
     let head = scout
@@ -146,11 +146,11 @@ fn record_review_threads(fixtures: &Path, scout: &GitHub) {
     };
 
     tsugiki_core::session::write::record_fixture_review_reply(
-        &github("reply-submitted"),
-        &db("reply-submitted"),
-        "Fixture reply without a pending review.",
+        &github("reply-start"),
+        &db("reply-start"),
+        "Fixture reply starting a pending review.",
     )
-    .expect("reply without a pending review on the write fixture PR");
+    .expect("reply starting a pending review on the write fixture PR");
 
     let single = NewThreadTarget::Line {
         path: path.clone(),

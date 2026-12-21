@@ -11,8 +11,8 @@ use super::columns::{CloseActionColumn, NodeColumn, PendingTargetColumn, PlaceCo
 use crate::facts::pull_requests::NodeId;
 use crate::facts::unsent::{
     CloseAction, PendingClosePhase, PendingCommentCheck, PendingCommentClose, ResolvedClose,
-    SavedCommentClose, SavedThreadUnsent, SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision,
-    UnsentState,
+    SavedCommentClose, SavedReplyUnsent, SavedThreadUnsent, SavedUnsent, UnsentKey, UnsentPlace,
+    UnsentRevision, UnsentState,
 };
 use crate::repository::RepositoryName;
 
@@ -171,6 +171,52 @@ pub(super) fn read_new_threads(
         if let Some(entry) = read(connection, repository, &place)? {
             saved.push(SavedThreadUnsent {
                 target,
+                saved: entry,
+            });
+        }
+    }
+    Ok(saved)
+}
+
+/// Reads the saved Unsent text or active uncertain check for each review thread of PR `number` that a
+/// reply composer holds (#409).
+pub(super) fn read_replies(
+    connection: &Connection,
+    repository: &RepositoryName,
+    number: u32,
+) -> rusqlite::Result<Vec<SavedReplyUnsent>> {
+    let mut threads = Vec::new();
+    for table in ["unsent_text", "pending_comment_checks"] {
+        let sql = format!(
+            "SELECT place FROM {table}
+             WHERE repository = :repository
+               AND CASE WHEN json_valid(place)
+                        THEN json_extract(place, '$.kind') = 'reply'
+                         AND json_extract(place, '$.number') = :number
+                        ELSE 0 END
+             ORDER BY rowid"
+        );
+        let mut statement = connection.prepare(&sql)?;
+        let asked = named_params! { ":repository": repository, ":number": number };
+        let rows = statement.query_map(asked, place_in)?;
+        for row in rows {
+            let PlaceColumn(place) = row?;
+            if let UnsentPlace::Reply { thread, .. } = place
+                && !threads.contains(&thread)
+            {
+                threads.push(thread);
+            }
+        }
+    }
+    let mut saved = Vec::new();
+    for thread in threads {
+        let place = UnsentPlace::Reply {
+            number,
+            thread: thread.clone(),
+        };
+        if let Some(entry) = read(connection, repository, &place)? {
+            saved.push(SavedReplyUnsent {
+                thread,
                 saved: entry,
             });
         }

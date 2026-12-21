@@ -214,6 +214,7 @@ export const readyFiles = (rows: number, more: Partial<Omit<ReadyFiles, "state">
   threads: { kind: "shown", threads: [] },
   viewed: null,
   unsent: [],
+  unsent_replies: [],
   pending_review: false,
   ...more,
 });

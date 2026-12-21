@@ -391,6 +391,8 @@ export class PrFilesState {
   query = $state("");
   /** The new review thread composer open under a line of the diff, if any (#404). */
   composer = $state<{ row: number; target: NewThreadTarget }>();
+  /** The review thread whose reply composer is open, if any (#409). */
+  replyThread = $state<string>();
   /** Whether Ctrl+F has asked the search box for focus, until the box takes it. */
   searchWantsFocus = $state(false);
   /** Whether the search has closed and handed the diff its focus back, until the diff takes it. */
@@ -460,6 +462,8 @@ export class PrFilesState {
   #flipped = new SvelteSet<string>();
   /** Unsent text for new review threads as the composers last saved it, before a read of the PR brings it. */
   #lineSaved = new SvelteMap<string, SavedUnsent>();
+  /** Unsent text for review thread replies as the composers last saved it, before a read brings it (#409). */
+  #replySaved = new SvelteMap<string, SavedUnsent>();
   /** The places of each open thread the tab has measured, by its id and the view it was drawn in: a thread
    * side by side is as wide as its column, so it wraps and takes more places than in the unified view. */
   #measured = new SvelteMap<string, number>();
@@ -731,6 +735,7 @@ export class PrFilesState {
       this.#dropPeek();
       this.marked = undefined;
       this.composer = undefined;
+      this.replyThread = undefined;
       // The page a move went to has its place among the pages before.
       this.#tabAt = { kind: "scrolled" };
     }
@@ -810,12 +815,22 @@ export class PrFilesState {
     return this.threads.some((thread) => thread.comments.some((comment) => comment.submission === "pending"));
   }
 
-  /** Whether any new-thread composer of the Files tab holds Unsent text (#413). */
+  /** Whether any new-thread or reply composer of the Files tab holds Unsent text (#413, #409). */
   get hasUnsentText(): boolean {
     const view = this.view;
-    const remote = view?.state === "ready" ? view.unsent : [];
-    const keys = [...remote.map((entry) => newThreadKey(entry.target)), ...this.#lineSaved.keys()];
-    return keys.some((key) => hasText(this.#savedAt(key)));
+    const ready = view?.state === "ready" ? view : undefined;
+    const keys = [
+      ...(ready?.unsent.map((entry) => newThreadKey(entry.target)) ?? []),
+      ...this.#lineSaved.keys(),
+    ];
+    const replies = [
+      ...(ready?.unsent_replies.map((entry) => entry.thread) ?? []),
+      ...this.#replySaved.keys(),
+    ];
+    return (
+      keys.some((key) => hasText(this.#savedAt(key))) ||
+      replies.some((thread) => hasText(this.#replySavedAt(thread)))
+    );
   }
 
   /** The target of a new review thread on line row `row`, or nothing when the row takes no comment. Expanded
@@ -866,6 +881,7 @@ export class PrFilesState {
     if (target === undefined || (readOnly && !hasText(this.unsentFor(target)))) return;
     if (this.composer?.row === row && sameTarget(this.composer.target, target)) return;
     this.#measured.delete(this.#key(COMPOSER_ID));
+    this.replyThread = undefined;
     this.composer = { row, target };
   }
 
@@ -897,6 +913,50 @@ export class PrFilesState {
   /** Keeps the saved state a composer handed over before a read brings it back in the view. */
   noteLineUnsent(target: NewThreadTarget, saved: SavedUnsent) {
     this.#lineSaved.set(newThreadKey(target), saved);
+  }
+
+  /** Whether the thread offers Reply: a writable Repository or saved Unsent text for its reply. */
+  canOpenReply(thread: string, readOnly: boolean): boolean {
+    return !readOnly || hasText(this.unsentReply(thread));
+  }
+
+  /** Opens the reply composer under review thread `thread`, unless it is already open there. */
+  openReply(thread: string, readOnly = false) {
+    if (!this.canOpenReply(thread, readOnly)) return;
+    if (this.replyThread !== thread) {
+      this.closeComposer();
+      this.replyThread = thread;
+    }
+  }
+
+  /** Closes the reply composer under the diff's threads, keeping its Unsent text. */
+  closeReply() {
+    this.replyThread = undefined;
+  }
+
+  /** The saved state of the reply in review thread `thread`, as the view last read or a composer last saved
+   * it. */
+  unsentReply(thread: string): SavedUnsent | undefined {
+    return this.#replySavedAt(thread);
+  }
+
+  /** The saved state of the reply in review thread `thread`, with a newer read winning over what a composer
+   * saved before it. */
+  #replySavedAt(thread: string): SavedUnsent | undefined {
+    const local = this.#replySaved.get(thread);
+    const view = this.view;
+    const remote =
+      view?.state === "ready"
+        ? view.unsent_replies.find((entry) => entry.thread === thread)?.saved
+        : undefined;
+    if (local === undefined) return remote;
+    if (remote === undefined || local.revision >= remote.revision) return local;
+    return remote;
+  }
+
+  /** Keeps the saved state a reply composer handed over before a read brings it back in the view. */
+  noteReplyUnsent(thread: string, saved: SavedUnsent) {
+    this.#replySaved.set(thread, saved);
   }
 
   /** The PR's newer head the mirror is fetching, and how many threads wait for its diff, while the tab

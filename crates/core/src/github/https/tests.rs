@@ -12,7 +12,8 @@ use super::*;
 use crate::error::{Error, ErrorKind};
 use crate::github::issue_content::ADDED_COMMENT;
 use crate::github::pull_request_content::{
-    ADDED_REVIEW_REPLY, ADDED_REVIEW_THREAD, FILE_VIEWED, THREAD_STATE, submitted_pr_fragment,
+    ADDED_REVIEW_REPLY, ADDED_REVIEW_THREAD, FILE_VIEWED, STARTED_REVIEW, THREAD_STATE,
+    submitted_pr_fragment,
 };
 use crate::github::testing::a_comment;
 use crate::token::WriteScope;
@@ -121,10 +122,18 @@ fn each_recorded_request_passes_the_token_crates_check_for_its_operation() {
         ),
         (
             Write::AddPullRequestReviewThreadReply {
+                review: TokenNodeId::new("PRR_1".to_owned()),
                 thread: thread.clone(),
                 body: body.clone(),
             },
             ADDED_REVIEW_REPLY,
+        ),
+        (
+            Write::AddPullRequestReview {
+                pull_request: pull_request.clone(),
+                commit_oid: Some("0123456789abcdef0123456789abcdef01234567".to_owned()),
+            },
+            STARTED_REVIEW,
         ),
         (
             Write::SubmitPullRequestReview {

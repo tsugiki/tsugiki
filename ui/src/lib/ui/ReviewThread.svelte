@@ -5,10 +5,12 @@
      or the whole hunk on "Show more". A draft from the user's Pending review is marked as theirs (#185). -->
 <script lang="ts">
   import { SvelteSet } from "svelte/reactivity";
-  import { CODE_ROWS, type DiffThread } from "$lib/state/pr-files.svelte";
+  import { CODE_ROWS, type DiffThread, type PrFilesState } from "$lib/state/pr-files.svelte";
   import type { RepositoryState } from "$lib/state/repository-state.svelte";
+  import type { PrState } from "$lib/state/workbench.svelte";
   import { REASONS } from "./hidden";
   import RenderedHtml from "./RenderedHtml.svelte";
+  import ReviewComposer from "./ReviewComposer.svelte";
   import ThreadAction from "./ThreadAction.svelte";
   import ThreadCode from "./ThreadCode.svelte";
   import { stampOf } from "./time";
@@ -22,9 +24,11 @@
     ontoggle,
     onlink,
     onperson,
+    diff,
     repository,
     number,
     repositoryState,
+    state: prState = "OPEN",
   }: {
     thread: DiffThread;
     folded: boolean;
@@ -33,10 +37,14 @@
     onlink: (address: string) => void;
     /** Fills the Inbox's search box with the search for a clicked name (#472). */
     onperson: (login: string) => void;
+    diff?: PrFilesState | undefined;
     repository?: string | undefined;
     number?: number | undefined;
     repositoryState?: RepositoryState | undefined;
+    state?: PrState;
   } = $props();
+
+  const readOnly = $derived((repositoryState?.read_only.length ?? 0) > 0);
 
   /** The hidden comments the user opened, by their place in the thread. */
   const opened = new SvelteSet<number>();
@@ -144,6 +152,25 @@
   {#if thread.later_comments > 0}
     <p class="by">{later(thread.later_comments)}</p>
   {/if}
+  {#if diff !== undefined && diff.canOpenReply(thread.id, readOnly)}
+    <div class="reply">
+      {#if diff.replyThread === thread.id}
+        {#key thread.id}
+          <ReviewComposer
+            {diff}
+            target={{ kind: "reply" as const, thread: thread.id }}
+            {repositoryState}
+            state={prState}
+            onclose={() => diff.closeReply()}
+          />
+        {/key}
+      {:else}
+        <button type="button" class="link reply-open" onclick={() => diff.openReply(thread.id, readOnly)}
+          >Reply</button
+        >
+      {/if}
+    </div>
+  {/if}
 {/if}
 
 <style>
@@ -235,5 +262,18 @@
 
   .more {
     margin: 0 8px 4px;
+  }
+
+  .reply {
+    padding: 4px 8px 6px;
+  }
+
+  .reply :global(.composer) {
+    margin: 0;
+  }
+
+  .reply-open {
+    margin: 0;
+    color: var(--fg-muted);
   }
 </style>

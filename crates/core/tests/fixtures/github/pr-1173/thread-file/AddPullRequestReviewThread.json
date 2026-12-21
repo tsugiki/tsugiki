@@ -11,13 +11,13 @@
                 },
                 "bodyHTML": "<p dir=\"auto\">Fixture thread on a file.</p>",
                 "bodyText": "Fixture thread on a file.",
-                "createdAt": "2026-12-19T16:08:40Z",
+                "createdAt": "2026-12-21T10:14:11Z",
                 "diffHunk": "",
-                "fullDatabaseId": "4988715567",
+                "fullDatabaseId": "4999672161",
                 "isMinimized": false,
                 "minimizedReason": null,
                 "pullRequestReview": {
-                  "id": "PRR_kwDOVfKsgM8AAAABfvIofw",
+                  "id": "PRR_kwDOVfKsgM8AAAABf8DP8Q",
                   "state": "PENDING"
                 },
                 "state": "PENDING"
@@ -26,7 +26,7 @@
             "totalCount": 1
           },
           "diffSide": "RIGHT",
-          "id": "PRRT_kwDOVfKsgM7GhPGI",
+          "id": "PRRT_kwDOVfKsgM7G7Ich",
           "isOutdated": false,
           "isResolved": false,
           "line": 1,
@@ -43,6 +43,6 @@
     }
   },
   "query": "mutation AddPullRequestReviewThread($input: AddPullRequestReviewThreadInput!) { addPullRequestReviewThread(input: $input) { thread { ...ThreadState path line originalLine diffSide subjectType isOutdated pullRequest { headRefOid } comments(first: 100) { totalCount nodes { ...WrittenReviewComment } } } } } fragment ThreadState on PullRequestReviewThread { id isResolved viewerCanResolve viewerCanUnresolve } fragment WrittenReviewComment on PullRequestReviewComment { fullDatabaseId state pullRequestReview { id state } author { login } createdAt bodyHTML bodyText isMinimized minimizedReason diffHunk }",
-  "reset": 1797698638,
+  "reset": 1797849930,
   "status": 200
 }

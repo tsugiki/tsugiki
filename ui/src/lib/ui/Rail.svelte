@@ -1,8 +1,9 @@
 <!--
   The rail on the right of the PR view, beside the Conversation and Files tabs (#603). It holds a pane for
-  each of its tabs (#727): Files, the tree of the PR's changed files (#604), and Search (#686). A row of
-  tabs at its top picks the pane, once it has two tabs or more. Its edge sits inside it, on its left. × in
-  its corner closes it, and Esc in it hands the focus back to what it sits beside.
+  each of its tabs (#727): Files, the tree of the PR's changed files (#604), Review, the drafts of the
+  user's Pending review (#413), and Search (#686). A row of tabs at its top picks the pane, once it has two
+  tabs or more. Its edge sits inside it, on its left. × in its corner closes it, and Esc in it hands the
+  focus back to what it sits beside.
 -->
 <script lang="ts" generics="T extends string">
   import { type Snippet, tick, untrack } from "svelte";

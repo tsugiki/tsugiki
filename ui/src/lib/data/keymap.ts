@@ -150,6 +150,13 @@ export const KEYMAP = [
     "context": "anywhere"
   },
   {
+    "action": "toggle_rail_review",
+    "title": "Review in the Rail",
+    "key": "ctrl+k w",
+    "mac_key": null,
+    "context": "anywhere"
+  },
+  {
     "action": "search_in_rail",
     "title": "Search in the Rail",
     "key": "ctrl+shift+f",

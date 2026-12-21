@@ -589,7 +589,7 @@ export type Acted_Serialize = Answered_Serialize;
  *  An action the user can bind a key to, named in `[keys]` as serde names it: `archive`,
  *  `local_mark`.
  */
-export type Action = "command_palette" | "quick_open" | "go_to_definition" | "peek_definition" | "next_change" | "previous_change" | "next_thread" | "previous_thread" | "find_in_diff" | "toggle_sidebar" | "toggle_issue_list" | "next_pane" | "previous_pane" | "unfold" | "fold" | "toggle_detail_only" | "toggle_diff_view" | "toggle_files_mode" | "unfold_unchanged" | "toggle_viewed" | "toggle_rail_files" | "search_in_rail" | "next_tab" | "previous_tab" | "next_file" | "previous_file" | "scroll_diff_up" | "scroll_diff_down" | "send_comment" | "open_in_editor" | "local_mark" | "pin" | "pick_theme" | "reload_themes" | "go_back" | "go_forward" | "open_on_github" | "switch_repository" | "go_home" | "reset_layout" | "archive" | "mute" | "mute_author" | "undo" | "mark_seen" | "mark_unseen" | "open_settings" | "zoom_in" | "zoom_out" | "zoom_reset" | "toggle_hud" | "open_devtools" | "show_keys";
+export type Action = "command_palette" | "quick_open" | "go_to_definition" | "peek_definition" | "next_change" | "previous_change" | "next_thread" | "previous_thread" | "find_in_diff" | "toggle_sidebar" | "toggle_issue_list" | "next_pane" | "previous_pane" | "unfold" | "fold" | "toggle_detail_only" | "toggle_diff_view" | "toggle_files_mode" | "unfold_unchanged" | "toggle_viewed" | "toggle_rail_files" | "toggle_rail_review" | "search_in_rail" | "next_tab" | "previous_tab" | "next_file" | "previous_file" | "scroll_diff_up" | "scroll_diff_down" | "send_comment" | "open_in_editor" | "local_mark" | "pin" | "pick_theme" | "reload_themes" | "go_back" | "go_forward" | "open_on_github" | "switch_repository" | "go_home" | "reset_layout" | "archive" | "mute" | "mute_author" | "undo" | "mark_seen" | "mark_unseen" | "open_settings" | "zoom_in" | "zoom_out" | "zoom_reset" | "toggle_hud" | "open_devtools" | "show_keys";
 
 /**  A page of a Repository's Action history (#1172). */
 export type ActionHistory = ActionHistory_Serialize | ActionHistory_Deserialize;
@@ -3292,6 +3292,68 @@ export type PaneLayout_Serialize = {
 /**  The Sidebar, the Workbench list, or both. */
 export type Panes = "sidebar" | "list" | "both";
 
+/**  A draft comment in the user's Pending review (#413). */
+export type PendingDraft = PendingDraft_Serialize | PendingDraft_Deserialize;
+
+/**  A draft comment in the user's Pending review (#413). */
+export type PendingDraft_Deserialize = {
+	/**  The thread the draft sits in, which a click opens in Files. */
+	thread: string,
+	/**  The file, as GitHub names it. */
+	path: string,
+	/**  The line or whole file the thread sits on. */
+	subject: Subject_Deserialize,
+	/**  The first words of the draft's text. */
+	words: string,
+	/**
+	 *  GitHub's number for the draft comment, which Edit and Delete name (#417, #418). Nothing for a comment
+	 *  kept from before Tsugiki asked for it.
+	 */
+	id?: ThreadCommentId | null,
+};
+
+/**  A draft comment in the user's Pending review (#413). */
+export type PendingDraft_Serialize = {
+	/**  The thread the draft sits in, which a click opens in Files. */
+	thread: string,
+	/**  The file, as GitHub names it. */
+	path: string,
+	/**  The line or whole file the thread sits on. */
+	subject: Subject_Serialize,
+	/**  The first words of the draft's text. */
+	words: string,
+	/**
+	 *  GitHub's number for the draft comment, which Edit and Delete name (#417, #418). Nothing for a comment
+	 *  kept from before Tsugiki asked for it.
+	 */
+	id: ThreadCommentId | null,
+};
+
+/**  The user's Pending review on a PR, with its drafts (#413). */
+export type PendingReview = PendingReview_Serialize | PendingReview_Deserialize;
+
+/**  The user's Pending review on a PR, with its drafts (#413). */
+export type PendingReview_Deserialize = {
+	/**
+	 *  GitHub's node ID of the review, which Submit names (#402). Nothing for a Pending review kept from
+	 *  before Tsugiki kept its ID, until the next read.
+	 */
+	id?: string | null,
+	/**  Each draft comment in the review, its threads started by the review first, oldest comment first. */
+	drafts: PendingDraft_Deserialize[],
+};
+
+/**  The user's Pending review on a PR, with its drafts (#413). */
+export type PendingReview_Serialize = {
+	/**
+	 *  GitHub's node ID of the review, which Submit names (#402). Nothing for a Pending review kept from
+	 *  before Tsugiki kept its ID, until the next read.
+	 */
+	id: string | null,
+	/**  Each draft comment in the review, its threads started by the review first, oldest comment first. */
+	drafts: PendingDraft_Serialize[],
+};
+
 /**  Remaining-time estimate for a first-sync phase's stable work unit (#1215). */
 export type PhaseEstimate = {
 	scope: EstimateScope,
@@ -3565,6 +3627,8 @@ export type PrView_Deserialize = {
 	totals?: PrTotals | null,
 	/**  Its description, comments and Reviews. Nothing, until Tsugiki has read this PR from GitHub once. */
 	content?: PullRequestContent_Deserialize | null,
+	/**  The user's Pending review on the PR, with its drafts (#413). Nothing while the PR has none. */
+	pending_review?: PendingReview_Deserialize | null,
 	/**  Its head's checks, when Tsugiki has read them for the head the PR's facts keep (#1256). */
 	checks?: PrChecks_Deserialize | null,
 	/**
@@ -3590,6 +3654,11 @@ export type PrView_Deserialize = {
 	holding: Hiding_Deserialize,
 	/**  Persisted Unsent text or active uncertain check for this PR's Conversation (#394). */
 	unsent?: SavedUnsent | null,
+	/**
+	 *  Persisted Unsent text or active uncertain check for each new review thread composer of this PR
+	 *  (#404, #413).
+	 */
+	unsent_threads: SavedThreadUnsent_Deserialize[],
 	/**  Persisted follow-up close state from Comment and close after the comment was confirmed (#397). */
 	pending_close?: SavedCommentClose_Deserialize | null,
 } & WorkbenchRow_Deserialize;
@@ -3600,6 +3669,8 @@ export type PrView_Serialize = {
 	totals: PrTotals | null,
 	/**  Its description, comments and Reviews. Nothing, until Tsugiki has read this PR from GitHub once. */
 	content: PullRequestContent_Serialize | null,
+	/**  The user's Pending review on the PR, with its drafts (#413). Nothing while the PR has none. */
+	pending_review: PendingReview_Serialize | null,
 	/**  Its head's checks, when Tsugiki has read them for the head the PR's facts keep (#1256). */
 	checks: PrChecks_Serialize | null,
 	/**
@@ -3625,6 +3696,11 @@ export type PrView_Serialize = {
 	holding: Hiding_Serialize,
 	/**  Persisted Unsent text or active uncertain check for this PR's Conversation (#394). */
 	unsent: SavedUnsent | null,
+	/**
+	 *  Persisted Unsent text or active uncertain check for each new review thread composer of this PR
+	 *  (#404, #413).
+	 */
+	unsent_threads: SavedThreadUnsent_Serialize[],
 	/**  Persisted follow-up close state from Comment and close after the comment was confirmed (#397). */
 	pending_close: SavedCommentClose_Serialize | null,
 } & WorkbenchRow_Serialize;

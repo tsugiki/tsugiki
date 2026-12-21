@@ -331,6 +331,11 @@ pub struct ThreadComment {
     #[serde(flatten)]
     pub comment: Comment,
     pub submission: Submission,
+    /// The first words of its text, for the rail's list of drafts (#413). Empty for a comment kept from
+    /// before Tsugiki kept them, until the next read.
+    #[serde(skip)]
+    #[specta(skip)]
+    pub words: String,
 }
 
 /// Whether others can read a comment, or it is a draft in the user's Pending review, which only they see

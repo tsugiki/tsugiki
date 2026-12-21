@@ -3,10 +3,25 @@ import { tick } from "svelte";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { remapKeys } from "$lib/state/keymap.svelte";
 import { PanesState } from "$lib/state/panes.svelte";
-import { PrViewState, type PrChecks, type PrView } from "$lib/state/pr-view.svelte";
-import type { DiffRow } from "$lib/state/pr-files.svelte";
+import {
+  PrViewState,
+  type PendingDraft,
+  type PendingReview,
+  type PrChecks,
+  type PrView,
+} from "$lib/state/pr-view.svelte";
+import type { DiffRow, FilesMode } from "$lib/state/pr-files.svelte";
 import type { RepositoryState } from "$lib/state/repository-state.svelte";
-import { diffFile, diffThread, done, ok, readyFiles, refused, workbenchRow } from "$lib/testing/fixtures";
+import {
+  diffFile,
+  diffThread,
+  done,
+  ok,
+  readyFiles,
+  refused,
+  treedFiles,
+  workbenchRow,
+} from "$lib/testing/fixtures";
 import { headerButtons } from "$lib/testing/helpers";
 import { stampOf } from "./time";
 import PrDetail from "./PrDetail.svelte";
@@ -87,6 +102,8 @@ const view: PrView = {
     ],
     earlier_reviews: 0,
   },
+  pending_review: null,
+  unsent_threads: [],
   totals: null,
   checks: null,
   shares_review_of: null,
@@ -178,9 +195,10 @@ const shown = async (
     marks?: boolean;
     repositoryState?: RepositoryState;
   } = {},
+  mode: FilesMode = "all",
 ) => {
   core.pullRequest.mockResolvedValue(ok(held(answer, issue)));
-  const state = new PrViewState("python/cpython", 11, issue, panes);
+  const state = new PrViewState("python/cpython", 11, issue, panes, undefined, mode);
   onShow = state;
   await state.load();
   render(PrDetail, {
@@ -816,6 +834,25 @@ it("shows only Mark Seen and the gh-N crumb on a tree PR the view wasn't opened 
 
 const rail = () => screen.queryByRole("complementary", { name: "Rail" });
 const railButton = () => screen.getByRole("button", { name: "Files in the rail" });
+const reviewButton = () => screen.getByRole("button", { name: "Review in the rail" });
+const reviewList = () => screen.getByRole("list", { name: "Drafts" });
+
+/** A draft of the user's Pending review, on `Lib/ast.py:2` unless `more` says otherwise. */
+const draft = (more: Partial<PendingDraft> = {}): PendingDraft => ({
+  thread: "T1",
+  path: "Lib/ast.py",
+  subject: { kind: "line", side: "RIGHT", line: 2, original: 2 },
+  words: "Why?",
+  id: 1,
+  ...more,
+});
+
+/** The user's Pending review holding `drafts`, which GitHub keeps open even while they are none. */
+const pendingReview = (drafts: PendingDraft[] = []): PendingReview => ({
+  id: "PRR_1",
+  drafts,
+});
+
 /** The PR's own tab `tab` and its panel, apart from the rail's tabs and pane. */
 const prTab = (tab: "conversation" | "files") => document.getElementById(`pr-tab-${tab}`) as HTMLElement;
 const prPanel = () => document.getElementById("pr-tab-panel") as HTMLElement;
@@ -893,6 +930,216 @@ it("lets the whole pane scroll, with no rail, for a PR without a view, though th
 
   const section = screen.getByRole("region", { name: "PR view" });
   expect([rail(), section.classList.contains("railed")]).toEqual([null, false]);
+});
+
+it("opens the rail on Review by itself while the PR has a Pending review, counting its drafts, and closes it once the review goes", async () => {
+  const panes = new PanesState();
+  const state = await shown(
+    { ...view, pending_review: pendingReview([draft(), draft({ thread: "T2", id: 2 })]) },
+    10,
+    vi.fn(),
+    vi.fn(),
+    panes,
+  );
+  await tick();
+  const opened = [
+    panes.railState.open,
+    panes.railState.tab,
+    within(rail() as HTMLElement).getByRole("tab", { selected: true }).textContent,
+    reviewButton().textContent,
+    reviewButton().title,
+    reviewButton().getAttribute("aria-pressed"),
+    within(reviewList()).getAllByRole("button").length,
+  ];
+
+  state.view = { ...state.view!, pending_review: null };
+  await tick();
+
+  expect(opened).toEqual([
+    true,
+    "review",
+    "Review · 2",
+    "Review · 2",
+    "Review · 2 in the rail (Ctrl+K W)",
+    "true",
+    2,
+  ]);
+  expect([panes.railState.open, rail(), reviewButton().textContent]).toEqual([false, null, "Review"]);
+});
+
+it("keeps the rail open on an empty Pending review, with no count on its button", async () => {
+  const panes = new PanesState();
+  await shown({ ...view, pending_review: pendingReview() }, 10, vi.fn(), vi.fn(), panes);
+  await tick();
+
+  expect([panes.railState.open, panes.railState.tab, reviewButton().textContent]).toEqual([
+    true,
+    "review",
+    "Review",
+  ]);
+  expect(screen.getByText("Your Pending review is empty")).toBeDefined();
+});
+
+it("opens the rail on the tab the user picked last once a Pending review comes after they picked one", async () => {
+  const panes = new PanesState();
+  panes.railState.pick("search");
+  panes.railState.close();
+  await shown({ ...view, pending_review: pendingReview([draft()]) }, 10, vi.fn(), vi.fn(), panes);
+  await tick();
+
+  expect([panes.railState.open, panes.railState.tab]).toEqual([true, "search"]);
+});
+
+it("leaves the rail on its tab when a Pending review appears while it is already open", async () => {
+  const panes = new PanesState();
+  panes.railState.pick("files");
+  await shown({ ...view, pending_review: pendingReview([draft()]) }, 10, vi.fn(), vi.fn(), panes);
+  await tick();
+
+  expect([panes.railState.open, panes.railState.tab]).toEqual([true, "files"]);
+});
+
+it("opens a draft on its thread in the Files tab, showing the draft's file first one file at a time", async () => {
+  core.pullRequestFiles.mockResolvedValue(
+    ok({
+      ...treedFiles(),
+      threads: { kind: "shown", threads: [diffThread("T2", 25, "resolved")] },
+    }),
+  );
+  core.pullRequestRows.mockResolvedValue(ok([]));
+  core.pullRequestSpans.mockResolvedValue(ok([]));
+  const panes = new PanesState();
+  const state = await shown(
+    {
+      ...view,
+      pending_review: pendingReview([
+        draft({
+          thread: "T2",
+          path: "Lib/test/test_re.py",
+          subject: { kind: "line", side: "RIGHT", line: 3, original: 3 },
+          id: 2,
+        }),
+      ]),
+    },
+    10,
+    vi.fn(),
+    vi.fn(),
+    panes,
+    {},
+    "one",
+  );
+  await tick();
+
+  await fireEvent.click(within(reviewList()).getByRole("button"));
+  await vi.waitFor(() => expect(state.files.shown).toEqual({ kind: "file", file: 2 }));
+
+  expect([state.tab, prTab("files").getAttribute("aria-selected"), state.files.folded(0)]).toEqual([
+    "files",
+    "true",
+    false,
+  ]);
+});
+
+it("keeps the rail open when the Pending review goes while the PR has Unsent text", async () => {
+  const panes = new PanesState();
+  const state = await shown(
+    { ...view, pending_review: pendingReview([draft()]) },
+    10,
+    vi.fn(),
+    vi.fn(),
+    panes,
+  );
+  await tick();
+
+  state.view = {
+    ...state.view!,
+    pending_review: null,
+    unsent: { revision: 1, state: { kind: "draft", body: "Still typing", not_sent: false } },
+  };
+  await tick();
+
+  expect([panes.railState.open, panes.railState.tab, rail() !== null]).toEqual([true, "review", true]);
+});
+
+it("keeps the rail open when the Pending review goes while a Files composer holds persisted Unsent text", async () => {
+  const panes = new PanesState();
+  const state = await shown(
+    {
+      ...view,
+      pending_review: pendingReview([draft()]),
+      unsent_threads: [
+        {
+          target: { kind: "file", path: "Lib/ast.py" },
+          saved: { revision: 1, state: { kind: "draft", body: "A file draft", not_sent: false } },
+        },
+      ],
+    },
+    10,
+    vi.fn(),
+    vi.fn(),
+    panes,
+  );
+  await tick();
+
+  state.view = { ...state.view!, pending_review: null };
+  await tick();
+
+  expect([panes.railState.open, rail() !== null]).toEqual([true, true]);
+});
+
+it("keeps the rail open when the Pending review goes while a Files composer holds Unsent text", async () => {
+  const panes = new PanesState();
+  const state = await shown(
+    { ...view, pending_review: pendingReview([draft()]) },
+    10,
+    vi.fn(),
+    vi.fn(),
+    panes,
+  );
+  await tick();
+
+  state.files.noteLineUnsent(
+    { kind: "line", path: "Lib/ast.py", side: "RIGHT", line: 2, start: null, head: "abc" },
+    { revision: 1, state: { kind: "draft", body: "A new thread", not_sent: false } },
+  );
+  state.view = { ...state.view!, pending_review: null };
+  await tick();
+
+  expect([panes.railState.open, rail() !== null]).toEqual([true, true]);
+});
+
+it("closes the rail when the Pending review goes while the rail is already closed", async () => {
+  const panes = new PanesState();
+  const state = await shown(
+    { ...view, pending_review: pendingReview([draft()]) },
+    10,
+    vi.fn(),
+    vi.fn(),
+    panes,
+  );
+  await tick();
+  panes.railState.close();
+
+  state.view = { ...state.view!, pending_review: null };
+  await tick();
+
+  expect([panes.railState.open, rail()]).toEqual([false, null]);
+});
+
+it("shows the composer's note in the Review tab on a merged PR", async () => {
+  const panes = new PanesState();
+  await shown(
+    { ...view, state: "MERGED", pending_review: pendingReview([draft()]) },
+    10,
+    vi.fn(),
+    vi.fn(),
+    panes,
+  );
+  await tick();
+
+  expect(
+    screen.getByText("This PR is merged. GitHub still takes comments, though the author may no longer look."),
+  ).toBeDefined();
 });
 
 it("leaves the focus where it went after the rail held it, as the rail closes", async () => {

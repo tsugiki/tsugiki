@@ -7,6 +7,7 @@
   import { composerView } from "$lib/state/composer-view";
   import { useUnsentDraft } from "$lib/state/draft-lifecycle.svelte";
   import { postReviewThread } from "$lib/state/item-write";
+  import { closedPrNote } from "$lib/state/pr-notes";
   import { newThreadKey, type NewThreadTarget, type PrFilesState } from "$lib/state/pr-files.svelte";
   import type { RepositoryState } from "$lib/state/repository-state.svelte";
   import { UnsentDraft } from "$lib/state/unsent-draft.svelte";
@@ -45,13 +46,7 @@
   const actionLabel = $derived(
     draft.status.kind === "refused" ? "Try again" : diff.pendingReview ? "Add to review" : "Start a review",
   );
-  const closedNote = $derived(
-    prState === "MERGED"
-      ? "This PR is merged. GitHub still takes comments, though the author may no longer look."
-      : prState === "CLOSED"
-        ? "This PR is closed. GitHub still takes comments, though the author may no longer look."
-        : undefined,
-  );
+  const closedNote = $derived(closedPrNote(prState));
 
   let alive = true;
   const stopDraft = useUnsentDraft(draft, () => diff.unsentFor(target));

@@ -146,6 +146,11 @@ pub(super) const LINE_CHECK: &str = "
     ALTER TABLE review_threads ADD COLUMN line_check TEXT;
 ";
 
+/// The first words of each review thread comment, for the rail's list of drafts (#413).
+pub(super) const COMMENT_WORDS: &str = "
+    ALTER TABLE review_thread_comments ADD COLUMN words TEXT NOT NULL DEFAULT '';
+";
+
 /// Replaces PR `number`'s Viewed snapshot with `snapshot` in one transaction, and clears the read-ahead
 /// this snapshot finishes. Leaves the last snapshot as it was if the transaction fails.
 pub(super) fn save_viewed(
@@ -652,9 +657,20 @@ pub(super) fn save_accepted_review(
             }
         }
     }
+    let review = match accepted {
+        AcceptedReviewWrite::NewThread { review, .. }
+        | AcceptedReviewWrite::Reply { review, .. } => review,
+    };
+    if review.state == ReviewState::Pending {
+        content.pending_review_id = Some(review.id.clone());
+    } else if content.pending_review_id.as_ref() == Some(&review.id) {
+        content.pending_review_id = None;
+    }
     let kept = head_kept(&transaction, repository, number, (head, submitted_at))?;
     let reviewed_moved = reviewed_commit(&transaction, repository, number)? != reviewed_before;
     save_reviews_in(&transaction, repository, number, &content)?;
+    let pending_id = content.pending_review_id.as_ref();
+    issue_content::save_pending_review_id(&transaction, repository, number, pending_id)?;
     unsent::clear_accepted(&transaction, repository, place, revision)?;
     activity::seen_by_write_in(&transaction, repository, number, seen_at)?;
     transaction.commit()?;
@@ -848,14 +864,15 @@ fn save_thread(
             id,
             comment,
             submission,
+            words,
         },
     ) in (0_u32..).zip(&thread.comments)
     {
         transaction.execute(
             "INSERT INTO review_thread_comments (repository, number, review, thread, position, database_id,
-                                                 author, created_at, body_html, hidden, submission)
+                                                 author, created_at, body_html, hidden, submission, words)
              VALUES (:repository, :number, :review, :thread, :position, :database_id, :author, :created_at,
-                     :body_html, :hidden, :submission)",
+                     :body_html, :hidden, :submission, :words)",
             named_params! {
                 ":repository": repository,
                 ":number": number,
@@ -868,6 +885,7 @@ fn save_thread(
                 ":body_html": comment.body_html,
                 ":hidden": comment.hidden,
                 ":submission": submission,
+                ":words": words,
             },
         ).map(drop)?;
     }
@@ -941,6 +959,7 @@ fn comment_in(row: &Row<'_>) -> rusqlite::Result<((u32, u32), ThreadComment)> {
             hidden: row.get("hidden")?,
         },
         submission: row.get("submission")?,
+        words: row.get("words")?,
     };
     Ok(((row.get("review")?, row.get("thread")?), comment))
 }
@@ -969,7 +988,7 @@ const SELECT_THREADS: &str =
      WHERE repository = :repository AND number = :number ORDER BY review, position";
 
 const SELECT_COMMENTS: &str =
-    "SELECT review, thread, database_id, author, created_at, body_html, hidden, submission
+    "SELECT review, thread, database_id, author, created_at, body_html, hidden, submission, words
      FROM review_thread_comments WHERE repository = :repository AND number = :number ORDER BY review, thread, position";
 
 /// The content kept for PR `number`, oldest Review first, with the threads of the user's Pending review.

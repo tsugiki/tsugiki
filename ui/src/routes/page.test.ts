@@ -1678,6 +1678,7 @@ describe("every action in the palette", () => {
       ["View: One File at a Time", "Ctrl+K O"],
       ["Toggle Viewed", "Ctrl+K V"],
       ["View: Files in the Rail", "Ctrl+K F"],
+      ["View: Review in the Rail", "Ctrl+K W"],
       ["View: Search in the Rail", "Ctrl+Shift+F"],
       ["Next Tab", "Ctrl+PageDown"],
       ["Previous Tab", "Ctrl+PageUp"],

@@ -781,6 +781,7 @@ struct ParsedThread {
 
 /// A comment as GitHub returned it, with its submission state from the comment or review state when selected.
 fn comment_from_wire(comment: ThreadCommentWire, pending: Option<&ReviewNodeId>) -> ThreadComment {
+    let words = first_words(&comment.body_text);
     let submission = if let Some(state) = comment.state {
         state.submission()
     } else {
@@ -803,6 +804,7 @@ fn comment_from_wire(comment: ThreadCommentWire, pending: Option<&ReviewNodeId>)
             hidden: comment.minimized.reason(),
         },
         submission,
+        words,
     }
 }
 

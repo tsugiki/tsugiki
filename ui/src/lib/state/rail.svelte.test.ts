@@ -2,7 +2,7 @@ import { createRawSnippet } from "svelte";
 import { expect, it } from "vitest";
 import { RAIL_ORDER, RAIL_TAB_OF, railTabLabel, RailState } from "./rail.svelte";
 
-/** Two tabs, as the rail has once #413 adds Review beside Files. */
+/** Two tabs, as a rail has: Files and Search, or any two. */
 type Tab = "first" | "second";
 
 it("opens on a tab's button or key, moves to another tab's, and closes on the tab on show's", () => {
@@ -50,10 +50,24 @@ it("reopens on the tab picked last, however it closed", () => {
   rail.close();
   const closed = rail.open;
 
-  rail.reopen();
+  rail.toggle("second");
 
   expect([picked, closed]).toEqual([[true, "second"], false]);
   expect([rail.open, rail.tab]).toEqual([true, "second"]);
+});
+
+it("opens by itself on the tab it names the first time, then on the tab picked last", () => {
+  const rail = new RailState<Tab>("first", "second");
+  rail.openFor("second");
+  const first = [rail.open, rail.tab];
+  rail.close();
+  rail.openFor("first");
+  const second = [rail.open, rail.tab];
+  // A rail already open stays on its tab.
+  rail.pick("first");
+  rail.openFor("second");
+
+  expect([first, second, rail.tab]).toEqual([[true, "second"], [true, "second"], "first"]);
 });
 
 it("puts a tab's count in its label", () => {
@@ -69,7 +83,8 @@ it("orders the tabs as written, and finds the tab an action opens", () => {
   expect([
     RAIL_ORDER,
     RAIL_TAB_OF.toggle_rail_files,
+    RAIL_TAB_OF.toggle_rail_review,
     RAIL_TAB_OF.search_in_rail,
     RAIL_TAB_OF.archive,
-  ]).toEqual([["files", "search"], "files", "search", undefined]);
+  ]).toEqual([["files", "review", "search"], "files", "review", "search", undefined]);
 });

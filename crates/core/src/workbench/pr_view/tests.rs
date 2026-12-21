@@ -4,7 +4,15 @@ use super::testing::reviewed;
 use super::*;
 use crate::facts::activity::ItemKey;
 use crate::facts::checks::{Check, CheckOutcome, PrChecks};
-use crate::facts::pull_requests::{CiState, PrTotals, PullRequestFacts};
+use crate::facts::issue_content::{Comment, HiddenReason};
+use crate::facts::pull_request_content::{
+    NewThreadTarget, Opening, Side, Subject, Submission, ThreadComment, ThreadCommentId, ThreadId,
+};
+use crate::facts::pull_requests::{CiState, NodeId, PrTotals, PullRequestFacts};
+use crate::facts::unsent::{
+    SavedThreadUnsent, SavedUnsent, UnsentKey, UnsentRevision, UnsentState,
+};
+use crate::login::Login;
 use crate::store::testing::OpenStore;
 use crate::testing::{cpython, cpython_settings, sha_of};
 use crate::workbench::issue_view::IssueView;
@@ -261,6 +269,221 @@ fn a_pr_shows_its_reviews_oldest_first_with_their_threads_as_last_read() {
 
     assert_eq!(view.row.number, 9);
     assert_eq!(view.content, Some(reviewed()));
+    world.finish();
+}
+
+#[test]
+fn a_pr_shows_its_pending_review_and_each_draft_in_its_threads() {
+    let world = ViewWorld::new("pr-view-pending-review");
+    world.has(
+        vec![PullRequestFacts {
+            number: 9,
+            ..stranger()
+        }],
+        vec![],
+    );
+    let mut content = reviewed();
+    let replied = content.reviews[0].threads[0].id.clone();
+    content.pending_review_id = Some(NodeId::new("PRR_pending".to_owned()));
+    let draft = |id: u64, words: &str, submission| ThreadComment {
+        id: Some(ThreadCommentId::new(id)),
+        comment: Comment {
+            author: Some(Login::new("octocat")),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            body_html: format!("<p>{words}</p>"),
+            hidden: None,
+        },
+        submission,
+        words: words.to_owned(),
+    };
+    let mut pending = content.reviews[0].threads[0].clone();
+    pending.id = ThreadId::new("T_draft");
+    pending.opening = Opening::Words {
+        words: "A draft".to_owned(),
+    };
+    pending.subject = Subject::Line {
+        side: Side::Right,
+        line: Some(14),
+        original: Some(14),
+    };
+    pending.comments = vec![draft(77, "A draft", Submission::Pending)];
+    content.pending = vec![pending];
+    content.reviews[0].threads[0]
+        .comments
+        .push(draft(91, "A reply", Submission::Pending));
+    world
+        .db
+        .store
+        .save_pull_request_content(
+            &world.settings().name,
+            9,
+            (content.clone(), OffsetDateTime::UNIX_EPOCH),
+        )
+        .unwrap();
+
+    let shown = view(&world, 9).unwrap().pending_review.unwrap();
+
+    assert_eq!(shown.id.as_ref().map(NodeId::as_str), Some("PRR_pending"));
+    assert_eq!(
+        shown.drafts,
+        [
+            PendingDraft {
+                thread: ThreadId::new("T_draft"),
+                path: "Lib/ast.py".to_owned(),
+                subject: Subject::Line {
+                    side: Side::Right,
+                    line: Some(14),
+                    original: Some(14),
+                },
+                words: "A draft".to_owned(),
+                id: Some(ThreadCommentId::new(77)),
+            },
+            PendingDraft {
+                thread: replied,
+                path: "Lib/ast.py".to_owned(),
+                subject: Subject::Line {
+                    side: Side::Right,
+                    line: Some(12),
+                    original: Some(7),
+                },
+                words: "A reply".to_owned(),
+                id: Some(ThreadCommentId::new(91)),
+            },
+        ]
+    );
+    // An empty Pending review GitHub holds open still shows, with no drafts.
+    content.pending.clear();
+    content.reviews[0].threads[0].comments.truncate(1);
+    content.pending_review_id = Some(NodeId::new("PRR_empty".to_owned()));
+    world
+        .db
+        .store
+        .save_pull_request_content(
+            &world.settings().name,
+            9,
+            (content.clone(), OffsetDateTime::UNIX_EPOCH),
+        )
+        .unwrap();
+    let empty = view(&world, 9).unwrap().pending_review.unwrap();
+    assert_eq!(empty.id.as_ref().map(NodeId::as_str), Some("PRR_empty"));
+    assert!(empty.drafts.is_empty());
+    // A PR with no Pending review shows none, and a PR Tsugiki hasn't read does too.
+    content.pending_review_id = None;
+    world
+        .db
+        .store
+        .save_pull_request_content(
+            &world.settings().name,
+            9,
+            (content, OffsetDateTime::UNIX_EPOCH),
+        )
+        .unwrap();
+    assert_eq!(view(&world, 9).unwrap().pending_review, None);
+    world.finish();
+}
+
+#[test]
+fn a_draft_without_its_own_words_shows_its_threads_opening() {
+    let world = ViewWorld::new("pr-view-pending-opening");
+    world.has(
+        vec![PullRequestFacts {
+            number: 9,
+            ..stranger()
+        }],
+        vec![],
+    );
+    let mut content = reviewed();
+    content.pending_review_id = Some(NodeId::new("PRR_words".to_owned()));
+    let template = content.reviews[0].threads[0].clone();
+    let draft = |id: u64, opening| ThreadLine {
+        id: ThreadId::new(&format!("T{id}")),
+        opening,
+        replies: 0,
+        comments: vec![ThreadComment {
+            id: Some(ThreadCommentId::new(id)),
+            comment: Comment {
+                author: Some(Login::new("octocat")),
+                created_at: OffsetDateTime::UNIX_EPOCH,
+                body_html: "<p>Old draft</p>".to_owned(),
+                hidden: None,
+            },
+            submission: Submission::Pending,
+            words: String::new(),
+        }],
+        ..template.clone()
+    };
+    content.pending = vec![
+        draft(
+            1,
+            Opening::Words {
+                words: "From the opening".to_owned(),
+            },
+        ),
+        draft(
+            2,
+            Opening::Hidden {
+                reason: HiddenReason::Abuse,
+            },
+        ),
+    ];
+    world
+        .db
+        .store
+        .save_pull_request_content(
+            &world.settings().name,
+            9,
+            (content, OffsetDateTime::UNIX_EPOCH),
+        )
+        .unwrap();
+
+    let shown = view(&world, 9).unwrap().pending_review.unwrap();
+
+    assert_eq!(
+        shown
+            .drafts
+            .iter()
+            .map(|draft| draft.words.as_str())
+            .collect::<Vec<_>>(),
+        ["From the opening", ""]
+    );
+    world.finish();
+}
+
+#[test]
+fn a_pr_shows_the_unsent_text_of_each_new_thread_composer() {
+    let world = ViewWorld::new("pr-view-unsent-threads");
+    world.has(
+        vec![PullRequestFacts {
+            number: 9,
+            ..stranger()
+        }],
+        vec![],
+    );
+    let target = NewThreadTarget::File {
+        path: "Lib/ast.py".to_owned(),
+    };
+    let key = UnsentKey::new_thread(world.settings().name.clone(), 9, target.clone());
+    world
+        .db
+        .store
+        .save_unsent_text(key, Some("A draft".to_owned()), UnsentRevision::new(1))
+        .unwrap();
+
+    let view = view(&world, 9).unwrap();
+
+    assert_eq!(
+        view.unsent_threads,
+        [SavedThreadUnsent {
+            target,
+            saved: SavedUnsent {
+                revision: UnsentRevision::new(1),
+                state: UnsentState::Draft {
+                    body: "A draft".to_owned(),
+                    not_sent: false,
+                },
+            },
+        }]
+    );
     world.finish();
 }
 

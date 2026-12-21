@@ -1,6 +1,6 @@
-// The tabs of the PR view's rail (#727), and which of them shows: Files, then Search (#686); #413 adds
-// Review between them. Each tab names what it is called and the action whose key, palette command and
-// button open the rail on it. PrDetail gives each what it draws, and a count where it has one.
+// The tabs of the PR view's rail (#727), and which of them shows: Files, Review, then Search. Each tab
+// names what it is called and the action whose key, palette command and button open the rail on it.
+// PrDetail gives each what it draws, and a count where it has one.
 import type { Snippet } from "svelte";
 import type { Action } from "./keymap.svelte";
 
@@ -11,6 +11,7 @@ export type RailTabSpec = { readonly name: string; readonly action: Action };
  * beside the PR's tabs show them. */
 export const RAIL_TABS = {
   files: { name: "Files", action: "toggle_rail_files" },
+  review: { name: "Review", action: "toggle_rail_review" },
   search: { name: "Search", action: "search_in_rail" },
 } as const satisfies Readonly<Record<string, RailTabSpec>>;
 
@@ -59,6 +60,9 @@ export class RailState<T extends string> {
   readonly order: readonly T[];
   #open = $state(false);
   #tab = $state() as T;
+  /** Whether the user picked a tab this session, which the rail's opening on a Pending review follows once
+   * it has. */
+  #picked = false;
 
   constructor(first: T, ...rest: T[]) {
     this.order = [first, ...rest];
@@ -86,6 +90,7 @@ export class RailState<T extends string> {
   pick(tab: T) {
     this.#open = true;
     this.#tab = tab;
+    this.#picked = true;
   }
 
   /** Home, End, ← and → in the tab row: shows the first tab, the one before the tab on show, the one after
@@ -107,9 +112,12 @@ export class RailState<T extends string> {
     });
   }
 
-  /** Opens the rail on the tab picked last, as #413's Pending review will. */
-  reopen() {
-    this.#open = true;
+  /** Opens the rail by itself while a PR has a Pending review (#413): on `tab` the first time, and on the
+   * tab picked last after. A rail already open stays on its tab. */
+  openFor(tab: T) {
+    if (this.#open) return;
+    if (this.#picked) this.#open = true;
+    else this.pick(tab);
   }
 
   /** × in the rail's corner. */

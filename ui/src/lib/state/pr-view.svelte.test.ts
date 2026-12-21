@@ -31,6 +31,8 @@ vi.mock("$lib/data/bindings", async () => {
 const view: PrView = {
   ...workbenchRow(11, { title: "gh-10: Fix the crash", author: "some-author", ci: null }),
   content: null,
+  pending_review: null,
+  unsent_threads: [],
   checks: null,
   totals: null,
   shares_review_of: null,
@@ -237,6 +239,32 @@ describe("PrViewState", () => {
 
     expect(state.tab).toBe("files");
     expect(reveal).toHaveBeenCalledExactlyOnceWith("T1");
+  });
+
+  it("knows whether either tab holds Unsent text", () => {
+    const state = new PrViewState("python/cpython", 11, undefined, new PanesState());
+    const before = state.hasUnsentText;
+    state.view = {
+      ...view,
+      unsent: { revision: 1, state: { kind: "draft", body: "Still typing", not_sent: false } },
+    };
+    const conversation = state.hasUnsentText;
+    state.view = {
+      ...view,
+      unsent_threads: [
+        {
+          target: { kind: "file", path: "Lib/ast.py" },
+          saved: { revision: 1, state: { kind: "draft", body: "A thread", not_sent: false } },
+        },
+      ],
+    };
+    const files = state.hasUnsentText;
+    state.view = { ...view, unsent_threads: [] };
+    vi.spyOn(state.files, "hasUnsentText", "get").mockReturnValue(true);
+    const local = state.hasUnsentText;
+
+    expect([before, conversation, files, local]).toEqual([false, true, true, true]);
+    state.stop();
   });
 
   it("asks both the Conversation and Files view again after one store change", async () => {

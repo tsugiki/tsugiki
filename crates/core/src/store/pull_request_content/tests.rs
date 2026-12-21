@@ -378,6 +378,7 @@ fn thread(id: &str, resolution: Resolution, permissions: ThreadPermissions) -> T
                 hidden: None,
             },
             submission: Submission::Submitted,
+            words: String::new(),
         }],
         hunk: None,
         line_check: None,
@@ -758,6 +759,7 @@ fn returned_comment(id: u64, submission: Submission, words: &str) -> ThreadComme
             hidden: None,
         },
         submission,
+        words: words.to_owned(),
     }
 }
 
@@ -990,6 +992,14 @@ fn an_accepted_new_thread_joins_the_pending_review_and_replaces_a_reread_copy() 
         .map(|thread| thread.id.clone())
         .collect();
     assert_eq!(ids, [ThreadId::new("P1"), ThreadId::new("T2")]);
+    assert_eq!(
+        read.pending_review_id
+            .as_ref()
+            .map(crate::facts::pull_requests::NodeId::as_str),
+        Some("PRR_2"),
+        "an accepted Pending thread keeps the review's ID until the next read"
+    );
+    assert_eq!(read.pending[1].comments[0].words, "A note");
     db.close();
 }
 
@@ -1080,6 +1090,12 @@ fn a_pending_reply_adds_a_draft_without_counting_a_reply() {
     assert_eq!(thread.comments.len(), 2);
     assert_eq!(thread.comments[1].submission, Submission::Pending);
     assert_eq!(thread.replies, 0);
+    assert_eq!(
+        read.pending_review_id
+            .as_ref()
+            .map(crate::facts::pull_requests::NodeId::as_str),
+        Some("PRR_3")
+    );
     db.close();
 }
 
@@ -1097,10 +1113,12 @@ fn a_submitted_reply_moves_a_cached_pending_thread_into_its_submitted_review() {
             hidden: None,
         },
         submission: Submission::Pending,
+        words: String::new(),
     });
     pending.action = Some(ThreadAction::Resolve);
     let mut content = with_reviews(vec![]);
     content.pending.push(pending);
+    content.pending_review_id = Some(NodeId::new("PRR_3".to_owned()));
     db.store
         .save_pull_request_content(&cpython(), 1, (content, at_second(0)))
         .unwrap();
@@ -1124,6 +1142,7 @@ fn a_submitted_reply_moves_a_cached_pending_thread_into_its_submitted_review() {
         .unwrap()
         .unwrap();
     assert!(read.pending.is_empty());
+    assert!(read.pending_review_id.is_none());
     assert_eq!(read.reviews.len(), 1);
     assert_eq!(read.reviews[0].state, ReviewState::Commented);
     assert_eq!(read.reviews[0].commit, Some(sha("ddddddd")));
@@ -1215,6 +1234,7 @@ fn a_submitted_reply_to_a_full_thread_still_counts_it() {
                 hidden: None,
             },
             submission: Submission::Submitted,
+            words: String::new(),
         });
     }
     full.replies = 99;

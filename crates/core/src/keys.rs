@@ -570,6 +570,7 @@ table! {
     UnfoldUnchanged: "Unfold Unchanged Files", (Ctrl 'k', Plain 'j'), Diff;
     ToggleViewed: "Toggle Viewed", (Ctrl 'k', Plain 'v'), Diff;
     ToggleRailFiles: "Files in the Rail", (Ctrl 'k', Plain 'f'), Anywhere;
+    ToggleRailReview: "Review in the Rail", (Ctrl 'k', Plain 'w'), Anywhere;
     SearchInRail: "Search in the Rail", (CtrlShift 'f'), Anywhere;
     NextTab: "Next Tab", (Ctrl PageDown), Anywhere;
     PreviousTab: "Previous Tab", (Ctrl PageUp), Anywhere;

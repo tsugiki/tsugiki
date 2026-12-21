@@ -16,6 +16,7 @@
   import PersonLink from "./PersonLink.svelte";
   import RenderedHtml from "./RenderedHtml.svelte";
   import ThreadAction from "./ThreadAction.svelte";
+  import { threadPlace } from "./thread-place";
   import { stampOf } from "./time";
   import { ago } from "./workbench-row";
 
@@ -103,10 +104,7 @@
   };
 
   /** The file, and the line the thread is on, or began on once the code under it changed. */
-  const place = ({ path, subject }: ThreadLine) => {
-    const line = subject.kind === "line" ? (subject.line ?? subject.original) : null;
-    return line === null ? path : `${path}:${String(line)}`;
-  };
+  const place = ({ path, subject }: ThreadLine) => threadPlace(path, subject);
   const replies = (count: number) => counted(count, "reply", "replies");
 </script>
 

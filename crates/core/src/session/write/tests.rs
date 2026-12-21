@@ -661,9 +661,24 @@ fn the_review_fixture_recorders_report_a_refused_write() {
 
     let (refused, _) = Scripted::new(vec![
         pull_request_answer(fixture_pr(Resolution::Open), RATE_LIMIT),
+        answer(
+            json!({ "addPullRequestReview": { "pullRequestReview": {
+                "id": "PRR_started",
+                "state": "PENDING",
+            } } }),
+            RATE_LIMIT,
+        ),
         replied(403, "Forbidden"),
     ]);
     let result = record_fixture_review_reply(&github(refused), &folder.join("reply.db"), "A note");
+    assert_eq!(result.unwrap_err().kind, ErrorKind::WriteRefused);
+
+    let (refused, _) = Scripted::new(vec![
+        pull_request_answer(fixture_pr(Resolution::Open), RATE_LIMIT),
+        replied(403, "Forbidden"),
+    ]);
+    let result =
+        record_fixture_review_reply(&github(refused), &folder.join("reply-start.db"), "A note");
     assert_eq!(result.unwrap_err().kind, ErrorKind::WriteRefused);
 }
 

@@ -2309,17 +2309,14 @@ fn send_review_reply(
                             ));
                         }
                     }
-                    Err(
-                        write::SendFailure::BeforeSend(problem)
-                        | write::SendFailure::Refused(problem),
-                    ) => {
+                    Err(error) => {
                         // GitHub may refuse a start because the viewer already has a Pending review
                         // begun elsewhere. Join the one it names; otherwise the refusal stands
                         // (#409).
                         if let Some(review) = find_pending()? {
                             break review;
                         }
-                        return Err(problem);
+                        return Err(error.problem());
                     }
                 }
             };

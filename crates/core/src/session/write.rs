@@ -73,8 +73,8 @@ pub(super) enum SendFailure {
 }
 
 impl SendFailure {
-    #[cfg(any(test, feature = "testing"))]
-    fn problem(self) -> Error {
+    /// The error a failed write reports: its own, or an unknown outcome's.
+    pub(super) fn problem(self) -> Error {
         match self {
             Self::Unconfirmed { .. } => Error::write_outcome_unknown(),
             Self::BeforeSend(problem) | Self::Refused(problem) => problem,

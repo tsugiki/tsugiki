@@ -117,6 +117,7 @@ fn with_reviews(reviews: Vec<Review>) -> PullRequestContent {
         earlier_reviews: 0,
         head: CommitSha::parse("ccccccc"),
         pending: Vec::new(),
+        pending_review_id: None,
     }
 }
 
@@ -1575,6 +1576,652 @@ fn a_pending_line_check_is_replaced_once() {
     assert_eq!(
         read.pending[0].line_check,
         Some(DraftLineCheck::CheckItsLine)
+    );
+    db.close();
+}
+
+#[test]
+fn a_submitted_review_save_moves_pending_threads_clears_the_summary_and_advances_last_seen() {
+    use crate::facts::activity::ItemActivity;
+    use crate::facts::pull_request_content::SubmittedReview;
+    use crate::facts::pull_requests::{LatestReview, ReviewDecision};
+
+    let db = OpenStore::new("submitted-save");
+    let pending = returned_thread("PRRT_1", Submission::Pending);
+    let mut content = with_threads(vec![], vec![pending]);
+    content.pending_review_id = Some(NodeId::new("PRR_pending".to_owned()));
+    db.store
+        .save_pull_request_content(&cpython(), 1, (content, at_second(0)))
+        .unwrap();
+    db.store
+        .mark_seen(
+            &cpython(),
+            crate::store::Seeing {
+                numbers: vec![1],
+                up_to: Some(at_second(10)),
+                findings: vec![],
+            },
+        )
+        .unwrap();
+    db.store
+        .mark_unseen(&cpython(), crate::store::Flagging::on(1), at_second(20))
+        .unwrap();
+    let key = UnsentKey {
+        repository: cpython(),
+        place: UnsentPlace::SubmitSummary { number: 1 },
+    };
+    db.store
+        .save_unsent_text(key.clone(), Some("Summary".to_owned()), rev(1))
+        .unwrap();
+    let mut facts = pr_facts(1);
+    facts.latest_reviews = vec![LatestReview {
+        author: Login::new("some-reviewer"),
+        state: ReviewState::Approved,
+    }];
+    facts.review_decision = Some(ReviewDecision::Approved);
+    facts.updated_at = at_second(30);
+    let submitted = SubmittedReview {
+        id: NodeId::new("PRR_pending".to_owned()),
+        database_id: None,
+        submitted_at: at_second(25),
+        author: Some(Login::new("octocat")),
+        state: ReviewState::Approved,
+        facts,
+        activity: ItemActivity {
+            number: 1,
+            events: vec![],
+        },
+    };
+
+    let _saved = db
+        .store
+        .save_submitted_review(
+            (&cpython(), 1),
+            submitted,
+            (&key.place, Some(rev(1)), at_second(40)),
+        )
+        .unwrap();
+
+    let read = db
+        .reader
+        .pull_request_content(&cpython(), 1)
+        .unwrap()
+        .unwrap();
+    assert!(read.pending.is_empty(), "the pending threads are submitted");
+    assert!(read.pending_review_id.is_none());
+    let submitted = read
+        .reviews
+        .iter()
+        .find(|review| review.state == ReviewState::Approved)
+        .expect("the submitted Review");
+    assert_eq!(submitted.threads.len(), 1);
+    assert_eq!(submitted.threads[0].id, ThreadId::new("PRRT_1"));
+    assert_eq!(
+        submitted.threads[0].comments[0].submission,
+        Submission::Submitted
+    );
+    assert!(
+        db.reader
+            .pending_review_id(&cpython(), 1)
+            .unwrap()
+            .is_none()
+    );
+    let saved = db
+        .reader
+        .pull_request(&cpython(), 1)
+        .unwrap()
+        .expect("the PR's facts are stored")
+        .0;
+    assert!(saved.review_requests.is_empty());
+    assert_eq!(saved.review_decision, Some(ReviewDecision::Approved));
+    assert_eq!(
+        draft_of(&db, &key),
+        Some(UnsentState::Empty),
+        "the submitted summary revision clears"
+    );
+    db.close();
+}
+
+#[test]
+fn a_content_before_the_pending_review_id_migration_has_none_until_the_next_read() {
+    let (path, folder) = database_before(
+        "pending-review-id-before",
+        super::super::issue_content::PENDING_REVIEW_ID,
+        "INSERT INTO issue_content (repository, number, body_html, earlier_comments, opened_at)
+             VALUES ('python/cpython', 1, '<p>Fixes it</p>', 0, 1);
+             INSERT INTO pr_reviews (repository, number, position, state, submitted_at, body_html)
+             VALUES ('python/cpython', 1, 0, 'PENDING', 0, '');",
+    );
+    let db = OpenStore::of(path, folder);
+    let read = db.reader.pull_request_content(&cpython(), 1).unwrap();
+    assert_eq!(
+        read.expect("the seeded content").pending_review_id,
+        None,
+        "a read kept from before has no Pending review ID"
+    );
+    assert!(
+        db.reader
+            .pending_review_id(&cpython(), 1)
+            .unwrap()
+            .is_none()
+    );
+    db.close();
+}
+
+#[test]
+fn a_submitted_save_without_the_conversation_refuses() {
+    use crate::facts::activity::ItemActivity;
+    use crate::facts::pull_request_content::SubmittedReview;
+
+    let db = OpenStore::new("submitted-no-content");
+    let submitted = SubmittedReview {
+        id: NodeId::new("PRR_1".to_owned()),
+        database_id: None,
+        submitted_at: at_second(25),
+        author: Some(Login::new("octocat")),
+        state: ReviewState::Approved,
+        facts: pr_facts(1),
+        activity: ItemActivity {
+            number: 1,
+            events: vec![],
+        },
+    };
+
+    let problem = db
+        .store
+        .save_submitted_review(
+            (&cpython(), 1),
+            submitted,
+            (
+                &UnsentPlace::SubmitSummary { number: 1 },
+                Some(rev(1)),
+                at_second(0),
+            ),
+        )
+        .unwrap_err();
+
+    assert_eq!(problem.kind, crate::error::ErrorKind::Conflict);
+    assert_eq!(
+        problem.message,
+        "Tsugiki no longer holds this PR's Conversation. Open the PR again to read it."
+    );
+    db.close();
+}
+
+#[test]
+fn a_submitted_save_older_than_the_held_facts_commits_nothing() {
+    use crate::facts::activity::ItemActivity;
+    use crate::facts::pull_request_content::SubmittedReview;
+
+    let db = OpenStore::new("submitted-stale-facts");
+    let pending = returned_thread("PRRT_1", Submission::Pending);
+    let mut content = with_threads(vec![], vec![pending]);
+    content.pending_review_id = Some(NodeId::new("PRR_pending".to_owned()));
+    db.store
+        .save_pull_request_content(&cpython(), 1, (content, at_second(0)))
+        .unwrap();
+    // A newer synced read holds this PR's facts, past the answer a lagging Submit would save.
+    let key = UnsentKey {
+        repository: cpython(),
+        place: UnsentPlace::SubmitSummary { number: 1 },
+    };
+    db.store
+        .save_unsent_text(key.clone(), Some("Summary".to_owned()), rev(1))
+        .unwrap();
+    let mut held = pr_facts(1);
+    held.updated_at = at_second(50);
+    db.store.save_pull_requests(&cpython(), vec![held]).unwrap();
+    let mut facts = pr_facts(1);
+    facts.updated_at = at_second(30);
+    let submitted = SubmittedReview {
+        id: NodeId::new("PRR_pending".to_owned()),
+        database_id: None,
+        submitted_at: at_second(25),
+        author: Some(Login::new("octocat")),
+        state: ReviewState::Approved,
+        facts,
+        activity: ItemActivity {
+            number: 1,
+            events: vec![],
+        },
+    };
+
+    let problem = db
+        .store
+        .save_submitted_review(
+            (&cpython(), 1),
+            submitted,
+            (&key.place, Some(rev(1)), at_second(60)),
+        )
+        .unwrap_err();
+
+    assert_eq!(problem.kind, crate::error::ErrorKind::Conflict);
+    // Nothing committed: the threads stay pending under the Pending review, and the summary keeps
+    // its revision, so the Sending record settles it once reads catch up.
+    let read = db
+        .reader
+        .pull_request_content(&cpython(), 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        read.pending_review_id.as_ref().map(NodeId::as_str),
+        Some("PRR_pending")
+    );
+    assert_eq!(read.pending.len(), 1, "the pending threads stay pending");
+    assert_eq!(
+        read.pending[0].comments[0].submission,
+        Submission::Pending,
+        "no comment is marked submitted"
+    );
+    assert_eq!(
+        draft_of(&db, &key),
+        Some(UnsentState::Draft {
+            body: "Summary".to_owned(),
+            not_sent: false,
+        })
+    );
+    db.close();
+}
+
+#[test]
+fn a_submitted_save_with_pending_threads_and_no_head_places_them_without_a_commit() {
+    use crate::facts::activity::ItemActivity;
+    use crate::facts::pull_request_content::SubmittedReview;
+
+    let db = OpenStore::new("submitted-no-head");
+    let pending = returned_thread("PRRT_1", Submission::Pending);
+    let mut content = with_threads(vec![], vec![pending]);
+    content.head = None;
+    content.pending_review_id = Some(NodeId::new("PRR_pending".to_owned()));
+    db.store
+        .save_pull_request_content(&cpython(), 1, (content, at_second(0)))
+        .unwrap();
+    let mut facts = pr_facts(1);
+    facts.head = None;
+    facts.updated_at = at_second(10);
+    let submitted = SubmittedReview {
+        id: NodeId::new("PRR_pending".to_owned()),
+        database_id: None,
+        submitted_at: at_second(25),
+        author: Some(Login::new("octocat")),
+        state: ReviewState::Approved,
+        facts,
+        activity: ItemActivity {
+            number: 1,
+            events: vec![],
+        },
+    };
+
+    let _saved = db
+        .store
+        .save_submitted_review(
+            (&cpython(), 1),
+            submitted,
+            (
+                &UnsentPlace::SubmitSummary { number: 1 },
+                None,
+                at_second(20),
+            ),
+        )
+        .unwrap();
+
+    let read = db
+        .reader
+        .pull_request_content(&cpython(), 1)
+        .unwrap()
+        .unwrap();
+    assert!(read.pending.is_empty(), "the pending threads are submitted");
+    let placed = read
+        .reviews
+        .iter()
+        .find(|review| review.state == ReviewState::Approved)
+        .expect("the submitted Review");
+    assert_eq!(placed.threads.len(), 1);
+    assert_eq!(placed.threads[0].id, ThreadId::new("PRRT_1"));
+    assert_eq!(
+        placed.commit, None,
+        "a Conversation naming no head keeps none"
+    );
+    db.close();
+}
+
+#[test]
+fn a_submitted_save_with_no_pending_threads_and_no_head_keeps_none() {
+    use crate::facts::activity::ItemActivity;
+    use crate::facts::pull_request_content::SubmittedReview;
+
+    let db = OpenStore::new("submitted-empty");
+    let mut content = with_threads(vec![], vec![]);
+    content.head = None;
+    content.pending_review_id = Some(NodeId::new("PRR_pending".to_owned()));
+    db.store
+        .save_pull_request_content(&cpython(), 1, (content, at_second(0)))
+        .unwrap();
+    let mut facts = pr_facts(1);
+    facts.head = None;
+    facts.updated_at = at_second(10);
+    let submitted = SubmittedReview {
+        id: NodeId::new("PRR_pending".to_owned()),
+        database_id: None,
+        submitted_at: at_second(25),
+        author: Some(Login::new("octocat")),
+        state: ReviewState::Commented,
+        facts,
+        activity: ItemActivity {
+            number: 1,
+            events: vec![],
+        },
+    };
+
+    let _saved = db
+        .store
+        .save_submitted_review(
+            (&cpython(), 1),
+            submitted,
+            (
+                &UnsentPlace::SubmitSummary { number: 1 },
+                None,
+                at_second(20),
+            ),
+        )
+        .unwrap();
+
+    let read = db
+        .reader
+        .pull_request_content(&cpython(), 1)
+        .unwrap()
+        .unwrap();
+    assert!(read.pending.is_empty());
+    assert!(read.pending_review_id.is_none());
+    assert_eq!(
+        read.reviews.len(),
+        2,
+        "the submitted Review stands beside the seeded one, with no commit and no threads"
+    );
+    db.close();
+
+    // With a head named, the placement still runs and starts nothing.
+    let db = OpenStore::new("submitted-empty-headed");
+    let mut content = with_threads(vec![], vec![]);
+    content.pending_review_id = Some(NodeId::new("PRR_pending".to_owned()));
+    db.store
+        .save_pull_request_content(&cpython(), 1, (content, at_second(0)))
+        .unwrap();
+    let mut facts = pr_facts(1);
+    facts.head = Some(sha("ccccccc"));
+    facts.updated_at = at_second(10);
+    let submitted = SubmittedReview {
+        id: NodeId::new("PRR_pending".to_owned()),
+        database_id: None,
+        submitted_at: at_second(25),
+        author: Some(Login::new("octocat")),
+        state: ReviewState::Commented,
+        facts,
+        activity: ItemActivity {
+            number: 1,
+            events: vec![],
+        },
+    };
+    let _saved = db
+        .store
+        .save_submitted_review(
+            (&cpython(), 1),
+            submitted,
+            (
+                &UnsentPlace::SubmitSummary { number: 1 },
+                None,
+                at_second(20),
+            ),
+        )
+        .unwrap();
+    let read = db
+        .reader
+        .pull_request_content(&cpython(), 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        read.reviews.len(),
+        2,
+        "the submitted Review stands beside the seeded one"
+    );
+    db.close();
+}
+
+#[test]
+fn a_submitted_save_with_no_pending_threads_places_the_submitted_review() {
+    use crate::facts::activity::ItemActivity;
+    use crate::facts::pull_request_content::SubmittedReview;
+
+    // A bare Submit starts no thread of its own, and the Review still stands with the head it
+    // covered (#402): the reviewed commit comes from it, so it must not wait for the queued read.
+    let db = OpenStore::new("submitted-bare");
+    db.store.remember_login(&Login::new("octocat")).unwrap();
+    // The viewer's Pending review holds only a reply on a thread another Review started. The
+    // placed Review stands under the author GitHub confirmed for the Submit, never under whoever
+    // wrote the thread's first comment: the reviewed commit comes from it.
+    let mut existing = returned_thread("PRRT_1", Submission::Submitted);
+    existing
+        .comments
+        .push(returned_comment(92, Submission::Pending, "A reply"));
+    let mut content = with_threads(vec![existing], vec![]);
+    content.pending_review_id = Some(NodeId::new("PRR_pending".to_owned()));
+    db.store
+        .save_pull_request_content(&cpython(), 1, (content, at_second(0)))
+        .unwrap();
+    let mut facts = pr_facts(1);
+    facts.updated_at = at_second(10);
+    let submitted = SubmittedReview {
+        id: NodeId::new("PRR_pending".to_owned()),
+        database_id: Some(crate::facts::pull_request_content::ReviewId::new(77)),
+        submitted_at: at_second(25),
+        author: Some(Login::new("octocat")),
+        state: ReviewState::Approved,
+        facts,
+        activity: ItemActivity {
+            number: 1,
+            events: vec![],
+        },
+    };
+
+    let _saved = db
+        .store
+        .save_submitted_review(
+            (&cpython(), 1),
+            submitted,
+            (
+                &UnsentPlace::SubmitSummary { number: 1 },
+                None,
+                at_second(20),
+            ),
+        )
+        .unwrap();
+
+    let read = db
+        .reader
+        .pull_request_content(&cpython(), 1)
+        .unwrap()
+        .unwrap();
+    assert!(read.pending_review_id.is_none());
+    assert_eq!(read.reviews.len(), 2, "the submitted Review stands");
+    let placed = read
+        .reviews
+        .iter()
+        .find(|review| review.state == ReviewState::Approved)
+        .expect("the submitted Review");
+    assert_eq!(
+        placed.author,
+        Some(Login::new("octocat")),
+        "the placed Review stands under the confirmed author, not a colleague's"
+    );
+    assert_eq!(placed.commit, Some(sha("ccccccc")));
+    assert!(placed.threads.is_empty());
+    assert_eq!(
+        db.store.reviewed_commits(&cpython()).unwrap(),
+        vec![ReviewedCommit {
+            number: 1,
+            commit: sha("ccccccc"),
+        }],
+        "the reviewed commit comes from the placed Review"
+    );
+    db.close();
+}
+
+#[test]
+fn a_submitted_save_marks_pending_replies_on_existing_threads_submitted() {
+    use crate::facts::activity::ItemActivity;
+    use crate::facts::pull_request_content::SubmittedReview;
+
+    // A reply in the Pending review on a thread another Review started is saved under that Review,
+    // with its submission Pending (#402). The Submit goes out with it, so the save marks it
+    // submitted where it stands.
+    let db = OpenStore::new("submitted-pending-reply");
+    let mut existing = returned_thread("PRRT_1", Submission::Submitted);
+    existing
+        .comments
+        .push(returned_comment(92, Submission::Pending, "A reply"));
+    let mut content = with_threads(vec![existing], vec![]);
+    content.pending_review_id = Some(NodeId::new("PRR_pending".to_owned()));
+    db.store
+        .save_pull_request_content(&cpython(), 1, (content, at_second(0)))
+        .unwrap();
+    let mut facts = pr_facts(1);
+    facts.updated_at = at_second(10);
+    let submitted = SubmittedReview {
+        id: NodeId::new("PRR_pending".to_owned()),
+        database_id: None,
+        submitted_at: at_second(25),
+        author: Some(Login::new("octocat")),
+        state: ReviewState::Commented,
+        facts,
+        activity: ItemActivity {
+            number: 1,
+            events: vec![],
+        },
+    };
+
+    let _saved = db
+        .store
+        .save_submitted_review(
+            (&cpython(), 1),
+            submitted,
+            (
+                &UnsentPlace::SubmitSummary { number: 1 },
+                None,
+                at_second(20),
+            ),
+        )
+        .unwrap();
+
+    let read = db
+        .reader
+        .pull_request_content(&cpython(), 1)
+        .unwrap()
+        .unwrap();
+    let held = read
+        .reviews
+        .iter()
+        .flat_map(|review| &review.threads)
+        .find(|thread| thread.id == ThreadId::new("PRRT_1"))
+        .expect("the existing thread");
+    assert_eq!(
+        held.comments[1].submission,
+        Submission::Submitted,
+        "the pending reply went out with the Submit"
+    );
+    assert_eq!(
+        held.replies, 1,
+        "the revealed reply counts once among the thread's replies"
+    );
+    db.close();
+}
+
+#[test]
+fn a_submitted_save_for_a_review_the_store_no_longer_holds_keeps_the_replacements_drafts() {
+    use crate::facts::activity::ItemActivity;
+    use crate::facts::pull_request_content::SubmittedReview;
+
+    // Recovery confirms review A by ID after a refresh already cached a replacement Pending
+    // review B with its own drafts (#402). A's save must not mark B's comments submitted, nor
+    // clear B's ID: those drafts are still unpublished, and the queued read settles them.
+    let db = OpenStore::new("submitted-replaced");
+    let draft = returned_thread("PRRT_draft", Submission::Pending);
+    let mut existing = returned_thread("PRRT_1", Submission::Submitted);
+    existing
+        .comments
+        .push(returned_comment(92, Submission::Pending, "A reply"));
+    let mut content = with_threads(vec![existing], vec![draft]);
+    content.pending_review_id = Some(NodeId::new("PRR_replacement".to_owned()));
+    db.store
+        .save_pull_request_content(&cpython(), 1, (content, at_second(0)))
+        .unwrap();
+    let mut facts = pr_facts(1);
+    facts.updated_at = at_second(10);
+    let submitted = SubmittedReview {
+        id: NodeId::new("PRR_pending".to_owned()),
+        database_id: None,
+        submitted_at: at_second(25),
+        author: Some(Login::new("octocat")),
+        state: ReviewState::Approved,
+        facts,
+        activity: ItemActivity {
+            number: 1,
+            events: vec![],
+        },
+    };
+
+    let _saved = db
+        .store
+        .save_submitted_review(
+            (&cpython(), 1),
+            submitted,
+            (
+                &UnsentPlace::SubmitSummary { number: 1 },
+                None,
+                at_second(20),
+            ),
+        )
+        .unwrap();
+
+    let read = db
+        .reader
+        .pull_request_content(&cpython(), 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        read.pending_review_id.as_ref().map(NodeId::as_str),
+        Some("PRR_replacement"),
+        "the replacement Pending review's ID stands"
+    );
+    assert_eq!(
+        read.pending.len(),
+        1,
+        "the replacement's draft thread stays pending"
+    );
+    assert_eq!(
+        read.pending[0].comments[0].submission,
+        Submission::Pending,
+        "no draft of the replacement is marked submitted"
+    );
+    let held = read
+        .reviews
+        .iter()
+        .flat_map(|review| &review.threads)
+        .find(|thread| thread.id == ThreadId::new("PRRT_1"))
+        .expect("the existing thread");
+    assert_eq!(
+        held.comments[1].submission,
+        Submission::Pending,
+        "the replacement's pending reply stays pending too"
+    );
+    let placed = read
+        .reviews
+        .iter()
+        .find(|review| review.state == ReviewState::Approved)
+        .expect("the submitted Review");
+    assert_eq!(
+        placed.author,
+        Some(Login::new("octocat")),
+        "the placed Review stands under the confirmed author"
     );
     db.close();
 }

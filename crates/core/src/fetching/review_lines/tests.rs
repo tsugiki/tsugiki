@@ -119,6 +119,7 @@ fn seed_content(
         earlier_reviews: 0,
         head,
         pending,
+        pending_review_id: None,
     };
     bench
         .store

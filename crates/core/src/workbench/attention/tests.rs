@@ -1277,6 +1277,7 @@ impl World {
             earlier_reviews: 0,
             head: Some(sha_of('2')),
             pending: vec![],
+            pending_review_id: None,
         };
         self.db
             .store

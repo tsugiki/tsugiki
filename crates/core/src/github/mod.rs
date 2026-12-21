@@ -32,6 +32,7 @@ use time::{Date, Duration, OffsetDateTime};
 
 use crate::error::{Error, ErrorKind};
 use crate::facts::pull_request_content::{NewThreadTarget, Side};
+use crate::facts::pull_requests::SubmitEvent;
 use crate::github::clock::{GitHubClock, skew_warning};
 use crate::github::gate::{Gate, Hold};
 use crate::github::in_flight::{AnnounceInFlight, Asking};
@@ -43,7 +44,7 @@ use crate::repository::{
     FoundRepository, RepositoryCounts, RepositoryName, Visibility, WINDOW_DAYS,
 };
 use crate::token::{Token, TokenFrom, TokenKind, WriteScope};
-use tsugiki_token::{DiffSide, NodeId, ReviewLine, ReviewThreadTarget};
+use tsugiki_token::{DiffSide, NodeId, ReviewLine, ReviewThreadTarget, SubmitReviewEvent};
 pub use tsugiki_token::{IssueCloseReason, RestPath, Selection, Write};
 
 /// A write to an Issue or a PR, short of the item's ID, which [`Write`] names it by. The client takes the ID
@@ -84,6 +85,12 @@ pub enum ToItem {
         thread: NodeId,
         body: String,
     },
+    /// Submits Pending review `review` on the PR as `event`, with an optional summary `body` (#402).
+    SubmitReview {
+        review: NodeId,
+        event: SubmitEvent,
+        body: Option<String>,
+    },
     /// Deletes review comment `comment`, such as a draft in the user's Pending review.
     DeleteReviewComment {
         comment: NodeId,
@@ -115,10 +122,28 @@ impl ToItem {
             Self::AddReviewThreadReply { thread, body } => {
                 Write::AddPullRequestReviewThreadReply { thread, body }
             }
+            Self::SubmitReview {
+                review,
+                event,
+                body,
+            } => Write::SubmitPullRequestReview {
+                pull_request: subject,
+                review,
+                event: submit_event(event),
+                body,
+            },
             Self::DeleteReviewComment { comment } => {
                 Write::DeletePullRequestReviewComment { comment }
             }
         }
+    }
+}
+
+fn submit_event(event: SubmitEvent) -> SubmitReviewEvent {
+    match event {
+        SubmitEvent::Approve => SubmitReviewEvent::Approve,
+        SubmitEvent::RequestChanges => SubmitReviewEvent::RequestChanges,
+        SubmitEvent::Comment => SubmitReviewEvent::Comment,
     }
 }
 

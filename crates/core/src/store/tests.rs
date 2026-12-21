@@ -245,6 +245,7 @@ fn view_statements(connection: &mut Connection) -> Vec<String> {
         base: None,
         head: CommitSha::parse("4567def"),
         mergeability: None,
+        review_decision: None,
         off_default: Some(OffDefault {
             description: String::new(),
             cherry_picked_from: CommitSha::parse("0123abc").into_iter().collect(),
@@ -361,6 +362,7 @@ fn view_statements(connection: &mut Connection) -> Vec<String> {
         earlier_reviews: 0,
         head: CommitSha::parse("0123abc"),
         pending: vec![drafted],
+        pending_review_id: None,
     };
     let updated_at = OffsetDateTime::UNIX_EPOCH;
     let merge = crate::facts::pull_requests::MergeObservation {
@@ -718,6 +720,7 @@ fn pull_request_head_falls_back_to_its_conversation_head() {
         earlier_reviews: 0,
         head: Some(sha_of('a')),
         pending: Vec::new(),
+        pending_review_id: None,
     };
     store
         .save_pull_request_content(&repository, 8, (content, OffsetDateTime::UNIX_EPOCH))

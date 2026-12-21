@@ -140,6 +140,39 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   startup recovery confirm or rule out the write.
 - Comments can cover a single line or a range of lines within one hunk. They go into the user's GitHub
   **Pending review**, which is then submitted as Approve, Request changes, or Comment.
+- A Submit names the **Pending review** Tsugiki showed, by the node ID the last read of the PR's
+  Conversation kept, and sends it as Approve, Request changes or Comment with the summary the user
+  typed, or no body for a bare Approve. The command carries that displayed ID, and the write refuses
+  before transport when the store's kept ID no longer matches it, as a refresh that replaced the
+  review would otherwise publish a review the user never saw. Drafts added on github.com meanwhile
+  go out with it, since GitHub submits the whole review. The mutation also selects the PR's review
+  requests, latest reviews and review decision with the PR fragment, so the answer saves the PR's
+  facts through the shared save path at once: the cached pending threads now stand as submitted under
+  one Review — created even for a bare Submit, so the reviewed commit stands — pending replies on
+  existing threads are marked submitted where they stand, the summary's Unsent revision and Sending
+  record clear, Last seen advances to the original submission time, and
+  the Workbench rules derive **Needs attention** from the saved facts, so the PR leaves it with the
+  same `Change`. Only a Submit ends a **Review request** (#865 keeps the views' rule, while Mark Seen,
+  Archive and Mute take it out of Needs attention earlier); the three choices count the same, and a
+  re-request after the Submit is a Review request again. A Submit also queues one read of the PR ahead
+  of the sync, for outdated drafts and the Review's summary body. On `NOT_FOUND` (the review was
+  submitted or discarded on github.com) Tsugiki reads the PR again, says “Your Pending review was
+  submitted or discarded on GitHub”, and keeps the summary as Unsent text.
+- A Submit follows the Sending and read-back rules above, keyed by the Submit summary's place. After
+  local checks and before transport, it commits its Sending record with the named review and event,
+  under the summary's revision, or revision 0 for a bare Submit with no summary text, so a quit or
+  crash still resumes the check; revision 0 never replaces a stored draft. On an
+  unknown outcome or at startup, the summary stays locked in Checking and the check queues ahead of
+  new writes, behind the same conflicts as a draft on the same PR: a thread or reply write on that PR
+  is refused while a Submit reads back, and a Submit is refused while one does. The check reads the
+  exact review back by its node ID, with the PR's current review requests and latest reviews as
+  GitHub names them beside it: a submitted review in the requested state confirms the write, and
+  Tsugiki then reads the PR and saves through the submitted path with the original submission time,
+  its facts carrying those requests and latest reviews, so a request made since the lost response
+  survives; a complete read that shows it still Pending, gone, or in a different state gives no
+  confirmation, clears the record, and keeps the summary editable with “Not sent”. An answer that
+  doesn't confirm the Submit — wrong state, wrong PR, or no PR payload — is unconfirmed the same
+  way, and reads the review back: GitHub may already have published it. Each case sends one mutation.
 - The user can reply to threads, resolve and unresolve them, post `suggestion` blocks, and leave comments on
   the PR as a whole.
 - The user's own **Pending review**, started on github.com, shows its draft comments in place, marked as the

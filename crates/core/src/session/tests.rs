@@ -72,6 +72,7 @@ mod rate_limit;
 mod recovery;
 mod resolution;
 mod review_thread;
+mod submit;
 mod viewed;
 
 fn seeded_for_writes(name: &str) -> (Folders, TempPath) {
@@ -99,6 +100,7 @@ fn seeded_for_writes(name: &str) -> (Folders, TempPath) {
                 earlier_reviews: 0,
                 head: None,
                 pending: Vec::new(),
+                pending_review_id: None,
             },
             hours_ago(2),
         ),
@@ -211,6 +213,53 @@ fn write_session(
     let (board, changes) = changes_board();
     let session = Session::start(board, Ok(folders), reaching(access(script)), HOURLY);
     (session, changes, asked)
+}
+
+/// A stalled write's session, its changes, the send's handle and the checking callback's receiver.
+struct StalledWrite {
+    session: Session,
+    changes: Receiver<Change>,
+    send: std::thread::JoinHandle<Result<(), Error>>,
+    waiting: Receiver<()>,
+}
+
+/// Starts a session whose next write loses its reply and whose read-back then finds GitHub Offline, and
+/// spawns `send` on the fetching handle with a checking callback, as the stalled-write restart tests
+/// drive (#732, #402).
+fn stalled_write(
+    folders: Folders,
+    send: impl FnOnce(crate::fetching::Fetching, Sender<()>) -> Result<(), Error> + Send + 'static,
+) -> StalledWrite {
+    let (session1, changes1, _asked1) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            Err(Unreachable::WriteOutcomeUnknown),
+            Err(Unreachable::Offline),
+        ],
+    );
+    let fetching1 = session1.fetching();
+    let (checking, waiting) = mpsc::channel();
+    let send = std::thread::spawn(move || send(fetching1, checking));
+    StalledWrite {
+        session: session1,
+        changes: changes1,
+        send,
+        waiting,
+    }
+}
+
+/// Stops the stalled write's session after its send reported the `checking` callback, and gives the
+/// send's error. The changes receiver stays held in `stalled` until the stop, as the board announces
+/// to it while the send is out.
+fn stop_stalled(stalled: StalledWrite) -> Error {
+    let StalledWrite {
+        session,
+        changes: _changes,
+        send,
+        waiting,
+    } = stalled;
+    stop_after_checking(session, waiting, send)
 }
 
 /// Stops `session` after its send reported the stalled `checking` callback, and gives the send's error.
@@ -4341,6 +4390,7 @@ fn reviewed_by(author: &str, commit: &CommitSha) -> PullRequestContent {
         earlier_reviews: 0,
         head: Some(commit.clone()),
         pending: vec![],
+        pending_review_id: None,
     }
 }
 

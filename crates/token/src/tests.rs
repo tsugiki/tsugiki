@@ -731,6 +731,79 @@ fn delete_review_comment_mutation_uses_githubs_schema() {
 }
 
 #[test]
+fn submit_review_mutation_uses_githubs_schema() {
+    let schema: Value = serde_json::from_str(include_str!("tests/close-schema.json")).unwrap();
+    let pull_request = NodeId::new("PR_1".to_owned());
+    let review = NodeId::new("PRR_1".to_owned());
+    let selection = Selection {
+        payload: "{ pullRequestReview { id state } }",
+        fragments: "",
+    };
+    for (event, spelling) in [
+        (SubmitReviewEvent::Comment, "COMMENT"),
+        (SubmitReviewEvent::Approve, "APPROVE"),
+        (SubmitReviewEvent::RequestChanges, "REQUEST_CHANGES"),
+    ] {
+        let write = Write::SubmitPullRequestReview {
+            pull_request: pull_request.clone(),
+            review: review.clone(),
+            event,
+            body: Some("Looks good".to_owned()),
+        };
+        assert_eq!(write.operation(), "SubmitPullRequestReview");
+        assert_eq!(
+            write.variables(),
+            serde_json::json!({ "input": {
+                "pullRequestId": pull_request,
+                "pullRequestReviewId": review,
+                "event": spelling,
+                "body": "Looks good",
+            } })
+        );
+        assert_eq!(schema["submitReviewInput"]["pullRequestId"], "ID");
+        assert_eq!(schema["submitReviewInput"]["pullRequestReviewId"], "ID");
+        assert_eq!(
+            schema["submitReviewInput"]["event"],
+            "PullRequestReviewEvent!"
+        );
+        assert_eq!(schema["submitReviewInput"]["body"], "String");
+        assert!(
+            schema["submitReviewEvents"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|known| known == spelling),
+            "{spelling} is a PullRequestReviewEvent"
+        );
+        assert_eq!(
+            schema["submitReviewPayload"]["pullRequestReview"],
+            "PullRequestReview"
+        );
+        assert_eq!(
+            write.query(selection).unwrap(),
+            "mutation SubmitPullRequestReview($input: SubmitPullRequestReviewInput!) \
+             { submitPullRequestReview(input: $input) \
+             { pullRequestReview { id state } } }"
+        );
+    }
+    let bare = Write::SubmitPullRequestReview {
+        pull_request: pull_request.clone(),
+        review: review.clone(),
+        event: SubmitReviewEvent::Approve,
+        body: None,
+    };
+    assert_eq!(
+        bare.variables(),
+        serde_json::json!({ "input": {
+            "pullRequestId": pull_request,
+            "pullRequestReviewId": review,
+            "event": "APPROVE",
+        } }),
+        "a Submit with no summary sends no body"
+    );
+}
+
+#[test]
 fn a_selection_with_no_fragments_goes_out() {
     let selection = Selection {
         payload: "{ clientMutationId }",

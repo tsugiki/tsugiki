@@ -577,6 +577,43 @@ fn a_review_write_goes_to_the_session_and_back_with_its_error() {
 }
 
 #[test]
+fn a_submit_goes_to_the_session_and_back_with_its_error() {
+    let (folders, _root) = temp_folders("wired-submit");
+    let wired = Wired::start(Ok(folders), no_network());
+
+    let approve = wired.ask(
+        "submit_review",
+        json!({ "input": {"repository": CPYTHON, "number": 12, "review": "PRR_1", "event": {"kind": "approve"}, "body": "Ship it", "revision": 1}, "checking": "__CHANNEL__:7" }),
+    );
+    let bare = wired.ask(
+        "submit_review",
+        json!({ "input": {"repository": CPYTHON, "number": 12, "review": "PRR_1", "event": {"kind": "approve"}}, "checking": "__CHANNEL__:8" }),
+    );
+    let oversized = wired.ask(
+        "submit_review",
+        json!({
+            "input": {"repository": CPYTHON, "number": 12, "review": "PRR_1", "event": {"kind": "comment"}, "body": "a".repeat(262_145), "revision": 1},
+            "checking": "__CHANNEL__:9"
+        }),
+    );
+    let bad_rev = wired.ask(
+        "submit_review",
+        json!({ "input": {"repository": CPYTHON, "number": 12, "review": "PRR_1", "event": {"kind": "request_changes"}, "body": "No", "revision": 0}, "checking": "__CHANNEL__:10" }),
+    );
+    drop(wired.stop());
+
+    assert_eq!(approve.unwrap_err()["kind"], "conflict");
+    assert_eq!(bare.unwrap_err()["kind"], "conflict");
+    let oversized = oversized.unwrap_err();
+    assert_eq!(oversized["kind"], "query_refused");
+    assert_eq!(
+        oversized["message"],
+        "Summary is 262145 bytes, over GitHub's 262,144-byte limit."
+    );
+    assert_eq!(bad_rev.unwrap_err()["kind"], "query_refused");
+}
+
+#[test]
 fn a_thread_resolution_goes_to_the_session_and_back_with_its_error() {
     let (folders, _root) = temp_folders("wired-thread-resolution");
     let wired = Wired::start(Ok(folders), no_network());
@@ -3226,6 +3263,7 @@ fn conversation_of_pr_1(head: &str) -> PullRequestContent {
         earlier_reviews: 0,
         head: CommitSha::parse(head),
         pending: vec![],
+        pending_review_id: None,
     }
 }
 

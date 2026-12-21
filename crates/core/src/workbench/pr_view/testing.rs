@@ -102,5 +102,6 @@ pub(crate) fn reviewed() -> PullRequestContent {
         earlier_reviews: 3,
         head: CommitSha::parse("0123abc"),
         pending: Vec::new(),
+        pending_review_id: None,
     }
 }

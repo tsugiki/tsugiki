@@ -12,9 +12,10 @@ use crate::facts::CommitSha;
 use crate::facts::issue_content::IssueComment;
 use crate::facts::issues::IssueState;
 use crate::facts::pull_request_content::{
-    AcceptedReviewWrite, NewThreadTarget, ThreadAction, ThreadId, ThreadState, Viewed, ViewedAction,
+    AcceptedReviewWrite, NewThreadTarget, SubmittedReview, ThreadAction, ThreadId, ThreadState,
+    Viewed, ViewedAction,
 };
-use crate::facts::pull_requests::{NodeId, PrState};
+use crate::facts::pull_requests::{NodeId, PrState, SubmitEvent};
 use crate::facts::unsent::{CloseAction, UnsentPlace, UnsentRevision};
 use crate::fetching::Item;
 use crate::github::close::{Close, CloseAnswer, CloseFacts};
@@ -22,7 +23,8 @@ use crate::github::in_flight::Asking;
 use crate::github::issue_content::{ADDED_COMMENT, AddedComment};
 use crate::github::pull_request_content::{
     ADDED_REVIEW_REPLY, ADDED_REVIEW_THREAD, AddedReviewReplyAnswer, AddedReviewThreadAnswer,
-    FILE_VIEWED, THREAD_STATE, ThreadAnswer, ViewedAnswer,
+    FILE_VIEWED, SubmittedReviewAnswer, THREAD_STATE, ThreadAnswer, ViewedAnswer,
+    submitted_pr_fragment,
 };
 use crate::github::{GitHub, IssueCloseReason, Selection, ToItem, WriteError};
 use crate::latest::LatestReader;
@@ -176,6 +178,7 @@ fn reject_closed(
         | ToItem::UnresolveReviewThread { .. }
         | ToItem::MarkFileAsViewed { .. }
         | ToItem::UnmarkFileAsViewed { .. }
+        | ToItem::SubmitReview { .. }
         | ToItem::DeleteReviewComment { .. } => return Ok(()),
         ToItem::CloseIssue(_) => CloseTargetKind::Issue,
         ToItem::ClosePullRequest => CloseTargetKind::PullRequest,
@@ -381,6 +384,69 @@ pub(super) fn post_review_reply(
         on_refused(env.board, &problem);
         SendFailure::Refused(problem)
     })
+}
+
+/// The Pending review Submit names, and why Tsugiki can't send one without it (#402). Submit names the
+/// review Tsugiki showed, whose node ID the store keeps from the last read of the PR's Conversation.
+pub(super) fn pending_review_id(reader: &StoreReader, item: &Item) -> Result<NodeId, Error> {
+    reader
+        .pending_review_id(&item.repository, item.number)?
+        .ok_or_else(|| {
+            Error::new(
+                ErrorKind::Conflict,
+                "Tsugiki hasn't read this PR's Pending review from GitHub yet. Open the PR again, and \
+                 submit once it has.",
+            )
+        })
+}
+
+/// Sends a Submit of Pending review `review` on `item` as `event` with an optional summary `body`, and
+/// gives GitHub's submitted Review and the PR's facts once it accepts (#402). `before_send` runs after
+/// local checks pass and before transport accepts the mutation.
+pub(super) fn submit_review(
+    env: &mut WriteEnv<'_>,
+    (item, review, event, body): (&Item, &NodeId, SubmitEvent, Option<&str>),
+    before_send: impl FnOnce(&NodeId, OffsetDateTime) -> Result<(), Error>,
+    mut on_refused: impl FnMut(&mut StatusBoard, &Error),
+) -> Result<SubmittedReview, SendFailure> {
+    let fragment = submitted_pr_fragment();
+    let selection = Selection {
+        payload: "{ pullRequestReview { id fullDatabaseId state submittedAt pullRequest { \
+                  __typename ...SubmittedPr } } }",
+        fragments: &fragment,
+    };
+    let item_write = ItemWrite {
+        repository: item.repository.clone(),
+        number: item.number,
+        write: ToItem::SubmitReview {
+            review: review.clone(),
+            event,
+            body: body.map(str::to_owned),
+        },
+        selection,
+    };
+    let asked = Asking::Submit {
+        repository: item.repository.clone(),
+        number: item.number,
+    };
+    let sent = env.github.asking(asked, || {
+        send_with::<SubmittedReviewAnswer>(env, item_write, before_send, &mut on_refused)
+    })?;
+    // An answer that doesn't confirm the Submit is unconfirmed, not a refusal (#402): GitHub may
+    // already have published the review, so the caller reads the exact review back instead.
+    let unconfirmed = SendFailure::Unconfirmed {
+        subject: sent.subject,
+        began: sent.began,
+    };
+    sent.answer
+        .submitted((review, event, &item.repository, item.number))
+        .map_err(|problem| {
+            log::warn!(
+                "GitHub's Submit answer confirmed nothing: {}",
+                problem.message
+            );
+            unconfirmed
+        })
 }
 
 pub(super) fn resolve_close(
@@ -615,6 +681,32 @@ pub(super) fn save_review_write(
                 ErrorKind::WriteOutcomeUnknown,
                 &format!(
                     "GitHub accepted the review comment, but Tsugiki couldn't save it. {}",
+                    problem.message
+                ),
+            )
+        })
+}
+
+/// Saves a confirmed Submit, clears the matching Submit summary revision and Sending record and advances
+/// Last seen to `seen_at` (#402). Saying the outcome is unknown when the save fails keeps the Sending
+/// record, so the read-back can confirm the Submit again.
+pub(super) fn save_submitted(
+    store: &Store,
+    item: &Item,
+    submitted: SubmittedReview,
+    (place, revision, seen_at): (&UnsentPlace, Option<UnsentRevision>, OffsetDateTime),
+) -> Result<ConversationSaved, Error> {
+    store
+        .save_submitted_review(
+            (&item.repository, item.number),
+            submitted,
+            (place, revision, seen_at),
+        )
+        .map_err(|problem| {
+            Error::new(
+                ErrorKind::WriteOutcomeUnknown,
+                &format!(
+                    "GitHub accepted the Submit, but Tsugiki couldn't save it. {}",
                     problem.message
                 ),
             )
@@ -963,6 +1055,68 @@ pub fn record_fixture_file_viewed(github: &GitHub, path: &std::path::Path) -> Re
                 }
                 Ok(())
             })
+    });
+    open.close();
+    store.close();
+    result
+}
+
+/// Records a Submit of the fixture PR's Pending review through the live write path (#402). The
+/// recording starts its Pending review on github.com, or with a draft thread first: recording all
+/// three choices one after the other needs a fresh Pending review for each, so the maintainer
+/// discards the submitted review's drafts on github.com between runs, or starts a new one with a
+/// thread write.
+#[cfg(any(test, feature = "testing"))]
+pub fn record_fixture_submit(
+    github: &GitHub,
+    path: &std::path::Path,
+    (event, body): (SubmitEvent, Option<&str>),
+) -> Result<(), Error> {
+    const FIXTURE_PR: u32 = 1173;
+    let repository = RepositoryName::parse("tsugiki/tsugiki")?;
+    let item = Item {
+        repository,
+        number: FIXTURE_PR,
+    };
+    let read = github.pull_request_content(&item.repository, item.number)?;
+    let store = Store::open(path)?;
+    let (to_open, reader) = crate::store::reader();
+    let open = to_open.open(path)?;
+    let settings = crate::testing::listed(Vec::new());
+    let mut board = StatusBoard::quiet();
+    let saved = store
+        .save_pull_request_read(
+            &item.repository,
+            item.number,
+            (read.content, read.updated_at, read.merge),
+        )
+        .map(|_| ());
+    let result = saved.and_then(|()| {
+        let review = pending_review_id(&reader, &item)?;
+        let mut env = WriteEnv {
+            github,
+            settings: &settings,
+            store: &store,
+            reader: &reader,
+            board: &mut board,
+        };
+        let submitted = submit_review(
+            &mut env,
+            (&item, &review, event, body),
+            |_, _| Ok(()),
+            |_, _| {},
+        )
+        .map_err(SendFailure::problem)?;
+        let place = UnsentPlace::SubmitSummary {
+            number: item.number,
+        };
+        save_submitted(
+            &store,
+            &item,
+            submitted,
+            (&place, None, OffsetDateTime::now_utc()),
+        )
+        .map(|_| ())
     });
     open.close();
     store.close();

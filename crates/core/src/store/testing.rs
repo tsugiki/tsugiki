@@ -265,6 +265,19 @@ pub(crate) fn refuse_thread_updates(store: &Store) {
     refusing.unwrap().unwrap();
 }
 
+/// Has `store` fail each read of the PR facts, as a database that stopped answering would (#402).
+/// Renaming one facts column breaks the facts reads while the store still opens: its open only
+/// asks whether the table has rows.
+#[cfg(test)]
+pub(crate) fn refuse_pull_request_reads(store: &Store) {
+    let refusing = store.call(|connection| {
+        connection.execute_batch(
+            "ALTER TABLE pull_requests RENAME COLUMN review_decision TO review_decision_aside;",
+        )
+    });
+    refusing.unwrap().unwrap();
+}
+
 /// Has `store` refuse each new review thread row, as a full disk would.
 #[cfg(test)]
 pub(crate) fn refuse_review_writes(store: &Store) {

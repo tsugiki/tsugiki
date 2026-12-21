@@ -393,6 +393,18 @@ pub struct ReviewLine {
     pub line: u32,
 }
 
+/// The event a Pending review is submitted as, spelled as GitHub's `PullRequestReviewEvent` (#402).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum SubmitReviewEvent {
+    /// `COMMENT`: submit as a comment.
+    Comment,
+    /// `APPROVE`: submit as an approval.
+    Approve,
+    /// `REQUEST_CHANGES`: submit requesting changes.
+    RequestChanges,
+}
+
 /// The place of a new review thread: a line or range of one diff hunk, or a whole file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReviewThreadTarget {
@@ -436,6 +448,13 @@ pub enum Write {
     },
     /// Adds a reply to an existing review thread, without naming a review.
     AddPullRequestReviewThreadReply { thread: NodeId, body: String },
+    /// Submits the named Pending review on a PR as `event`, with an optional summary `body` (#402).
+    SubmitPullRequestReview {
+        pull_request: NodeId,
+        review: NodeId,
+        event: SubmitReviewEvent,
+        body: Option<String>,
+    },
     /// Deletes a review comment, such as a draft in the user's Pending review.
     DeletePullRequestReviewComment { comment: NodeId },
 }
@@ -501,6 +520,11 @@ const ADD_PULL_REQUEST_REVIEW_THREAD_REPLY: Mutation = Mutation {
     operation: "AddPullRequestReviewThreadReply",
     input: "AddPullRequestReviewThreadReplyInput",
     field: "addPullRequestReviewThreadReply",
+};
+const SUBMIT_PULL_REQUEST_REVIEW: Mutation = Mutation {
+    operation: "SubmitPullRequestReview",
+    input: "SubmitPullRequestReviewInput",
+    field: "submitPullRequestReview",
 };
 const DELETE_PULL_REQUEST_REVIEW_COMMENT: Mutation = Mutation {
     operation: "DeletePullRequestReviewComment",
@@ -613,6 +637,30 @@ impl Write {
                     }
                 })
             }
+            Self::SubmitPullRequestReview {
+                pull_request,
+                review,
+                event,
+                body,
+            } => {
+                #[derive(Serialize)]
+                #[serde(rename_all = "camelCase")]
+                struct SubmitInput<'a> {
+                    pull_request_id: &'a NodeId,
+                    pull_request_review_id: &'a NodeId,
+                    event: SubmitReviewEvent,
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    body: Option<&'a str>,
+                }
+                serde_json::json!({
+                    "input": SubmitInput {
+                        pull_request_id: pull_request,
+                        pull_request_review_id: review,
+                        event: *event,
+                        body: body.as_deref(),
+                    }
+                })
+            }
             Self::DeletePullRequestReviewComment { comment } => {
                 serde_json::json!({ "input": { "id": comment } })
             }
@@ -638,6 +686,7 @@ impl Write {
             Self::UnmarkFileAsViewed { .. } => &UNMARK_FILE_AS_VIEWED,
             Self::AddPullRequestReviewThread { .. } => &ADD_PULL_REQUEST_REVIEW_THREAD,
             Self::AddPullRequestReviewThreadReply { .. } => &ADD_PULL_REQUEST_REVIEW_THREAD_REPLY,
+            Self::SubmitPullRequestReview { .. } => &SUBMIT_PULL_REQUEST_REVIEW,
             Self::DeletePullRequestReviewComment { .. } => &DELETE_PULL_REQUEST_REVIEW_COMMENT,
         }
     }

@@ -23,7 +23,7 @@ use crate::facts::activity::{ActionHistory, ActionHistoryPage, ItemKey, ShowMute
 use crate::facts::pull_request_content::{
     NewThreadTarget, ThreadAction, ThreadId, Viewed, ViewedAction,
 };
-use crate::facts::pull_requests::HeadInMirror;
+use crate::facts::pull_requests::{HeadInMirror, NodeId, SubmitEvent};
 use crate::facts::unsent::{COMMENT_BODY_MAX_BYTES, SavedThreadUnsent, UnsentKey, UnsentRevision};
 pub use crate::fetching::{
     CloseAction, ItemFetch, ItemUnfetched, Queued, SubmittedAt, UndoOutcome,
@@ -602,6 +602,34 @@ impl Calls {
             .send_review_reply(item, (thread, body, revision, submitted_at.at()), checking)
     }
 
+    /// Submits the Pending review `review` the user saw on PR `item` as `event` with an optional
+    /// summary `body`, and waits until the Store has kept GitHub's answer (#402). `revision` is the
+    /// summary's Unsent revision, or nothing when no summary was sent.
+    pub fn submit_review(
+        &self,
+        item: (RepositoryName, u32),
+        (review, event, body, revision, submitted_at): (
+            NodeId,
+            SubmitEvent,
+            Option<String>,
+            Option<UnsentRevision>,
+            SubmittedAt,
+        ),
+        checking: Option<Box<dyn FnOnce() + Send>>,
+    ) -> Result<(), Error> {
+        if let Some(body) = &body {
+            validate_summary_body(body)?;
+        }
+        if let Some(revision) = revision {
+            validate_revision(revision)?;
+        }
+        self.fetching.submit_review(
+            item,
+            (review, event, body, revision, submitted_at.at()),
+            checking,
+        )
+    }
+
     /// Closes an Issue or PR and waits until the Store has kept GitHub's answer.
     pub fn close_on_github(
         &self,
@@ -1088,6 +1116,21 @@ fn validate_comment_body(body: &str) -> Result<(), Error> {
             ErrorKind::QueryRefused,
             &format!(
                 "Comment is {} bytes, over GitHub's 262,144-byte limit.",
+                body.len()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// The summary body GitHub takes with a Submit: it may be empty (an Approve needs nothing), and GitHub
+/// still holds it to the comment byte limit (#402).
+fn validate_summary_body(body: &str) -> Result<(), Error> {
+    if body.len() > COMMENT_BODY_MAX_BYTES {
+        return Err(Error::new(
+            ErrorKind::QueryRefused,
+            &format!(
+                "Summary is {} bytes, over GitHub's 262,144-byte limit.",
                 body.len()
             ),
         ));

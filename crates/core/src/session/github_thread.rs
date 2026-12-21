@@ -20,7 +20,7 @@ use crate::facts::pull_request_content::{
     AcceptedReviewWrite, NewThreadTarget, PullRequestContent, ThreadAction, ThreadId, ThreadState,
     Viewed, ViewedAction,
 };
-use crate::facts::pull_requests::{MergeObservation, NodeId};
+use crate::facts::pull_requests::{LatestReview, MergeObservation, NodeId, SubmitEvent};
 use crate::facts::unsent::{
     CloseAction, PendingClosePhase, PendingCommentCheck, PendingCommentClose, PendingWriteTarget,
     UnsentKey, UnsentPlace, UnsentRevision,
@@ -565,6 +565,9 @@ impl Refreshes {
                             WriteAction::NewThread { .. } | WriteAction::Reply { .. } => {
                                 "Tsugiki needs a GitHub token to send a review comment."
                             }
+                            WriteAction::Submit { .. } => {
+                                "Tsugiki needs a GitHub token to submit a review."
+                            }
                         },
                     )),
                 ),
@@ -830,6 +833,16 @@ enum ReadBack {
         retried: bool,
         /// The head of the snapshot the change was sent against.
         snapshot_head: CommitSha,
+    },
+    /// A Submit of Pending review `review` whose mutation may have reached GitHub (#402). The read-back
+    /// matches that exact review's state; the mutation goes out once.
+    Submit {
+        revision: Option<UnsentRevision>,
+        /// The Pending review's node ID, which the read-back matches.
+        review: NodeId,
+        event: SubmitEvent,
+        /// The account that sent the Submit, whose latest review the confirmed save stands.
+        account: Option<Login>,
     },
 }
 
@@ -1273,6 +1286,90 @@ impl PendingWrite {
                     }
                 }
             }
+            ReadBack::Submit {
+                revision,
+                review,
+                event,
+                account,
+            } => {
+                let found = github.asking(submit_request(item), || github.read_back_review(review));
+                let verdict = found?;
+                match verdict {
+                    Some(back) if back.state == event.state() => {
+                        let (state, requests, latest) =
+                            (back.state, back.review_requests, back.latest_reviews);
+                        // The Submit confirmed by the review's own state: read the PR back and save
+                        // through the shared submitted path, so the summary revision, the Sending
+                        // record and Last seen settle in one commit with the original submission
+                        // time. A read that fails leaves the Sending record for the next try.
+                        let read_it = || github.pull_request_content(&item.repository, item.number);
+                        let read = github.asking(submit_request(item), read_it)?;
+                        let parts = (&read, reader, item, (requests, latest));
+                        let confirmed = (review.clone(), state, account.as_ref());
+                        let submitted = match submitted_from_read(parts, confirmed) {
+                            Ok(submitted) => submitted,
+                            Err(problem) if final_read_back(&problem) => {
+                                // No stored facts to save through will not come from retrying: settle
+                                // the check, unlocking the summary, as a final read-back does.
+                                if let Some(revision) = revision {
+                                    let key = UnsentKey {
+                                        repository: item.repository.clone(),
+                                        place: UnsentPlace::SubmitSummary {
+                                            number: item.number,
+                                        },
+                                    };
+                                    report_store_error(
+                                        board,
+                                        store.finish_unmatched_comment_check(key, *revision),
+                                    );
+                                }
+                                board.changed(&written_item(item));
+                                return Ok(CheckOutcome::Done {
+                                    result: Err(problem),
+                                    follow_up: None,
+                                });
+                            }
+                            Err(problem) => return Err(problem),
+                        };
+                        let place = UnsentPlace::SubmitSummary {
+                            number: item.number,
+                        };
+                        let result = keep_submitted(
+                            ThreadParts {
+                                board,
+                                store,
+                                github,
+                            },
+                            context,
+                            item,
+                            (submitted, &place, *revision, self.sent_at, false),
+                        );
+                        Ok(CheckOutcome::Done {
+                            result,
+                            follow_up: None,
+                        })
+                    }
+                    _ => {
+                        if let Some(revision) = revision {
+                            let key = UnsentKey {
+                                repository: item.repository.clone(),
+                                place: UnsentPlace::SubmitSummary {
+                                    number: item.number,
+                                },
+                            };
+                            report_store_error(
+                                board,
+                                store.finish_unmatched_comment_check(key, *revision),
+                            );
+                        }
+                        board.changed(&written_item(item));
+                        Ok(CheckOutcome::Done {
+                            result: Err(Error::new(ErrorKind::WriteRefused, "Not sent")),
+                            follow_up: None,
+                        })
+                    }
+                }
+            }
         }
     }
 
@@ -1357,6 +1454,18 @@ impl ReadBackQueue {
                                 since: check.since,
                                 body: check.body.clone(),
                                 thread: thread.clone(),
+                            },
+                        ),
+                        (
+                            PendingWriteTarget::Submit { review, event },
+                            UnsentPlace::SubmitSummary { number },
+                        ) => (
+                            *number,
+                            ReadBack::Submit {
+                                revision: Some(check.revision),
+                                review: review.clone(),
+                                event: *event,
+                                account: check.account.clone(),
                             },
                         ),
                         _ => continue,
@@ -1453,6 +1562,15 @@ impl ReadBackQueue {
                     ReadBack::Viewed { path: pending, .. },
                     WriteAction::Viewed { path: asked, .. },
                 ) => check.item.is(&ask.item) && pending == asked,
+                (ReadBack::Submit { .. }, WriteAction::Submit { .. }) => check.item.is(&ask.item),
+                (
+                    ReadBack::NewThread { .. } | ReadBack::Reply { .. },
+                    WriteAction::Submit { .. },
+                )
+                | (
+                    ReadBack::Submit { .. },
+                    WriteAction::NewThread { .. } | WriteAction::Reply { .. },
+                ) => check.item.is(&ask.item),
                 _ => false,
             })
             || (matches!(&ask.action, WriteAction::Close(_))
@@ -1810,6 +1928,13 @@ fn viewed_request(item: &Item) -> Asking {
     }
 }
 
+fn submit_request(item: &Item) -> Asking {
+    Asking::Submit {
+        repository: item.repository.clone(),
+        number: item.number,
+    }
+}
+
 /// Whether a read-back error settles the check as unreadable, leaving the displayed resolution as it was
 /// (#399), instead of waiting for another try.
 fn final_read_back(problem: &Error) -> bool {
@@ -1861,6 +1986,146 @@ fn keep_review_write(
     ),
 ) -> Result<(), Error> {
     let saved = write::save_review_write(store, item, accepted, (place, revision, seen_at))?;
+    let read = Reading {
+        github,
+        queue: context.refreshes,
+        syncs: &*context.syncs,
+    };
+    hand_over_head(&read, item, &saved);
+    board.changed(&written_item(item));
+    Ok(())
+}
+
+/// The conflict for a confirmed read-back with no stored PR facts to save through (#402).
+fn missing_pr_facts() -> Error {
+    let message = "Tsugiki no longer holds this PR. Open the PR again to read it.";
+    Error::new(ErrorKind::Conflict, message)
+}
+
+/// The [`SubmittedReview`](crate::facts::pull_request_content::SubmittedReview) a confirmed read-back
+/// saves (#402): the stored PR facts with `review_requests` and `latest_reviews` as GitHub's
+/// read-back answer to the review named them, the submitter's latest review in the submitted state
+/// stood when the answer names none of their own, and the read's `updatedAt`. A PR the store lacks
+/// has none to save through.
+fn submitted_from_read(
+    parts: (
+        &crate::github::pull_request_content::PullRequestRead,
+        &StoreReader,
+        &Item,
+        (Vec<Login>, Vec<crate::facts::pull_requests::LatestReview>),
+    ),
+    (review, state, account): (
+        NodeId,
+        crate::facts::pull_requests::ReviewState,
+        Option<&Login>,
+    ),
+) -> Result<crate::facts::pull_request_content::SubmittedReview, Error> {
+    let (read, reader, item, (requests, latest)) = parts;
+    let stored = reader.pull_request(&item.repository, item.number)?;
+    let (mut facts, _content) = stored.ok_or_else(missing_pr_facts)?;
+    // The review requests and latest reviews are GitHub's as the read-back answer named them, not
+    // the stored facts': someone may have requested the submitter's review again while the check
+    // waited, and that newer request must survive (#402). GitHub takes a reviewer off the
+    // requested list when they submit, so a request still standing in the answer stands.
+    facts.review_requests = requests;
+    facts.latest_reviews = latest;
+    // The sending account's latest review stands too, as the read-back confirmed its state, when
+    // the answer names none of their own in it: a lagging answer may not show the just-submitted
+    // review yet. Another author's review in the same state must never take its place, as that
+    // would credit the wrong reviewer. Only with no account known does the read's own latest
+    // review in that state stand.
+    let author = account.cloned().or_else(|| {
+        read.content
+            .reviews
+            .iter()
+            .rev()
+            .find(|review| review.state == state)
+            .and_then(|review| review.author.clone())
+    });
+    let author = author.as_ref();
+    let shown = read
+        .content
+        .reviews
+        .iter()
+        .rev()
+        .find(|shown| shown.state == state && shown.author.as_ref() == author);
+    // Stand the confirmed state only when GitHub's answer names no latest review of the author's
+    // (#402): a lagging answer may not show the just-submitted review yet, but one naming a newer
+    // review in another state is newer than the Submit, and must not be overwritten by it.
+    if !facts
+        .latest_reviews
+        .iter()
+        .any(|latest| Some(&latest.author) == author)
+    {
+        stand_latest_review(&mut facts, author.cloned(), state);
+    }
+    facts.updated_at = read.updated_at;
+    if let Some(head) = &read.content.head {
+        facts.head = Some(head.clone());
+    }
+    Ok(crate::facts::pull_request_content::SubmittedReview {
+        id: review,
+        database_id: shown.and_then(|shown| shown.id),
+        submitted_at: shown.map_or(read.updated_at, |shown| shown.submitted_at),
+        author: author.cloned(),
+        state,
+        facts,
+        activity: crate::facts::activity::ItemActivity {
+            number: item.number,
+            events: Vec::new(),
+        },
+    })
+}
+
+/// Stands `author`'s latest review in `state` in `facts` (#402). Nothing, when no author is known.
+/// The review requests are GitHub's as the read-back named them, so they stand untouched: an
+/// answer still holding the author's request holds a newer one, which must survive.
+fn stand_latest_review(
+    facts: &mut crate::facts::pull_requests::PullRequestFacts,
+    author: Option<Login>,
+    state: crate::facts::pull_requests::ReviewState,
+) {
+    if let Some(author) = author {
+        facts
+            .latest_reviews
+            .retain(|latest| latest.author != author);
+        facts.latest_reviews.push(LatestReview {
+            author: author.clone(),
+            state,
+        });
+    }
+}
+
+/// Keeps a confirmed Submit (#402): the submitted Review, the cleared summary revision and Last seen
+/// through the shared save path, then queues one read of the PR ahead of the sync, for drafts added on
+/// github.com meanwhile. The read-back path passes `read_again = false`: it already read the PR to
+/// confirm, so a queued second read would only repeat it.
+fn keep_submitted(
+    ThreadParts {
+        board,
+        store,
+        github,
+    }: ThreadParts<'_>,
+    context: &WriteContext<'_>,
+    item: &Item,
+    (submitted, place, revision, seen_at, read_again): (
+        crate::facts::pull_request_content::SubmittedReview,
+        &UnsentPlace,
+        Option<UnsentRevision>,
+        OffsetDateTime,
+        bool,
+    ),
+) -> Result<(), Error> {
+    let saved = write::save_submitted(store, item, submitted, (place, revision, seen_at));
+    // Queue the read even when the save fails: GitHub accepted the Submit, so the PR has changed
+    // there either way, and the read is what converges the store.
+    if read_again {
+        context
+            .refreshes
+            .fetching
+            .fetch_pull_request(item.repository.clone(), item.number);
+    }
+    let saved = saved?;
     let read = Reading {
         github,
         queue: context.refreshes,
@@ -2057,6 +2322,132 @@ fn send_review_reply(
             }))
         }
         Err(write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem)) => {
+            Err(problem)
+        }
+    }
+}
+
+/// Sends a Submit of the Pending review `review` the user saw on `item` (#402). A refresh may have
+/// replaced it since the form showed it; the store's kept Pending review ID must still match, or
+/// nothing goes: submitting the replacement would publish drafts the user never saw. Even a bare
+/// Submit commits a Sending record before transport, under revision 0 when it sent no summary text,
+/// so a quit or crash still resumes the check and the command stays in Checking until the read
+/// gives a verdict. Revision 0 never overwrites a stored draft: the store keeps the newer body and
+/// revision, and the accepted clear only touches the revision it sent.
+fn send_submit(
+    ThreadParts {
+        board,
+        store,
+        github,
+    }: ThreadParts<'_>,
+    context: &WriteContext<'_>,
+    reader: &StoreReader,
+    (item, review, event, body, revision, sent_at): (
+        &Item,
+        NodeId,
+        SubmitEvent,
+        Option<String>,
+        Option<UnsentRevision>,
+        OffsetDateTime,
+    ),
+) -> Result<Option<ReadBack>, Error> {
+    let shown = write::pending_review_id(reader, item)?;
+    if shown != review {
+        return Err(Error::new(
+            ErrorKind::Conflict,
+            "Your Pending review has changed on GitHub. Reopen the PR, and submit the review it \
+             shows now.",
+        ));
+    }
+    let account = sending_account(board, store);
+    let github_sent_at = github.clock().at(sent_at);
+    let key = UnsentKey {
+        repository: item.repository.clone(),
+        place: UnsentPlace::SubmitSummary {
+            number: item.number,
+        },
+    };
+    let body_for_sending = body.clone();
+    let review_for_sending = review.clone();
+    let mut env = write::WriteEnv {
+        github,
+        settings: &context.refreshes.settings,
+        store,
+        reader,
+        board,
+    };
+    // A bare Submit (no summary text, no revision from the window) still commits its Sending record
+    // before transport, under revision 0, so a restart resumes the check instead of losing the
+    // verdict (#402). Revision 0 is below every real Unsent revision, so it never replaces a stored
+    // draft, and the clears below only touch the revision sent.
+    let sending_revision = revision.unwrap_or_else(|| UnsentRevision::new(0));
+    let before_send = |subject: &NodeId, began: OffsetDateTime| {
+        let sending = PendingCommentCheck {
+            key: key.clone(),
+            revision: sending_revision,
+            subject: subject.clone(),
+            account: account.clone(),
+            since: whole_second_since(began, github_sent_at),
+            sent_at,
+            body: body_for_sending.clone().unwrap_or_default(),
+            close: None,
+            target: PendingWriteTarget::Submit {
+                review: review_for_sending.clone(),
+                event,
+            },
+        };
+        store.save_pending_comment_check(&sending)
+    };
+    let on_refused = |board: &mut StatusBoard, _: &Error| {
+        report_store_error(
+            board,
+            store.clear_sending_comment(key.clone(), sending_revision),
+        );
+    };
+    match write::submit_review(
+        &mut env,
+        (item, &review, event, body.as_deref()),
+        before_send,
+        on_refused,
+    ) {
+        Ok(submitted) => {
+            let place = UnsentPlace::SubmitSummary {
+                number: item.number,
+            };
+            keep_submitted(
+                ThreadParts {
+                    board: env.board,
+                    store,
+                    github,
+                },
+                context,
+                item,
+                (submitted, &place, Some(sending_revision), sent_at, true),
+            )
+            .map(|()| None)
+        }
+        Err(write::SendFailure::Unconfirmed { .. }) => {
+            env.board.changed(&written_item(item));
+            Ok(Some(ReadBack::Submit {
+                revision: Some(sending_revision),
+                review,
+                event,
+                account,
+            }))
+        }
+        Err(write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem)) => {
+            if problem.kind == ErrorKind::NotFound {
+                // `NOT_FOUND`: the review was submitted or discarded on github.com. Read the PR again
+                // ahead of the sync, so the cached Pending review goes; the summary stays Unsent.
+                context
+                    .refreshes
+                    .fetching
+                    .fetch_pull_request(item.repository.clone(), item.number);
+                return Err(Error::new(
+                    ErrorKind::NotFound,
+                    "Your Pending review was submitted or discarded on GitHub.",
+                ));
+            }
             Err(problem)
         }
     }
@@ -2369,6 +2760,21 @@ fn send_write(
             &context,
             reader,
             (&item, thread, body, revision, sent_at),
+        ),
+        WriteAction::Submit {
+            review,
+            event,
+            body,
+            revision,
+        } => send_submit(
+            ThreadParts {
+                board,
+                store,
+                github,
+            },
+            &context,
+            reader,
+            (&item, review, event, body, revision, sent_at),
         ),
     };
     match result {

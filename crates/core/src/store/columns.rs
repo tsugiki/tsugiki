@@ -16,7 +16,9 @@ use crate::facts::patch_ids::PatchId;
 use crate::facts::pull_request_content::{
     Anchor, DraftLineCheck, Resolution, ReviewId, Side, Submission, ThreadCommentId, Viewed,
 };
-use crate::facts::pull_requests::{CiState, Mergeable, NodeId, PrState, ReviewState};
+use crate::facts::pull_requests::{
+    CiState, Mergeable, NodeId, PrState, ReviewDecision, ReviewState,
+};
 use crate::facts::unsent::{CloseAction, PendingWriteTarget, UnsentPlace, UnsentRevision};
 use crate::filters::FilterQuery;
 use crate::github::refresh::Etag;
@@ -179,12 +181,12 @@ impl ToSql for PendingTargetColumn {
             PendingWriteTarget::Conversation => {
                 Ok(ToSqlOutput::Owned(rusqlite::types::Value::Null))
             }
-            PendingWriteTarget::NewThread { .. } | PendingWriteTarget::Reply { .. } => {
-                serde_json::to_string(&self.0)
-                    .map(ToSqlOutput::from)
-                    .map_err(Cause::from)
-                    .map_err(rusqlite::Error::ToSqlConversionFailure)
-            }
+            PendingWriteTarget::NewThread { .. }
+            | PendingWriteTarget::Reply { .. }
+            | PendingWriteTarget::Submit { .. } => serde_json::to_string(&self.0)
+                .map(ToSqlOutput::from)
+                .map_err(Cause::from)
+                .map_err(rusqlite::Error::ToSqlConversionFailure),
         }
     }
 }
@@ -502,6 +504,12 @@ text_column!(Viewed {
 text_column!(Mergeable {
     Mergeable => "MERGEABLE",
     Conflicting => "CONFLICTING",
+});
+
+text_column!(ReviewDecision {
+    ChangesRequested => "CHANGES_REQUESTED",
+    Approved => "APPROVED",
+    ReviewRequired => "REVIEW_REQUIRED",
 });
 
 #[cfg(test)]

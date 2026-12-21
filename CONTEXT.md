@@ -247,8 +247,14 @@ _Avoid_: Symbol peek, Peek (that word is the popup for an Issue or PR)
 
 **Pending review**:
 The user's unsubmitted GitHub review on a PR, holding their draft comments. It is not a **Review** until it is
-submitted.
+submitted. Submitting it ends a **Review request** on that PR: Approve, Request changes and Comment count
+the same, and a re-request after counts again.
 _Avoid_: Draft review, local draft
+
+**Submit**:
+A user's act of submitting their **Pending review** on GitHub, as Approve, Request changes or Comment,
+with an optional summary. It moves **Last seen** like any accepted write.
+_Avoid_: Send review, post review
 
 **Unsent text**:
 Text the user typed in a composer that Tsugiki has not yet sent to GitHub. Kept in Tsugiki's database per

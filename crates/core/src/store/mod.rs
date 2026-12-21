@@ -59,8 +59,8 @@ use crate::facts::issue_content::{IssueComment, IssueContent};
 use crate::facts::issues::{IssueFacts, IssuePlace, IssueState};
 use crate::facts::patch_ids::{CommitPatches, Findings, LastCheck, ReviewFacts, UncheckedCommit};
 use crate::facts::pull_request_content::{
-    AcceptedReviewWrite, DraftLineCheck, PullRequestContent, ThreadId, ThreadState, Viewed,
-    ViewedSnapshot,
+    AcceptedReviewWrite, DraftLineCheck, PullRequestContent, SubmittedReview, ThreadId,
+    ThreadState, Viewed, ViewedSnapshot,
 };
 use crate::facts::pull_requests::{
     MergeObservation, NodeId, PrLinks, PrState, PullRequestFacts, ReviewedCommit,
@@ -101,6 +101,8 @@ const NEWER: &str = "A newer version of Tsugiki wrote this database, so this ver
 pub(crate) const IN_USE: &str = "Another Tsugiki has this database open, so this one leaves it alone. \
                                  Use that one, or close it and start Tsugiki again.";
 const STOPPED: &str = "Tsugiki's database stopped working. Restart Tsugiki to open it again.";
+const NO_CONVERSATION: &str =
+    "Tsugiki no longer holds this PR's Conversation. Open the PR again to read it.";
 
 type Job = Box<dyn FnOnce(&mut Connection) + Send>;
 
@@ -726,6 +728,38 @@ impl Store {
             pull_request_content::ReviewWriteSaved::NoThread => Err(Error::new(
                 ErrorKind::Conflict,
                 "Tsugiki no longer holds this review thread. Reopen the PR to read it again.",
+            )),
+        }
+    }
+
+    /// Keeps a confirmed Submit of the user's Pending review on PR `number`: its facts as GitHub's
+    /// answer gave them, the pending threads now submitted, the cleared Submit summary revision and
+    /// Sending record, and Last seen advanced to `seen_at` while clearing Marked unseen, in one
+    /// transaction (#402). Says what it did to the head in the PR's facts and to the commit the user's
+    /// latest Review covered, as a Conversation save does.
+    pub(crate) fn save_submitted_review(
+        &self,
+        (repository, number): (&RepositoryName, u32),
+        submitted: SubmittedReview,
+        (place, revision, seen_at): (&UnsentPlace, Option<UnsentRevision>, OffsetDateTime),
+    ) -> Result<ConversationSaved, Error> {
+        let repository = repository.clone();
+        let place = place.clone();
+        let save = move |connection: &mut Connection| {
+            let item = (&repository, number);
+            let saved = (&place, revision, seen_at);
+            pull_request_content::save_submitted(connection, item, &submitted, saved)
+        };
+        let saved = self.call(save)?;
+        match saved.map_err(saying(CANT_WRITE))? {
+            pull_request_content::SubmittedSaved::Saved(saved) => Ok(saved),
+            pull_request_content::SubmittedSaved::NoContent => {
+                Err(Error::new(ErrorKind::Conflict, NO_CONVERSATION))
+            }
+            pull_request_content::SubmittedSaved::StaleFacts => Err(Error::new(
+                ErrorKind::Conflict,
+                "Tsugiki has a newer read of this PR than its Submit's answer. Open the PR again, \
+                 and submit once it has settled.",
             )),
         }
     }
@@ -1792,6 +1826,21 @@ impl StoreReader {
         let repository = repository.clone();
         let read = move |connection: &mut Connection| {
             unsent::read_new_threads(connection, &repository, number)
+        };
+        let read = self.call(read)?;
+        read.map_err(saying(CANT_READ))
+    }
+
+    /// GitHub's ID of the user's Pending review on PR `number`, from its last read, which Submit names
+    /// (#402). Nothing, before Tsugiki has read it, or for a read kept from before Tsugiki asked for it.
+    pub(crate) fn pending_review_id(
+        &self,
+        repository: &RepositoryName,
+        number: u32,
+    ) -> Result<Option<NodeId>, Error> {
+        let repository = repository.clone();
+        let read = move |connection: &mut Connection| {
+            issue_content::pending_review_id(connection, &repository, number)
         };
         let read = self.call(read)?;
         read.map_err(saying(CANT_READ))

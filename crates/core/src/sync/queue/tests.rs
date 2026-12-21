@@ -2040,11 +2040,11 @@ fn a_slow_refresh_counts_both_filter_searches_once_each_and_keeps_same_turn_phas
                 },
             )
             .unwrap();
-        let mut pr = crate::testing::pr_facts(2);
-        pr.author = Some(crate::testing::me());
-        pr.updated_at = crate::testing::moment("2026-11-01T10:00:00Z");
-        store.save_pull_requests(&cpython(), vec![pr]).unwrap();
     });
+    let mut pr = crate::testing::pr_facts(2);
+    pr.author = Some(crate::testing::me());
+    pr.updated_at = crate::testing::moment("2026-11-01T10:00:00Z");
+    db.store.save_pull_requests(&cpython(), vec![pr]).unwrap();
     let probe = json!({
         "number": 2,
         "reviewRequests": { "nodes": [] },

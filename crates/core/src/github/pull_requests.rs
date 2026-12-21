@@ -17,7 +17,7 @@ use crate::facts::CommitSha;
 use crate::facts::activity::ItemActivity;
 use crate::facts::pull_requests::{
     CiState, LatestReview, MergeObservation, MergeableState, NodeId, OffDefault, PrState, PrTotals,
-    PullRequestFacts, ReviewState,
+    PullRequestFacts, ReviewDecision, ReviewState,
 };
 use crate::login::Login;
 use crate::repository::RepositoryName;
@@ -63,7 +63,7 @@ pub(super) const PULL_REQUEST_FIELDS: &str = "number title state isDraft updated
      labels(first: 100) { nodes { name } } \
      reviewRequests(first: 100) { nodes { requestedReviewer { \
      ... on User { login } ... on Bot { login } } } } \
-     latestReviews(first: 100) { nodes { author { login } state } } \
+     latestReviews(first: 100) { nodes { author { login } state } } reviewDecision \
      lastCommit: commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } \
      commits(first: 100) { totalCount nodes { commit { message \
      parents { totalCount } committer { user { login } } } } } \
@@ -313,6 +313,8 @@ pub(super) struct PullRequestWire {
     labels: Option<Nodes<LabelWire>>,
     review_requests: Nodes<ReviewRequestWire>,
     latest_reviews: Nodes<LatestReviewWire>,
+    #[serde(default)]
+    review_decision: Option<ReviewDecision>,
     last_commit: Nodes<LastCommitNode>,
     commits: CommitsWire,
     timeline_items: Nodes<TimelineWire>,
@@ -321,6 +323,11 @@ pub(super) struct PullRequestWire {
 impl PullRequestWire {
     pub(super) fn repository(&self) -> &RepositoryName {
         &self.repository.name_with_owner
+    }
+
+    /// The PR's number, which a Submit's answer checks against the PR it submitted (#402).
+    pub(super) fn number(&self) -> u32 {
+        self.number
     }
 }
 
@@ -462,6 +469,7 @@ impl From<PullRequestWire> for (PullRequestFacts, ItemActivity) {
             base,
             head,
             mergeability,
+            review_decision: wire.review_decision,
             off_default: (!on_default).then(|| wire.commits.off_default(wire.body)),
         };
         (facts, activity)

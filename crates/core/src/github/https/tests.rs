@@ -5,14 +5,14 @@ use time::OffsetDateTime;
 use tsugiki_token::testing::refusal;
 use tsugiki_token::{
     DiffSide as TokenSide, NodeId as TokenNodeId, ReviewLine as TokenLine,
-    ReviewThreadTarget as TokenTarget, Write,
+    ReviewThreadTarget as TokenTarget, SubmitReviewEvent, Write,
 };
 
 use super::*;
 use crate::error::{Error, ErrorKind};
 use crate::github::issue_content::ADDED_COMMENT;
 use crate::github::pull_request_content::{
-    ADDED_REVIEW_REPLY, ADDED_REVIEW_THREAD, FILE_VIEWED, THREAD_STATE,
+    ADDED_REVIEW_REPLY, ADDED_REVIEW_THREAD, FILE_VIEWED, THREAD_STATE, submitted_pr_fragment,
 };
 use crate::github::testing::a_comment;
 use crate::token::WriteScope;
@@ -96,7 +96,7 @@ fn each_recorded_request_passes_the_token_crates_check_for_its_operation() {
         ),
         (
             Write::UnmarkFileAsViewed {
-                pull_request,
+                pull_request: pull_request.clone(),
                 path: path.clone(),
             },
             FILE_VIEWED,
@@ -125,6 +125,19 @@ fn each_recorded_request_passes_the_token_crates_check_for_its_operation() {
                 body: body.clone(),
             },
             ADDED_REVIEW_REPLY,
+        ),
+        (
+            Write::SubmitPullRequestReview {
+                pull_request: pull_request.clone(),
+                review: TokenNodeId::new("PRR_1".to_owned()),
+                event: SubmitReviewEvent::Comment,
+                body: Some(body.clone()),
+            },
+            Selection {
+                payload: "{ pullRequestReview { id fullDatabaseId state submittedAt pullRequest { \
+                          __typename ...SubmittedPr } } }",
+                fragments: &submitted_pr_fragment(),
+            },
         ),
     ]
     .map(|(write, selection)| {

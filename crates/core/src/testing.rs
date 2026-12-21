@@ -131,6 +131,7 @@ pub fn pr_facts(number: u32) -> PullRequestFacts {
         base: None,
         head: None,
         mergeability: None,
+        review_decision: None,
         off_default: None,
     }
 }

@@ -25,6 +25,7 @@ use tsugiki_core::facts::activity::{ActionHistory, ActionHistoryPage, ShowMuted}
 use tsugiki_core::facts::pull_request_content::{
     NewThreadTarget, ThreadAction, ThreadId, ViewedAction,
 };
+use tsugiki_core::facts::pull_requests::{NodeId, SubmitEvent};
 use tsugiki_core::facts::unsent::{UnsentKey, UnsentRevision};
 use tsugiki_core::filters::{FilterName, FilterQuery};
 use tsugiki_core::highlight::Span;
@@ -185,6 +186,48 @@ pub(crate) async fn reply_to_review_thread(
         calls.reply_to_review_thread(
             (input.repository, input.number),
             (input.thread, input.body, input.revision, submitted_at),
+            Some(tell_checking(checking)),
+        )
+    })
+    .await?;
+    Ok(submitted_at)
+}
+
+#[derive(serde::Deserialize, specta::Type)]
+pub(crate) struct SubmitReviewInput {
+    repository: RepositoryName,
+    number: u32,
+    /// The node ID of the Pending review the form showed, which the Submit names (#402).
+    #[specta(type = String)]
+    review: NodeId,
+    event: SubmitEvent,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    revision: Option<UnsentRevision>,
+}
+
+/// Submits the user's Pending review on a PR and waits for GitHub and the Store off the window's
+/// thread (#402).
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn submit_review(
+    input: SubmitReviewInput,
+    checking: Channel<bool>,
+    calls: State<'_, Calls>,
+) -> Result<SubmittedAt, Error> {
+    let submitted_at = SubmittedAt::now();
+    let calls = calls.inner().clone();
+    check_aside(move || {
+        calls.submit_review(
+            (input.repository, input.number),
+            (
+                input.review,
+                input.event,
+                input.body,
+                input.revision,
+                submitted_at,
+            ),
             Some(tell_checking(checking)),
         )
     })

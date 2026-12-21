@@ -33,6 +33,7 @@ fn facts(number: u32) -> PullRequestFacts {
         base: Some(sha("4567abcd")),
         head: Some(sha("89abcdef")),
         mergeability: None,
+        review_decision: None,
         off_default: Some(OffDefault::described("Fixes #9")),
     }
 }
@@ -78,6 +79,7 @@ fn a_pr_with_nothing_optional_reads_back_the_same() {
         merge_commit: None,
         base: None,
         head: None,
+        review_decision: None,
         off_default: None,
         ..facts(2)
     };
@@ -129,6 +131,7 @@ fn a_prs_totals_round_trip_stay_at_the_same_version_and_clear_when_a_newer_read_
 fn a_backports_facts_read_back_the_same() {
     let db = OpenStore::new("pr-backport");
     let backport = PullRequestFacts {
+        review_decision: None,
         off_default: Some(OffDefault {
             description: "(cherry picked from commit 0123abc)".to_owned(),
             cherry_picked_from: vec![sha("0123abc")],
@@ -142,6 +145,7 @@ fn a_backports_facts_read_back_the_same() {
         merge_commit: Some(sha("0123abcdef")),
         base: None,
         head: None,
+        review_decision: None,
         off_default: None,
         review_requests: vec![],
         ..facts(6)
@@ -163,6 +167,7 @@ fn a_backports_facts_read_back_the_same() {
 fn saving_a_backport_again_replaces_its_commits() {
     let db = OpenStore::new("pr-backport-again");
     let first = PullRequestFacts {
+        review_decision: None,
         off_default: Some(OffDefault {
             description: String::new(),
             cherry_picked_from: vec![sha("0123abc")],
@@ -171,6 +176,7 @@ fn saving_a_backport_again_replaces_its_commits() {
         ..facts(5)
     };
     let again = PullRequestFacts {
+        review_decision: None,
         off_default: Some(OffDefault {
             description: String::new(),
             cherry_picked_from: vec![],
@@ -245,6 +251,7 @@ fn saving_a_pr_again_replaces_what_was_known() {
         merge_commit: None,
         base: None,
         head: Some(sha("fedcba98")),
+        review_decision: None,
         off_default: None,
         ..at(2, facts(1))
     };
@@ -516,6 +523,7 @@ fn a_row_an_earlier_tsugiki_wrote_reads_back() {
         merge_commit: None,
         base: None,
         head: None,
+        review_decision: None,
         off_default: None,
         ..at(7, facts(1))
     };
@@ -1310,6 +1318,7 @@ fn pr_content_with_head(
         head,
         reviews: vec![],
         pending: vec![],
+        pending_review_id: None,
         earlier_reviews: 0,
     }
 }

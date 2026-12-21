@@ -46,6 +46,38 @@ pub enum ReviewState {
     Dismissed,
 }
 
+/// The three choices a Submit sends the user's **Pending review** as (#402).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SubmitEvent {
+    /// Approve the PR.
+    Approve,
+    /// Request changes.
+    RequestChanges,
+    /// Comment.
+    Comment,
+}
+
+impl SubmitEvent {
+    /// The review state GitHub gives a review submitted this way.
+    pub const fn state(self) -> ReviewState {
+        match self {
+            Self::Approve => ReviewState::Approved,
+            Self::RequestChanges => ReviewState::ChangesRequested,
+            Self::Comment => ReviewState::Commented,
+        }
+    }
+}
+
+/// GitHub's `PullRequest.reviewDecision` of a PR (#402). Nothing is kept for one GitHub names no decision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ReviewDecision {
+    ChangesRequested,
+    Approved,
+    ReviewRequired,
+}
+
 /// Confirmed GitHub `PullRequest.mergeable` result. GitHub's `UNKNOWN` means it is still computing
 /// mergeability and is not kept as a confirmed result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -161,6 +193,9 @@ pub struct PullRequestFacts {
     pub mergeability: Option<Mergeability>,
     /// The facts the link rules read on a PR that doesn't target the default branch (ADR 0011).
     pub off_default: Option<OffDefault>,
+    /// GitHub's `reviewDecision` of the PR, which a Submit's answer gives (#402). Nothing for a PR stored
+    /// before Tsugiki read it, or while GitHub names no decision.
+    pub review_decision: Option<ReviewDecision>,
 }
 
 /// What places a PR in a list and groups it under its Issues and Origin PR, as the link rules read it under

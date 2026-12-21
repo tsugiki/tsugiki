@@ -338,6 +338,7 @@ fn a_fetched_pr_is_read_into_its_facts() {
             base: Some(sha("0123456789abcdef0123456789abcdef01234567")),
             head: Some(sha("89abcdef0123456789abcdef0123456789abcdef")),
             mergeability: None,
+            review_decision: None,
             off_default: None,
         }
     );

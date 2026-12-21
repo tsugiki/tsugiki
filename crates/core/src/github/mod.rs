@@ -31,6 +31,7 @@ use serde_json::{Value, json};
 use time::{Date, Duration, OffsetDateTime};
 
 use crate::error::{Error, ErrorKind};
+use crate::facts::CommitSha;
 use crate::facts::pull_request_content::{NewThreadTarget, Side};
 use crate::facts::pull_requests::SubmitEvent;
 use crate::github::clock::{GitHubClock, skew_warning};
@@ -75,13 +76,18 @@ pub enum ToItem {
     UnmarkFileAsViewed {
         path: String,
     },
+    /// Starts an empty Pending review on the PR for `commit_oid`, when it has none (#409).
+    StartReview {
+        commit_oid: Option<CommitSha>,
+    },
     /// Adds a review thread at `target` to the PR's Pending review, or starts one.
     AddReviewThread {
         target: NewThreadTarget,
         body: String,
     },
-    /// Adds a reply to review thread `thread`.
+    /// Adds a reply to review thread `thread` in Pending review `review` (#409).
     AddReviewThreadReply {
+        review: NodeId,
         thread: NodeId,
         body: String,
     },
@@ -114,14 +120,24 @@ impl ToItem {
                 pull_request: subject,
                 path,
             },
+            Self::StartReview { commit_oid } => Write::AddPullRequestReview {
+                pull_request: subject,
+                commit_oid: commit_oid.map(|sha| sha.as_str().to_owned()),
+            },
             Self::AddReviewThread { target, body } => Write::AddPullRequestReviewThread {
                 pull_request: subject,
                 target: review_target(target),
                 body,
             },
-            Self::AddReviewThreadReply { thread, body } => {
-                Write::AddPullRequestReviewThreadReply { thread, body }
-            }
+            Self::AddReviewThreadReply {
+                review,
+                thread,
+                body,
+            } => Write::AddPullRequestReviewThreadReply {
+                review,
+                thread,
+                body,
+            },
             Self::SubmitReview {
                 review,
                 event,

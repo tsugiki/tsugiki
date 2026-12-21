@@ -263,6 +263,7 @@ erDiagram
         TEXT node_id "nullable"
         INTEGER earlier_events
         TEXT pending_review_id "nullable"
+        INTEGER pending_review_start_unknown
     }
     issue_comments {
         TEXT repository PK, FK

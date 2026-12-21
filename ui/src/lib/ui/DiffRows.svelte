@@ -37,10 +37,10 @@
   import CodePieces from "./CodePieces.svelte";
   import { SCROLL_STEP } from "./focus";
   import { currentOs, goesToDefinition, keyName } from "./keys";
-  import LineComposer from "./LineComposer.svelte";
   import NewsEntries from "./NewsEntries.svelte";
   import PeekBox from "./PeekBox.svelte";
   import { wordPicker } from "./picking";
+  import ReviewComposer from "./ReviewComposer.svelte";
   import ReviewThread from "./ReviewThread.svelte";
   import type { Match } from "./spans";
 
@@ -723,7 +723,7 @@
           {@attach measure(COMPOSER_ID)}
         >
           {#key block.target}
-            <LineComposer
+            <ReviewComposer
               {diff}
               target={block.target}
               {repositoryState}
@@ -751,9 +751,11 @@
             }}
             {onlink}
             {onperson}
+            {diff}
             repository={diff.repository}
             number={diff.number}
             {repositoryState}
+            state={prState}
           />
         </div>
       {/if}

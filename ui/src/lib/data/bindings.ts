@@ -3559,7 +3559,12 @@ export type PrFiles_Deserialize =
 	viewed?: Viewed[] | null,
 	/**  Saved Unsent text or active uncertain check for each new review thread target (#404). */
 	unsent: SavedThreadUnsent_Deserialize[],
-	/**  Whether the user's Pending review has a draft comment on the PR (#404). */
+	/**  Saved Unsent text or active uncertain check for each review thread reply (#409). */
+	unsent_replies: SavedReplyUnsent[],
+	/**
+	 *  Whether the user's Pending review has a draft comment on the PR or is open with none (#404,
+	 *  #409).
+	 */
 	pending_review: boolean,
 } & ShownDiff_Deserialize;
 
@@ -3589,7 +3594,12 @@ export type PrFiles_Serialize =
 	viewed: Viewed[] | null,
 	/**  Saved Unsent text or active uncertain check for each new review thread target (#404). */
 	unsent: SavedThreadUnsent_Serialize[],
-	/**  Whether the user's Pending review has a draft comment on the PR (#404). */
+	/**  Saved Unsent text or active uncertain check for each review thread reply (#409). */
+	unsent_replies: SavedReplyUnsent[],
+	/**
+	 *  Whether the user's Pending review has a draft comment on the PR or is open with none (#404,
+	 *  #409).
+	 */
 	pending_review: boolean,
 } & ShownDiff_Serialize;
 
@@ -3659,6 +3669,11 @@ export type PrView_Deserialize = {
 	 *  (#404, #413).
 	 */
 	unsent_threads: SavedThreadUnsent_Deserialize[],
+	/**
+	 *  Persisted Unsent text or active uncertain check for each review thread reply composer of this PR
+	 *  (#409).
+	 */
+	unsent_replies: SavedReplyUnsent[],
 	/**  Persisted follow-up close state from Comment and close after the comment was confirmed (#397). */
 	pending_close?: SavedCommentClose_Deserialize | null,
 } & WorkbenchRow_Deserialize;
@@ -3701,6 +3716,11 @@ export type PrView_Serialize = {
 	 *  (#404, #413).
 	 */
 	unsent_threads: SavedThreadUnsent_Serialize[],
+	/**
+	 *  Persisted Unsent text or active uncertain check for each review thread reply composer of this PR
+	 *  (#409).
+	 */
+	unsent_replies: SavedReplyUnsent[],
 	/**  Persisted follow-up close state from Comment and close after the comment was confirmed (#397). */
 	pending_close: SavedCommentClose_Serialize | null,
 } & WorkbenchRow_Serialize;
@@ -4235,6 +4255,14 @@ export type SavedCommentClose_Serialize =
 { kind: "checking" } | 
 /**  Close failed after the comment posted; Retry close sends only the close action. */
 { kind: "failed"; action: CloseAction; message: string; resets_at: string | null };
+
+/**  Saved Unsent text or an active uncertain check for a reply in review thread `thread` (#409). */
+export type SavedReplyUnsent = {
+	/**  The review thread the reply composer opens in. */
+	thread: string,
+	/**  The saved text or active check for that thread. */
+	saved: SavedUnsent,
+};
 
 /**  Saved Unsent text or an active uncertain check for a new review thread target on a PR (#404). */
 export type SavedThreadUnsent = SavedThreadUnsent_Serialize | SavedThreadUnsent_Deserialize;

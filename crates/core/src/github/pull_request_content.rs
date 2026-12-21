@@ -75,6 +75,12 @@ pub(crate) const ADDED_REVIEW_REPLY: Selection<'static> = Selection {
     fragments: WRITTEN_COMMENT_FRAGMENT,
 };
 
+/// The payload of a mutation that starts a Pending review (#409).
+pub(crate) const STARTED_REVIEW: Selection<'static> = Selection {
+    payload: "{ pullRequestReview { id state } }",
+    fragments: "",
+};
+
 /// The fragment definition a Submit's answer spreads on its PR: the shared PR fields, with its review
 /// requests, latest reviews and review decision (#402).
 pub(crate) fn submitted_pr_fragment() -> String {
@@ -495,6 +501,9 @@ pub(crate) struct ReviewReplyMatch<'a> {
     pub(crate) body: &'a str,
     pub(crate) since: OffsetDateTime,
     pub(crate) account: Option<&'a Login>,
+    /// The Pending review the reply was sent into, which the matching comment must belong to (#409). Absent
+    /// only for a Sending record saved before the reply recorded its review.
+    pub(crate) review: Option<&'a NodeId>,
 }
 
 /// A body to compare as GitHub stores and returns Markdown: line endings are `\n`, and no line has trailing
@@ -664,7 +673,7 @@ impl GitHub {
     }
 
     /// Looks for a reply matching `expected` in review thread `thread` (#732), whether it is a draft in the
-    /// viewer's Pending review or a submitted reply.
+    /// viewer's Pending review or a submitted reply, in the exact review the write named (#409).
     pub(crate) fn find_posted_review_reply(
         &self,
         thread: &ThreadId,
@@ -732,6 +741,12 @@ impl GitHub {
                     continue;
                 }
                 let review = comment.pull_request_review.as_ref().ok_or_else(no_review)?;
+                if let Some(expected) = expected.review
+                    && &review.id.0 != expected
+                {
+                    // A reply in another review cannot confirm this send (#409).
+                    continue;
+                }
                 let state = review.state.ok_or_else(no_review_state)?;
                 let review = ReviewRef {
                     id: review.id.0.clone(),
@@ -1165,6 +1180,45 @@ impl AddedReviewThreadAnswer {
     }
 }
 
+/// GitHub's answer to a mutation that starts a Pending review (#409).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StartedReviewAnswer {
+    add_pull_request_review: Option<StartedReviewPayload>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StartedReviewPayload {
+    pull_request_review: Option<StartedReviewWire>,
+}
+
+#[derive(Deserialize)]
+struct StartedReviewWire {
+    id: NodeId,
+    state: ReviewState,
+}
+
+impl StartedReviewAnswer {
+    /// The Pending review GitHub opened, or why GitHub's answer confirms none.
+    pub(crate) fn started(self) -> Result<ReviewRef, Error> {
+        let review = self
+            .add_pull_request_review
+            .and_then(|payload| payload.pull_request_review)
+            .ok_or_else(no_review)?;
+        if review.state != ReviewState::Pending {
+            return Err(Error::new(
+                ErrorKind::QueryRefused,
+                "GitHub returned a review that isn't pending.",
+            ));
+        }
+        Ok(ReviewRef {
+            id: review.id,
+            state: review.state,
+        })
+    }
+}
+
 /// GitHub's answer to a mutation that adds a reply to a review thread.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1384,6 +1438,65 @@ pub(crate) struct PendingDraft {
 }
 
 impl GitHub {
+    /// The viewer's Pending review on PR `number` of `repository`, if one is open (#409).
+    pub(crate) fn find_pending_review(
+        &self,
+        repository: &RepositoryName,
+        number: u32,
+    ) -> Result<Option<NodeId>, Error> {
+        #[derive(Deserialize)]
+        struct Data {
+            repository: Holder,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Holder {
+            pull_request: Option<PrWire>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct PrWire {
+            reviews: ReviewsWire,
+        }
+        #[derive(Deserialize)]
+        struct ReviewsWire {
+            nodes: Vec<Option<ReviewWire>>,
+        }
+        #[derive(Deserialize)]
+        struct ReviewWire {
+            id: NodeId,
+            state: ReviewState,
+        }
+        let query = format!(
+            "query FindPendingReview($owner: String!, $name: String!, $number: Int!) {{ \
+             repository(owner: $owner, name: $name) {{ pullRequest(number: $number) {{ \
+             reviews(first: 10, states: [PENDING]) {{ nodes {{ id state }} }} }} }} \
+             {RATE_LIMIT_FIELDS} }}"
+        );
+        let Data { repository: holder } = self.query(&Request {
+            operation: "FindPendingReview",
+            query: query.into(),
+            variables: json!({
+                "owner": repository.owner(),
+                "name": repository.name(),
+                "number": number,
+            }),
+        })?;
+        let pull_request = holder.pull_request.ok_or_else(|| {
+            Error::new(
+                ErrorKind::NotFound,
+                &format!("GitHub has no PR #{number} in {repository}."),
+            )
+        })?;
+        Ok(pull_request
+            .reviews
+            .nodes
+            .into_iter()
+            .flatten()
+            .find(|review| review.state == ReviewState::Pending)
+            .map(|review| review.id))
+    }
+
     /// The fixture PR's ID, head and pending reviews, which only their author sees.
     #[cfg(any(test, feature = "testing"))]
     pub(crate) fn pending_review(

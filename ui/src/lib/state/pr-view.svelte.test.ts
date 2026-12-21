@@ -33,6 +33,7 @@ const view: PrView = {
   content: null,
   pending_review: null,
   unsent_threads: [],
+  unsent_replies: [],
   checks: null,
   totals: null,
   shares_review_of: null,
@@ -260,10 +261,23 @@ describe("PrViewState", () => {
     };
     const files = state.hasUnsentText;
     state.view = { ...view, unsent_threads: [] };
+    const reply = (() => {
+      state.view = {
+        ...view,
+        unsent_replies: [
+          {
+            thread: "T1",
+            saved: { revision: 1, state: { kind: "draft", body: "A reply", not_sent: false } },
+          },
+        ],
+      };
+      return state.hasUnsentText;
+    })();
+    state.view = { ...view, unsent_replies: [] };
     vi.spyOn(state.files, "hasUnsentText", "get").mockReturnValue(true);
     const local = state.hasUnsentText;
 
-    expect([before, conversation, files, local]).toEqual([false, true, true, true]);
+    expect([before, conversation, files, reply, local]).toEqual([false, true, true, true, true]);
     state.stop();
   });
 

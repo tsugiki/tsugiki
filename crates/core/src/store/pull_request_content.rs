@@ -1043,7 +1043,7 @@ pub(super) fn read(
     }))
 }
 
-/// Whether PR `number` has a draft comment in the user's Pending review (#404).
+/// Whether PR `number` has a Pending review open or a draft comment in it (#404, #409).
 pub(super) fn pending_review(
     connection: &Connection,
     repository: &RepositoryName,
@@ -1051,7 +1051,9 @@ pub(super) fn pending_review(
 ) -> rusqlite::Result<bool> {
     let params = named_params! { ":repository": repository, ":number": number };
     connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM review_thread_comments
+        "SELECT EXISTS(SELECT 1 FROM issue_content
+         WHERE repository = :repository AND number = :number AND pending_review_id IS NOT NULL)
+         OR EXISTS(SELECT 1 FROM review_thread_comments
          WHERE repository = :repository AND number = :number AND submission = 'pending')",
         params,
         |row| row.get(0),

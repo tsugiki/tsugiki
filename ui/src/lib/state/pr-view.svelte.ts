@@ -168,6 +168,7 @@ export class PrViewState extends DetailState<PrView> {
     return (
       hasText(view?.unsent) ||
       (view?.unsent_threads.some((entry) => hasText(entry.saved)) ?? false) ||
+      (view?.unsent_replies.some((entry) => hasText(entry.saved)) ?? false) ||
       this.files.hasUnsentText
     );
   }

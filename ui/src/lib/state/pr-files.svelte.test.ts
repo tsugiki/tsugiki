@@ -1025,6 +1025,54 @@ it("knows whether its new review thread composers hold Unsent text", async () =>
   ]).toEqual([false, false, [false, true, true], false, true, true, false, true]);
 });
 
+it("keeps reply Unsent text keyed by thread and counts it among the tab's Unsent text", async () => {
+  const draft = { revision: 2, state: { kind: "draft", body: "Reply", not_sent: false } } as const;
+  const empty = { revision: 3, state: { kind: "draft", body: "", not_sent: false } } as const;
+  const files = await loaded(readyFiles(0));
+  expect(files.hasUnsentText).toBe(false);
+
+  files.noteReplyUnsent("T1", draft);
+  expect(files.unsentReply("T1")).toEqual(draft);
+  expect(files.unsentReply("T2")).toBeUndefined();
+  expect(files.hasUnsentText).toBe(true);
+
+  const remote = async (
+    saved: typeof draft | { revision: number; state: { kind: "checking"; body: string } },
+  ) => (await loaded(readyFiles(0, { unsent_replies: [{ thread: "T1", saved }] }))).hasUnsentText;
+  expect(await remote(draft)).toBe(true);
+  expect(await remote({ revision: 2, state: { kind: "checking", body: "" } })).toBe(true);
+  files.noteReplyUnsent("T1", empty);
+  expect(files.hasUnsentText).toBe(false);
+
+  const remoteLater = await loaded(readyFiles(0, { unsent_replies: [{ thread: "T1", saved: empty }] }));
+  remoteLater.noteReplyUnsent("T1", draft);
+  expect(remoteLater.unsentReply("T1")).toEqual(empty);
+
+  const offline = await loaded(readyFiles(0, { unsent_replies: [{ thread: "T1", saved: empty }] }));
+  offline.view = { state: "fetching" };
+  expect(offline.unsentReply("T1")).toBeUndefined();
+  offline.noteReplyUnsent("T1", draft);
+  expect(offline.unsentReply("T1")).toEqual(draft);
+});
+
+it("offers Reply in a Read-only Repository only for a thread with saved reply Unsent text", async () => {
+  const files = await loaded(readyFiles(0));
+  files.openReply("T1", true);
+  expect(files.replyThread).toBeUndefined();
+  files.openReply("T1");
+  expect(files.replyThread).toBe("T1");
+  files.openReply("T1");
+  expect(files.replyThread).toBe("T1");
+  files.closeReply();
+  expect(files.replyThread).toBeUndefined();
+
+  const saved = { revision: 1, state: { kind: "draft", body: "Saved", not_sent: false } } as const;
+  const withReply = await loaded(readyFiles(0, { unsent_replies: [{ thread: "T1", saved }] }));
+  expect(withReply.canOpenReply("T1", true)).toBe(true);
+  withReply.openReply("T1", true);
+  expect(withReply.replyThread).toBe("T1");
+});
+
 it("keeps an unsent Viewed mark through a newer or equal answer and lets a later one replace it", async () => {
   const files = [diffFile("Lib/ast.py", 0), diffFile("Lib/os.py", 10)];
   const state = await loaded(readyFiles(20, { files, viewed: ["unviewed", "unviewed"] }));

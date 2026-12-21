@@ -73,12 +73,22 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   checks and body limit as a Conversation comment. A new thread names a single line, a range in one hunk or
   the whole file; a reply names a thread of the selected PR. Tsugiki refuses an invalid target, an empty or
   oversized body, or a thread of another PR before sending. GitHub adds a new thread to an existing Pending
-  review, including one started on github.com, or starts a Pending review when none exists. A reply with no
-  Pending review posts in a submitted Commented review. On acceptance, Tsugiki saves the returned thread or
+  review, including one started on github.com, or starts a Pending review when none exists. A reply always
+  names the Pending review in its mutation. With one open, it joins; with none, Tsugiki starts a Pending
+  review and confirms its ID before queuing the reply, and the reply adds to it. When GitHub refuses the
+  reply, Tsugiki checks the viewer's Pending review: if the named review stopped being Pending between the
+  two writes, it forgets the stale ID or keeps the Pending review GitHub names now, and the reply stays
+  unsent; a validation refusal keeps the review it named. Clearing or replacing the ID queues a read of the
+  PR's review content, so cached drafts no longer look like an open review. If review creation has an
+  unknown outcome, Tsugiki records the unresolved start before transport, and the next Try again checks the
+  viewer's Pending review before starting another; a refused creation clears that record and joins the
+  viewer's Pending review when GitHub has one. If creation succeeds and the reply fails, Tsugiki keeps the
+  review and the unsent reply so the user can try again. On acceptance, Tsugiki saves the returned thread or
   comment, its review and the PR head in one Store commit, using GitHub's returned state even when the
   cached Pending review differs. The same commit clears the matching Unsent text revision, preserves newer
   text, advances **Last seen** for that PR and clears **Marked unseen**. Unsent text for a review write is
-  keyed by the PR and the full target, including a line range's sides and whether the target is a file.
+  keyed by the PR and the full target, including a line range's sides and whether the target is a file; a
+  reply's is keyed by the PR and the thread.
 - A new thread or reply saves a Sending record after local checks and before transport, with the original PR,
   the target used for the write, the sending account, GitHub-clock start time, original local submission
   time, Markdown body and submitted Unsent revision. The composer key keeps the original text key even when
@@ -89,10 +99,11 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   read-back checks the sending user's open Pending review on the same PR for a thread whose first comment
   matches the sending author, a GitHub creation time at or after the send start and the body, and whose path,
   file or line kind, side and line match the target sent to GitHub, including both range endpoints. For a
-  reply, it checks the named thread for a comment matching the sending author, send time and body, whether in
-  the viewer's Pending review or submitted. Bodies compare as raw Markdown with line endings normalized and
-  trailing spaces removed from each line. An older comment, another author's comment, a wrong anchor or a
-  reply in another thread never confirms the send. A match saves through the accepted-write Store path with
+  reply, it checks the named thread for a comment matching the sending author, send time and body, and the
+  Pending review the reply named, whether that review is Pending or submitted; a record saved before the
+  review was recorded matches the thread alone. Bodies compare as raw Markdown with line endings normalized
+  and trailing spaces removed from each line. An older comment, another author's comment, a wrong anchor or
+  a reply in another thread never confirms the send. A match saves through the accepted-write Store path with
   the original submission time, runs the returned-placement check, and clears the record and submitted
   revision; a completed check with no match clears the record and keeps the submitted text editable with
   “Not sent”. Checks send no mutation.
@@ -119,6 +130,16 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   the Read-only reason with “Copy and open on GitHub” and “Discard” in place of Send, and offers no composer
   on other lines. While **Offline** in a writable Repository it stays editable and saves text, with Send
   disabled. On a closed or merged PR it shows the PR's note and still sends when the Repository is writable.
+- Reply under an expanded thread in the Files tab opens the same composer inline under its last comment
+  (#409). The composer saves Unsent text keyed by the PR and the thread, restores it after closing the
+  composer or reloading, and sends with its button or `Ctrl+Enter`. Its button says “Start a review”, or
+  “Add to review” with “joins your Pending review” when one exists, and Escape or Cancel closes it and keeps
+  the text. Once GitHub accepts the reply and the Files data refreshes, the reply shows in the thread as
+  the user's pending draft. A **Read-only** Repository's threads show no Reply unless saved Unsent reply
+  text opens the composer with “Copy and open on GitHub” and “Discard”. Offline, refusal, Checking and
+  closed-PR notes follow the new-thread composer's rules. A refused reply or a started review whose reply
+  failed keeps the text editable for “Try again”; a started review stays saved so the next try replies in
+  it.
 - When a new thread is sent, Tsugiki compares the head its diff showed with the PR's latest stored head.
   If the head moved, it maps each selected line through the Mirror, using the diff's base for LEFT
   coordinates and its head for RIGHT coordinates, including every line inside a range, and requires each

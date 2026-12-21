@@ -66,8 +66,8 @@ use crate::facts::pull_requests::{
     MergeObservation, NodeId, PrLinks, PrState, PullRequestFacts, ReviewedCommit,
 };
 use crate::facts::unsent::{
-    CloseAction, PendingCommentCheck, PendingCommentClose, SavedCommentClose, SavedThreadUnsent,
-    SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision,
+    CloseAction, PendingCommentCheck, PendingCommentClose, SavedCommentClose, SavedReplyUnsent,
+    SavedThreadUnsent, SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision,
 };
 use crate::facts::{CommitSha, WorkFacts};
 use crate::filters::FilterQuery;
@@ -786,6 +786,63 @@ impl Store {
             )),
             Err(problem) => Err(problem),
         }
+    }
+
+    /// Keeps `review` as PR `number`'s Pending review ID until its next read replaces it (#409). The answer
+    /// a start-review write gave is the only source, so a failure here leaves the review to be found again.
+    pub(crate) fn save_pending_review_id(
+        &self,
+        (repository, number): (&RepositoryName, u32),
+        review: &NodeId,
+    ) -> Result<(), Error> {
+        let (repository, review) = (repository.clone(), review.clone());
+        let save = move |connection: &mut Connection| {
+            issue_content::save_pending_review_id(connection, &repository, number, Some(&review))
+        };
+        let saved = self.call(save)?;
+        saved.map_err(saying(CANT_WRITE))
+    }
+
+    /// Forgets PR `number`'s cached Pending review ID when it is still `review`, as a newer read may have
+    /// saved another (#409). Gives whether the ID was cleared.
+    pub(crate) fn clear_pending_review_id(
+        &self,
+        (repository, number): (&RepositoryName, u32),
+        review: &NodeId,
+    ) -> Result<bool, Error> {
+        let (repository, review) = (repository.clone(), review.clone());
+        let clear = move |connection: &mut Connection| {
+            issue_content::clear_pending_review_id(connection, &repository, number, &review)
+        };
+        let cleared = self.call(clear)?;
+        cleared.map_err(saying(CANT_WRITE))
+    }
+
+    /// Records that a review start on PR `number` had an unknown outcome (#409).
+    pub(crate) fn mark_pending_review_start_unknown(
+        &self,
+        (repository, number): (&RepositoryName, u32),
+    ) -> Result<(), Error> {
+        let repository = repository.clone();
+        let mark = move |connection: &mut Connection| {
+            issue_content::mark_pending_review_start_unknown(connection, &repository, number)
+        };
+        let marked = self.call(mark)?;
+        marked.map_err(saying(CANT_WRITE))
+    }
+
+    /// Forgets PR `number`'s unresolved review start once a check found no Pending review or the start was
+    /// known not to have happened (#409).
+    pub(crate) fn clear_pending_review_start_unknown(
+        &self,
+        (repository, number): (&RepositoryName, u32),
+    ) -> Result<(), Error> {
+        let repository = repository.clone();
+        let clear = move |connection: &mut Connection| {
+            issue_content::clear_pending_review_start_unknown(connection, &repository, number)
+        };
+        let cleared = self.call(clear)?;
+        cleared.map_err(saying(CANT_WRITE))
     }
 
     /// Keeps GitHub's Viewed mark `state` for file `path` of PR `number` at `head`, without moving Last seen
@@ -1753,6 +1810,11 @@ impl Snapshot<'_> {
         unsent::read_new_threads(&self.transaction, &self.repository, number)
             .map_err(saying(CANT_READ))
     }
+
+    /// Saved Unsent text or active uncertain check for each reply composer of PR `number` (#409).
+    pub fn reply_unsent(&self, number: u32) -> Result<Vec<SavedReplyUnsent>, Error> {
+        unsent::read_replies(&self.transaction, &self.repository, number).map_err(saying(CANT_READ))
+    }
 }
 
 /// Asks the read-only connection, from any thread. A question asked before the database opens waits for it.
@@ -1837,6 +1899,21 @@ impl StoreReader {
         read.map_err(saying(CANT_READ))
     }
 
+    /// Saved Unsent text or active uncertain check for each review thread reply composer of PR `number`
+    /// (#409).
+    pub fn reply_unsent(
+        &self,
+        repository: &RepositoryName,
+        number: u32,
+    ) -> Result<Vec<SavedReplyUnsent>, Error> {
+        let repository = repository.clone();
+        let read = move |connection: &mut Connection| {
+            unsent::read_replies(connection, &repository, number)
+        };
+        let read = self.call(read)?;
+        read.map_err(saying(CANT_READ))
+    }
+
     /// GitHub's ID of the user's Pending review on PR `number`, from its last read, which Submit names
     /// (#402). Nothing, before Tsugiki has read it, or for a read kept from before Tsugiki asked for it.
     pub(crate) fn pending_review_id(
@@ -1847,6 +1924,20 @@ impl StoreReader {
         let repository = repository.clone();
         let read = move |connection: &mut Connection| {
             issue_content::pending_review_id(connection, &repository, number)
+        };
+        let read = self.call(read)?;
+        read.map_err(saying(CANT_READ))
+    }
+
+    /// Whether PR `number` has a review start whose outcome is unknown (#409).
+    pub(crate) fn pending_review_start_unknown(
+        &self,
+        repository: &RepositoryName,
+        number: u32,
+    ) -> Result<bool, Error> {
+        let repository = repository.clone();
+        let read = move |connection: &mut Connection| {
+            issue_content::pending_review_start_unknown(connection, &repository, number)
         };
         let read = self.call(read)?;
         read.map_err(saying(CANT_READ))

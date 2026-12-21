@@ -22,12 +22,14 @@ import type { YourReview } from "$lib/state/workbench.svelte";
 import { copyText, openOnGitHub } from "$lib/state/browser";
 import {
   postReviewThread,
+  replyToReviewThread,
   saveUnsentText,
   setFileViewed,
   setThreadResolution,
   type SavedUnsent,
 } from "$lib/state/item-write";
 type SavedThreadUnsent = Extract<PrFiles, { state: "ready" }>["unsent"][number];
+type SavedReplyUnsent = Extract<PrFiles, { state: "ready" }>["unsent_replies"][number];
 import {
   diffFile,
   diffThread,
@@ -106,6 +108,7 @@ vi.mock("$lib/state/browser", () => ({
 vi.mock("$lib/state/item-write", () => ({
   saveUnsentText: vi.fn(),
   postReviewThread: vi.fn(),
+  replyToReviewThread: vi.fn(),
   setFileViewed: vi.fn(),
   setThreadResolution: vi.fn(),
 }));
@@ -136,6 +139,7 @@ const ready = (
     threads: DiffThread[];
     waiting: number;
     unsent: SavedThreadUnsent[];
+    unsent_replies: SavedReplyUnsent[];
     pending_review: boolean;
   }> = {},
 ): PrFiles =>
@@ -155,6 +159,7 @@ const ready = (
       diffFile("logo.png", 5, { change: { kind: "binary" }, columns: 19 }),
     ],
     unsent: more.unsent ?? [],
+    unsent_replies: more.unsent_replies ?? [],
   });
 
 const onlink = vi.fn();
@@ -223,6 +228,7 @@ beforeEach(() => {
   core.cancelHighlights.mockResolvedValue();
   vi.mocked(saveUnsentText).mockResolvedValue(done);
   vi.mocked(postReviewThread).mockResolvedValue(ok("2026-11-04T10:00:00Z"));
+  vi.mocked(replyToReviewThread).mockResolvedValue(ok("2026-11-04T10:00:00Z"));
   vi.mocked(copyText).mockResolvedValue(undefined);
   vi.mocked(openOnGitHub).mockResolvedValue(undefined);
 });
@@ -4269,6 +4275,231 @@ describe("the new review thread composer", () => {
         body: `${state} note`,
         revision: 1,
       },
+      expect.any(Function),
+    );
+  });
+});
+
+describe("the review thread reply composer", () => {
+  let nextPr = 700;
+  const nextNumber = () => (nextPr += 1);
+  const threadAt = (id: string, row: number, body = "Why not a set?") => ({
+    ...diffThread(id, row),
+    comments: [reviewComment({ body_html: `<p>${body}</p>` })],
+  });
+  const threadBox = (body: string) => screen.getByText(body).closest<HTMLElement>(".thread")!;
+  const composerIn = (box: HTMLElement) => box.querySelector<HTMLElement>(".composer");
+  const replyButtonIn = (box: HTMLElement) =>
+    within(box).queryByRole<HTMLButtonElement>("button", { name: "Reply" });
+  const box = () => screen.queryByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
+  const show = (number: number, answer: PrFiles, repositoryState?: RepositoryState) =>
+    shown(answer, undefined, undefined, undefined, repositoryState, number);
+
+  it("opens Reply under a thread's last comment, joins an open Pending review, and sends on Ctrl+Enter", async () => {
+    const reply = vi.mocked(replyToReviewThread);
+    const number = nextNumber();
+    const thread = {
+      ...diffThread("T1", 4, "open", 2),
+      comments: [
+        reviewComment({ body_html: "<p>Why not a set?</p>" }),
+        reviewComment({ author: "another-reviewer", body_html: "<p>It reads better</p>" }),
+      ],
+    };
+    await show(number, ready(rows.length, { threads: [thread], pending_review: true }));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    const boxHere = threadBox("It reads better");
+    expect(composerIn(boxHere)).toBeNull();
+    await fireEvent.click(replyButtonIn(boxHere)!);
+    await tick();
+
+    const composer = composerIn(boxHere)!;
+    expect(composer).not.toBeNull();
+    expect(boxHere.lastElementChild?.contains(composer)).toBe(true);
+    const textbox = box()!;
+    expect(document.activeElement).toBe(textbox);
+    expect(screen.getByRole("form", { name: "Reply to review comment" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add to review" })).toBeTruthy();
+    expect(screen.getByText("joins your Pending review")).toBeTruthy();
+
+    await fireEvent.input(textbox, { target: { value: "Thanks" } });
+    await fireEvent.keyDown(textbox, { key: "Enter", ctrlKey: true });
+    await vi.waitFor(() => expect(reply).toHaveBeenCalledTimes(1));
+    expect(reply).toHaveBeenCalledExactlyOnceWith(
+      { repository: "python/cpython", number, thread: "T1", body: "Thanks", revision: 1 },
+      expect.any(Function),
+    );
+    await vi.waitFor(() => expect(composerIn(boxHere)).toBeNull());
+    expect(replyButtonIn(boxHere)).toBeTruthy();
+  });
+
+  it("starts a review from a reply when none is open", async () => {
+    const reply = vi.mocked(replyToReviewThread);
+    const number = nextNumber();
+    await show(number, ready(rows.length, { threads: [threadAt("T1", 4)] }));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    const boxHere = threadBox("Why not a set?");
+    await fireEvent.click(replyButtonIn(boxHere)!);
+    await tick();
+    expect(screen.getByRole("button", { name: "Start a review" })).toBeTruthy();
+    expect(screen.queryByText("joins your Pending review")).toBeNull();
+
+    await fireEvent.input(box()!, { target: { value: "Looks good" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Start a review" }));
+    await vi.waitFor(() => expect(reply).toHaveBeenCalledTimes(1));
+    expect(reply).toHaveBeenCalledExactlyOnceWith(
+      { repository: "python/cpython", number, thread: "T1", body: "Looks good", revision: 1 },
+      expect.any(Function),
+    );
+  });
+
+  it("shows no Reply in a Read-only Repository, keeping saved Unsent reply text for Copy or Discard", async () => {
+    const readOnly = { read_only: ["token" as const], connection: "online" as const };
+    const number = nextNumber();
+    await show(number, ready(rows.length, { threads: [threadAt("T1", 4)] }), readOnly);
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    expect(replyButtonIn(threadBox("Why not a set?"))).toBeNull();
+
+    cleanup();
+    const saved: SavedUnsent = {
+      revision: 2,
+      state: { kind: "draft", body: "Saved reply", not_sent: false },
+    };
+    await show(
+      nextNumber(),
+      ready(rows.length, {
+        threads: [threadAt("T1", 4)],
+        unsent_replies: [{ thread: "T1", saved }],
+      }),
+      readOnly,
+    );
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    const boxHere = threadBox("Why not a set?");
+    await fireEvent.click(replyButtonIn(boxHere)!);
+    await tick();
+    expect(box()!.value).toBe("Saved reply");
+    expect(box()!.readOnly).toBe(true);
+    expect(screen.getByText("Read-only: your token can't write to python/cpython")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Start a review" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Copy and open on GitHub" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Discard" })).toBeTruthy();
+  });
+
+  it("keeps each thread's reply Unsent text apart and restores it after closing or reload", async () => {
+    const save = vi.mocked(saveUnsentText);
+    const number = nextNumber();
+    const threads = [threadAt("T2", 2, "Second thread"), threadAt("T1", 4, "First thread")];
+    await show(number, ready(rows.length, { threads }));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+
+    await fireEvent.click(replyButtonIn(threadBox("First thread"))!);
+    await fireEvent.input(box()!, { target: { value: "First draft" } });
+    await fireEvent.click(replyButtonIn(threadBox("Second thread"))!);
+    await tick();
+    expect(composerIn(threadBox("First thread"))).toBeNull();
+    expect(composerIn(threadBox("Second thread"))).not.toBeNull();
+    expect(box()!.value).toBe("");
+    await fireEvent.input(box()!, { target: { value: "Second draft" } });
+    await vi.waitFor(() =>
+      expect(save).toHaveBeenCalledWith(
+        { repository: "python/cpython", kind: "reply", number, thread: "T2" },
+        "Second draft",
+        1,
+      ),
+    );
+    await fireEvent.click(replyButtonIn(threadBox("First thread"))!);
+    await tick();
+    expect(box()!.value).toBe("First draft");
+    expect(save).toHaveBeenCalledWith(
+      { repository: "python/cpython", kind: "reply", number, thread: "T1" },
+      "First draft",
+      1,
+    );
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await tick();
+    expect(composerIn(threadBox("First thread"))).toBeNull();
+    await fireEvent.click(replyButtonIn(threadBox("First thread"))!);
+    expect(box()!.value).toBe("First draft");
+
+    cleanup();
+    const restored: SavedUnsent = {
+      revision: 3,
+      state: { kind: "draft", body: "From store", not_sent: false },
+    };
+    await show(
+      nextNumber(),
+      ready(rows.length, { threads, unsent_replies: [{ thread: "T1", saved: restored }] }),
+    );
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    await fireEvent.click(replyButtonIn(threadBox("First thread"))!);
+    expect(box()!.value).toBe("From store");
+  });
+
+  it("keeps one composer open at a time between a diff line and a thread reply", async () => {
+    const number = nextNumber();
+    const files = await shown(
+      ready(rows.length, { threads: [threadAt("T1", 4)] }),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      number,
+    );
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    const lineButton = () =>
+      [...document.querySelectorAll<HTMLElement>(".row")]
+        .find((row) => row.textContent === "2+new line")!
+        .querySelector<HTMLButtonElement>("button.number")!;
+    await fireEvent.click(lineButton());
+    await tick();
+    expect(files.composer).toBeDefined();
+
+    const boxHere = threadBox("Why not a set?");
+    await fireEvent.click(replyButtonIn(boxHere)!);
+    await tick();
+    expect(files.composer).toBeUndefined();
+    expect(screen.queryByRole("form", { name: "New review comment" })).toBeNull();
+    expect(composerIn(boxHere)).not.toBeNull();
+
+    await fireEvent.click(lineButton());
+    await tick();
+    expect(files.replyThread).toBeUndefined();
+    expect(composerIn(boxHere)).toBeNull();
+    expect(screen.getByRole("form", { name: "New review comment" })).toBeTruthy();
+  });
+
+  it("shows a refused reply with Try again and keeps its text", async () => {
+    const reply = vi.mocked(replyToReviewThread);
+    reply.mockResolvedValueOnce(refused("GitHub said: Validation failed"));
+    const number = nextNumber();
+    await show(number, ready(rows.length, { threads: [threadAt("T1", 4)] }));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    await fireEvent.click(replyButtonIn(threadBox("Why not a set?"))!);
+    await fireEvent.input(box()!, { target: { value: "Thanks" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Start a review" }));
+    await vi.waitFor(() =>
+      expect(screen.getByRole("alert").textContent?.trim()).toBe("GitHub said: Validation failed"),
+    );
+    expect(box()!.value).toBe("Thanks");
+    await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await vi.waitFor(() => expect(reply).toHaveBeenCalledTimes(2));
+    expect(reply).toHaveBeenLastCalledWith(
+      { repository: "python/cpython", number, thread: "T1", body: "Thanks", revision: 1 },
       expect.any(Function),
     );
   });

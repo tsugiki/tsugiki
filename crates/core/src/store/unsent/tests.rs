@@ -569,6 +569,7 @@ fn pending_checks_keep_review_targets_across_restart() {
         close: None,
         target: PendingWriteTarget::Reply {
             thread: ThreadId::new("PRRT_7"),
+            review: Some(NodeId::new("PRR_7".to_owned())),
         },
     };
 
@@ -587,6 +588,28 @@ fn pending_checks_keep_review_targets_across_restart() {
         vec![thread_check, reply_check]
     );
     reopened.close();
+}
+
+#[test]
+fn a_reply_check_saved_before_its_review_was_recorded_still_loads() {
+    let legacy: PendingWriteTarget =
+        serde_json::from_str(r#"{"kind":"reply","thread":"PRRT_7"}"#).unwrap();
+    assert_eq!(
+        legacy,
+        PendingWriteTarget::Reply {
+            thread: ThreadId::new("PRRT_7"),
+            review: None,
+        }
+    );
+    let recorded: PendingWriteTarget =
+        serde_json::from_str(r#"{"kind":"reply","thread":"PRRT_7","review":"PRR_7"}"#).unwrap();
+    assert_eq!(
+        recorded,
+        PendingWriteTarget::Reply {
+            thread: ThreadId::new("PRRT_7"),
+            review: Some(NodeId::new("PRR_7".to_owned())),
+        }
+    );
 }
 
 #[test]

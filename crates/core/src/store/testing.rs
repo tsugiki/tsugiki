@@ -302,6 +302,18 @@ pub(crate) fn refuse_bad_viewed_file(store: &Store) {
     refusing.unwrap().unwrap();
 }
 
+/// Has `store` refuse each Pending review ID update, as a full disk would (#409).
+#[cfg(test)]
+pub(crate) fn refuse_pending_reviews(store: &Store) {
+    let refusing = store.call(|connection| {
+        connection.execute_batch(
+            "CREATE TRIGGER refuse_pending_review BEFORE UPDATE OF pending_review_id ON issue_content
+             BEGIN SELECT RAISE(ABORT, 'full'); END;",
+        )
+    });
+    refusing.unwrap().unwrap();
+}
+
 /// Has `store` refuse each Viewed mark update, as a full disk would (#583).
 #[cfg(test)]
 pub(crate) fn refuse_viewed_updates(store: &Store) {

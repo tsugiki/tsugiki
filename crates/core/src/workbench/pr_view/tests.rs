@@ -10,7 +10,8 @@ use crate::facts::pull_request_content::{
 };
 use crate::facts::pull_requests::{CiState, NodeId, PrTotals, PullRequestFacts};
 use crate::facts::unsent::{
-    SavedThreadUnsent, SavedUnsent, UnsentKey, UnsentRevision, UnsentState,
+    SavedReplyUnsent, SavedThreadUnsent, SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision,
+    UnsentState,
 };
 use crate::login::Login;
 use crate::store::testing::OpenStore;
@@ -479,6 +480,48 @@ fn a_pr_shows_the_unsent_text_of_each_new_thread_composer() {
                 revision: UnsentRevision::new(1),
                 state: UnsentState::Draft {
                     body: "A draft".to_owned(),
+                    not_sent: false,
+                },
+            },
+        }]
+    );
+    world.finish();
+}
+
+#[test]
+fn a_pr_shows_the_unsent_text_of_each_reply_composer() {
+    let world = ViewWorld::new("pr-view-unsent-replies");
+    world.has(
+        vec![PullRequestFacts {
+            number: 9,
+            ..stranger()
+        }],
+        vec![],
+    );
+    let place = UnsentPlace::Reply {
+        number: 9,
+        thread: ThreadId::new("T1"),
+    };
+    let key = UnsentKey {
+        repository: world.settings().name.clone(),
+        place,
+    };
+    world
+        .db
+        .store
+        .save_unsent_text(key, Some("A reply".to_owned()), UnsentRevision::new(1))
+        .unwrap();
+
+    let view = view(&world, 9).unwrap();
+
+    assert_eq!(
+        view.unsent_replies,
+        [SavedReplyUnsent {
+            thread: ThreadId::new("T1"),
+            saved: SavedUnsent {
+                revision: UnsentRevision::new(1),
+                state: UnsentState::Draft {
+                    body: "A reply".to_owned(),
                     not_sent: false,
                 },
             },

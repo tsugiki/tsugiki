@@ -51,6 +51,11 @@ pub(super) const NODE_IDS: &str = "ALTER TABLE issue_content ADD COLUMN node_id 
 pub(super) const PENDING_REVIEW_ID: &str =
     "ALTER TABLE issue_content ADD COLUMN pending_review_id TEXT;";
 
+/// Adds whether a review start on each PR had an unknown outcome, so a retry checks GitHub for the Pending
+/// review before starting another (#409). A row kept from before this step has no unresolved start.
+pub(super) const PENDING_REVIEW_START_UNKNOWN: &str =
+    "ALTER TABLE issue_content ADD COLUMN pending_review_start_unknown INTEGER NOT NULL DEFAULT 0;";
+
 /// Adds the events the Issue view shows and the count of older ones GitHub holds (#1067). A read kept from
 /// before this step shows none until the next read.
 pub(super) const EVENTS: &str = "
@@ -178,7 +183,8 @@ fn save_body(
 }
 
 /// Keeps `pending_review_id`, GitHub's ID of the user's Pending review on PR `number`, until the next read
-/// replaces it (#402).
+/// replaces it (#402). A saved ID resolves any unresolved start; a read that found no review leaves the
+/// unresolved start for the next reply to check (#409).
 pub(super) fn save_pending_review_id(
     connection: &Connection,
     repository: &RepositoryName,
@@ -187,13 +193,83 @@ pub(super) fn save_pending_review_id(
 ) -> rusqlite::Result<()> {
     connection
         .execute(
-            "UPDATE issue_content SET pending_review_id = :pending_review_id
+            "UPDATE issue_content
+             SET pending_review_id = :pending_review_id,
+                 pending_review_start_unknown = CASE WHEN :pending_review_id IS NULL
+                     THEN pending_review_start_unknown ELSE 0 END
              WHERE repository = :repository AND number = :number",
             named_params! {
                 ":repository": repository,
                 ":number": number,
                 ":pending_review_id": pending_review_id.cloned().map(NodeColumn),
             },
+        )
+        .map(drop)
+}
+
+/// Forgets PR `number`'s Pending review ID when it is still `review` (#409).
+pub(super) fn clear_pending_review_id(
+    connection: &Connection,
+    repository: &RepositoryName,
+    number: u32,
+    review: &NodeId,
+) -> rusqlite::Result<bool> {
+    connection
+        .execute(
+            "UPDATE issue_content
+             SET pending_review_id = NULL, pending_review_start_unknown = 0
+             WHERE repository = :repository AND number = :number AND pending_review_id = :review",
+            named_params! {
+                ":repository": repository,
+                ":number": number,
+                ":review": NodeColumn(review.clone()),
+            },
+        )
+        .map(|updated| updated > 0)
+}
+
+/// Whether PR `number` has a review start whose outcome is unknown (#409).
+pub(super) fn pending_review_start_unknown(
+    connection: &Connection,
+    repository: &RepositoryName,
+    number: u32,
+) -> rusqlite::Result<bool> {
+    let query = "SELECT pending_review_start_unknown FROM issue_content
+                 WHERE repository = :repository AND number = :number";
+    let asked = named_params! { ":repository": repository, ":number": number };
+    let found: Option<bool> = connection
+        .query_row(query, asked, |row| row.get(0))
+        .optional()?;
+    Ok(found.unwrap_or(false))
+}
+
+/// Records that a review start on PR `number` had an unknown outcome (#409).
+pub(super) fn mark_pending_review_start_unknown(
+    connection: &Connection,
+    repository: &RepositoryName,
+    number: u32,
+) -> rusqlite::Result<()> {
+    connection
+        .execute(
+            "UPDATE issue_content SET pending_review_start_unknown = 1
+             WHERE repository = :repository AND number = :number",
+            named_params! { ":repository": repository, ":number": number },
+        )
+        .map(drop)
+}
+
+/// Forgets PR `number`'s unresolved review start once a check found no Pending review or the start was
+/// known not to have happened (#409).
+pub(super) fn clear_pending_review_start_unknown(
+    connection: &Connection,
+    repository: &RepositoryName,
+    number: u32,
+) -> rusqlite::Result<()> {
+    connection
+        .execute(
+            "UPDATE issue_content SET pending_review_start_unknown = 0
+             WHERE repository = :repository AND number = :number",
+            named_params! { ":repository": repository, ":number": number },
         )
         .map(drop)
 }

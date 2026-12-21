@@ -1231,6 +1231,76 @@ fn an_added_review_reply_answer_with_no_comment_is_refused() {
 }
 
 #[test]
+fn a_started_review_answer_needs_a_pending_review() {
+    let answer: StartedReviewAnswer = serde_json::from_value(json!({
+        "addPullRequestReview": { "pullRequestReview": { "id": "PRR_1", "state": "PENDING" } }
+    }))
+    .unwrap();
+    let review = answer.started().unwrap();
+    assert_eq!(review.id, NodeId::new("PRR_1".to_owned()));
+    assert_eq!(review.state, ReviewState::Pending);
+    for (value, message) in [
+        (
+            json!({ "addPullRequestReview": { "pullRequestReview": null } }),
+            "GitHub returned no review.",
+        ),
+        (
+            json!({ "addPullRequestReview": null }),
+            "GitHub returned no review.",
+        ),
+        (
+            json!({
+                "addPullRequestReview": {
+                    "pullRequestReview": { "id": "PRR_2", "state": "COMMENTED" }
+                }
+            }),
+            "GitHub returned a review that isn't pending.",
+        ),
+    ] {
+        let answer: StartedReviewAnswer = serde_json::from_value(value).unwrap();
+        let problem = answer.started().unwrap_err();
+        assert_eq!(problem.kind, ErrorKind::QueryRefused);
+        assert_eq!(problem.message, message);
+    }
+}
+
+#[test]
+fn find_pending_review_returns_the_viewers_pending_review_or_none() {
+    let (script, asked) = Scripted::new(vec![
+        answer(
+            json!({ "repository": { "pullRequest": { "reviews": { "nodes": [
+                { "id": "PRR_other", "state": "COMMENTED" },
+                null,
+                { "id": "PRR_pending", "state": "PENDING" },
+            ] } } } }),
+            RATE_LIMIT,
+        ),
+        answer(
+            json!({ "repository": { "pullRequest": { "reviews": { "nodes": [] } } } }),
+            RATE_LIMIT,
+        ),
+        answer(json!({ "repository": { "pullRequest": null } }), RATE_LIMIT),
+    ]);
+    let github = github(script);
+    assert_eq!(
+        github.find_pending_review(&cpython(), 7).unwrap(),
+        Some(NodeId::new("PRR_pending".to_owned()))
+    );
+    assert_eq!(github.find_pending_review(&cpython(), 7).unwrap(), None);
+    let problem = github.find_pending_review(&cpython(), 7).unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::NotFound);
+    assert_eq!(problem.message, "GitHub has no PR #7 in python/cpython.");
+    let asked: Vec<_> = asked.try_iter().collect();
+    assert_eq!(
+        asked
+            .iter()
+            .map(|(operation, _)| operation.as_str())
+            .collect::<Vec<_>>(),
+        ["FindPendingReview"; 3]
+    );
+}
+
+#[test]
 fn recorded_thread_mutation_answers_read_the_changed_thread() {
     for (file, resolution, can_resolve, can_unresolve) in [
         (
@@ -1498,15 +1568,12 @@ fn scripted_review_reply_fixtures_replay_as_submitted_and_pending() {
     use tsugiki_token::NodeId;
 
     let write = crate::github::Write::AddPullRequestReviewThreadReply {
+        review: NodeId::new("PRR_1".to_owned()),
         thread: NodeId::new("PRRT_1".to_owned()),
         body: "Thanks".to_owned(),
     };
     for (scenario, submission, state) in [
-        (
-            "reply-submitted",
-            Submission::Submitted,
-            ReviewState::Commented,
-        ),
+        ("reply-start", Submission::Pending, ReviewState::Pending),
         ("reply-pending", Submission::Pending, ReviewState::Pending),
     ] {
         let data = replay_review_write(scenario, &write, ADDED_REVIEW_REPLY);
@@ -1550,6 +1617,7 @@ fn scripted_null_review_write_fixtures_are_refused() {
     assert_eq!(problem.message, "GitHub returned no review thread.");
 
     let reply = crate::github::Write::AddPullRequestReviewThreadReply {
+        review: NodeId::new("PRR_1".to_owned()),
         thread: NodeId::new("PRRT_1".to_owned()),
         body: "Thanks".to_owned(),
     };
@@ -1796,6 +1864,7 @@ fn read_back_finds_a_reply_in_the_thread_and_pages_backwards() {
     let thread = ThreadId::new("PRRT_1");
     let account = Login::new("octocat");
     let since = moment("2026-11-04T10:00:00Z");
+    let review = NodeId::new("PRR_9".to_owned());
     let reply = read_back_comment(
         "96",
         "Thanks",
@@ -1821,6 +1890,7 @@ fn read_back_finds_a_reply_in_the_thread_and_pages_backwards() {
                 body: "Thanks",
                 since,
                 account: Some(&account),
+                review: Some(&review),
             },
         )
         .unwrap()
@@ -1856,10 +1926,38 @@ fn read_back_finds_a_reply_in_the_thread_and_pages_backwards() {
 }
 
 #[test]
+fn read_back_matches_a_legacy_reply_that_saved_no_review() {
+    let thread = ThreadId::new("PRRT_1");
+    let account = Login::new("octocat");
+    let since = moment("2026-11-04T10:00:00Z");
+    let reply = read_back_comment(
+        "96",
+        "Thanks",
+        "octocat",
+        "2026-11-04T10:00:05Z",
+        "COMMENTED",
+    );
+    let (script, _) = Scripted::new(vec![read_back_reply_page("PRRT_1", vec![reply], None)]);
+    let accepted = github(script)
+        .find_posted_review_reply(
+            &thread,
+            ReviewReplyMatch {
+                body: "Thanks",
+                since,
+                account: Some(&account),
+                review: None,
+            },
+        )
+        .unwrap();
+    assert!(accepted.is_some());
+}
+
+#[test]
 fn read_back_requires_a_comment_with_its_review() {
     let thread = ThreadId::new("PRRT_1");
     let account = Login::new("octocat");
     let since = moment("2026-11-04T10:00:00Z");
+    let review = NodeId::new("PRR_9".to_owned());
     let mut reply = read_back_comment(
         "96",
         "Thanks",
@@ -1876,6 +1974,7 @@ fn read_back_requires_a_comment_with_its_review() {
                 body: "Thanks",
                 since,
                 account: Some(&account),
+                review: Some(&review),
             },
         )
         .unwrap_err();
@@ -1926,6 +2025,7 @@ fn read_back_reply_rejects_another_thread_and_incomplete_pages() {
     let thread = ThreadId::new("PRRT_1");
     let account = Login::new("octocat");
     let since = moment("2026-11-04T10:00:00Z");
+    let review = NodeId::new("PRR_9".to_owned());
     let expected = |script: Scripted| {
         github(script).find_posted_review_reply(
             &thread,
@@ -1933,11 +2033,27 @@ fn read_back_reply_rejects_another_thread_and_incomplete_pages() {
                 body: "Thanks",
                 since,
                 account: Some(&account),
+                review: Some(&review),
             },
         )
     };
     let another = Scripted::new(vec![read_back_reply_page("PRRT_other", vec![], None)]).0;
     assert!(expected(another).unwrap().is_none());
+    let mut other_review = read_back_comment(
+        "96",
+        "Thanks",
+        "octocat",
+        "2026-11-04T10:00:05Z",
+        "COMMENTED",
+    );
+    other_review["pullRequestReview"]["id"] = json!("PRR_other");
+    let another_review = Scripted::new(vec![read_back_reply_page(
+        "PRRT_1",
+        vec![other_review],
+        None,
+    )])
+    .0;
+    assert!(expected(another_review).unwrap().is_none());
     let missing_cursor = answered_node(json!({
         "__typename": "PullRequestReviewThread",
         "id": "PRRT_1",

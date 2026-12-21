@@ -124,6 +124,15 @@ pub struct SavedThreadUnsent {
     pub saved: SavedUnsent,
 }
 
+/// Saved Unsent text or an active uncertain check for a reply in review thread `thread` (#409).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct SavedReplyUnsent {
+    /// The review thread the reply composer opens in.
+    pub thread: ThreadId,
+    /// The saved text or active check for that thread.
+    pub saved: SavedUnsent,
+}
+
 /// The state of a saved Unsent text place.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -154,8 +163,15 @@ pub enum PendingWriteTarget {
         #[serde(default)]
         target_branch: Option<String>,
     },
-    /// A reply in review thread `thread` of PR `PendingCommentCheck::subject`.
-    Reply { thread: ThreadId },
+    /// A reply in review thread `thread` of PR `PendingCommentCheck::subject`, sent into Pending review
+    /// `review`. The read-back requires that review, so an identical reply in a replacement review can't
+    /// confirm it (#409). A record saved before this field existed has no review and keeps the thread-only
+    /// match.
+    Reply {
+        thread: ThreadId,
+        #[serde(default)]
+        review: Option<NodeId>,
+    },
     /// A Submit of Pending review `review` on PR `PendingCommentCheck::subject`, as `event` (#402). The
     /// read-back matches that exact review's state.
     Submit { review: NodeId, event: SubmitEvent },

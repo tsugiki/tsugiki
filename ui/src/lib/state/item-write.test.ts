@@ -4,6 +4,7 @@ import {
   closeItem,
   postComment,
   postReviewThread,
+  replyToReviewThread,
   saveUnsentText,
   setFileViewed,
   setThreadResolution,
@@ -14,6 +15,7 @@ vi.mock("$lib/data/bindings", () => ({
     saveUnsentText: vi.fn(),
     postComment: vi.fn(),
     postReviewThread: vi.fn(),
+    replyToReviewThread: vi.fn(),
     closeOnGithub: vi.fn(),
     setFileViewed: vi.fn(),
     setThreadResolution: vi.fn(),
@@ -79,6 +81,28 @@ it("passes on a new review thread and the wait for read-back", async () => {
     data: "2026-11-04T10:00:00Z",
   });
   expect(commands.postReviewThread).toHaveBeenCalledExactlyOnceWith(input, expect.anything());
+  expect(onChecking).toHaveBeenCalledOnce();
+});
+
+it("passes on a review thread reply and the wait for read-back", async () => {
+  const onChecking = vi.fn();
+  const input = {
+    repository: "owner/project",
+    number: 42,
+    thread: "PRRT_1",
+    body: "Thanks",
+    revision: 2,
+  } as const;
+  vi.mocked(commands.replyToReviewThread).mockImplementationOnce(async (_input, checking) => {
+    checking.onmessage(true);
+    return { status: "ok", data: "2026-11-04T10:00:00Z" };
+  });
+
+  expect(await replyToReviewThread(input, onChecking)).toEqual({
+    status: "ok",
+    data: "2026-11-04T10:00:00Z",
+  });
+  expect(commands.replyToReviewThread).toHaveBeenCalledExactlyOnceWith(input, expect.anything());
   expect(onChecking).toHaveBeenCalledOnce();
 });
 

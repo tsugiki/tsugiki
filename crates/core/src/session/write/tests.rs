@@ -551,6 +551,57 @@ fn the_recording_path_posts_a_fixture_review_reply() {
     let (transport, asked) = Scripted::new(vec![
         pull_request_answer(fixture_pr(Resolution::Open), RATE_LIMIT),
         answer(
+            json!({ "addPullRequestReview": { "pullRequestReview": {
+                "id": "PRR_started",
+                "state": "PENDING",
+            } } }),
+            RATE_LIMIT,
+        ),
+        answer(
+            json!({ "addPullRequestReviewThreadReply": { "comment": comment } }),
+            RATE_LIMIT,
+        ),
+    ]);
+    record_fixture_review_reply(&github(transport), &folder.join("store.db"), "A note").unwrap();
+    let (read, variables) = asked.recv().unwrap();
+    assert_eq!(read, "FetchPullRequestContent");
+    assert_eq!(variables["number"], 1173);
+    let (write, variables) = asked.recv().unwrap();
+    assert_eq!(write, "AddPullRequestReview");
+    assert_eq!(variables["input"]["pullRequestId"], "PR_1");
+    let (write, variables) = asked.recv().unwrap();
+    assert_eq!(write, "AddPullRequestReviewThreadReply");
+    assert_eq!(variables["input"]["pullRequestReviewId"], "PRR_started");
+    assert_eq!(
+        variables["input"]["pullRequestReviewThreadId"],
+        "PRRT_fixture"
+    );
+}
+
+#[test]
+fn the_recording_path_replies_in_the_fixture_prs_pending_review() {
+    let folder = crate::testing::temp_path("record-fixture-review-reply-pending");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut comment = written_comment("93", "PRR_pending", "PENDING", "A note");
+    comment["pullRequest"] = json!({ "headRefOid": VIEWED_HEAD });
+    let mut pending = fixture_pr(Resolution::Open);
+    pending["reviews"]["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "id": "PRR_pending",
+            "fullDatabaseId": null,
+            "author": { "login": "octocat" },
+            "state": "PENDING",
+            "submittedAt": null,
+            "bodyHTML": "",
+            "isMinimized": false,
+            "minimizedReason": null,
+            "commit": null,
+        }));
+    let (transport, asked) = Scripted::new(vec![
+        pull_request_answer(pending, RATE_LIMIT),
+        answer(
             json!({ "addPullRequestReviewThreadReply": { "comment": comment } }),
             RATE_LIMIT,
         ),
@@ -561,6 +612,7 @@ fn the_recording_path_posts_a_fixture_review_reply() {
     assert_eq!(variables["number"], 1173);
     let (write, variables) = asked.recv().unwrap();
     assert_eq!(write, "AddPullRequestReviewThreadReply");
+    assert_eq!(variables["input"]["pullRequestReviewId"], "PRR_pending");
     assert_eq!(
         variables["input"]["pullRequestReviewThreadId"],
         "PRRT_fixture"
@@ -609,9 +661,24 @@ fn the_review_fixture_recorders_report_a_refused_write() {
 
     let (refused, _) = Scripted::new(vec![
         pull_request_answer(fixture_pr(Resolution::Open), RATE_LIMIT),
+        answer(
+            json!({ "addPullRequestReview": { "pullRequestReview": {
+                "id": "PRR_started",
+                "state": "PENDING",
+            } } }),
+            RATE_LIMIT,
+        ),
         replied(403, "Forbidden"),
     ]);
     let result = record_fixture_review_reply(&github(refused), &folder.join("reply.db"), "A note");
+    assert_eq!(result.unwrap_err().kind, ErrorKind::WriteRefused);
+
+    let (refused, _) = Scripted::new(vec![
+        pull_request_answer(fixture_pr(Resolution::Open), RATE_LIMIT),
+        replied(403, "Forbidden"),
+    ]);
+    let result =
+        record_fixture_review_reply(&github(refused), &folder.join("reply-start.db"), "A note");
     assert_eq!(result.unwrap_err().kind, ErrorKind::WriteRefused);
 }
 

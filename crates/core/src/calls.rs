@@ -24,7 +24,9 @@ use crate::facts::pull_request_content::{
     NewThreadTarget, ThreadAction, ThreadId, Viewed, ViewedAction,
 };
 use crate::facts::pull_requests::{HeadInMirror, NodeId, SubmitEvent};
-use crate::facts::unsent::{COMMENT_BODY_MAX_BYTES, SavedThreadUnsent, UnsentKey, UnsentRevision};
+use crate::facts::unsent::{
+    COMMENT_BODY_MAX_BYTES, SavedReplyUnsent, SavedThreadUnsent, UnsentKey, UnsentRevision,
+};
 pub use crate::fetching::{
     CloseAction, ItemFetch, ItemUnfetched, Queued, SubmittedAt, UndoOutcome,
 };
@@ -931,7 +933,10 @@ pub enum PrFiles {
         viewed: Option<Vec<Viewed>>,
         /// Saved Unsent text or active uncertain check for each new review thread target (#404).
         unsent: Vec<SavedThreadUnsent>,
-        /// Whether the user's Pending review has a draft comment on the PR (#404).
+        /// Saved Unsent text or active uncertain check for each review thread reply (#409).
+        unsent_replies: Vec<SavedReplyUnsent>,
+        /// Whether the user's Pending review has a draft comment on the PR or is open with none (#404,
+        /// #409).
         pending_review: bool,
     },
 }
@@ -1063,6 +1068,7 @@ impl PullRequestWork<'_> {
                         .sources()?
                         .reader
                         .new_thread_unsent(repository, number)?,
+                    unsent_replies: self.sources()?.reader.reply_unsent(repository, number)?,
                     pending_review: self.sources()?.reader.pending_review(repository, number)?,
                 }
             }
@@ -1080,6 +1086,7 @@ impl PullRequestWork<'_> {
                         .sources()?
                         .reader
                         .new_thread_unsent(repository, number)?,
+                    unsent_replies: self.sources()?.reader.reply_unsent(repository, number)?,
                     pending_review: self.sources()?.reader.pending_review(repository, number)?,
                 }
             }

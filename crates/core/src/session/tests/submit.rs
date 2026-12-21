@@ -3,7 +3,8 @@
 
 use super::comment::start_watched;
 use super::review_thread::{
-    assert_locked, saved_text, seeded_pr_named, thread_line, written_operations,
+    accepted_review_operations, assert_locked, saved_text, seeded_pr_named, thread_line,
+    written_operations,
 };
 use super::*;
 use crate::facts::pull_request_content::Submission;
@@ -169,10 +170,6 @@ fn store_facts(session: &Session) -> crate::facts::pull_requests::PullRequestFac
 }
 
 #[test]
-#[expect(
-    clippy::cognitive_complexity,
-    reason = "a test checks one accepted Submit's store, facts, summary and GitHub requests together"
-)]
 fn accepting_a_submit_saves_the_review_and_its_state_and_queues_one_read() {
     let (folders, _folder) = seeded_submit("submit-approve");
     let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
@@ -219,14 +216,12 @@ fn accepting_a_submit_saves_the_review_and_its_state_and_queues_one_read() {
         }]
     );
     assert!(facts.review_requests.is_empty());
-    let saved = saved_text(&session, &summary_place()).unwrap();
-    assert_eq!(saved.revision, UnsentRevision::new(2));
-    assert_eq!(saved.state, UnsentState::Empty);
-    assert_eq!(
-        gcmon_write_marks(&session),
-        (Some(sent_at), false, Some(earlier), Some(flagged))
+    let asked = accepted_review_operations(
+        &session,
+        &summary_place(),
+        (earlier, flagged, sent_at),
+        &asked,
     );
-    let asked = written_operations(&asked);
     assert_eq!(
         asked
             .iter()

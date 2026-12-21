@@ -8,16 +8,16 @@
           },
           "bodyHTML": "<p dir=\"auto\">Fixture reply joining the pending review.</p>",
           "bodyText": "Fixture reply joining the pending review.",
-          "createdAt": "2026-12-19T16:08:42Z",
+          "createdAt": "2026-12-21T10:14:14Z",
           "diffHunk": "@@ -0,0 +1,2 @@\n+This file gives the GitHub write fixture a known diff.\n+Tsugiki maintainers use the open pull request to record responses for replay tests.",
-          "fullDatabaseId": "4988715656",
+          "fullDatabaseId": "4999672817",
           "isMinimized": false,
           "minimizedReason": null,
           "pullRequest": {
             "headRefOid": "8ca3cddf0d72a1dd64ae9978ab6bad133f24695d"
           },
           "pullRequestReview": {
-            "id": "PRR_kwDOVfKsgM8AAAABfvIofw",
+            "id": "PRR_kwDOVfKsgM8AAAABf8DP8Q",
             "state": "PENDING"
           },
           "state": "PENDING"
@@ -26,6 +26,6 @@
     }
   },
   "query": "mutation AddPullRequestReviewThreadReply($input: AddPullRequestReviewThreadReplyInput!) { addPullRequestReviewThreadReply(input: $input) { comment { ...WrittenReviewComment pullRequest { headRefOid } } } } fragment WrittenReviewComment on PullRequestReviewComment { fullDatabaseId state pullRequestReview { id state } author { login } createdAt bodyHTML bodyText isMinimized minimizedReason diffHunk }",
-  "reset": 1797698638,
+  "reset": 1797849930,
   "status": 200
 }

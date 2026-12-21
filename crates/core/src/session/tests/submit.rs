@@ -1202,7 +1202,7 @@ fn a_confirmed_read_back_the_read_does_not_show_still_saves_the_submitted_state(
 }
 
 #[test]
-fn a_confirmed_read_back_credits_the_sending_account_not_anothers_lagging_review() {
+fn a_confirmed_read_back_credits_the_sending_account_not_another_lagging_review() {
     // A lagging read may not show the just-submitted review yet, and holds another author's earlier
     // review in the same state. The confirmed save must credit the sending account, never that
     // review: crediting it would clear the other author's request and leave the user's standing.

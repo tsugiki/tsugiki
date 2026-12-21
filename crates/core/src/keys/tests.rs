@@ -436,6 +436,10 @@ const DOCUMENTED: &[(&str, &[Action])] = &[
         &[Action::ToggleViewed],
     ),
     ("Show or hide the rail's Files", &[Action::ToggleRailFiles]),
+    (
+        "Show or hide the rail's Review",
+        &[Action::ToggleRailReview],
+    ),
     ("Search the PR's code in the rail", &[Action::SearchInRail]),
     (
         "Next / previous tab in the PR view",

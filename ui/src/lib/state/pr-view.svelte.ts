@@ -20,6 +20,7 @@ import type { PanesState } from "./panes.svelte";
 import type { PeekLayout } from "./peek";
 import { DiffViewChoice, PrFilesState, type FilesMode } from "./pr-files.svelte";
 import { type Match, TextSearchState } from "./text-search.svelte";
+import { hasText } from "./unsent-text";
 import type { Stop } from "./workbench.svelte";
 
 export type PrView = PrView_Serialize;
@@ -31,6 +32,12 @@ export type PullRequestContent = PullRequestContent_Serialize;
 export type Review = Review_Serialize;
 export type ReviewState = ReviewStateData;
 export type ThreadLine = ThreadLine_Serialize;
+/** The user's Pending review on the PR, with its drafts (#413). */
+export type PendingReview = NonNullable<PrView["pending_review"]>;
+/** A draft comment in the user's Pending review (#413). */
+export type PendingDraft = PendingReview["drafts"][number];
+/** The line or whole file a thread sits on. */
+export type Subject = ThreadLine["subject"];
 export type PrTab = "conversation" | "files";
 
 export class PrViewState extends DetailState<PrView> {
@@ -153,6 +160,16 @@ export class PrViewState extends DetailState<PrView> {
   reviewChanges() {
     this.tab = "files";
     this.files.showChanges();
+  }
+
+  /** Whether the PR holds Unsent text in a composer of either of its tabs (#413). */
+  get hasUnsentText(): boolean {
+    const view = this.view;
+    return (
+      hasText(view?.unsent) ||
+      (view?.unsent_threads.some((entry) => hasText(entry.saved)) ?? false) ||
+      this.files.hasUnsentText
+    );
   }
 
   /** Moves to the other tab. With two tabs, the next one and the one before are the same. */

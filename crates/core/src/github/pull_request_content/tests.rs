@@ -73,6 +73,7 @@ fn read_comment(words: &str) -> ThreadComment {
             hidden: None,
         },
         submission: Submission::Submitted,
+        words: first_words(words),
     }
 }
 

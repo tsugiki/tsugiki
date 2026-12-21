@@ -3232,6 +3232,7 @@ fn conversation_of_pr_1(head: &str) -> PullRequestContent {
                 hidden: None,
             },
             submission: Submission::Submitted,
+            words: "Why?".to_owned(),
         }],
         hunk: DiffHunk::parse("@@ -6,2 +6,2 @@\n x6 = 6\n-x7 = 7\n+x7 = 'seven'"),
         line_check: None,

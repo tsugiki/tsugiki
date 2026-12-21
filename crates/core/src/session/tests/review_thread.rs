@@ -78,6 +78,7 @@ fn comment(id: u64, submission: Submission) -> ThreadComment {
             hidden: None,
         },
         submission,
+        words: String::new(),
     }
 }
 

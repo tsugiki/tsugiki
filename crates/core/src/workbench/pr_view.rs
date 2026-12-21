@@ -9,9 +9,11 @@ use super::trees::{ItemRead, Named, Trees};
 use super::{Hidden, WorkbenchItem, WorkbenchRow, candidates};
 use crate::error::Error;
 use crate::facts::checks::PrChecks;
-use crate::facts::pull_request_content::PullRequestContent;
-use crate::facts::pull_requests::PrTotals;
-use crate::facts::unsent::{SavedCommentClose, SavedUnsent};
+use crate::facts::pull_request_content::{
+    Opening, PullRequestContent, Subject, Submission, ThreadCommentId, ThreadId, ThreadLine,
+};
+use crate::facts::pull_requests::{NodeId, PrTotals};
+use crate::facts::unsent::{SavedCommentClose, SavedThreadUnsent, SavedUnsent};
 use crate::repository_settings::RepositorySettings;
 use crate::store::{Snapshot, StoreReader};
 use crate::work::{Causes, Hiding, SharedReviews};
@@ -25,6 +27,8 @@ pub struct PrView {
     pub totals: Option<PrTotals>,
     /// Its description, comments and Reviews. Nothing, until Tsugiki has read this PR from GitHub once.
     pub content: Option<PullRequestContent>,
+    /// The user's Pending review on the PR, with its drafts (#413). Nothing while the PR has none.
+    pub pending_review: Option<PendingReview>,
     /// Its head's checks, when Tsugiki has read them for the head the PR's facts keep (#1256).
     pub checks: Option<PrChecks>,
     /// The Origin PR whose review state this Bot backport shares (ADR 0011), so its `your_review` names that
@@ -42,8 +46,85 @@ pub struct PrView {
     pub holding: Hiding,
     /// Persisted Unsent text or active uncertain check for this PR's Conversation (#394).
     pub unsent: Option<SavedUnsent>,
+    /// Persisted Unsent text or active uncertain check for each new review thread composer of this PR
+    /// (#404, #413).
+    pub unsent_threads: Vec<SavedThreadUnsent>,
     /// Persisted follow-up close state from Comment and close after the comment was confirmed (#397).
     pub pending_close: Option<SavedCommentClose>,
+}
+
+/// The user's Pending review on a PR, with its drafts (#413).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct PendingReview {
+    /// GitHub's node ID of the review, which Submit names (#402). Nothing for a Pending review kept from
+    /// before Tsugiki kept its ID, until the next read.
+    #[specta(type = Option<String>)]
+    pub id: Option<NodeId>,
+    /// Each draft comment in the review, its threads started by the review first, oldest comment first.
+    pub drafts: Vec<PendingDraft>,
+}
+
+/// A draft comment in the user's Pending review (#413).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct PendingDraft {
+    /// The thread the draft sits in, which a click opens in Files.
+    pub thread: ThreadId,
+    /// The file, as GitHub names it.
+    pub path: String,
+    /// The line or whole file the thread sits on.
+    pub subject: Subject,
+    /// The first words of the draft's text.
+    pub words: String,
+    /// GitHub's number for the draft comment, which Edit and Delete name (#417, #418). Nothing for a comment
+    /// kept from before Tsugiki asked for it.
+    pub id: Option<ThreadCommentId>,
+}
+
+/// The user's Pending review in `content`, with its drafts. Nothing when the PR has none; a Pending review
+/// GitHub holds open with no drafts is here with an empty list.
+fn pending_review(content: Option<&PullRequestContent>) -> Option<PendingReview> {
+    let content = content?;
+    let mut drafts = Vec::new();
+    for thread in &content.pending {
+        push_drafts(&mut drafts, thread);
+    }
+    for review in &content.reviews {
+        for thread in &review.threads {
+            push_drafts(&mut drafts, thread);
+        }
+    }
+    if content.pending_review_id.is_none() && content.pending.is_empty() && drafts.is_empty() {
+        return None;
+    }
+    Some(PendingReview {
+        id: content.pending_review_id.clone(),
+        drafts,
+    })
+}
+
+/// Adds each Pending draft comment of `thread` to `drafts`, in the thread's own order.
+fn push_drafts(drafts: &mut Vec<PendingDraft>, thread: &ThreadLine) {
+    let opening = match &thread.opening {
+        Opening::Words { words } => words.as_str(),
+        Opening::Hidden { .. } => "",
+    };
+    for (at, comment) in thread.comments.iter().enumerate() {
+        if comment.submission != Submission::Pending {
+            continue;
+        }
+        let words = if at == 0 && comment.words.is_empty() {
+            opening.to_owned()
+        } else {
+            comment.words.clone()
+        };
+        drafts.push(PendingDraft {
+            thread: thread.id.clone(),
+            path: thread.path.clone(),
+            subject: thread.subject,
+            words,
+            id: comment.id,
+        });
+    }
 }
 
 /// An Issue whose tree holds the PR on show, with whether the user pinned it (#488).
@@ -74,6 +155,7 @@ impl PrView {
             Ok((
                 snapshot.pull_request_content(number)?,
                 snapshot.pull_request_checks(number)?,
+                snapshot.new_thread_unsent(number)?,
             ))
         };
         let Some(read) = ItemRead::read(reader, (repository, number), trees_of, more)? else {
@@ -84,7 +166,7 @@ impl PrView {
             links,
             unsent,
             pending_close,
-            more: (content, checks),
+            more: (content, checks, unsent_threads),
         } = read;
         let pr = facts.pull_requests.iter().find(|pr| pr.number == number);
         let head = pr.and_then(|pr| pr.head.clone());
@@ -106,6 +188,7 @@ impl PrView {
                 | WorkbenchItem::Placeholder(_) => None,
             })
             .collect();
+        let pending_review = pending_review(content.as_ref());
         let found = items.iter().find_map(|item| {
             let row = item.rows().into_iter().find(|row| row.number == number)?;
             let hidden = Hidden::of(&causes, item.key(), &item.numbers());
@@ -119,12 +202,14 @@ impl PrView {
             row,
             totals,
             content,
+            pending_review,
             checks,
             shares_review_of,
             hidden,
             issues,
             holding,
             unsent,
+            unsent_threads,
             pending_close,
         }))
     }

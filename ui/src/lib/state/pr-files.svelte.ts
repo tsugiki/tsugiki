@@ -66,6 +66,7 @@ import {
 } from "./diff-layout";
 import { type DiffEnds, diffKey } from "./diff-ends";
 import { FilePages, samePage, type FilesMode, type Page } from "./file-pages";
+import { hasText } from "./unsent-text";
 import {
   diffShows,
   FileView,
@@ -809,6 +810,14 @@ export class PrFilesState {
     return this.threads.some((thread) => thread.comments.some((comment) => comment.submission === "pending"));
   }
 
+  /** Whether any new-thread composer of the Files tab holds Unsent text (#413). */
+  get hasUnsentText(): boolean {
+    const view = this.view;
+    const remote = view?.state === "ready" ? view.unsent : [];
+    const keys = [...remote.map((entry) => newThreadKey(entry.target)), ...this.#lineSaved.keys()];
+    return keys.some((key) => hasText(this.#savedAt(key)));
+  }
+
   /** The target of a new review thread on line row `row`, or nothing when the row takes no comment. Expanded
    * lines take none. Side by side, `picked` is the half the number was clicked in: a removed line's number
    * sits on the left and an added line's on the right, and a context line counts as RIGHT from either side;
@@ -868,7 +877,12 @@ export class PrFilesState {
 
   /** The saved state of new review thread `target`, as the view last read or a composer last saved it. */
   unsentFor(target: NewThreadTarget): SavedUnsent | undefined {
-    const key = newThreadKey(target);
+    return this.#savedAt(newThreadKey(target));
+  }
+
+  /** The saved state of the new review thread whose key is `key`, as the view last read or a composer last
+   * saved it. A newer read wins over what a composer saved before it. */
+  #savedAt(key: string): SavedUnsent | undefined {
     const local = this.#lineSaved.get(key);
     const view = this.view;
     const remote =
@@ -2955,12 +2969,6 @@ export function newThreadKey(target: NewThreadTarget): string {
 /** Whether two new review thread targets name the same place. */
 function sameTarget(one: NewThreadTarget, other: NewThreadTarget): boolean {
   return newThreadKey(one) === newThreadKey(other);
-}
-
-/** Whether `saved` holds Unsent text a Read-only Repository still offers to copy. */
-function hasText(saved: SavedUnsent | undefined): boolean {
-  if (saved === undefined) return false;
-  return saved.state.kind === "checking" || (saved.state.kind === "draft" && saved.state.body !== "");
 }
 
 /** The page `thread` shows on one file at a time: its file's, or the last for one on no file in the diff. */

@@ -27,6 +27,7 @@
   import { checkGroups, checksSummary, checkWords } from "./pr-checks";
   import Rail from "./Rail.svelte";
   import RailFiles from "./RailFiles.svelte";
+  import RailReview from "./RailReview.svelte";
   import RailSearch from "./RailSearch.svelte";
   import ReadOnlyNote from "./ReadOnlyNote.svelte";
   import StateIcon from "./StateIcon.svelte";
@@ -99,14 +100,38 @@
       checksOpen = false;
     });
   });
-  /** The rail's tabs, each with the pane it draws. Derived, so that a count a tab takes from the PR, as
-   * #413's Review will, follows it. */
+  /** The rail's Review tab, which counts the drafts while there are any (#413). */
+  const reviewTab: RailTab = $derived.by(() => {
+    const count = pr.view?.pending_review?.drafts.length;
+    return {
+      ...RAIL_TABS.review,
+      ...(count !== undefined && count > 0 ? { count } : {}),
+      pane: reviewPane,
+    };
+  });
+  /** The rail's tabs, each with the pane it draws. Derived, so that a count a tab takes from the PR follows
+   * it. */
   const railTabs: Readonly<Record<RailTabId, RailTab>> = $derived({
     files: { ...RAIL_TABS.files, pane: filesPane },
+    review: reviewTab,
     search: { ...RAIL_TABS.search, pane: searchPane },
   });
   /** Whether the rail shows: it opens beside the tabs, which come with the PR's view. */
   const railed = $derived(panes.railState.open && Boolean(pr.view));
+  /** Whether the PR's view last showed a Pending review, so the rail opens when one appears and closes when
+   * it goes, unless the PR holds Unsent text (#413). */
+  let hadPending = false;
+  $effect(() => {
+    const view = pr.view;
+    if (view == null) return;
+    const hasPending = view.pending_review != null;
+    untrack(() => {
+      if (hasPending === hadPending) return;
+      if (hasPending) panes.railState.openFor("review");
+      else if (panes.railState.open && !pr.hasUnsentText) panes.railState.close();
+      hadPending = hasPending;
+    });
+  });
   /** The Issue the crumb goes back to: the one the user opened the PR from, or else the first whose tree its
    * view names (#1077). */
   const backIssue = $derived(pr.returnIssue);
@@ -168,6 +193,9 @@
 
 <!-- The rail's Files tab: the tree of the PR's changed files (#604). -->
 {#snippet filesPane()}<RailFiles {pr} />{/snippet}
+
+<!-- The rail's Review tab: the drafts of the user's Pending review (#413). -->
+{#snippet reviewPane()}<RailReview {pr} />{/snippet}
 
 <!-- The rail's Search tab, over the PR's code (#686). -->
 {#snippet searchPane()}<RailSearch {pr} />{/snippet}

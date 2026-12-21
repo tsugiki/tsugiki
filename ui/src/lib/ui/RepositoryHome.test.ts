@@ -190,6 +190,8 @@ const row = {
     mute_author: { kind: "mute", login: "some-author" },
   }),
   totals: null,
+  pending_review: null,
+  unsent_threads: [],
 };
 
 const issue = {
@@ -2039,6 +2041,32 @@ it("opens the rail with Ctrl+K F and the palette while a PR shows, and closes it
     true,
     null,
     "View: Files in the Rail",
+  ]);
+});
+
+it("opens the rail on Review with Ctrl+K W and the palette while a PR shows, and closes it on either", async () => {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+  const { component, treeRow } = await listing();
+  const command = () => paletteRow(component, "toggle_rail_review");
+  const rail = () => screen.queryByRole("complementary", { name: "Rail" });
+  const railTab = () => within(rail() as HTMLElement).getByRole("tab", { selected: true }).textContent;
+  // With no PR on show there is no rail to open.
+  component.runChord("toggle_rail_review", chordEnd());
+  const before = [command(), rail()];
+  await fireEvent.click(treeRow);
+  await screen.findByRole("tab", { name: "Conversation" });
+
+  component.runChord("toggle_rail_review", chordEnd());
+  await tick();
+  const opened = [railTab(), command()?.title];
+  command()?.run();
+  await tick();
+
+  expect([before, opened, rail(), command()?.title]).toEqual([
+    [undefined, null],
+    ["Review", "View: Review in the Rail"],
+    null,
+    "View: Review in the Rail",
   ]);
 });
 

@@ -1747,6 +1747,12 @@ impl Snapshot<'_> {
         unsent::read_comment_close(&self.transaction, &self.repository, number)
             .map_err(saying(CANT_READ))
     }
+
+    /// Saved Unsent text or active uncertain check for each new review thread target of PR `number` (#404).
+    pub fn new_thread_unsent(&self, number: u32) -> Result<Vec<SavedThreadUnsent>, Error> {
+        unsent::read_new_threads(&self.transaction, &self.repository, number)
+            .map_err(saying(CANT_READ))
+    }
 }
 
 /// Asks the read-only connection, from any thread. A question asked before the database opens waits for it.

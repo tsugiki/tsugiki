@@ -39,6 +39,7 @@ pub(crate) fn reviewed() -> PullRequestContent {
                 hidden: line.is_none().then_some(HiddenReason::Abuse),
             },
             submission: Submission::Submitted,
+            words: "Why not a set?".to_owned(),
         }],
         hunk: DiffHunk::parse("@@ -6,2 +6,2 @@\n x = 1\n-y = 2\n+y = 3"),
         line_check: None,

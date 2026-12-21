@@ -983,6 +983,48 @@ it("leaves a Viewed change alone when the view or file has no known mark", async
   expect(core.setFileViewed).not.toHaveBeenCalled();
 });
 
+it("knows whether its new review thread composers hold Unsent text", async () => {
+  const target = { kind: "line", path: "NEWS", side: "RIGHT", line: 1, start: null, head: "abc" } as const;
+  const empty = { revision: 1, state: { kind: "draft", body: "", not_sent: false } } as const;
+  const draft = { revision: 2, state: { kind: "draft", body: "Waiting", not_sent: false } } as const;
+  const checking = { revision: 3, state: { kind: "checking", body: "" } } as const;
+  const fresh = new PrFilesState("python/cpython", 11, new PanesState(), timer());
+  const files = await loaded(readyFiles(0));
+  const remote = async (saved: typeof empty | typeof draft | typeof checking) =>
+    (await loaded(readyFiles(0, { unsent: [{ target, saved }] }))).hasUnsentText;
+
+  const before = files.hasUnsentText;
+  const saved = [empty, draft, checking].map((saved) => {
+    files.noteLineUnsent(target, saved);
+    return files.hasUnsentText;
+  });
+  const cleared = await loaded(
+    readyFiles(0, {
+      unsent: [
+        {
+          target,
+          saved: { revision: 4, state: { kind: "draft", body: "", not_sent: false } },
+        },
+      ],
+    }),
+  );
+  cleared.noteLineUnsent(target, draft);
+  const staleLocal = cleared.hasUnsentText;
+  cleared.noteLineUnsent(target, { ...draft, revision: 4 });
+  const newerLocal = cleared.hasUnsentText;
+
+  expect([
+    fresh.hasUnsentText,
+    before,
+    saved,
+    await remote(empty),
+    await remote(draft),
+    await remote(checking),
+    staleLocal,
+    newerLocal,
+  ]).toEqual([false, false, [false, true, true], false, true, true, false, true]);
+});
+
 it("keeps an unsent Viewed mark through a newer or equal answer and lets a later one replace it", async () => {
   const files = [diffFile("Lib/ast.py", 0), diffFile("Lib/os.py", 10)];
   const state = await loaded(readyFiles(20, { files, viewed: ["unviewed", "unviewed"] }));

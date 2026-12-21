@@ -34,18 +34,22 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
 - A rail on the right of the PR view sits beside the Conversation and the Files tab
   ([#603](https://github.com/tsugiki/tsugiki/issues/603)). It has tabs
   ([#727](https://github.com/tsugiki/tsugiki/issues/727)): Files, for the tree of the PR's changed files
-  ([#604](https://github.com/tsugiki/tsugiki/issues/604)), and Search, with Review to come between them.
-  Each tab has a button at the right of the PR's tab row, a key and a palette command, which open the rail
-  on that tab: the Files button, `Ctrl+K F` and "View: Files in the Rail". The button or key of the tab on
-  show closes the rail, and so does × in its corner, though Search's key focuses its box instead. It stays
-  open, at its width and on its tab, from one of the PR's tabs to the other and from PR to PR, until the
-  user closes it or Tsugiki quits.
+  ([#604](https://github.com/tsugiki/tsugiki/issues/604)); Review, for the user's Pending review
+  ([#413](https://github.com/tsugiki/tsugiki/issues/413)); and Search. Each tab has a button at the right
+  of the PR's tab row, a key and a palette command, which open the rail on that tab: the Files button,
+  `Ctrl+K F` and "View: Files in the Rail"; the Review button, `Ctrl+K W` and "View: Review in the Rail".
+  Search's key and command are below. The button or key of the tab on show closes the rail, and so does ×
+  in its corner, though Search's key focuses its box instead. It stays open, at its width and on its tab,
+  from one of the PR's tabs to the other and from PR to PR, until the user closes it or Tsugiki quits,
+  except that a Pending review opens it by itself and closes it when the review goes, as Review says
+  below.
   - A row of tabs at the top of the rail shows once it has two tabs or more. A click on a tab shows it, and
     a click on the tab on show closes the rail, though Enter or Space on it leaves the rail open, as the ARIA
     tabs pattern has them confirm the tab. ← → move between the tabs while the row holds the focus, and Home
     and End go to the first and the last.
-    The rail opens on the tab the user picked last, for the session. A tab can put a count in its label,
-    as "Review · 3", on its button too, and keeps it while another tab shows.
+    The rail opens on the tab the user picked last, for the session, and on Review the first time a
+    Pending review opens it by itself. A tab can put a count in its label, as "Review · 3", on its button
+    too, and keeps it while another tab shows.
   - Its left edge drags its width, from 200 to 640 px, while the tab beside it keeps 240; a double-click
     puts back its 280. The pane layout keeps the width in `machine.toml` ([layout.md](layout.md)). Beside
     the rail the Conversation scrolls by itself under the tab row, as the diff does.
@@ -71,6 +75,15 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
     the rows, ← folds a folder or goes to the folder above, → unfolds it or goes into it, and Enter opens a
     file or flips a folder. Past 300 files every folder starts folded, and the tree draws only the rows on
     screen. The folds and the filter stay while the PR's view lasts.
+  - Review ([#413](https://github.com/tsugiki/tsugiki/issues/413)) lists the drafts of the user's Pending
+    review, each with its place and first words. A click on one shows its thread in the Files tab, and its
+    file first one file at a time. While there are drafts, the tab and its button count them, as
+    "Review · 3". The rail opens by itself while the PR has a Pending review, Tsugiki's or one begun on
+    github.com: on Review the first time, on the tab the user picked last after, and on the tab on show if
+    it is already open. It closes when the review goes, as the user submits or discards it, unless the PR
+    has Unsent text in a composer of either tab. An empty Pending review GitHub still holds open says
+    "Your Pending review is empty", and a PR with none says "You have no Pending review on this PR." A
+    closed or merged PR shows the same note as the composer.
   - Search ([#686](https://github.com/tsugiki/tsugiki/issues/686)) searches the PR's code at the head of
     the diff the Files tab shows, as the core's text search does ([definitions.md](definitions.md)).
     `Ctrl+Shift+F` and "View: Search in the Rail" open the rail on it with the focus in its query box,

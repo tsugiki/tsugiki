@@ -4841,6 +4841,8 @@ export type SubmitReviewInput = SubmitReviewInput_Serialize | SubmitReviewInput_
 export type SubmitReviewInput_Deserialize = {
 	repository: RepositoryName,
 	number: number,
+	/**  The node ID of the Pending review the form showed, which the Submit names (#402). */
+	review: string,
 	event: SubmitEvent,
 	body?: string | null,
 	revision?: UnsentRevision | null,
@@ -4849,6 +4851,8 @@ export type SubmitReviewInput_Deserialize = {
 export type SubmitReviewInput_Serialize = {
 	repository: RepositoryName,
 	number: number,
+	/**  The node ID of the Pending review the form showed, which the Submit names (#402). */
+	review: string,
 	event: SubmitEvent,
 	body: string | null,
 	revision: UnsentRevision | null,

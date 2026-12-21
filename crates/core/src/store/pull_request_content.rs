@@ -395,20 +395,34 @@ fn place_submitted_thread(
 }
 
 /// Places the threads `threads` the user's Pending review started under one new Review in `state`
-/// (#402), as GitHub shows the submitted review. Nothing, when there are none.
+/// (#402), as GitHub shows the submitted review. A bare Submit creates it too, with no threads: the
+/// reviewed commit and the submitted state stand until the queued read lands, and they must not go
+/// stale if that read fails.
 fn place_submitted_review(
     content: &mut PullRequestContent,
     threads: Vec<ThreadLine>,
     submitted: &SubmittedReview,
     head: Option<&CommitSha>,
 ) {
-    if threads.is_empty() {
-        return;
-    }
+    // A Review that only replied on existing threads hasn't a thread of its own in the Conversation,
+    // and GitHub still shows it as the user's latest Review. `submission_of` moved those replies onto
+    // the existing threads; the Review stands on its own here, with `author` fixing who it is: the
+    // pending threads' author when any started one of its own, else the author of a pending reply it
+    // moved onto an existing thread — a viewer-authored reply is the one that stood until now.
     let author = threads
         .first()
         .and_then(|thread| thread.comments.first())
-        .and_then(|comment| comment.comment.author.clone());
+        .and_then(|comment| comment.comment.author.clone())
+        .or_else(|| {
+            content
+                .reviews
+                .iter()
+                .rev()
+                .flat_map(|review| review.threads.iter())
+                .flat_map(|thread| thread.comments.iter())
+                .find(|comment| comment.submission == Submission::Submitted)
+                .and_then(|comment| comment.comment.author.clone())
+        });
     content.reviews.push(Review {
         id: submitted.database_id,
         author,
@@ -521,6 +535,16 @@ pub(super) fn save_submitted(
     for thread in &mut content.pending {
         submission_of(thread);
         thread.action = thread.permissions.action(thread.resolution);
+    }
+    // Pending replies the Pending review holds on existing threads go out with it too (#402):
+    // a reply Tsugiki saved under its Pending review lands in a thread `content.reviews` already
+    // keeps, so marking it submitted is enough; the reply counts stay true because `submission_of`
+    // adds each revealed reply once.
+    for review in &mut content.reviews {
+        for thread in &mut review.threads {
+            submission_of(thread);
+            thread.action = thread.permissions.action(thread.resolution);
+        }
     }
     let threads = std::mem::take(&mut content.pending);
     place_submitted_review(&mut content, threads, submitted, head.as_ref());

@@ -1293,16 +1293,18 @@ impl PendingWrite {
                 account,
             } => {
                 let found = github.asking(submit_request(item), || github.read_back_review(review));
-                let state = found?;
-                match state {
-                    Some(state) if state == event.state() => {
+                let verdict = found?;
+                match verdict {
+                    Some(back) if back.state == event.state() => {
+                        let (state, requests, latest) =
+                            (back.state, back.review_requests, back.latest_reviews);
                         // The Submit confirmed by the review's own state: read the PR back and save
                         // through the shared submitted path, so the summary revision, the Sending
                         // record and Last seen settle in one commit with the original submission
                         // time. A read that fails leaves the Sending record for the next try.
                         let read_it = || github.pull_request_content(&item.repository, item.number);
                         let read = github.asking(submit_request(item), read_it)?;
-                        let parts = (&read, reader, item);
+                        let parts = (&read, reader, item, (requests, latest));
                         let confirmed = (review.clone(), state, account.as_ref());
                         let submitted = match submitted_from_read(parts, confirmed) {
                             Ok(submitted) => submitted,
@@ -2001,14 +2003,16 @@ fn missing_pr_facts() -> Error {
 }
 
 /// The [`SubmittedReview`](crate::facts::pull_request_content::SubmittedReview) a confirmed read-back
-/// saves (#402): the stored PR facts with the review requests the read shows gone for the submitter,
-/// their latest review in the submitted state, and the read's `updatedAt`. A PR the store lacks has
-/// none to save through.
+/// saves (#402): the stored PR facts with `review_requests` and `latest_reviews` as GitHub's
+/// read-back answer to the review named them, the submitter's latest review in the submitted state
+/// stood when the answer names none of their own, and the read's `updatedAt`. A PR the store lacks
+/// has none to save through.
 fn submitted_from_read(
     parts: (
         &crate::github::pull_request_content::PullRequestRead,
         &StoreReader,
         &Item,
+        (Vec<Login>, Vec<crate::facts::pull_requests::LatestReview>),
     ),
     (review, state, account): (
         NodeId,
@@ -2016,14 +2020,20 @@ fn submitted_from_read(
         Option<&Login>,
     ),
 ) -> Result<crate::facts::pull_request_content::SubmittedReview, Error> {
-    let (read, reader, item) = parts;
+    let (read, reader, item, (requests, latest)) = parts;
     let stored = reader.pull_request(&item.repository, item.number)?;
     let (mut facts, _content) = stored.ok_or_else(missing_pr_facts)?;
-    // The sending account's latest review stands, as the read-back confirmed its state. Another
-    // author's review in the same state must never take its place: a lagging read may not show the
-    // just-submitted review yet, and an earlier review by someone else in that state would credit
-    // the wrong reviewer and clear their request instead. Only with no account known does the
-    // read's own latest review in that state stand.
+    // The review requests and latest reviews are GitHub's as the read-back answer named them, not
+    // the stored facts': someone may have requested the submitter's review again while the check
+    // waited, and that newer request must survive (#402). GitHub takes a reviewer off the
+    // requested list when they submit, so a request still standing in the answer stands.
+    facts.review_requests = requests;
+    facts.latest_reviews = latest;
+    // The sending account's latest review stands too, as the read-back confirmed its state, when
+    // the answer names none of their own in it: a lagging answer may not show the just-submitted
+    // review yet. Another author's review in the same state must never take its place, as that
+    // would credit the wrong reviewer. Only with no account known does the read's own latest
+    // review in that state stand.
     let author = account.cloned().or_else(|| {
         read.content
             .reviews
@@ -2039,7 +2049,13 @@ fn submitted_from_read(
         .iter()
         .rev()
         .find(|shown| shown.state == state && shown.author.as_ref() == author);
-    stand_latest_review(&mut facts, author.cloned(), state);
+    if !facts
+        .latest_reviews
+        .iter()
+        .any(|latest| Some(&latest.author) == author && latest.state == state)
+    {
+        stand_latest_review(&mut facts, author.cloned(), state);
+    }
     facts.updated_at = read.updated_at;
     if let Some(head) = &read.content.head {
         facts.head = Some(head.clone());
@@ -2057,8 +2073,9 @@ fn submitted_from_read(
     })
 }
 
-/// Stands `author`'s latest review in `state` in `facts`, taking their review request off (#402).
-/// Nothing, when no author is known.
+/// Stands `author`'s latest review in `state` in `facts` (#402). Nothing, when no author is known.
+/// The review requests are GitHub's as the read-back named them, so they stand untouched: an
+/// answer still holding the author's request holds a newer one, which must survive.
 fn stand_latest_review(
     facts: &mut crate::facts::pull_requests::PullRequestFacts,
     author: Option<Login>,
@@ -2072,7 +2089,6 @@ fn stand_latest_review(
             author: author.clone(),
             state,
         });
-        facts.review_requests.retain(|login| login != &author);
     }
 }
 
@@ -2307,12 +2323,13 @@ fn send_review_reply(
     }
 }
 
-/// Sends a Submit of the user's Pending review on `item` (#402). The Pending review named is the one
-/// the store keeps from the last read, which is the one Tsugiki showed. Even a bare Submit commits a
-/// Sending record before transport, under revision 0 when it sent no summary text, so a quit or crash
-/// still resumes the check and the command stays in Checking until the read gives a verdict. Revision
-/// 0 never overwrites a stored draft: the store keeps the newer body and revision, and the accepted
-/// clear only touches the revision it sent.
+/// Sends a Submit of the Pending review `review` the user saw on `item` (#402). A refresh may have
+/// replaced it since the form showed it; the store's kept Pending review ID must still match, or
+/// nothing goes: submitting the replacement would publish drafts the user never saw. Even a bare
+/// Submit commits a Sending record before transport, under revision 0 when it sent no summary text,
+/// so a quit or crash still resumes the check and the command stays in Checking until the read
+/// gives a verdict. Revision 0 never overwrites a stored draft: the store keeps the newer body and
+/// revision, and the accepted clear only touches the revision it sent.
 fn send_submit(
     ThreadParts {
         board,
@@ -2321,15 +2338,23 @@ fn send_submit(
     }: ThreadParts<'_>,
     context: &WriteContext<'_>,
     reader: &StoreReader,
-    (item, event, body, revision, sent_at): (
+    (item, review, event, body, revision, sent_at): (
         &Item,
+        NodeId,
         SubmitEvent,
         Option<String>,
         Option<UnsentRevision>,
         OffsetDateTime,
     ),
 ) -> Result<Option<ReadBack>, Error> {
-    let review = write::pending_review_id(reader, item)?;
+    let shown = write::pending_review_id(reader, item)?;
+    if shown != review {
+        return Err(Error::new(
+            ErrorKind::Conflict,
+            "Your Pending review has changed on GitHub. Reopen the PR, and submit the review it \
+             shows now.",
+        ));
+    }
     let account = sending_account(board, store);
     let github_sent_at = github.clock().at(sent_at);
     let key = UnsentKey {
@@ -2733,6 +2758,7 @@ fn send_write(
             (&item, thread, body, revision, sent_at),
         ),
         WriteAction::Submit {
+            review,
             event,
             body,
             revision,
@@ -2744,7 +2770,7 @@ fn send_write(
             },
             &context,
             reader,
-            (&item, event, body, revision, sent_at),
+            (&item, review, event, body, revision, sent_at),
         ),
     };
     match result {

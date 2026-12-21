@@ -202,12 +202,15 @@ and the Store saves the thread's resolution and permissions before announcing th
 unknown outcome reads the thread back by node ID, retries once when the original resolution remains, and
 suppresses another change to that thread while the read-back is pending.
 
-Submitting a **Pending review** uses the same write queue. The mutation names the Pending review's node ID
-from the last Conversation read and selects the PR's facts with the shared fragment; the Store saves the
-submitted Review, the PR's facts, the cleared summary revision and Last seen in one transaction, then the
-thread queues one read of the PR ahead of the sync. A `NOT_FOUND` queues the same read and keeps the
-summary. An unknown outcome reads that exact review back by node ID; the mutation goes out once, and
-thread and reply writes on the PR wait while it does.
+Submitting a **Pending review** uses the same write queue. The command names the Pending review the user
+saw by node ID, and the write refuses before transport when the store's kept ID no longer matches it.
+The mutation selects the PR's facts with the shared fragment; the Store saves the submitted Review —
+created even for a bare Submit — the PR's facts, the cleared summary revision and Last seen in one
+transaction, then the thread queues one read of the PR ahead of the sync. A `NOT_FOUND` queues the
+same read and keeps the summary. An unknown outcome reads that exact review back by node ID, with the
+PR's current review requests and latest reviews beside it, so a request made since the lost response
+survives the recovery; an answer that doesn't confirm the Submit reads back the same way. The mutation
+goes out once, and thread and reply writes on the PR wait while it does.
 
 ## Where the data lives
 

@@ -42,9 +42,24 @@ fn send_submit(
     (body, revision): (Option<&str>, Option<i64>),
     sent_at: OffsetDateTime,
 ) -> Result<(), Error> {
+    send_submit_for(session, PENDING, event, (body, revision), sent_at)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a test Submit names its session, review, event, text and time in order"
+)]
+fn send_submit_for(
+    session: &Session,
+    review: &str,
+    event: SubmitEvent,
+    (body, revision): (Option<&str>, Option<i64>),
+    sent_at: OffsetDateTime,
+) -> Result<(), Error> {
     session.fetching().submit_review(
         (gcmon(), 8),
         (
+            NodeId::new(review.to_owned()),
             event,
             body.map(ToOwned::to_owned),
             revision.map(UnsentRevision::new),
@@ -394,19 +409,94 @@ fn not_found_reads_the_pr_again_reports_it_and_keeps_the_summary() {
     store.close();
 }
 
+#[test]
+fn a_refused_submit_keeps_the_summary_and_sends_nothing_more() {
+    let (folders, _folder) = seeded_submit("submit-refused");
+    let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
+    draft_summary(&folders, SUMMARY, 1);
+    let refused = erring(
+        json!({ "submitPullRequestReview": { "pullRequestReview": Value::Null } }),
+        ("UNPROCESSABLE", "Review can't be submitted."),
+        json!(["submitPullRequestReview"]),
+    );
+    let (session, _changes, asked) = write_session(folders.clone(), vec![signed_in(), refused]);
+
+    let problem = send_submit(
+        &session,
+        SubmitEvent::Approve,
+        (Some(SUMMARY), Some(1)),
+        sent_at,
+    )
+    .unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::QueryRefused);
+    assert_eq!(problem.message, "GitHub said: Review can't be submitted.");
+    let saved = saved_text(&session, &summary_place()).unwrap();
+    assert_eq!(
+        saved.state,
+        UnsentState::Draft {
+            body: SUMMARY.to_owned(),
+            not_sent: false,
+        }
+    );
+    assert_eq!(
+        gcmon_write_marks(&session),
+        (Some(earlier), true, Some(earlier), Some(flagged))
+    );
+    assert_eq!(
+        asked_operations(&asked),
+        ["Viewer", "SubmitPullRequestReview"],
+        "one mutation, no read-back: GitHub refused it outright"
+    );
+    session.stop(PLENTY);
+    let store = Store::open(&folders.database()).unwrap();
+    assert!(store.pending_comment_checks().unwrap().is_empty());
+    store.close();
+}
+
 fn read_back_review_answer(state: &str) -> Result<Reply, Unreachable> {
     read_back_review_answer_for(PENDING, state)
 }
 
 fn read_back_review_answer_for(review: &str, state: &str) -> Result<Reply, Unreachable> {
+    read_back_review_answer_with(review, state, &[], &[("octocat", "APPROVED")])
+}
+
+fn read_back_review_answer_with(
+    review: &str,
+    state: &str,
+    review_requests: &[&str],
+    latest_reviews: &[(&str, &str)],
+) -> Result<Reply, Unreachable> {
     answer(
         json!({ "node": {
             "__typename": "PullRequestReview",
             "id": review,
             "state": state,
+            "pullRequest": included_pull_request_with(latest_reviews, review_requests),
         } }),
         RATE_LIMIT,
     )
+}
+
+/// The PR fields the read-back names beside the review (#402): requests standing and latest
+/// reviews, as GitHub reports them now.
+fn included_pull_request(review_requests: &[&str]) -> Value {
+    included_pull_request_with(&[], review_requests)
+}
+
+fn included_pull_request_with(latest_reviews: &[(&str, &str)], review_requests: &[&str]) -> Value {
+    json!({
+        "number": 8,
+        "repository": { "nameWithOwner": "some-maintainer/gcmon" },
+        "reviewRequests": { "nodes": review_requests.iter().map(|login| json!({
+            "requestedReviewer": { "login": login },
+        })).collect::<Vec<_>>() },
+        "latestReviews": { "nodes": latest_reviews.iter().map(|(login, state)| json!({
+            "author": { "login": login },
+            "state": state,
+        })).collect::<Vec<_>>() },
+    })
 }
 
 fn gone_review_answer() -> Result<Reply, Unreachable> {
@@ -543,6 +633,7 @@ fn a_stalled_submit_check_restores_locked_and_resumes_without_sending_again() {
         fetching1.submit_review(
             (gcmon(), 8),
             (
+                NodeId::new(PENDING.to_owned()),
                 SubmitEvent::Approve,
                 Some(SUMMARY.to_owned()),
                 Some(UnsentRevision::new(1)),
@@ -624,6 +715,42 @@ fn a_submit_without_a_read_pending_review_is_refused_before_transport() {
     .unwrap_err();
 
     assert_eq!(problem.kind, ErrorKind::Conflict);
+    assert_eq!(asked_operations(&asked), ["Viewer"]);
+    let saved = saved_text(&session, &summary_place()).unwrap();
+    assert_eq!(
+        saved.state,
+        UnsentState::Draft {
+            body: SUMMARY.to_owned(),
+            not_sent: false,
+        }
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_submit_for_a_review_other_than_the_one_read_is_refused_before_transport() {
+    // A refresh replaced the Pending review the form showed, so the store's kept ID no longer
+    // matches the one the Submit names (#402): nothing goes, or the wrong review would publish.
+    let (folders, _folder) = seeded_submit("submit-mismatch");
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    draft_summary(&folders, SUMMARY, 1);
+    let (session, _changes, asked) = write_session(folders, vec![signed_in()]);
+
+    let problem = send_submit_for(
+        &session,
+        "PRR_other_pending",
+        SubmitEvent::Approve,
+        (Some(SUMMARY), Some(1)),
+        sent_at,
+    )
+    .unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::Conflict);
+    assert_eq!(
+        problem.message,
+        "Your Pending review has changed on GitHub. Reopen the PR, and submit the review it shows \
+         now."
+    );
     assert_eq!(asked_operations(&asked), ["Viewer"]);
     let saved = saved_text(&session, &summary_place()).unwrap();
     assert_eq!(
@@ -790,7 +917,14 @@ fn replays_the_submit_recordings_and_the_not_found_fixture() {
             HOURLY,
         );
 
-        send_submit(&session, event, (Some(SUMMARY), Some(1)), sent_at).unwrap();
+        send_submit_for(
+            &session,
+            &fixture_review,
+            event,
+            (Some(SUMMARY), Some(1)),
+            sent_at,
+        )
+        .unwrap();
 
         expect_written_change(&changes);
         let read = session
@@ -846,50 +980,68 @@ fn replays_the_submit_recordings_and_the_not_found_fixture() {
 }
 
 #[test]
-fn an_answer_that_does_not_confirm_the_submit_is_refused_and_keeps_the_summary() {
-    // A review in a different state than the one asked for confirms nothing.
+fn an_answer_that_does_not_confirm_the_submit_reads_the_review_back() {
+    // A review in a different state than the one asked for confirms nothing. GitHub may still have
+    // published a review, so the exact review is read back instead of the summary unlocking (#402).
     let (folders, _folder) = seeded_submit("submit-wrong-state");
     let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
     draft_summary(&folders, SUMMARY, 1);
+    let store = Store::open(&folders.database()).unwrap();
+    let mut facts = crate::testing::pr_facts(8);
+    facts.author = Some(Login::new("some-author"));
+    facts.review_requests = vec![Login::new("octocat")];
+    facts.updated_at = crate::testing::moment("2026-11-01T10:00:00Z");
+    store.save_pull_requests(&gcmon(), vec![facts]).unwrap();
+    store.close();
     let (session, _changes, asked) = write_session(
         folders.clone(),
-        vec![signed_in(), submitted_answer("COMMENTED", "APPROVED")],
+        vec![
+            signed_in(),
+            submitted_answer("COMMENTED", "APPROVED"),
+            read_back_review_answer("APPROVED"),
+            submitted_content("APPROVED"),
+        ],
     );
 
-    let problem = send_submit(
+    send_submit(
         &session,
         SubmitEvent::Approve,
         (Some(SUMMARY), Some(1)),
         sent_at,
     )
-    .unwrap_err();
+    .unwrap();
 
-    assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
-    assert_eq!(
-        problem.message,
-        "GitHub returned a review that doesn't confirm the Submit."
-    );
     assert_eq!(
         saved_text(&session, &summary_place()).unwrap().state,
-        UnsentState::Draft {
-            body: SUMMARY.to_owned(),
-            not_sent: false,
-        }
+        UnsentState::Empty
     );
     assert_eq!(
         gcmon_write_marks(&session),
-        (Some(earlier), true, Some(earlier), Some(flagged))
+        (Some(sent_at), false, Some(earlier), Some(flagged))
     );
     assert_eq!(
         asked_operations(&asked),
-        ["Viewer", "SubmitPullRequestReview"]
+        [
+            "Viewer",
+            "SubmitPullRequestReview",
+            "ReadBackReview",
+            "FetchPullRequestContent"
+        ],
+        "one mutation, then the read-back and its read"
     );
     session.stop(PLENTY);
 
-    // No PR in the answer confirms nothing either.
+    // No PR in the answer confirms nothing either, and still reads back.
     let (folders, _folder) = seeded_submit("submit-no-pr");
     let (_, _, sent_at) = mark_for_write_tests(&folders);
     draft_summary(&folders, SUMMARY, 1);
+    let store = Store::open(&folders.database()).unwrap();
+    let mut facts = crate::testing::pr_facts(8);
+    facts.author = Some(Login::new("some-author"));
+    facts.review_requests = vec![Login::new("octocat")];
+    facts.updated_at = crate::testing::moment("2026-11-01T10:00:00Z");
+    store.save_pull_requests(&gcmon(), vec![facts]).unwrap();
+    store.close();
     let no_pr = answer(
         json!({ "submitPullRequestReview": { "pullRequestReview": {
             "id": PENDING,
@@ -900,24 +1052,51 @@ fn an_answer_that_does_not_confirm_the_submit_is_refused_and_keeps_the_summary()
         } } }),
         RATE_LIMIT,
     );
-    let (session, _changes, _asked) = write_session(folders, vec![signed_in(), no_pr]);
+    let (session, _changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            no_pr,
+            read_back_review_answer("APPROVED"),
+            submitted_content("APPROVED"),
+        ],
+    );
 
-    let problem = send_submit(
+    send_submit(
         &session,
         SubmitEvent::Approve,
         (Some(SUMMARY), Some(1)),
         sent_at,
     )
-    .unwrap_err();
+    .unwrap();
 
-    assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
+    assert_eq!(
+        saved_text(&session, &summary_place()).unwrap().state,
+        UnsentState::Empty
+    );
+    assert_eq!(
+        asked_operations(&asked),
+        [
+            "Viewer",
+            "SubmitPullRequestReview",
+            "ReadBackReview",
+            "FetchPullRequestContent"
+        ],
+        "one mutation, then the read-back and its read"
+    );
     session.stop(PLENTY);
 
-    // A PR other than the one submitted confirms nothing either, so the summary keeps its revision
-    // and the Sending record clears as a refusal.
+    // A PR other than the one submitted confirms nothing either, and still reads back.
     let (folders, _folder) = seeded_submit("submit-wrong-pr");
-    let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
     draft_summary(&folders, SUMMARY, 1);
+    let store = Store::open(&folders.database()).unwrap();
+    let mut facts = crate::testing::pr_facts(8);
+    facts.author = Some(Login::new("some-author"));
+    facts.review_requests = vec![Login::new("octocat")];
+    facts.updated_at = crate::testing::moment("2026-11-01T10:00:00Z");
+    store.save_pull_requests(&gcmon(), vec![facts]).unwrap();
+    store.close();
     let mut wrong_pr = submitted_pr_node("APPROVED", "APPROVED");
     wrong_pr["number"] = json!(9);
     let wrong = answer(
@@ -930,33 +1109,37 @@ fn an_answer_that_does_not_confirm_the_submit_is_refused_and_keeps_the_summary()
         } } }),
         RATE_LIMIT,
     );
-    let (session, _changes, asked) = write_session(folders, vec![signed_in(), wrong]);
+    let (session, _changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            wrong,
+            read_back_review_answer("APPROVED"),
+            submitted_content("APPROVED"),
+        ],
+    );
 
-    let problem = send_submit(
+    send_submit(
         &session,
         SubmitEvent::Approve,
         (Some(SUMMARY), Some(1)),
         sent_at,
     )
-    .unwrap_err();
+    .unwrap();
 
-    assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
     assert_eq!(
         saved_text(&session, &summary_place()).unwrap().state,
-        UnsentState::Draft {
-            body: SUMMARY.to_owned(),
-            not_sent: false,
-        },
-        "the summary keeps its revision, unlocked"
-    );
-    assert_eq!(
-        gcmon_write_marks(&session),
-        (Some(earlier), true, Some(earlier), Some(flagged))
+        UnsentState::Empty
     );
     assert_eq!(
         asked_operations(&asked),
-        ["Viewer", "SubmitPullRequestReview"],
-        "one mutation, no read-back: the answer itself refused it"
+        [
+            "Viewer",
+            "SubmitPullRequestReview",
+            "ReadBackReview",
+            "FetchPullRequestContent"
+        ],
+        "one mutation, then the read-back and its read"
     );
     session.stop(PLENTY);
 }
@@ -1060,6 +1243,7 @@ fn a_thread_write_is_refused_while_a_submit_reads_back() {
         fetching.submit_review(
             (gcmon(), 8),
             (
+                NodeId::new(PENDING.to_owned()),
                 SubmitEvent::Approve,
                 Some(SUMMARY.to_owned()),
                 Some(UnsentRevision::new(1)),
@@ -1104,6 +1288,7 @@ fn a_confirmed_read_back_without_the_prs_facts_settles_unlocked_and_sends_nothin
         fetching1.submit_review(
             (gcmon(), 8),
             (
+                NodeId::new(PENDING.to_owned()),
                 SubmitEvent::Approve,
                 Some(SUMMARY.to_owned()),
                 Some(UnsentRevision::new(1)),
@@ -1202,6 +1387,75 @@ fn a_confirmed_read_back_the_read_does_not_show_still_saves_the_submitted_state(
 }
 
 #[test]
+fn a_confirmed_read_back_keeps_a_review_request_made_since_the_send() {
+    // The response was lost, and someone requested the submitter's review again before recovery
+    // finished. The saved facts are GitHub's as the read-back named them, so that newer request
+    // survives instead of being cleared off the cached facts (#402).
+    let (folders, _folder) = seeded_submit("submit-readback-re-requested");
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    draft_summary(&folders, SUMMARY, 1);
+    let store = Store::open(&folders.database()).unwrap();
+    let mut facts = crate::testing::pr_facts(8);
+    facts.author = Some(Login::new("some-author"));
+    facts.review_requests = vec![Login::new("octocat")];
+    facts.updated_at = crate::testing::moment("2026-11-01T10:00:00Z");
+    store.save_pull_requests(&gcmon(), vec![facts]).unwrap();
+    store.close();
+    let re_requested = answer(
+        json!({ "node": {
+            "__typename": "PullRequestReview",
+            "id": PENDING,
+            "state": "APPROVED",
+            "pullRequest": included_pull_request(&["octocat"]),
+        } }),
+        RATE_LIMIT,
+    );
+    let (session, _changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            Err(Unreachable::WriteOutcomeUnknown),
+            re_requested,
+            submitted_content("APPROVED"),
+        ],
+    );
+
+    send_submit(
+        &session,
+        SubmitEvent::Approve,
+        (Some(SUMMARY), Some(1)),
+        sent_at,
+    )
+    .unwrap();
+
+    let facts = store_facts(&session);
+    assert_eq!(
+        facts.review_requests,
+        vec![Login::new("octocat")],
+        "a request made since the lost response survives the recovery"
+    );
+    assert_eq!(
+        facts.latest_reviews,
+        vec![LatestReview {
+            author: Login::new("octocat"),
+            state: ReviewState::Approved,
+        }],
+        "the review the read-back confirmed stands as the latest"
+    );
+    assert_eq!(
+        asked_operations(&asked),
+        [
+            "Viewer",
+            "SubmitPullRequestReview",
+            "ReadBackReview",
+            "FetchPullRequestContent"
+        ],
+        "one mutation, the read-back, and the read that confirms it"
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
 fn a_confirmed_read_back_credits_the_sending_account_not_another_lagging_review() {
     // A lagging read may not show the just-submitted review yet, and holds another author's earlier
     // review in the same state. The confirmed save must credit the sending account, never that
@@ -1239,7 +1493,15 @@ fn a_confirmed_read_back_credits_the_sending_account_not_another_lagging_review(
         vec![
             signed_in(),
             Err(Unreachable::WriteOutcomeUnknown),
-            read_back_review_answer("APPROVED"),
+            // The read-back names only some-reviewer's earlier approval, with both requests
+            // already gone as GitHub takes them off at Submit: the recovery credits the sending
+            // account for the confirmed review, and never the other author's.
+            read_back_review_answer_with(
+                PENDING,
+                "APPROVED",
+                &[],
+                &[("some-reviewer", "APPROVED")],
+            ),
             lagging,
         ],
     );
@@ -1261,20 +1523,23 @@ fn a_confirmed_read_back_credits_the_sending_account_not_another_lagging_review(
                 && latest.state == ReviewState::Approved),
         "the sending account's submitted state stands"
     );
-    assert!(
-        !facts
-            .latest_reviews
-            .iter()
-            .any(|latest| latest.author == Login::new("some-reviewer")),
-        "the other author's earlier review is never credited for the Submit"
+    assert_eq!(
+        facts.latest_reviews,
+        vec![
+            LatestReview {
+                author: Login::new("octocat"),
+                state: ReviewState::Approved,
+            },
+            LatestReview {
+                author: Login::new("some-reviewer"),
+                state: ReviewState::Approved,
+            },
+        ],
+        "the sending account's submitted state stands beside the read-back's own latest reviews"
     );
     assert!(
-        facts.review_requests.contains(&Login::new("some-reviewer")),
-        "the other author's request is untouched"
-    );
-    assert!(
-        !facts.review_requests.contains(&Login::new("octocat")),
-        "the Submit ends the sender's own request"
+        facts.review_requests.is_empty(),
+        "both requests are gone, as the read-back named them"
     );
     assert_eq!(
         asked_operations(&asked),
@@ -1287,6 +1552,76 @@ fn a_confirmed_read_back_credits_the_sending_account_not_another_lagging_review(
         "one mutation, the read-back, and the read that confirms it"
     );
     session.stop(PLENTY);
+
+    // A read-back naming no PR confirms nothing, so the check stays queued and locked (#402).
+    let no_pr_read_back = answer(
+        json!({ "node": {
+            "__typename": "PullRequestReview",
+            "id": PENDING,
+            "state": "APPROVED",
+            "pullRequest": Value::Null,
+        } }),
+        RATE_LIMIT,
+    );
+    let (folders, _folder) = seeded_submit("submit-readback-no-pr");
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    draft_summary(&folders, SUMMARY, 1);
+    let store = Store::open(&folders.database()).unwrap();
+    let mut facts = crate::testing::pr_facts(8);
+    facts.author = Some(Login::new("some-author"));
+    facts.review_requests = vec![Login::new("octocat")];
+    facts.updated_at = crate::testing::moment("2026-11-01T10:00:00Z");
+    store.save_pull_requests(&gcmon(), vec![facts]).unwrap();
+    store.close();
+    let (session, _changes, asked) = write_session(
+        folders.clone(),
+        vec![
+            signed_in(),
+            Err(Unreachable::WriteOutcomeUnknown),
+            no_pr_read_back,
+        ],
+    );
+    let fetching = session.fetching();
+    let (checking, waiting) = mpsc::channel();
+    let sent_at2 = sent_at;
+    let send = std::thread::spawn(move || {
+        fetching.submit_review(
+            (gcmon(), 8),
+            (
+                NodeId::new(PENDING.to_owned()),
+                SubmitEvent::Approve,
+                Some(SUMMARY.to_owned()),
+                Some(UnsentRevision::new(1)),
+                sent_at2,
+            ),
+            Some(Box::new(move || checking.send(()).unwrap())),
+        )
+    });
+    waiting.recv_timeout(WAIT).unwrap();
+
+    let saved = saved_text(&session, &summary_place()).unwrap();
+    assert_eq!(
+        saved.state,
+        UnsentState::Checking {
+            body: SUMMARY.to_owned(),
+        },
+        "the check that can't confirm stays locked"
+    );
+    assert_eq!(
+        asked_operations(&asked),
+        ["Viewer", "SubmitPullRequestReview", "ReadBackReview"],
+        "one mutation and its check, with no retry: the answer names no PR"
+    );
+    session.stop(PLENTY);
+    let problem = send.join().unwrap().unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
+    let store = Store::open(&folders.database()).unwrap();
+    assert_eq!(
+        store.pending_comment_checks().unwrap().len(),
+        1,
+        "the Sending record stays for the next try"
+    );
+    store.close();
 }
 
 #[test]
@@ -1390,6 +1725,7 @@ fn a_confirmed_read_back_the_store_cannot_read_stays_locked_for_the_next_try() {
         fetching.submit_review(
             (gcmon(), 8),
             (
+                NodeId::new(PENDING.to_owned()),
                 SubmitEvent::Approve,
                 Some(SUMMARY.to_owned()),
                 Some(UnsentRevision::new(1)),

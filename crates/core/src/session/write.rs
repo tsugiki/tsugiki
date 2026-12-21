@@ -432,11 +432,20 @@ pub(super) fn submit_review(
     let sent = env.github.asking(asked, || {
         send_with::<SubmittedReviewAnswer>(env, item_write, before_send, &mut on_refused)
     })?;
+    // An answer that doesn't confirm the Submit is unconfirmed, not a refusal (#402): GitHub may
+    // already have published the review, so the caller reads the exact review back instead.
+    let unconfirmed = SendFailure::Unconfirmed {
+        subject: sent.subject,
+        began: sent.began,
+    };
     sent.answer
         .submitted((review, event, &item.repository, item.number))
         .map_err(|problem| {
-            on_refused(env.board, &problem);
-            SendFailure::Refused(problem)
+            log::warn!(
+                "GitHub's Submit answer confirmed nothing: {}",
+                problem.message
+            );
+            unconfirmed
         })
 }
 

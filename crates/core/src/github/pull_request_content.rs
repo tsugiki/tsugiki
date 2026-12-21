@@ -22,7 +22,9 @@ use crate::facts::pull_request_content::{
     ThreadComment, ThreadCommentId, ThreadId, ThreadLine, ThreadPermissions, ThreadState, Viewed,
     ViewedSnapshot,
 };
-use crate::facts::pull_requests::{MergeObservation, MergeableState, NodeId, ReviewState};
+use crate::facts::pull_requests::{
+    LatestReview, MergeObservation, MergeableState, NodeId, ReviewState,
+};
 use crate::login::Login;
 use crate::repository::RepositoryName;
 
@@ -1038,8 +1040,13 @@ impl GitHub {
 
     /// Reads review `review` back by its node ID after a Submit whose outcome was unknown (#402). Gives
     /// its state, or nothing when GitHub no longer returns it: a complete read that shows the review
-    /// still Pending, gone, or in a different state gives no confirmation.
-    pub(crate) fn read_back_review(&self, review: &NodeId) -> Result<Option<ReviewState>, Error> {
+    /// still Pending, gone, or in a different state gives no confirmation. Its answer names the PR it
+    /// belongs to with the PR's current review requests and latest reviews, as `submitted_from_read`
+    /// needs them: a request made since the lost response must survive the recovery (#402).
+    pub(crate) fn read_back_review(
+        &self,
+        review: &NodeId,
+    ) -> Result<Option<ReadBackReview>, Error> {
         #[derive(Deserialize)]
         struct Data {
             node: Option<ReviewNode>,
@@ -1052,13 +1059,42 @@ impl GitHub {
             Other,
         }
         #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
         struct ReviewStateWire {
             id: NodeId,
             state: ReviewState,
+            pull_request: Option<ReadBackPrWire>,
         }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct ReadBackPrWire {
+            #[expect(
+                dead_code,
+                reason = "deserialized to prove the answer names this Repository"
+            )]
+            repository: ReadBackRepositoryWire,
+            review_requests: Nodes<super::pull_requests::ReviewRequestWire>,
+            latest_reviews: Nodes<super::pull_requests::LatestReviewWire>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct ReadBackRepositoryWire {
+            // Read only to say which Repository GitHub answered for; the fields are otherwise
+            // unread, and deserializing them is the parse.
+            #[expect(
+                dead_code,
+                reason = "deserialized to prove the answer names this Repository"
+            )]
+            name_with_owner: RepositoryName,
+        }
+        const REVIEW_FIELDS: &str = "id state pullRequest { number \
+            repository { nameWithOwner } \
+            reviewRequests(first: 100) { nodes { requestedReviewer { \
+            ... on User { login } ... on Bot { login } } } } \
+            latestReviews(first: 100) { nodes { author { login } state } } }";
         let query = format!(
             "query ReadBackReview($id: ID!) {{ node(id: $id) {{ __typename ... on \
-             PullRequestReview {{ id state }} }} {RATE_LIMIT_FIELDS} }}"
+             PullRequestReview {{ {REVIEW_FIELDS} }} }} {RATE_LIMIT_FIELDS} }}"
         );
         let data: Data = self.query(&Request {
             operation: "ReadBackReview",
@@ -1066,7 +1102,24 @@ impl GitHub {
             variables: json!({ "id": review }),
         })?;
         match data.node {
-            Some(ReviewNode::PullRequestReview(wire)) if &wire.id == review => Ok(Some(wire.state)),
+            Some(ReviewNode::PullRequestReview(wire)) if &wire.id == review => {
+                let Some(pr) = wire.pull_request else {
+                    return Err(Error::new(
+                        ErrorKind::QueryRefused,
+                        "GitHub returned no PR for this review.",
+                    ));
+                };
+                let ReadBackPrWire {
+                    review_requests,
+                    latest_reviews,
+                    ..
+                } = pr;
+                Ok(Some(ReadBackReview {
+                    state: wire.state,
+                    review_requests: super::pull_requests::requested_logins(review_requests),
+                    latest_reviews: super::pull_requests::reviews_of(latest_reviews),
+                }))
+            }
             _ => Ok(None),
         }
     }
@@ -1151,6 +1204,15 @@ impl AddedReviewReplyAnswer {
             head,
         })
     }
+}
+
+/// A review read back by its node ID after a Submit whose outcome was unknown (#402): its state, and
+/// the PR's current review requests and latest reviews as GitHub named them with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReadBackReview {
+    pub state: ReviewState,
+    pub review_requests: Vec<Login>,
+    pub latest_reviews: Vec<LatestReview>,
 }
 
 /// GitHub's answer to a mutation that submits a Pending review (#402).

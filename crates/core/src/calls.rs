@@ -23,7 +23,7 @@ use crate::facts::activity::{ActionHistory, ActionHistoryPage, ItemKey, ShowMute
 use crate::facts::pull_request_content::{
     NewThreadTarget, ThreadAction, ThreadId, Viewed, ViewedAction,
 };
-use crate::facts::pull_requests::{HeadInMirror, SubmitEvent};
+use crate::facts::pull_requests::{HeadInMirror, NodeId, SubmitEvent};
 use crate::facts::unsent::{COMMENT_BODY_MAX_BYTES, SavedThreadUnsent, UnsentKey, UnsentRevision};
 pub use crate::fetching::{
     CloseAction, ItemFetch, ItemUnfetched, Queued, SubmittedAt, UndoOutcome,
@@ -602,13 +602,14 @@ impl Calls {
             .send_review_reply(item, (thread, body, revision, submitted_at.at()), checking)
     }
 
-    /// Submits the user's Pending review on PR `item` as `event` with an optional summary `body`, and
-    /// waits until the Store has kept GitHub's answer (#402). `revision` is the summary's Unsent
-    /// revision, or nothing when no summary was sent.
+    /// Submits the Pending review `review` the user saw on PR `item` as `event` with an optional
+    /// summary `body`, and waits until the Store has kept GitHub's answer (#402). `revision` is the
+    /// summary's Unsent revision, or nothing when no summary was sent.
     pub fn submit_review(
         &self,
         item: (RepositoryName, u32),
-        (event, body, revision, submitted_at): (
+        (review, event, body, revision, submitted_at): (
+            NodeId,
             SubmitEvent,
             Option<String>,
             Option<UnsentRevision>,
@@ -622,8 +623,11 @@ impl Calls {
         if let Some(revision) = revision {
             validate_revision(revision)?;
         }
-        self.fetching
-            .submit_review(item, (event, body, revision, submitted_at.at()), checking)
+        self.fetching.submit_review(
+            item,
+            (review, event, body, revision, submitted_at.at()),
+            checking,
+        )
     }
 
     /// Closes an Issue or PR and waits until the Store has kept GitHub's answer.

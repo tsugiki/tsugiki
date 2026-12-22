@@ -102,7 +102,10 @@
   function editingComment(comment: DiffThread["comments"][number], at: number) {
     const edit = diff?.editDraft;
     if (edit === undefined) return false;
-    if (comment.submission === "pending" && comment.draft === edit.draft) return true;
+    const draftAt = thread.comments.findIndex(
+      (one) => one.submission === "pending" && one.draft === edit.draft,
+    );
+    if (draftAt !== -1) return draftAt === at;
     return edit.where?.thread === thread.id && edit.where.at === at;
   }
 

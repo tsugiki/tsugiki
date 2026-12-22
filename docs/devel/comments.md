@@ -159,7 +159,8 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   missing, whose kept Pending review changed, whose draft is missing or no longer Pending, or whose draft
   body differs from the original after the same line-ending and trailing-space normalization; the refusal
   keeps the text editable and sends nothing. A refresh that changes the draft's body or drops it from
-  Pending before Save keeps the open edit with the reason and disables Save.
+  Pending before Save keeps the open edit with the reason and disables Save, and a refresh that removes the
+  draft's thread keeps the open composer below the diff with that reason.
 - An edit with an unknown outcome, or a stored Sending record at startup, reads the exact draft comment
   back by node ID instead of sending again, and counts the edit as sent when the complete answer finds the
   draft still Pending in the same review with the submitted raw Markdown after normalization. The match

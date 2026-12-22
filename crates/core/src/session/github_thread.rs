@@ -1635,7 +1635,16 @@ impl ReadBackQueue {
                                 .number_for_node(&check.key.repository, &check.subject)
                             {
                                 Ok(Some(number)) => number,
-                                Ok(None) => continue,
+                                Ok(None) => {
+                                    let settled = store.finish_unmatched_comment_check(
+                                        check.key.clone(),
+                                        check.revision,
+                                    );
+                                    if let Err(problem) = settled {
+                                        board.problem(problem);
+                                    }
+                                    continue;
+                                }
                                 Err(problem) => {
                                     board.problem(problem);
                                     continue;

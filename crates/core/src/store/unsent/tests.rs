@@ -13,7 +13,7 @@ use crate::facts::unsent::{
 };
 use crate::login::Login;
 use crate::repository::RepositoryName;
-use crate::store::testing::{OpenStore, temp_database};
+use crate::store::testing::{OpenStore, draft_comment, temp_database};
 use crate::store::{Store, reader, writer};
 use crate::testing::{cpython, gcmon};
 
@@ -304,19 +304,6 @@ fn draft_edits_list_each_edited_draft_of_one_pr_with_its_state() {
 
     let db = OpenStore::new("unsent-draft-edits");
     let at = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
-    let draft_comment = |draft: &str, body: &str, submission| ThreadComment {
-        id: Some(crate::facts::pull_request_content::ThreadCommentId::new(91)),
-        comment: Comment {
-            author: Some(Login::new("octocat")),
-            created_at: at,
-            body_html: format!("<p>{body}</p>"),
-            hidden: None,
-        },
-        submission,
-        body: body.to_owned(),
-        draft: (submission == Submission::Pending).then(|| DraftId::new(draft)),
-        words: body.to_owned(),
-    };
     let thread = |id: &str, comments: Vec<ThreadComment>| ThreadLine {
         id: ThreadId::new(id),
         path: "Lib/ast.py".to_owned(),

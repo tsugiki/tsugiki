@@ -12,8 +12,8 @@ use crate::login::Login;
 use crate::repository::RepositoryName;
 use crate::store::Store;
 use crate::store::testing::{
-    OpenStore, World, at_second, database_before, migrated, record_statements, recorded_statements,
-    refuse_bad_viewed_file, refuse_viewed_updates, temp_database,
+    OpenStore, World, at_second, database_before, draft_comment, migrated, record_statements,
+    recorded_statements, refuse_bad_viewed_file, refuse_viewed_updates, temp_database,
 };
 use crate::testing::{cpython, pr_facts, sha};
 
@@ -2487,24 +2487,7 @@ fn a_discarded_save_for_a_review_the_store_no_longer_holds_keeps_the_replacement
     db.close();
 }
 
-/// A draft comment `id` with raw body `body` and `submission`, in thread `thread` on `Lib/ast.py`'s first
-/// line.
-fn draft_comment(id: &str, body: &str, submission: Submission) -> ThreadComment {
-    ThreadComment {
-        id: Some(ThreadCommentId::new(93)),
-        comment: Comment {
-            author: Some(Login::new("octocat")),
-            created_at: at_second(60),
-            body_html: format!("<p>{body}</p>"),
-            hidden: None,
-        },
-        submission,
-        body: body.to_owned(),
-        draft: (submission == Submission::Pending).then(|| DraftId::new(id)),
-        words: body.to_owned(),
-    }
-}
-
+/// GitHub's accepted edit of draft `draft` to raw body `body`, in Pending review `PRR_2`.
 fn accepted_edit(draft: &str, body: &str) -> AcceptedReviewWrite {
     AcceptedReviewWrite::Edit {
         comment: draft_comment(draft, body, Submission::Pending),

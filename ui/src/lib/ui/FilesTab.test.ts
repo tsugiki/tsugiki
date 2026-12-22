@@ -5407,6 +5407,86 @@ describe("editing a draft comment", () => {
     await vi.waitFor(() => expect(screen.queryByRole("form", { name: "Edit draft comment" })).toBeNull());
   });
 
+  it("keeps the edit when a refresh removes the draft's thread", async () => {
+    const number = nextNumber();
+    const { files } = await shownView(
+      ready(rows.length, {
+        threads: [draftAt("T1", "PRRC_1")],
+        pending_review: true,
+      }),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      number,
+    );
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    await fireEvent.click(editButtonIn(draftBox())!);
+    await fireEvent.input(box(), { target: { value: "My edit" } });
+
+    core.pullRequestFiles.mockResolvedValue(ok(ready(rows.length, { threads: [] })));
+    await files.ask();
+    await vi.waitFor(() => expect(screen.getByRole("form", { name: "Edit draft comment" })).toBeTruthy());
+    expect(
+      screen.getByText(
+        "This draft is no longer in your Pending review. Your edit is kept; reopen the PR to see your drafts.",
+      ),
+    ).toBeTruthy();
+    expect(box().value).toBe("My edit");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await vi.waitFor(() => expect(screen.queryByRole("form", { name: "Edit draft comment" })).toBeNull());
+  });
+
+  it("shows one composer when a refresh shifts the edited draft to another comment", async () => {
+    const number = nextNumber();
+    const first = reviewComment({ body: "First comment", body_html: "<p>First comment</p>" });
+    const draft = draftAt("T1", "PRRC_1", "Old draft").comments[0]!;
+    const last = reviewComment({
+      id: 92,
+      author: "octocat",
+      body: "Last comment",
+      body_html: "<p>Last comment</p>",
+    });
+    const { files } = await shownView(
+      ready(rows.length, {
+        threads: [{ ...diffThread("T1", 4), comments: [first, draft] }],
+        pending_review: true,
+      }),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      number,
+    );
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    const here = draftBox();
+    await fireEvent.click(editButtonIn(here)!);
+    await vi.waitFor(() => expect(files.editDraft?.where).toEqual({ thread: "T1", at: 1 }));
+
+    core.pullRequestFiles.mockResolvedValue(
+      ok(
+        ready(rows.length, {
+          threads: [{ ...diffThread("T1", 4), comments: [draft, last] }],
+          pending_review: true,
+        }),
+      ),
+    );
+    await files.ask();
+    await vi.waitFor(() => {
+      expect(screen.getAllByRole("form", { name: "Edit draft comment" })).toHaveLength(1);
+    });
+    const articles = [...draftBox("Last comment").querySelectorAll("article")];
+    expect(within(articles[0]!).getByRole("form", { name: "Edit draft comment" })).toBeTruthy();
+    expect(within(articles[1]!).queryByRole("form", { name: "Edit draft comment" })).toBeNull();
+  });
+
   it("shows a refused edit with Try again and keeps its text", async () => {
     const update = vi.mocked(updateReviewComment);
     update.mockResolvedValueOnce(refused("GitHub said: Validation failed"));

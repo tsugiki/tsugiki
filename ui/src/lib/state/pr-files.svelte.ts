@@ -165,8 +165,9 @@ export const EXPAND = 20;
 /** Lines that show on either side of a line no hunk shows, under which a thread sits, as on GitHub. */
 export const AROUND = 3;
 
-/** A draft's body with GitHub's line endings and trailing spaces, as the core compares them (#417). */
-const normalizedDraft = (text: string) =>
+/** A draft's body with GitHub's line endings and trailing spaces, as the core compares them (#417), following
+ * the shared cases in `testing/markdown-normalization.json`. */
+export const normalizedDraft = (text: string) =>
   text
     .replaceAll("\r\n", "\n")
     .replaceAll("\r", "\n")
@@ -1152,6 +1153,18 @@ export class PrFilesState {
   /** Closes the edit composer, keeping its Unsent text. */
   closeEdit() {
     this.editDraft = undefined;
+  }
+
+  /** The open draft edit when no shown thread holds its place, so the tab renders it itself (#417). */
+  get orphanEdit(): { draft: string; original: string } | undefined {
+    const edit = this.editDraft;
+    if (edit === undefined) return undefined;
+    const shown = this.threads.some(
+      (thread) =>
+        thread.id === edit.where?.thread ||
+        thread.comments.some((comment) => comment.submission === "pending" && comment.draft === edit.draft),
+    );
+    return shown ? undefined : edit;
   }
 
   /** Saving draft `draft`'s edit from `original` is unsafe once GitHub's draft is gone, is no longer

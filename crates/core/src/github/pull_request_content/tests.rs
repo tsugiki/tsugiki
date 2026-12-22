@@ -17,6 +17,18 @@ use crate::github::{Reply, Unreachable};
 use crate::login::Login;
 use crate::testing::{cpython, moment};
 
+/// The shared Markdown normalization cases agree with `normalized_markdown` (#417).
+#[test]
+fn markdown_normalization_matches_the_shared_cases() {
+    let cases: Vec<(String, String)> = serde_json::from_str(include_str!(
+        "../../../../../ui/src/lib/testing/markdown-normalization.json"
+    ))
+    .unwrap();
+    for (text, expected) in cases {
+        assert_eq!(normalized_markdown(&text), expected, "{text:?}");
+    }
+}
+
 /// A Review as GitHub answers with it.
 fn review(id: &str, state: &str, at: &str, body_html: &str) -> Value {
     json!({

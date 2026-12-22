@@ -2,8 +2,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/sv
 import { tick } from "svelte";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  discardReview,
   saveUnsentText,
   submitReview,
+  type DiscardReviewInput,
   type SavedUnsent,
   type SubmitReviewInput,
 } from "$lib/state/item-write";
@@ -20,12 +22,14 @@ import { pendingDraft as draft } from "$lib/testing/fixtures";
 import SubmitReview from "./SubmitReview.svelte";
 
 vi.mock("$lib/state/item-write", () => ({
+  discardReview: vi.fn(),
   saveUnsentText: vi.fn(),
   submitReview: vi.fn(),
 }));
 
 const save = vi.mocked(saveUnsentText);
 const submit = vi.mocked(submitReview);
+const discard = vi.mocked(discardReview);
 
 const ONLINE: RepositoryState = { read_only: [], connection: "online" };
 const OFFLINE: RepositoryState = { read_only: [], connection: "offline" };
@@ -84,6 +88,7 @@ const shown = (
 const summary = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Summary" });
 const radio = (name: string) => screen.getByRole<HTMLInputElement>("radio", { name });
 const button = () => screen.getByRole<HTMLButtonElement>("button", { name: "Submit review" });
+const discardButton = () => screen.getByRole<HTMLButtonElement>("button", { name: "Discard review" });
 const why = () => document.querySelector(".why")?.textContent ?? null;
 
 beforeEach(() => {
@@ -91,6 +96,8 @@ beforeEach(() => {
   save.mockResolvedValue({ status: "ok", data: null });
   submit.mockReset();
   submit.mockResolvedValue({ status: "ok", data: SUBMITTED_AT });
+  discard.mockReset();
+  discard.mockResolvedValue({ status: "ok", data: null });
 });
 
 afterEach(() => {
@@ -401,4 +408,133 @@ it("shows the byte counter near GitHub's limit and blocks an oversized summary",
   expect([button().disabled, box.readOnly]).toEqual([true, false]);
   await fireEvent.blur(box);
   expect(save).toHaveBeenCalledWith(submitKey(pr.number), "a".repeat(262_145), 2);
+});
+
+it("shows Discard review only while a Pending review is open", () => {
+  shown({ pending_review: null });
+  expect(screen.queryByRole("button", { name: "Discard review" })).toBeNull();
+  cleanup();
+
+  shown({ view: "none" });
+  expect(screen.queryByRole("button", { name: "Discard review" })).toBeNull();
+  cleanup();
+
+  shown({ pending_review: pendingReview([]) });
+  expect(screen.getByRole("button", { name: "Discard review" })).toBeTruthy();
+});
+
+it("asks before discarding, then sends the exact review it showed", async () => {
+  const pr = shown({ pending_review: pendingReview([draft(), draft()]) });
+  await fireEvent.click(screen.getByRole("button", { name: "Discard review" }));
+
+  expect(discard).not.toHaveBeenCalled();
+  expect(
+    screen.getByText("Discard this Pending review and its 2 drafts? GitHub keeps no copy."),
+  ).toBeTruthy();
+  await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("button", { name: "Discard" })).toBeNull();
+  expect(discard).not.toHaveBeenCalled();
+
+  await fireEvent.click(screen.getByRole("button", { name: "Discard review" }));
+  await fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+
+  expect(discard).toHaveBeenCalledExactlyOnceWith(
+    { repository: "python/cpython", number: pr.number, review: "PRR_1" },
+    expect.any(Function),
+  );
+});
+
+it("targets the review the confirmation showed when a refresh replaces it", async () => {
+  const number = nextNumber;
+  nextNumber += 1;
+  const pr = (id: string) =>
+    ({
+      number,
+      view: {
+        state: "OPEN",
+        pending_review: { id, drafts: [] },
+        own: false,
+        unsent_submit: null,
+      },
+      submitUnsent: undefined,
+      noteSubmitUnsent: vi.fn(),
+    }) as unknown as PrViewState;
+  const { rerender } = render(SubmitReview, {
+    pr: pr("PRR_first"),
+    repository: "python/cpython",
+    repositoryState: ONLINE,
+  });
+  await fireEvent.click(screen.getByRole("button", { name: "Discard review" }));
+  expect(screen.getByText("Discard this Pending review? GitHub keeps no copy.")).toBeTruthy();
+  await rerender({
+    pr: pr("PRR_replacement"),
+    repository: "python/cpython",
+    repositoryState: ONLINE,
+  });
+  await fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+
+  expect(discard.mock.calls[0]?.[0]).toEqual({
+    repository: "python/cpython",
+    number,
+    review: "PRR_first",
+  });
+});
+
+it("keeps Discard unavailable while it checks and keeps the PR's summary", async () => {
+  const answer = Promise.withResolvers<Awaited<ReturnType<typeof discardReview>>>();
+  let checking: (() => void) | undefined;
+  discard.mockImplementationOnce((_input: DiscardReviewInput, onChecking: () => void) => {
+    checking = onChecking;
+    return answer.promise;
+  });
+  shown();
+  await fireEvent.input(summary(), { target: { value: "Keep me" } });
+  await fireEvent.click(screen.getByRole("button", { name: "Discard review" }));
+  await fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+
+  expect(screen.getByRole("status").textContent).toBe("Discarding…");
+  expect(discardButton().disabled).toBe(true);
+  checking?.();
+  await tick();
+  expect(screen.getByRole("status").textContent).toBe("Checking with GitHub…");
+  expect(discardButton().disabled).toBe(true);
+  expect(summary().value).toBe("Keep me");
+
+  answer.resolve({ status: "ok", data: null });
+  await waitFor(() => {
+    expect(discardButton().disabled).toBe(false);
+  });
+  expect(summary().value).toBe("Keep me");
+});
+
+it("shows why a discard was not confirmed and keeps the review open", async () => {
+  discard.mockResolvedValueOnce({
+    status: "error",
+    error: {
+      kind: "write_refused",
+      message: "GitHub still has your Pending review. Discard was not confirmed.",
+    },
+  });
+  shown();
+  await fireEvent.click(screen.getByRole("button", { name: "Discard review" }));
+  await fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+
+  expect((await screen.findByRole("alert")).textContent?.trim()).toBe(
+    "GitHub still has your Pending review. Discard was not confirmed.",
+  );
+  expect(discardButton().disabled).toBe(false);
+});
+
+it("keeps Discard review off with no review ID, offline, or on a Read-only Repository", () => {
+  shown({ pending_review: pendingReview([], null) });
+  const unread = discardButton();
+  expect([unread.disabled, unread.title]).toEqual([true, UNREAD_PENDING_REASON]);
+  cleanup();
+
+  shown({ repositoryState: OFFLINE });
+  expect(discardButton().disabled).toBe(true);
+  cleanup();
+
+  shown({ repositoryState: { read_only: ["token"], connection: "online" } });
+  expect(screen.queryByRole("button", { name: "Discard review" })).toBeNull();
 });

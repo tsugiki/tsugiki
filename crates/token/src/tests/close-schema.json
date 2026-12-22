@@ -43,6 +43,8 @@
     "body": "String!"
   },
   "addReviewThreadReplyPayload": { "comment": "PullRequestReviewComment" },
+  "deletePullRequestReviewInput": { "pullRequestReviewId": "ID!" },
+  "deletePullRequestReviewPayload": { "pullRequestReview": "PullRequestReview" },
   "deleteReviewCommentInput": { "id": "ID!" },
   "deleteReviewCommentPayload": {
     "pullRequestReviewComment": "PullRequestReviewComment",

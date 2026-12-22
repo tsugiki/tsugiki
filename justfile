@@ -209,6 +209,10 @@ record-review-threads:
 record-submit-review:
     npm run record -- submit-review
 
+# Record a Discard of the fixture PR's Pending review
+record-discard-review:
+    npm run record -- discard-review
+
 # Write one draft thread on the dedicated test PR, read it back in the Pending review and delete it
 check-write:
     npm run check-write

@@ -97,6 +97,10 @@ pub enum ToItem {
         event: SubmitEvent,
         body: Option<String>,
     },
+    /// Deletes Pending review `review` and its drafts (#416).
+    DeleteReview {
+        review: NodeId,
+    },
     /// Deletes review comment `comment`, such as a draft in the user's Pending review.
     DeleteReviewComment {
         comment: NodeId,
@@ -148,6 +152,7 @@ impl ToItem {
                 event: submit_event(event),
                 body,
             },
+            Self::DeleteReview { review } => Write::DeletePullRequestReview { review },
             Self::DeleteReviewComment { comment } => {
                 Write::DeletePullRequestReviewComment { comment }
             }

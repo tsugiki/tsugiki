@@ -136,7 +136,7 @@ pub(super) fn seeded_pr_named(
     (folders, folder)
 }
 
-fn submitted_review(threads: Vec<ThreadLine>) -> Review {
+pub(super) fn submitted_review(threads: Vec<ThreadLine>) -> Review {
     Review {
         id: None,
         author: Some(Login::new("some-reviewer")),
@@ -2978,10 +2978,7 @@ fn a_reply_reports_a_started_review_the_store_cannot_save() {
     let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
     let place = reply_place(THREAD);
     draft_reply(&folders, THREAD, "Thanks", 1);
-    let store = Store::open(&folders.database()).unwrap();
-    crate::store::testing::refuse_pending_reviews(&store);
-    store.close();
-    let (session, changes, asked) = write_session(
+    let (session, changes, asked) = write_session_refusing_pending_reviews(
         folders,
         vec![signed_in(), started_review_answer("PRR_started", "PENDING")],
     );
@@ -3037,10 +3034,7 @@ fn a_reply_reports_a_stale_review_the_store_cannot_clear() {
     let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
     let place = reply_place(THREAD);
     draft_reply(&folders, THREAD, "Thanks", 1);
-    let store = Store::open(&folders.database()).unwrap();
-    crate::store::testing::refuse_pending_reviews(&store);
-    store.close();
-    let (session, changes, asked) = write_session(
+    let (session, changes, asked) = write_session_refusing_pending_reviews(
         folders,
         vec![
             signed_in(),

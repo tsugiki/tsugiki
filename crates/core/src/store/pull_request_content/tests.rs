@@ -2336,3 +2336,143 @@ fn a_submitted_save_for_a_review_the_store_no_longer_holds_keeps_the_replacement
     );
     db.close();
 }
+
+#[test]
+fn a_discarded_save_clears_its_drafts_and_advances_last_seen() {
+    let db = OpenStore::new("discarded-save");
+    let draft = returned_thread("PRRT_draft", Submission::Pending);
+    let mut existing = returned_thread("PRRT_1", Submission::Submitted);
+    existing
+        .comments
+        .push(returned_comment(92, Submission::Pending, "A reply"));
+    let mut content = with_threads(vec![existing], vec![draft]);
+    content.pending_review_id = Some(NodeId::new("PRR_pending".to_owned()));
+    db.store
+        .save_pull_request_content(&cpython(), 1, (content, at_second(0)))
+        .unwrap();
+    db.store
+        .mark_seen(
+            &cpython(),
+            crate::store::Seeing {
+                numbers: vec![1],
+                up_to: Some(at_second(10)),
+                findings: vec![],
+            },
+        )
+        .unwrap();
+    db.store
+        .mark_unseen(&cpython(), crate::store::Flagging::on(1), at_second(20))
+        .unwrap();
+
+    db.store
+        .save_discarded_review(
+            (&cpython(), 1),
+            &NodeId::new("PRR_pending".to_owned()),
+            at_second(40),
+        )
+        .unwrap();
+
+    let read = db
+        .reader
+        .pull_request_content(&cpython(), 1)
+        .unwrap()
+        .unwrap();
+    assert!(read.pending.is_empty(), "the pending draft thread left");
+    assert!(read.pending_review_id.is_none(), "the review ID cleared");
+    let held = read
+        .reviews
+        .iter()
+        .flat_map(|review| &review.threads)
+        .find(|thread| thread.id == ThreadId::new("PRRT_1"))
+        .expect("the existing thread");
+    assert_eq!(
+        held.comments
+            .iter()
+            .map(|comment| comment.submission)
+            .collect::<Vec<_>>(),
+        [Submission::Submitted],
+        "the pending reply left"
+    );
+    let activity = db.reader.work_facts(&cpython()).unwrap().activity;
+    assert_eq!(
+        (
+            activity.last_seen.get(&1),
+            activity.marked_unseen.contains_key(&1)
+        ),
+        (Some(&at_second(40)), false)
+    );
+    db.close();
+}
+
+#[test]
+fn a_discarded_save_without_the_conversation_is_a_conflict() {
+    let db = OpenStore::new("discarded-no-content");
+
+    let problem = db
+        .store
+        .save_discarded_review(
+            (&cpython(), 1),
+            &NodeId::new("PRR_pending".to_owned()),
+            at_second(40),
+        )
+        .unwrap_err();
+
+    assert_eq!(problem.kind, crate::error::ErrorKind::Conflict);
+    assert_eq!(
+        problem.message,
+        "Tsugiki no longer holds this PR's Conversation. Open the PR again to read it."
+    );
+    db.close();
+}
+
+#[test]
+fn a_discarded_save_for_a_review_the_store_no_longer_holds_keeps_the_replacements_drafts() {
+    let db = OpenStore::new("discarded-replaced");
+    let draft = returned_thread("PRRT_replacement", Submission::Pending);
+    let mut existing = returned_thread("PRRT_1", Submission::Submitted);
+    existing.comments.push(returned_comment(
+        92,
+        Submission::Pending,
+        "A replacement reply",
+    ));
+    let mut content = with_threads(vec![existing], vec![draft]);
+    content.pending_review_id = Some(NodeId::new("PRR_replacement".to_owned()));
+    db.store
+        .save_pull_request_content(&cpython(), 1, (content, at_second(0)))
+        .unwrap();
+
+    db.store
+        .save_discarded_review(
+            (&cpython(), 1),
+            &NodeId::new("PRR_earlier".to_owned()),
+            at_second(40),
+        )
+        .unwrap();
+
+    let read = db
+        .reader
+        .pull_request_content(&cpython(), 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        read.pending_review_id.as_ref().map(NodeId::as_str),
+        Some("PRR_replacement"),
+        "the replacement Pending review stays open"
+    );
+    assert_eq!(read.pending.len(), 1);
+    assert_eq!(read.pending[0].comments[0].submission, Submission::Pending);
+    let held = read
+        .reviews
+        .iter()
+        .flat_map(|review| &review.threads)
+        .find(|thread| thread.id == ThreadId::new("PRRT_1"))
+        .expect("the existing thread");
+    assert_eq!(
+        held.comments[1].submission,
+        Submission::Pending,
+        "the replacement's pending reply stays pending"
+    );
+    let activity = db.reader.work_facts(&cpython()).unwrap().activity;
+    assert_eq!(activity.last_seen.get(&1), Some(&at_second(40)));
+    db.close();
+}

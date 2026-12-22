@@ -66,6 +66,11 @@ fn main() {
         println!("Recorded to {}", fixtures.display());
         return;
     }
+    if writes.as_deref() == Some("discard-review") {
+        record_discard_review(&fixtures, &scout);
+        println!("Recorded to {}", fixtures.display());
+        return;
+    }
     if matches!(
         writes.as_deref(),
         Some("conversation-comment" | "thread-resolution" | "file-viewed")
@@ -249,6 +254,33 @@ fn record_submit_review(fixtures: &Path, scout: &GitHub) {
                     problem.message
                 );
             }
+        }
+    }
+}
+
+/// Records a Discard of the fixture PR's Pending review (#416). The maintainer starts a Pending
+/// review on github.com first.
+fn record_discard_review(fixtures: &Path, scout: &GitHub) {
+    let viewer = scout.viewer().expect("ask GitHub who the user is");
+    let recorder = Recorder::writes_only(
+        Box::new(Https::new()),
+        fixtures.join("pr-1173").join("discard-review"),
+        viewer.login.as_str(),
+    );
+    let github = GitHub::new(
+        Box::new(recorder),
+        read_token(TokenFrom::LIVE).expect("read the token"),
+    );
+    let scratch = tsugiki_test_git::temp_path("scratchpad/record-discard-review");
+    std::fs::create_dir_all(&scratch).expect("create the recording scratch folder");
+    match tsugiki_core::session::write::record_fixture_discard(&github, &scratch.join("tsugiki.db"))
+    {
+        Ok(()) => println!("Recorded discard-review"),
+        Err(problem) => {
+            println!(
+                "Skipped discard-review: {}. Start a Pending review on the fixture PR first.",
+                problem.message
+            );
         }
     }
 }

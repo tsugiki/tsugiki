@@ -1486,6 +1486,7 @@ pub fn specta_builder<R: tauri::Runtime>() -> Builder<R> {
             slow_commands::post_review_thread,
             slow_commands::reply_to_review_thread,
             slow_commands::submit_review,
+            slow_commands::discard_review,
             slow_commands::close_on_github,
             slow_commands::set_thread_resolution,
             slow_commands::set_file_viewed,

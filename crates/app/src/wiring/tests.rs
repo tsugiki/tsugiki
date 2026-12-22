@@ -614,6 +614,20 @@ fn a_submit_goes_to_the_session_and_back_with_its_error() {
 }
 
 #[test]
+fn a_discard_goes_to_the_session_and_back_with_its_error() {
+    let (folders, _root) = temp_folders("wired-discard");
+    let wired = Wired::start(Ok(folders), no_network());
+
+    let discard = wired.ask(
+        "discard_review",
+        json!({ "input": {"repository": CPYTHON, "number": 12, "review": "PRR_1"}, "checking": "__CHANNEL__:11" }),
+    );
+    drop(wired.stop());
+
+    assert_eq!(discard.unwrap_err()["kind"], "conflict");
+}
+
+#[test]
 fn a_thread_resolution_goes_to_the_session_and_back_with_its_error() {
     let (folders, _root) = temp_folders("wired-thread-resolution");
     let wired = Wired::start(Ok(folders), no_network());

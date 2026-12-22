@@ -23,8 +23,8 @@ use crate::github::in_flight::Asking;
 use crate::github::issue_content::{ADDED_COMMENT, AddedComment};
 use crate::github::pull_request_content::{
     ADDED_REVIEW_REPLY, ADDED_REVIEW_THREAD, AddedReviewReplyAnswer, AddedReviewThreadAnswer,
-    FILE_VIEWED, STARTED_REVIEW, StartedReviewAnswer, SubmittedReviewAnswer, THREAD_STATE,
-    ThreadAnswer, ViewedAnswer, submitted_pr_fragment,
+    DELETED_REVIEW, DeletedReviewAnswer, FILE_VIEWED, STARTED_REVIEW, StartedReviewAnswer,
+    SubmittedReviewAnswer, THREAD_STATE, ThreadAnswer, ViewedAnswer, submitted_pr_fragment,
 };
 use crate::github::{GitHub, IssueCloseReason, Selection, ToItem, WriteError};
 use crate::latest::LatestReader;
@@ -180,6 +180,7 @@ fn reject_closed(
         | ToItem::MarkFileAsViewed { .. }
         | ToItem::UnmarkFileAsViewed { .. }
         | ToItem::SubmitReview { .. }
+        | ToItem::DeleteReview { .. }
         | ToItem::DeleteReviewComment { .. } => return Ok(()),
         ToItem::CloseIssue(_) => CloseTargetKind::Issue,
         ToItem::ClosePullRequest => CloseTargetKind::PullRequest,
@@ -510,6 +511,41 @@ pub(super) fn submit_review(
         })
 }
 
+/// Sends a delete of Pending review `review` on `item` (#416). An answer that doesn't confirm the deletion
+/// is unconfirmed, so the caller reads the exact review back.
+pub(super) fn discard_review(
+    env: &mut WriteEnv<'_>,
+    (item, review): (&Item, &NodeId),
+    mut on_refused: impl FnMut(&mut StatusBoard, &Error),
+) -> Result<(), SendFailure> {
+    let item_write = ItemWrite {
+        repository: item.repository.clone(),
+        number: item.number,
+        write: ToItem::DeleteReview {
+            review: review.clone(),
+        },
+        selection: DELETED_REVIEW,
+    };
+    let asked = Asking::Discard {
+        repository: item.repository.clone(),
+        number: item.number,
+    };
+    let sent = env.github.asking(asked, || {
+        send_with::<DeletedReviewAnswer>(env, item_write, |_, _| Ok(()), &mut on_refused)
+    })?;
+    let unconfirmed = SendFailure::Unconfirmed {
+        subject: sent.subject,
+        began: sent.began,
+    };
+    sent.answer.deleted(review).map_err(|problem| {
+        log::warn!(
+            "GitHub's DeletePullRequestReview answer confirmed nothing: {}",
+            problem.message
+        );
+        unconfirmed
+    })
+}
+
 pub(super) fn resolve_close(
     env: &WriteEnv<'_>,
     (item, action): (&Item, CloseAction),
@@ -768,6 +804,26 @@ pub(super) fn save_submitted(
                 ErrorKind::WriteOutcomeUnknown,
                 &format!(
                     "GitHub accepted the Submit, but Tsugiki couldn't save it. {}",
+                    problem.message
+                ),
+            )
+        })
+}
+
+/// Saves a confirmed discard of Pending review `review` and advances Last seen to `seen_at` (#416).
+pub(super) fn save_discarded(
+    store: &Store,
+    item: &Item,
+    review: &NodeId,
+    seen_at: OffsetDateTime,
+) -> Result<(), Error> {
+    store
+        .save_discarded_review((&item.repository, item.number), review, seen_at)
+        .map_err(|problem| {
+            Error::new(
+                ErrorKind::WriteOutcomeUnknown,
+                &format!(
+                    "GitHub deleted the review, but Tsugiki couldn't save it. {}",
                     problem.message
                 ),
             )
@@ -1195,6 +1251,46 @@ pub fn record_fixture_submit(
             (&place, None, OffsetDateTime::now_utc()),
         )
         .map(|_| ())
+    });
+    open.close();
+    store.close();
+    result
+}
+
+/// Records a Discard of the fixture PR's Pending review through the live write path (#416). The
+/// maintainer starts a Pending review on github.com first, as `record-submit-review` needs.
+#[cfg(any(test, feature = "testing"))]
+pub fn record_fixture_discard(github: &GitHub, path: &std::path::Path) -> Result<(), Error> {
+    const FIXTURE_PR: u32 = 1173;
+    let repository = RepositoryName::parse("tsugiki/tsugiki")?;
+    let item = Item {
+        repository,
+        number: FIXTURE_PR,
+    };
+    let read = github.pull_request_content(&item.repository, item.number)?;
+    let store = Store::open(path)?;
+    let (to_open, reader) = crate::store::reader();
+    let open = to_open.open(path)?;
+    let settings = crate::testing::listed(Vec::new());
+    let mut board = StatusBoard::quiet();
+    let saved = store
+        .save_pull_request_read(
+            &item.repository,
+            item.number,
+            (read.content, read.updated_at, read.merge),
+        )
+        .map(|_| ());
+    let result = saved.and_then(|()| {
+        let review = pending_review_id(&reader, &item)?;
+        let mut env = WriteEnv {
+            github,
+            settings: &settings,
+            store: &store,
+            reader: &reader,
+            board: &mut board,
+        };
+        discard_review(&mut env, (&item, &review), |_, _| {}).map_err(SendFailure::problem)?;
+        save_discarded(&store, &item, &review, OffsetDateTime::now_utc())
     });
     open.close();
     store.close();

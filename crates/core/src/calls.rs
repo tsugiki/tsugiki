@@ -632,6 +632,18 @@ impl Calls {
         )
     }
 
+    /// Discards the Pending review `review` the user saw on PR `item`, and waits until the Store has kept
+    /// GitHub's answer (#416).
+    pub fn discard_review(
+        &self,
+        item: (RepositoryName, u32),
+        (review, submitted_at): (NodeId, SubmittedAt),
+        checking: Option<Box<dyn FnOnce() + Send>>,
+    ) -> Result<(), Error> {
+        self.fetching
+            .discard_review(item, (review, submitted_at.at()), checking)
+    }
+
     /// Closes an Issue or PR and waits until the Store has kept GitHub's answer.
     pub fn close_on_github(
         &self,

@@ -726,6 +726,37 @@ fn review_thread_mutations_use_githubs_schema() {
 }
 
 #[test]
+fn delete_review_mutation_uses_githubs_schema() {
+    let schema: Value = serde_json::from_str(include_str!("tests/close-schema.json")).unwrap();
+    let review = NodeId::new("PRR_1".to_owned());
+    let write = Write::DeletePullRequestReview {
+        review: review.clone(),
+    };
+    assert_eq!(write.operation(), "DeletePullRequestReview");
+    assert_eq!(
+        write.variables(),
+        serde_json::json!({ "input": { "pullRequestReviewId": review } })
+    );
+    assert_eq!(
+        schema["deletePullRequestReviewInput"]["pullRequestReviewId"],
+        "ID!"
+    );
+    assert_eq!(
+        schema["deletePullRequestReviewPayload"]["pullRequestReview"],
+        "PullRequestReview"
+    );
+    let selection = Selection {
+        payload: "{ pullRequestReview { id } }",
+        fragments: "",
+    };
+    assert_eq!(
+        write.query(selection).unwrap(),
+        "mutation DeletePullRequestReview($input: DeletePullRequestReviewInput!) \
+         { deletePullRequestReview(input: $input) { pullRequestReview { id } } }"
+    );
+}
+
+#[test]
 fn delete_review_comment_mutation_uses_githubs_schema() {
     let schema: Value = serde_json::from_str(include_str!("tests/close-schema.json")).unwrap();
     let comment = NodeId::new("PRRC_1".to_owned());

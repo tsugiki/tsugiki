@@ -130,6 +130,10 @@ pub(crate) enum WriteAction {
         body: Option<String>,
         revision: Option<UnsentRevision>,
     },
+    /// A delete of the Pending review `review` the user saw (#416).
+    Discard {
+        review: NodeId,
+    },
 }
 
 /// Sends a write to an Issue or PR and replies after the Store commits it.
@@ -1023,6 +1027,16 @@ impl Fetching {
             ),
             checking,
         )
+    }
+
+    /// Discards the Pending review `review` the user saw on PR `item` (#416).
+    pub(crate) fn discard_review(
+        &self,
+        item: (RepositoryName, u32),
+        (review, sent_at): (NodeId, OffsetDateTime),
+        checking: Option<Box<dyn FnOnce() + Send>>,
+    ) -> Result<(), Error> {
+        self.write_item(item, (WriteAction::Discard { review }, sent_at), checking)
     }
 
     pub(crate) fn write_item(

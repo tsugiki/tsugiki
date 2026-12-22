@@ -2,6 +2,7 @@ import {
   commands,
   type CloseAction,
   type CloseInput_Deserialize as CloseInput,
+  type DiscardReviewInput,
   type Error_Serialize,
   type FileViewedInput,
   type ReviewThreadInput_Deserialize as ReviewThreadInput,
@@ -22,6 +23,7 @@ import { ask } from "./answer";
 
 export type {
   CloseAction,
+  DiscardReviewInput,
   FileViewedInput,
   ReviewThreadInput,
   ReviewThreadReplyInput,
@@ -80,6 +82,12 @@ export function replyToReviewThread(input: ReviewThreadReplyInput, onChecking: (
  * waits (#402, #415). */
 export function submitReview(input: SubmitReviewInput, onChecking: () => void) {
   return withWriteCheck((checking) => commands.submitReview(input, checking), onChecking);
+}
+
+/** Discards the Pending review the confirmation showed, keeping the checking callback informed while a
+ * read-back waits (#416). */
+export function discardReview(input: DiscardReviewInput, onChecking: () => void) {
+  return withWriteCheck((checking) => commands.discardReview(input, checking), onChecking);
 }
 
 /** Resolves or unresolves a review thread while keeping the checking callback informed. */

@@ -12,6 +12,7 @@ use crate::facts::patch_ids::{CantCheck, CommitPatches, FilePatch, PatchId, Patc
 use crate::facts::patch_ids::{LastCheck, ReviewFacts, UncheckedCommit};
 use crate::facts::pull_request_content::{PullRequestContent, Review};
 use crate::facts::pull_requests::{PullRequestFacts, ReviewState};
+use crate::facts::unsent::{UnsentKey, UnsentPlace, UnsentRevision};
 use crate::fetching::testing::QUEUED;
 use crate::fetching::{Fetched, NoHead, ScreenMove};
 use crate::filters::{Filter, FilterQuery, OnWorkbench};
@@ -65,6 +66,7 @@ use tsugiki_token::testing::NO_GH;
 
 mod close;
 mod comment;
+mod discard;
 mod held;
 mod in_flight;
 mod no_token;
@@ -215,6 +217,17 @@ fn write_session(
     (session, changes, asked)
 }
 
+/// Starts a write session whose Store refuses each Pending review ID update, as a full disk would.
+fn write_session_refusing_pending_reviews(
+    folders: Folders,
+    replies: Vec<Result<Reply, Unreachable>>,
+) -> (Session, Receiver<Change>, Receiver<(String, Value)>) {
+    let store = Store::open(&folders.database()).unwrap();
+    crate::store::testing::refuse_pending_reviews(&store);
+    store.close();
+    write_session(folders, replies)
+}
+
 /// A stalled write's session, its changes, the send's handle and the checking callback's receiver.
 struct StalledWrite {
     session: Session,
@@ -271,6 +284,41 @@ fn stop_after_checking(
     waiting.recv_timeout(Duration::from_secs(5)).unwrap();
     session.stop(PLENTY);
     send.join().unwrap().unwrap_err()
+}
+
+/// A session whose write lost its reply and whose read-back then got a 503, with what GitHub was asked
+/// and the checking callback's receiver.
+struct RefusedReadBackWrite {
+    session: Session,
+    asked: Receiver<(String, Value)>,
+    waiting: Receiver<()>,
+    changes: Receiver<Change>,
+    send: std::thread::JoinHandle<Result<(), Error>>,
+}
+
+/// Starts a session over `folders`, spawns `send` on its fetching handle after the first reply is lost
+/// and the read-back gets a 503, and gives the session with its channels and send handle.
+fn refused_read_back_write(
+    folders: Folders,
+    send: impl FnOnce(crate::fetching::Fetching, Sender<()>) -> Result<(), Error> + Send + 'static,
+) -> RefusedReadBackWrite {
+    let (script, asked) = Scripted::new(vec![
+        signed_in(),
+        Err(Unreachable::WriteOutcomeUnknown),
+        replied(503, "Unavailable"),
+    ]);
+    let (board, changes) = changes_board();
+    let session = Session::start(board, Ok(folders), reaching(access(script)), HOURLY);
+    let fetching = session.fetching();
+    let (checking, waiting) = mpsc::channel();
+    let send = std::thread::spawn(move || send(fetching, checking));
+    RefusedReadBackWrite {
+        session,
+        asked,
+        waiting,
+        changes,
+        send,
+    }
 }
 
 /// Starts a session with no token to reach GitHub, and gives it, its changes and what GitHub was asked.
@@ -334,6 +382,22 @@ fn assert_chosen_read_only_refused(problem: &Error, asked: &Receiver<(String, Va
         "Viewer"
     );
     assert!(asked.try_recv().is_err());
+}
+
+fn summary_place() -> UnsentPlace {
+    UnsentPlace::SubmitSummary { number: 8 }
+}
+
+fn draft_summary(folders: &Folders, body: &str, revision: i64) {
+    let store = Store::open(&folders.database()).unwrap();
+    let key = UnsentKey {
+        repository: gcmon(),
+        place: summary_place(),
+    };
+    store
+        .save_unsent_text(key, Some(body.to_owned()), UnsentRevision::new(revision))
+        .unwrap();
+    store.close();
 }
 
 fn seed_write_marks(

@@ -10,7 +10,7 @@ use super::*;
 use crate::facts::pull_request_content::Submission;
 use crate::facts::pull_requests::{LatestReview, NodeId, ReviewDecision, SubmitEvent};
 use crate::facts::unsent::{
-    PendingCommentCheck, PendingWriteTarget, UnsentKey, UnsentPlace, UnsentRevision, UnsentState,
+    PendingCommentCheck, PendingWriteTarget, UnsentKey, UnsentRevision, UnsentState,
 };
 use crate::github::testing::{RATE_LIMIT, answer, erring, pr_node, pull_request_answer};
 use crate::github::{Reply, Unreachable};
@@ -21,23 +21,7 @@ const WAIT: Duration = Duration::from_secs(5);
 const PENDING: &str = "PRR_pending";
 const SUMMARY: &str = "Looks good overall.";
 
-fn summary_place() -> UnsentPlace {
-    UnsentPlace::SubmitSummary { number: 8 }
-}
-
-fn draft_summary(folders: &Folders, body: &str, revision: i64) {
-    let store = Store::open(&folders.database()).unwrap();
-    let key = UnsentKey {
-        repository: gcmon(),
-        place: summary_place(),
-    };
-    store
-        .save_unsent_text(key, Some(body.to_owned()), UnsentRevision::new(revision))
-        .unwrap();
-    store.close();
-}
-
-fn send_submit(
+pub(super) fn send_submit(
     session: &Session,
     event: SubmitEvent,
     (body, revision): (Option<&str>, Option<i64>),
@@ -454,7 +438,7 @@ fn read_back_review_answer(state: &str) -> Result<Reply, Unreachable> {
     read_back_review_answer_for(PENDING, state)
 }
 
-fn read_back_review_answer_for(review: &str, state: &str) -> Result<Reply, Unreachable> {
+pub(super) fn read_back_review_answer_for(review: &str, state: &str) -> Result<Reply, Unreachable> {
     read_back_review_answer_with(review, state, &[], &[("octocat", "APPROVED")])
 }
 
@@ -495,7 +479,7 @@ fn included_pull_request_with(latest_reviews: &[(&str, &str)], review_requests: 
     })
 }
 
-fn gone_review_answer() -> Result<Reply, Unreachable> {
+pub(super) fn gone_review_answer() -> Result<Reply, Unreachable> {
     answer(json!({ "node": Value::Null }), RATE_LIMIT)
 }
 
@@ -1225,17 +1209,13 @@ fn a_thread_write_is_refused_while_a_submit_reads_back() {
         start: None,
         head: CommitSha::parse("1111111111111111111111111111111111111111").unwrap(),
     };
-    let (script, asked) = Scripted::new(vec![
-        signed_in(),
-        Err(Unreachable::WriteOutcomeUnknown),
-        replied(503, "Unavailable"),
-    ]);
-    let (board, _changes) = changes_board();
-    let session = Session::start(board, Ok(folders), reaching(access(script)), HOURLY);
-    let fetching = session.fetching();
-    let (checking, waiting) = mpsc::channel();
-    let sent_at2 = sent_at;
-    let send = std::thread::spawn(move || {
+    let RefusedReadBackWrite {
+        session,
+        asked,
+        waiting,
+        changes: _changes,
+        send,
+    } = refused_read_back_write(folders, move |fetching, checking| {
         fetching.submit_review(
             (gcmon(), 8),
             (
@@ -1243,7 +1223,7 @@ fn a_thread_write_is_refused_while_a_submit_reads_back() {
                 SubmitEvent::Approve,
                 Some(SUMMARY.to_owned()),
                 Some(UnsentRevision::new(1)),
-                sent_at2,
+                sent_at,
             ),
             Some(Box::new(move || checking.send(()).unwrap())),
         )

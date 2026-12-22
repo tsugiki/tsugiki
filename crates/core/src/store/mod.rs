@@ -764,6 +764,33 @@ impl Store {
         }
     }
 
+    /// Keeps a confirmed discard of Pending review `review` on PR `number` (#416): when the cached
+    /// Conversation still holds that review, its drafts leave the Store and its kept ID clears, in one
+    /// transaction. A replacement Pending review stays open. Advances Last seen to `seen_at` while clearing
+    /// Marked unseen.
+    pub(crate) fn save_discarded_review(
+        &self,
+        (repository, number): (&RepositoryName, u32),
+        review: &NodeId,
+        seen_at: OffsetDateTime,
+    ) -> Result<(), Error> {
+        let (repository, review) = (repository.clone(), review.clone());
+        let save = move |connection: &mut Connection| {
+            pull_request_content::save_discarded(
+                connection,
+                (&repository, number),
+                &review,
+                seen_at,
+            )
+        };
+        let saved = self.call(save)?;
+        if saved.map_err(saying(CANT_WRITE))? {
+            Ok(())
+        } else {
+            Err(Error::new(ErrorKind::Conflict, NO_CONVERSATION))
+        }
+    }
+
     /// Keeps GitHub's state of review thread `state.id` of PR `number`, and advances Last seen to `seen_at`
     /// while clearing Marked unseen, in one transaction (#379, #399).
     pub(crate) fn save_thread_resolution(

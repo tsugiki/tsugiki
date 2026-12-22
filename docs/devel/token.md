@@ -67,4 +67,5 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   read, which the database keeps for that number in that Repository; before Tsugiki has read the item, the
   write fails unsent and asks the user to open it again.
 - Later tickets build on the mark. Settings › Account lists the Read-only Repositories, and the status bar's
-  Read-only opens it (#434). In the review screens, Submit review is disabled with the reason (#422).
+  Read-only opens it (#434). In the review screens, the Submit form gives way to "Change the token on the
+  Account page" (#415), and the other review controls follow (#422).

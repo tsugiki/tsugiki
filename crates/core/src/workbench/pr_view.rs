@@ -13,7 +13,9 @@ use crate::facts::pull_request_content::{
     Opening, PullRequestContent, Subject, Submission, ThreadCommentId, ThreadId, ThreadLine,
 };
 use crate::facts::pull_requests::{NodeId, PrTotals};
-use crate::facts::unsent::{SavedCommentClose, SavedReplyUnsent, SavedThreadUnsent, SavedUnsent};
+use crate::facts::unsent::{
+    SavedCommentClose, SavedReplyUnsent, SavedThreadUnsent, SavedUnsent, UnsentPlace,
+};
 use crate::repository_settings::RepositorySettings;
 use crate::store::{Snapshot, StoreReader};
 use crate::work::{Causes, Hiding, SharedReviews};
@@ -52,6 +54,10 @@ pub struct PrView {
     /// Persisted Unsent text or active uncertain check for each review thread reply composer of this PR
     /// (#409).
     pub unsent_replies: Vec<SavedReplyUnsent>,
+    /// Persisted Unsent text or active uncertain check for the Submit summary of this PR (#415).
+    pub unsent_submit: Option<SavedUnsent>,
+    /// Whether the PR is the viewer's own, so GitHub refuses Approve and Request changes on it (#415).
+    pub own: bool,
     /// Persisted follow-up close state from Comment and close after the comment was confirmed (#397).
     pub pending_close: Option<SavedCommentClose>,
 }
@@ -160,6 +166,7 @@ impl PrView {
                 snapshot.pull_request_checks(number)?,
                 snapshot.new_thread_unsent(number)?,
                 snapshot.reply_unsent(number)?,
+                snapshot.unsent_text(&UnsentPlace::SubmitSummary { number })?,
             ))
         };
         let Some(read) = ItemRead::read(reader, (repository, number), trees_of, more)? else {
@@ -170,9 +177,15 @@ impl PrView {
             links,
             unsent,
             pending_close,
-            more: (content, checks, unsent_threads, unsent_replies),
+            more: (content, checks, unsent_threads, unsent_replies, unsent_submit),
         } = read;
         let pr = facts.pull_requests.iter().find(|pr| pr.number == number);
+        let own = pr.is_some_and(|pr| {
+            facts
+                .viewer
+                .as_ref()
+                .is_some_and(|viewer| pr.author.as_ref() == Some(viewer))
+        });
         let head = pr.and_then(|pr| pr.head.clone());
         let totals = pr.and_then(|pr| pr.totals);
         let checks = checks.filter(|checks| Some(&checks.head) == head.as_ref());
@@ -215,6 +228,8 @@ impl PrView {
             unsent,
             unsent_threads,
             unsent_replies,
+            unsent_submit,
+            own,
             pending_close,
         }))
     }

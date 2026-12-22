@@ -118,18 +118,33 @@
   });
   /** Whether the rail shows: it opens beside the tabs, which come with the PR's view. */
   const railed = $derived(panes.railState.open && Boolean(pr.view));
-  /** Whether the PR's view last showed a Pending review, so the rail opens when one appears and closes when
-   * it goes, unless the PR holds Unsent text (#413). */
+  /** Whether the PR's view last showed a Pending review, and whether the rail waits for Unsent text to
+   * clear before it closes because the review went (#413, #415). */
   let hadPending = false;
+  let closing = false;
   $effect(() => {
     const view = pr.view;
     if (view == null) return;
     const hasPending = view.pending_review != null;
+    const hasUnsent = pr.hasUnsentText;
+    const open = panes.railState.open;
     untrack(() => {
-      if (hasPending === hadPending) return;
-      if (hasPending) panes.railState.openFor("review");
-      else if (panes.railState.open && !pr.hasUnsentText) panes.railState.close();
-      hadPending = hasPending;
+      if (closing && !open) closing = false;
+      if (hasPending !== hadPending) {
+        if (hasPending) {
+          panes.railState.openFor("review");
+          closing = false;
+        } else if (open && hasUnsent) {
+          closing = true;
+        } else if (open) {
+          panes.railState.close();
+        }
+        hadPending = hasPending;
+      }
+      if (closing && !hasUnsent && open) {
+        panes.railState.close();
+        closing = false;
+      }
     });
   });
   /** The Issue the crumb goes back to: the one the user opened the PR from, or else the first whose tree its
@@ -194,8 +209,8 @@
 <!-- The rail's Files tab: the tree of the PR's changed files (#604). -->
 {#snippet filesPane()}<RailFiles {pr} />{/snippet}
 
-<!-- The rail's Review tab: the drafts of the user's Pending review (#413). -->
-{#snippet reviewPane()}<RailReview {pr} />{/snippet}
+<!-- The rail's Review tab: the drafts of the user's Pending review and its Submit form (#413, #415). -->
+{#snippet reviewPane()}<RailReview {pr} {repository} {repositoryState} />{/snippet}
 
 <!-- The rail's Search tab, over the PR's code (#686). -->
 {#snippet searchPane()}<RailSearch {pr} />{/snippet}

@@ -1,7 +1,7 @@
 <!-- The shared form of a comment composer: the box, byte counter, status notes, send and Read-only actions.
-     The Conversation composer and the new-line composer (#404) both render it. -->
+     The Conversation composer, the new-line composer (#404) and the Submit form (#415) all render it. -->
 <script lang="ts">
-  import { onMount, untrack } from "svelte";
+  import { onMount, untrack, type Snippet } from "svelte";
   import { copyText, openOnGitHub } from "$lib/state/browser";
   import { composerView } from "$lib/state/composer-view";
   import type { RepositoryState } from "$lib/state/repository-state.svelte";
@@ -21,11 +21,18 @@
     keydown,
     note,
     uncertainStatus = false,
+    uncertainAsChecking = false,
+    offlineStatus = true,
+    label = "Comment",
+    rows = 4,
+    submitDisabled,
+    reason,
     actionLabel,
     pendingHint,
     onsend,
     oncancel,
     oncleared,
+    children,
   }: {
     draft: UnsentDraft;
     repository: string;
@@ -39,15 +46,24 @@
     keydown?: (event: KeyboardEvent) => void;
     note?: string | undefined;
     uncertainStatus?: boolean;
+    uncertainAsChecking?: boolean;
+    offlineStatus?: boolean;
+    label?: string;
+    rows?: number;
+    submitDisabled?: boolean | undefined;
+    reason?: string | undefined;
     actionLabel: string;
     pendingHint?: string | undefined;
     onsend: () => void;
     oncancel?: (() => void) | undefined;
     oncleared?: (() => void) | undefined;
+    children?: Snippet | undefined;
   } = $props();
 
   const uid = $props.id();
   const counterId = `${uid}-size`;
+  // A composer belongs to one item, so the item the Read-only fallback opens on GitHub stays fixed.
+  const target = untrack(() => ({ kind, number }));
   let box = $state<HTMLTextAreaElement>();
   let copying = $state(false);
   let fallbackProblem = $state<string>();
@@ -74,7 +90,7 @@
       copying = false;
       return;
     }
-    const openError = await openOnGitHub(repository, { kind, number });
+    const openError = await openOnGitHub(repository, target);
     if (openError !== undefined) {
       fallbackProblem = openError;
       copying = false;
@@ -114,11 +130,11 @@
       <p class="place">{place}</p>
     {/if}
     <label>
-      Comment
+      <span>{label}</span>
       <textarea
         bind:this={box}
         value={draft.body}
-        rows="4"
+        {rows}
         readonly={view.locked || view.readOnly}
         aria-invalid={view.tooLong}
         aria-describedby={view.size.kind === "under" ? undefined : counterId}
@@ -131,11 +147,12 @@
         }}
         onblur={() => void draft.flushSave()}></textarea>
     </label>
+    {@render children?.()}
     <div class="actions">
       <div class="notes">
         {#if view.status.kind === "sending"}
           <span role="status">Sending…</span>
-        {:else if view.status.kind === "checking"}
+        {:else if view.status.kind === "checking" || (uncertainAsChecking && view.status.kind === "uncertain")}
           <span role="status">May have been sent · checking when the connection is back</span>
         {:else if uncertainStatus && view.status.kind === "uncertain" && !view.readOnly}
           <span role="status">May have been sent · check the PR on GitHub</span>
@@ -148,9 +165,12 @@
           {:else if view.status.kind === "refused" || view.status.kind === "uncertain"}
             <WriteAlert status={view.status} />
           {/if}
-          {#if !view.readOnly && view.offline}
+          {#if offlineStatus && !view.readOnly && view.offline}
             <span role="status">Offline · send it once the connection is back</span>
           {/if}
+        {/if}
+        {#if reason !== undefined}
+          <p class="why">{reason}</p>
         {/if}
         {#if view.size.kind === "over"}
           <span id={counterId} class="size-error" role="alert">{view.size.message}</span>
@@ -168,7 +188,7 @@
           </div>
         {/if}
       {:else}
-        <button type="submit" disabled={view.cannotSend}>{actionLabel}</button>
+        <button type="submit" disabled={submitDisabled ?? view.cannotSend}>{actionLabel}</button>
         {#if pendingHint !== undefined}
           <span class="aside">{pendingHint}</span>
         {/if}
@@ -200,6 +220,26 @@
     border: 1px solid var(--accent);
     border-radius: 6px;
     background: var(--bg);
+  }
+
+  .submit {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-block: 0;
+    font-size: 12px;
+  }
+
+  .submit label {
+    gap: 4px;
+  }
+
+  .submit textarea {
+    padding: 4px 6px;
+  }
+
+  .submit .actions {
+    margin-top: 0;
   }
 
   .note {
@@ -258,8 +298,14 @@
     min-width: 0;
   }
 
-  .notes span {
+  .notes span,
+  .why {
     overflow-wrap: anywhere;
+  }
+
+  .why {
+    margin: 0;
+    color: var(--fg-muted);
   }
 
   .actions > button {

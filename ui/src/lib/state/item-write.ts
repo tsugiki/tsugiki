@@ -8,6 +8,8 @@ import {
   type ReviewThreadReplyInput,
   type SavedCommentClose_Serialize as SavedCommentClose,
   type SavedUnsent,
+  type SubmitEvent,
+  type SubmitReviewInput_Deserialize as SubmitReviewInput,
   type ThreadAction,
   type ThreadResolutionInput,
   type UnsentKey_Deserialize as UnsentKey,
@@ -25,6 +27,8 @@ export type {
   ReviewThreadReplyInput,
   SavedCommentClose,
   SavedUnsent,
+  SubmitEvent,
+  SubmitReviewInput,
   ThreadAction,
   ThreadResolutionInput,
   UnsentKey,
@@ -70,6 +74,12 @@ export function postReviewThread(input: ReviewThreadInput, onChecking: () => voi
  * (#409). */
 export function replyToReviewThread(input: ReviewThreadReplyInput, onChecking: () => void) {
   return withWriteCheck((checking) => commands.replyToReviewThread(input, checking), onChecking);
+}
+
+/** Submits the Pending review the form showed, keeping the checking callback informed while a read-back
+ * waits (#402, #415). */
+export function submitReview(input: SubmitReviewInput, onChecking: () => void) {
+  return withWriteCheck((checking) => commands.submitReview(input, checking), onChecking);
 }
 
 /** Resolves or unresolves a review thread while keeping the checking callback informed. */

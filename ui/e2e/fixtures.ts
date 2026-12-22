@@ -7,7 +7,7 @@ import type {
   PrView_Serialize as PrView,
   Review_Serialize as Review,
 } from "../src/lib/data/bindings.ts";
-import { openOn, workbenchRow } from "../src/lib/testing/fixtures.ts";
+import { openOn, prViewOf, workbenchRow } from "../src/lib/testing/fixtures.ts";
 
 // What the specs share: the Repository they open, the items they list, and the moves they make with the
 // mouse and the palette. What the core answers is built in src/lib/testing/fixtures.ts, which the unit tests
@@ -80,33 +80,24 @@ export const issueView: IssueView = {
 
 /** What `pullRequest` answers for PR #10: its description says "The fix", `reviews` are its Reviews, and
  * Issue #7's tree holds it. */
-export const prView = (reviews: Review[] = []): PrView => ({
-  ...row,
-  content: {
-    body_html: "<p>The fix</p>",
-    comments: [],
-    earlier_comments: 0,
-    events: [],
-    earlier_events: 0,
-    opened_at: null,
-    reviews,
-    earlier_reviews: 0,
-  },
-  pending_review: null,
-  unsent_threads: [],
-  unsent_replies: [],
-  totals: null,
-  checks: null,
-  shares_review_of: null,
-  issues: [{ number: issue.number, pinned: false }],
-  hidden: null,
-  holding: {
-    key: { kind: "issue", number: issue.number },
-    mark: issue.seen.mark,
-  },
-  unsent: null,
-  pending_close: null,
-});
+export const prView = (reviews: Review[] = []): PrView =>
+  prViewOf(row, {
+    content: {
+      body_html: "<p>The fix</p>",
+      comments: [],
+      earlier_comments: 0,
+      events: [],
+      earlier_events: 0,
+      opened_at: null,
+      reviews,
+      earlier_reviews: 0,
+    },
+    issues: [{ number: issue.number, pinned: false }],
+    holding: {
+      key: { kind: "issue", number: issue.number },
+      mark: issue.seen.mark,
+    },
+  });
 
 /** Runs palette command `title`, as the user picks it from the palette's commands. */
 export async function palette(page: Page, title: string) {

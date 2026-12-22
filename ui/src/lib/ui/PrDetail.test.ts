@@ -17,6 +17,7 @@ import {
   diffThread,
   done,
   ok,
+  prViewOf,
   readyFiles,
   refused,
   treedFiles,
@@ -68,55 +69,47 @@ vi.mock("$lib/data/bindings", async () => {
   };
 });
 
-const view: PrView = {
-  ...workbenchRow(11, {
+const view: PrView = prViewOf(
+  workbenchRow(11, {
     title: "gh-10: Fix the crash",
     seen: { mark: { numbers: [11], up_to: "2026-11-04T10:00:00Z", findings: [] }, state: "new_activity" },
   }),
-  content: {
-    body_html: "<p>The description</p>",
-    comments: [
-      {
-        id: 1,
-        author: "some-reviewer",
-        created_at: "2026-11-04T09:00:00Z",
-        body_html: '<p><a href="https://github.com/python/cpython/pull/1">A link</a></p>',
-        hidden: null,
-      },
-    ],
-    earlier_comments: 2,
-    events: [],
-    earlier_events: 0,
-    opened_at: null,
-    reviews: [
-      {
-        id: 2,
-        author: "some-reviewer",
-        state: "APPROVED",
-        commit: "0123abcdef",
-        submitted_at: "2026-11-04T10:00:00Z",
-        body_html: "",
-        hidden: null,
-        threads: [],
-      },
-    ],
-    earlier_reviews: 0,
+  {
+    content: {
+      body_html: "<p>The description</p>",
+      comments: [
+        {
+          id: 1,
+          author: "some-reviewer",
+          created_at: "2026-11-04T09:00:00Z",
+          body_html: '<p><a href="https://github.com/python/cpython/pull/1">A link</a></p>',
+          hidden: null,
+        },
+      ],
+      earlier_comments: 2,
+      events: [],
+      earlier_events: 0,
+      opened_at: null,
+      reviews: [
+        {
+          id: 2,
+          author: "some-reviewer",
+          state: "APPROVED",
+          commit: "0123abcdef",
+          submitted_at: "2026-11-04T10:00:00Z",
+          body_html: "",
+          hidden: null,
+          threads: [],
+        },
+      ],
+      earlier_reviews: 0,
+    },
+    holding: {
+      key: { kind: "pull_request", number: 11 },
+      mark: { numbers: [11], up_to: "2026-11-04T10:00:00Z", findings: [] },
+    },
   },
-  pending_review: null,
-  unsent_threads: [],
-  unsent_replies: [],
-  totals: null,
-  checks: null,
-  shares_review_of: null,
-  issues: [],
-  hidden: null,
-  holding: {
-    key: { kind: "pull_request", number: 11 },
-    mark: { numbers: [11], up_to: "2026-11-04T10:00:00Z", findings: [] },
-  },
-  unsent: null,
-  pending_close: null,
-};
+);
 
 const NOW = new Date("2026-11-04T11:00:00Z");
 const UPDATED = "2026-11-04T10:00:00Z";
@@ -1060,6 +1053,53 @@ it("keeps the rail open when the Pending review goes while the PR has Unsent tex
   await tick();
 
   expect([panes.railState.open, panes.railState.tab, rail() !== null]).toEqual([true, "review", true]);
+});
+
+it("keeps the rail open while the Submit summary holds Unsent text, then closes when it clears", async () => {
+  const panes = new PanesState();
+  const state = await shown(
+    { ...view, pending_review: pendingReview([draft()]) },
+    10,
+    vi.fn(),
+    vi.fn(),
+    panes,
+  );
+  await tick();
+  state.noteSubmitUnsent({ revision: 1, state: { kind: "draft", body: "A summary", not_sent: false } });
+
+  state.view = { ...state.view!, pending_review: null };
+  await tick();
+  const deferred = [panes.railState.open, rail() !== null];
+
+  state.noteSubmitUnsent({ revision: 2, state: { kind: "empty" } });
+  await tick();
+
+  expect(deferred).toEqual([true, true]);
+  expect([panes.railState.open, rail()]).toEqual([false, null]);
+});
+
+it("stops waiting to close the rail once the user closes it while Unsent text remains", async () => {
+  const panes = new PanesState();
+  const state = await shown(
+    { ...view, pending_review: pendingReview([draft()]) },
+    10,
+    vi.fn(),
+    vi.fn(),
+    panes,
+  );
+  await tick();
+  state.noteSubmitUnsent({ revision: 1, state: { kind: "draft", body: "A summary", not_sent: false } });
+  state.view = { ...state.view!, pending_review: null };
+  await tick();
+
+  panes.railState.close();
+  await tick();
+  panes.railState.openFor("review");
+  await tick();
+  state.noteSubmitUnsent({ revision: 2, state: { kind: "empty" } });
+  await tick();
+
+  expect([panes.railState.open, rail() !== null]).toEqual([true, true]);
 });
 
 it("keeps the rail open when the Pending review goes while a Files composer holds persisted Unsent text", async () => {

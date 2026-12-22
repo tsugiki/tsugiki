@@ -81,9 +81,22 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
     "Review · 3". The rail opens by itself while the PR has a Pending review, Tsugiki's or one begun on
     github.com: on Review the first time, on the tab the user picked last after, and on the tab on show if
     it is already open. It closes when the review goes, as the user submits or discards it, unless the PR
-    has Unsent text in a composer of either tab. An empty Pending review GitHub still holds open says
-    "Your Pending review is empty", and a PR with none says "You have no Pending review on this PR." A
-    closed or merged PR shows the same note as the composer.
+    has Unsent text in a composer of either tab or in the Submit form. An empty Pending review GitHub
+    still holds open says "Your Pending review is empty", and a PR with none says "You have no Pending
+    review on this PR." A closed or merged PR shows the same note as the composer.
+  - The Submit form sits at the foot of the Review tab, not behind a button
+    ([#415](https://github.com/tsugiki/tsugiki/issues/415)). It has the summary and the choices Comment,
+    Approve and Request changes, starts on Comment, and returns to Comment after each submit. Comment
+    and Request changes need a summary or a draft, while Approve needs nothing; until then Submit is
+    off with the reason. Submission stays off while the PR has no Pending review Tsugiki can name, and
+    while offline with "Offline · send it once the connection is back". On the user's own PR, Approve
+    and Request changes are disabled with "GitHub doesn't let you approve or request changes on your
+    own PR." The summary is Unsent text, one per PR, restored after a reload, and `Ctrl+Enter` or
+    `Cmd+Enter` in it submits. On a Read-only Repository the form gives way to "Change the token on
+    the Account page". A `NOT_FOUND` answer shows "Your Pending review was submitted or discarded on
+    GitHub." and keeps the summary; a refusal shows GitHub's words, and an unknown outcome locks the
+    summary while Tsugiki checks. Once GitHub accepts a submit, the rail closes with the review gone
+    unless the PR has other Unsent text.
   - Search ([#686](https://github.com/tsugiki/tsugiki/issues/686)) searches the PR's code at the head of
     the diff the Files tab shows, as the core's text search does ([definitions.md](definitions.md)).
     `Ctrl+Shift+F` and "View: Search in the Rail" open the rail on it with the focus in its query box,

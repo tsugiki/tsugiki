@@ -134,6 +134,10 @@ pub(crate) enum WriteAction {
     Discard {
         review: NodeId,
     },
+    DeleteDraft {
+        draft: DraftId,
+        original_body: String,
+    },
     /// An edit of draft comment `draft` from `original_body` to `body` (#417).
     EditDraft {
         draft: DraftId,
@@ -1044,6 +1048,25 @@ impl Fetching {
         checking: Option<Box<dyn FnOnce() + Send>>,
     ) -> Result<(), Error> {
         self.write_item(item, (WriteAction::Discard { review }, sent_at), checking)
+    }
+
+    pub(crate) fn delete_draft(
+        &self,
+        item: (RepositoryName, u32),
+        (draft, original_body, sent_at): (DraftId, String, OffsetDateTime),
+        checking: Option<Box<dyn FnOnce() + Send>>,
+    ) -> Result<(), Error> {
+        self.write_item(
+            item,
+            (
+                WriteAction::DeleteDraft {
+                    draft,
+                    original_body,
+                },
+                sent_at,
+            ),
+            checking,
+        )
     }
 
     /// Edits draft comment `draft` on PR `item` (#417).

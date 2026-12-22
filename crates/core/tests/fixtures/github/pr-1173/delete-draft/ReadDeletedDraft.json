@@ -1,0 +1,43 @@
+{
+  "body": {
+    "data": {
+      "nodes": [
+        {
+          "__typename": "PullRequest",
+          "id": "PR_kwDOVfKsgM8AAAABSrOHKQ"
+        },
+        null,
+        {
+          "__typename": "PullRequestReview",
+          "id": "PRR_kwDOVfKsgM8AAAABgPFLZw",
+          "state": "PENDING"
+        }
+      ],
+      "rateLimit": {
+        "cost": 1,
+        "limit": 5000,
+        "used": 24,
+        "remaining": 4976,
+        "resetAt": "2026-12-22T11:29:12Z"
+      }
+    },
+    "errors": [
+      {
+        "type": "NOT_FOUND",
+        "path": [
+          "nodes",
+          1
+        ],
+        "locations": [
+          {
+            "line": 1,
+            "column": 40
+          }
+        ],
+        "message": "Could not resolve to a node with the global id of 'PRRC_kwDOVfKsgM8AAAABKveiWA'."
+      }
+    ]
+  },
+  "query": "query ReadDeletedDraft($ids: [ID!]!) { nodes(ids: $ids) { __typename id ... on PullRequestReview { state } ... on PullRequestReviewComment { commentState: state pullRequestReview { id state } } } rateLimit { cost limit used remaining resetAt } }",
+  "status": 200
+}

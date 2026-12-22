@@ -66,8 +66,9 @@ use crate::facts::pull_requests::{
     MergeObservation, NodeId, PrLinks, PrState, PullRequestFacts, ReviewedCommit,
 };
 use crate::facts::unsent::{
-    CloseAction, PendingCommentCheck, PendingCommentClose, SavedCommentClose, SavedDraftUnsent,
-    SavedReplyUnsent, SavedThreadUnsent, SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision,
+    CloseAction, DraftId, PendingCommentCheck, PendingCommentClose, SavedCommentClose,
+    SavedDraftUnsent, SavedReplyUnsent, SavedThreadUnsent, SavedUnsent, UnsentKey, UnsentPlace,
+    UnsentRevision,
 };
 use crate::facts::{CommitSha, WorkFacts};
 use crate::filters::FilterQuery;
@@ -766,6 +767,24 @@ impl Store {
                  and submit once it has settled.",
             )),
         }
+    }
+
+    pub(crate) fn save_deleted_draft(
+        &self,
+        item: (&RepositoryName, u32),
+        (draft, ended_review): (DraftId, Option<NodeId>),
+        seen_at: OffsetDateTime,
+    ) -> Result<(), Error> {
+        let (repository, number) = (item.0.clone(), item.1);
+        let save = move |connection: &mut Connection| {
+            pull_request_content::save_deleted_draft(
+                connection,
+                (&repository, number),
+                (draft, ended_review.as_ref()),
+                seen_at,
+            )
+        };
+        self.call(save)?.map_err(saying(CANT_WRITE))
     }
 
     /// Keeps a confirmed discard of Pending review `review` on PR `number` (#416): when the cached
@@ -2195,6 +2214,25 @@ pub(crate) struct UnsentWriter {
 }
 
 impl UnsentWriter {
+    /// Reserves an empty composer for Undo. A newer edit or an uncertain send keeps its text.
+    pub fn restore_text(&self, key: UnsentKey, body: String) -> Result<UnsentRevision, Error> {
+        let saved = self.call(move |connection| -> rusqlite::Result<_> {
+            let held = unsent::read(connection, &key.repository, &key.place)?;
+            if held
+                .as_ref()
+                .is_some_and(|one| !matches!(one.state, crate::facts::unsent::UnsentState::Empty))
+            {
+                return Ok(None);
+            }
+            let revision =
+                UnsentRevision::new(held.map_or(1, |one| one.revision.get().saturating_add(1)));
+            unsent::save(connection, &key, Some(&body), revision)?;
+            Ok(Some(revision))
+        })?;
+        saved.map_err(saying(CANT_WRITE))?.ok_or_else(|| Error::new(ErrorKind::Conflict,
+            "The original place already has Unsent text. Your deleted draft is available to copy."))
+    }
+
     /// Saves or clears a composer's Unsent text at `revision` straight on the Store thread.
     pub fn save_unsent_text(
         &self,

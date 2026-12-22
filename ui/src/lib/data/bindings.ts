@@ -397,6 +397,8 @@ export const commands = {
 	discardReview: (input: DiscardReviewInput, checking: Channel<boolean>) => typedError<null, Error_Serialize>(__TAURI_INVOKE("discard_review", { input, checking })),
 	/**  Edits a draft review comment and waits for GitHub and the Store off the window's thread (#417). */
 	updateReviewComment: (input: UpdateReviewCommentInput, checking: Channel<boolean>) => typedError<SubmittedAt_Serialize, Error_Serialize>(__TAURI_INVOKE("update_review_comment", { input, checking })),
+	deleteReviewComment: (input: DeleteReviewCommentInput, checking: Channel<boolean>) => typedError<null, Error_Serialize>(__TAURI_INVOKE("delete_review_comment", { input, checking })),
+	restoreDraftText: (key: UnsentKey_Deserialize, body: string) => typedError<UnsentRevision, Error_Serialize>(__TAURI_INVOKE("restore_draft_text", { key, body })),
 	/**  Closes an Issue or PR and waits for GitHub and the Store off the window's thread. */
 	closeOnGithub: (input: CloseInput_Deserialize, checking: Channel<boolean>) => typedError<null, Error_Serialize>(__TAURI_INVOKE("close_on_github", { input, checking })),
 	/**
@@ -1209,6 +1211,13 @@ export type DefinitionLookup = {
 	ticket: Ticket,
 };
 
+export type DeleteReviewCommentInput = {
+	repository: RepositoryName,
+	number: number,
+	draft: string,
+	original_body: string,
+};
+
 /**  Rows of a PR's diff, as the window asks for them. */
 export type DiffChunk = {
 	repository: string,
@@ -1375,6 +1384,8 @@ export type DiffThread_Deserialize = {
 	line_check?: DraftLineCheck | null,
 	/**  The range it covers, when it covers more than one line (#407). */
 	range?: ThreadRange | null,
+	/**  Original path and coordinates for restoring a deleted thread, including one outside the visible diff. */
+	draft_subject?: [string, Subject_Deserialize] | null,
 };
 
 /**  A review thread, and where Files shows it. */
@@ -1396,6 +1407,8 @@ export type DiffThread_Serialize = {
 	line_check: DraftLineCheck | null,
 	/**  The range it covers, when it covers more than one line (#407). */
 	range: ThreadRange | null,
+	/**  Original path and coordinates for restoring a deleted thread, including one outside the visible diff. */
+	draft_subject?: [string, Subject_Serialize],
 };
 
 /**  The review threads the Files tab shows with a diff. */
@@ -5493,6 +5506,8 @@ export type UnsentPlace_Deserialize =
 { kind: "new_thread"; number: number; target: NewThreadTarget_Deserialize } | 
 /**  An edit in progress on a draft comment in the user's Pending review. */
 { kind: "draft_edit"; draft: string } | 
+/**  A delete waiting for its exact draft and review to be read back. */
+{ kind: "draft_delete"; number: number; draft: string } | 
 /**  The Pending review's Submit summary on a PR. */
 { kind: "submit_summary"; number: number };
 
@@ -5506,6 +5521,8 @@ export type UnsentPlace_Serialize =
 { kind: "new_thread"; number: number; target: NewThreadTarget_Serialize } | 
 /**  An edit in progress on a draft comment in the user's Pending review. */
 { kind: "draft_edit"; draft: string } | 
+/**  A delete waiting for its exact draft and review to be read back. */
+{ kind: "draft_delete"; number: number; draft: string } | 
 /**  The Pending review's Submit summary on a PR. */
 { kind: "submit_summary"; number: number };
 

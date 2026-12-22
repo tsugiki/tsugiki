@@ -2,6 +2,7 @@ import { expect, it, vi } from "vitest";
 import { commands } from "$lib/data/bindings";
 import {
   closeItem,
+  deleteReviewComment,
   discardReview,
   postComment,
   postReviewThread,
@@ -25,6 +26,7 @@ vi.mock("$lib/data/bindings", () => ({
     setThreadResolution: vi.fn(),
     submitReview: vi.fn(),
     discardReview: vi.fn(),
+    deleteReviewComment: vi.fn(),
   },
 }));
 vi.mock("$lib/data/channel", () => ({ Channel: class {} }));
@@ -221,4 +223,18 @@ it("passes the requested close action with Comment and close", async () => {
     { repository: "owner/project", number: 42, body: "Closing", revision: 3, close: duplicate },
     expect.anything(),
   );
+});
+
+it("sends Delete with the original body and reports the wait for confirmation", async () => {
+  const checking = vi.fn();
+  vi.mocked(commands.deleteReviewComment).mockImplementationOnce(async (_input, channel) => {
+    channel.onmessage(true);
+    return { status: "ok", data: null };
+  });
+  await deleteReviewComment("owner/project", 12, "draft", "Original", checking);
+  expect(commands.deleteReviewComment).toHaveBeenCalledWith(
+    { repository: "owner/project", number: 12, draft: "draft", original_body: "Original" },
+    expect.anything(),
+  );
+  expect(checking).toHaveBeenCalledOnce();
 });

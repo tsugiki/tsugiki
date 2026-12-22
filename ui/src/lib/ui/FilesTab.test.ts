@@ -5578,6 +5578,7 @@ describe("editing a draft comment", () => {
     });
     const here = draftBox();
     expect(editButtonIn(here)).toBeNull();
+    expect(within(here).queryByRole("button", { name: "Delete" })).toBeNull();
     const link = within(here).getByRole("button", { name: "Open on GitHub to submit or edit" });
     await fireEvent.click(link);
     expect(openOnGitHub).toHaveBeenCalledExactlyOnceWith("python/cpython", {

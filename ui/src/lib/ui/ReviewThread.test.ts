@@ -1,12 +1,19 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { expect, it, vi } from "vitest";
 import type { DiffThread, PrFilesState } from "$lib/state/pr-files.svelte";
-import { setThreadResolution } from "$lib/state/item-write";
+import { ActionNotice } from "$lib/state/action-notice.svelte";
+import { restoreDraft } from "$lib/state/draft-deletion";
+import { deleteReviewComment, setThreadResolution } from "$lib/state/item-write";
 import { diffThread, done, reviewComment } from "$lib/testing/fixtures";
 import { stampOf } from "./time";
 import ReviewThread from "./ReviewThread.svelte";
 
-vi.mock("$lib/state/item-write", () => ({ setThreadResolution: vi.fn() }));
+vi.mock("$lib/state/item-write", () => ({ deleteReviewComment: vi.fn(), setThreadResolution: vi.fn() }));
+
+vi.mock("$lib/state/draft-deletion", async (original) => ({
+  ...(await original<typeof import("$lib/state/draft-deletion")>()),
+  restoreDraft: vi.fn(),
+}));
 
 const resolve = vi.mocked(setThreadResolution);
 
@@ -304,4 +311,55 @@ it("offers a Read-only draft no Edit or GitHub link without the PR's address", (
     expect(screen.queryByRole("button", { name: "Open on GitHub to submit or edit" })).toBeNull();
     cleanup();
   }
+});
+
+it("offers Undo after confirmation and makes a failed restoration's text available", async () => {
+  const notice = new ActionNotice();
+  const diff = {
+    repository: "owner/project",
+    number: 12,
+    canOpenReply: () => false,
+  } as unknown as PrFilesState;
+  const props = {
+    thread: thread({
+      comments: [comment(), comment({ submission: "pending", draft: "draft", body: "Reply" })],
+    }),
+    diff,
+    folded: false,
+    now: NOW,
+    ontoggle: vi.fn(),
+    onperson: vi.fn(),
+    onlink: vi.fn(),
+  };
+  render(ReviewThread, { props, context: new Map([[ActionNotice, () => notice]]) });
+  const button = screen.getByRole("button", { name: "Delete" });
+  vi.mocked(deleteReviewComment).mockImplementationOnce(async (_repo, _pr, _draft, _body, checking) => {
+    checking();
+    return done;
+  });
+  vi.mocked(restoreDraft).mockResolvedValueOnce("The thread was removed.");
+  await fireEvent.click(button);
+  await waitFor(() => expect(notice.restoreDraft).toBeDefined());
+  expect(deleteReviewComment).toHaveBeenCalledWith(
+    diff.repository,
+    12,
+    "draft",
+    "Reply",
+    expect.any(Function),
+  );
+  notice.restoreDraft?.();
+  await waitFor(() =>
+    expect(notice.draftProblem).toEqual({ message: "The thread was removed.", body: "Reply" }),
+  );
+  expect(restoreDraft).toHaveBeenCalledWith(
+    { key: { repository: diff.repository, number: 12, kind: "reply", thread: "T1" }, placed: true },
+    "Reply",
+  );
+  vi.mocked(deleteReviewComment).mockResolvedValueOnce({
+    status: "error",
+    error: { message: "Still pending" },
+  });
+  await fireEvent.click(button);
+  await waitFor(() => expect(notice.draftProblem?.message).toBe("Still pending"));
+  expect(notice.restoreDraft).toBeUndefined();
 });

@@ -37,6 +37,31 @@ describe("the countdown", () => {
     expect(notice.text).toBeUndefined();
   });
 
+  it("expires a deleted draft ten seconds after confirmation while hovered", () => {
+    vi.useFakeTimers();
+    const notice = new ActionNotice();
+    const restore = vi.fn();
+    notice.deleted(restore);
+    notice.hold();
+    vi.advanceTimersByTime(9999);
+    const undo = notice.restoreDraft;
+    expect(undo).toBeDefined();
+    vi.advanceTimersByTime(1);
+    expect(notice.restoreDraft).toBeUndefined();
+    undo?.();
+    expect(restore).not.toHaveBeenCalled();
+  });
+
+  it("restores a deleted draft when Undo is clicked before expiry", () => {
+    vi.useFakeTimers();
+    const notice = new ActionNotice();
+    const restore = vi.fn();
+    notice.deleted(restore);
+    notice.restoreDraft?.();
+    expect(restore).toHaveBeenCalledOnce();
+    expect(notice.text).toBeUndefined();
+  });
+
   it("replaces the words and starts the five seconds again", () => {
     vi.useFakeTimers();
     const notice = new ActionNotice();

@@ -1257,6 +1257,99 @@ impl AddedReviewThreadAnswer {
     }
 }
 
+/// GitHub returns both IDs even when deleting the last draft also removed the review.
+pub(crate) const DELETED_COMMENT: Selection<'static> = Selection {
+    payload: "{ pullRequestReviewComment { id } pullRequestReview { id } }",
+    fragments: "",
+};
+
+/// The identities left on GitHub after one deletion, read together so a partial answer cannot offer Undo.
+pub(crate) enum DraftDeletion {
+    Removed { review_pending: bool },
+    StillPending,
+    NoLongerDraft,
+}
+
+impl GitHub {
+    pub(crate) fn draft_deletion(
+        &self,
+        subject: &NodeId,
+        draft: &DraftId,
+        review: &NodeId,
+    ) -> Result<DraftDeletion, Error> {
+        #[derive(Deserialize)]
+        struct Data {
+            nodes: [Option<Node>; 3],
+        }
+        #[derive(Deserialize)]
+        #[serde(tag = "__typename")]
+        enum Node {
+            #[serde(rename = "PullRequest")]
+            Pr { id: NodeId },
+            #[serde(rename = "PullRequestReview")]
+            Review { id: NodeId, state: ReviewState },
+            #[serde(rename = "PullRequestReviewComment")]
+            Comment {
+                id: DraftId,
+                #[serde(rename = "commentState")]
+                state: CommentStateWire,
+                #[serde(rename = "pullRequestReview")]
+                review: Option<ReviewIdentity>,
+            },
+        }
+        #[derive(Deserialize)]
+        struct ReviewIdentity {
+            id: NodeId,
+            state: ReviewState,
+        }
+        let query = format!(
+            "query ReadDeletedDraft($ids: [ID!]!) {{ nodes(ids: $ids) {{ __typename id \
+            ... on PullRequestReview {{ state }} ... on PullRequestReviewComment {{ commentState: state pullRequestReview \
+            {{ id state }} }} }} {RATE_LIMIT_FIELDS} }}"
+        );
+        let Data {
+            nodes: [pr, comment, held],
+        } = self.query(&Request {
+            operation: "ReadDeletedDraft",
+            query: query.as_str().into(),
+            variables: json!({ "ids": [subject, draft.node(), review] }),
+        })?;
+        let incomplete = || {
+            Error::new(
+                ErrorKind::QueryRefused,
+                "GitHub could not confirm the draft deletion.",
+            )
+        };
+        if !matches!(pr, Some(Node::Pr { id }) if &id == subject) {
+            return Err(incomplete());
+        }
+        let review_pending = match held {
+            Some(Node::Review { id, state }) if &id == review => state == ReviewState::Pending,
+            None => false,
+            _ => return Err(incomplete()),
+        };
+        match comment {
+            None => Ok(DraftDeletion::Removed { review_pending }),
+            Some(Node::Comment {
+                id,
+                state,
+                review: Some(parent),
+            }) if &id == draft => {
+                if state == CommentStateWire::Pending
+                    && review_pending
+                    && &parent.id == review
+                    && parent.state == ReviewState::Pending
+                {
+                    Ok(DraftDeletion::StillPending)
+                } else {
+                    Ok(DraftDeletion::NoLongerDraft)
+                }
+            }
+            _ => Err(incomplete()),
+        }
+    }
+}
+
 /// GitHub's answer to a mutation that edits a draft review comment (#417).
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]

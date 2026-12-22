@@ -10,9 +10,9 @@ use super::Connection;
 use super::columns::{CloseActionColumn, NodeColumn, PendingTargetColumn, PlaceColumn, UnixTime};
 use crate::facts::pull_requests::NodeId;
 use crate::facts::unsent::{
-    CloseAction, PendingClosePhase, PendingCommentCheck, PendingCommentClose, ResolvedClose,
-    SavedCommentClose, SavedDraftUnsent, SavedReplyUnsent, SavedThreadUnsent, SavedUnsent,
-    UnsentKey, UnsentPlace, UnsentRevision, UnsentState,
+    CloseAction, PendingClosePhase, PendingCommentCheck, PendingCommentClose, PendingWriteTarget,
+    ResolvedClose, SavedCommentClose, SavedDraftUnsent, SavedReplyUnsent, SavedThreadUnsent,
+    SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision, UnsentState,
 };
 use crate::repository::RepositoryName;
 
@@ -349,6 +349,9 @@ pub(super) fn save_pending_check(
             },
         )
         .map(drop)?;
+    if matches!(check.target, PendingWriteTarget::DraftDelete { .. }) {
+        return transaction.commit();
+    }
     transaction
         .execute(
             "INSERT INTO unsent_text (repository, place, body, revision, not_sent)

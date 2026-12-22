@@ -170,6 +170,13 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   on the PR and with another edit of the same draft while its check waits. On a **Read-only** Repository,
   drafts show no Edit and offer “Open on GitHub to submit or edit”; saved Unsent edit text can reopen the
   composer with the Read-only reason, “Copy and open on GitHub”, and “Discard”.
+- Delete removes a draft without asking. Tsugiki checks the original comment and review IDs before
+  showing “Deleted · Undo”. Deleting the last draft also removes its Pending review. If the connection
+  drops, Tsugiki resumes the check when it can read GitHub again. A submitted comment stays visible.
+- Undo is available for ten seconds from confirmation, including while the pointer is over it. It saves
+  the text at the original place, then sends a new draft. A reply starts a Pending review if needed.
+  A line or range goes through the placement check. If the check or the write fails, the text stays
+  available. Read-only Repositories show drafts without Delete.
 - When a new thread is sent, Tsugiki compares the head its diff showed with the PR's latest stored head.
   If the head moved, it maps each selected line through the Mirror, using the diff's base for LEFT
   coordinates and its head for RIGHT coordinates, including every line inside a range, and requires each

@@ -211,3 +211,13 @@ it("offers Undo for an undoable notice, runs it on click, and hides it on a plai
   expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
   expect(panel().textContent).toBe("Issue #141148 pinned");
 });
+
+it("restores a deleted draft independently of the local triage Undo", async () => {
+  const { hud, notice } = harness();
+  const restore = vi.fn();
+  render(ActionPanel, { hud, notice, canUndo: false });
+  notice.deleted(restore);
+  await tick();
+  await fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  expect(restore).toHaveBeenCalledOnce();
+});

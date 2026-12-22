@@ -155,6 +155,12 @@ fn each_recorded_request_passes_the_token_crates_check_for_its_operation() {
             DELETED_REVIEW,
         ),
         (
+            Write::DeletePullRequestReviewComment {
+                comment: TokenNodeId::new("PRRC_1".to_owned()),
+            },
+            crate::github::pull_request_content::DELETED_COMMENT,
+        ),
+        (
             Write::UpdatePullRequestReviewComment {
                 comment: TokenNodeId::new("PRRC_1".to_owned()),
                 body: body.clone(),

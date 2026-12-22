@@ -611,6 +611,35 @@ pub(super) fn update_review_comment(
         })
 }
 
+/// Sends one deletion. Even a successful mutation returns both deleted IDs, so the caller reads
+/// the draft and review before deciding whether the review remains.
+pub(super) fn delete_draft(
+    env: &mut WriteEnv<'_>,
+    (item, draft): (&Item, &DraftId),
+    before_send: impl FnOnce(&NodeId, OffsetDateTime) -> Result<(), Error>,
+    on_refused: impl FnOnce(&mut StatusBoard, &Error),
+) -> Result<NodeId, SendFailure> {
+    let item_write = ItemWrite {
+        repository: item.repository.clone(),
+        number: item.number,
+        write: ToItem::DeleteReviewComment {
+            comment: draft.node().clone(),
+        },
+        selection: crate::github::pull_request_content::DELETED_COMMENT,
+    };
+    let asked = Asking::Thread {
+        repository: item.repository.clone(),
+        number: item.number,
+    };
+    match env.github.asking(asked, || {
+        send_with::<serde_json::Value>(env, item_write, before_send, on_refused)
+    }) {
+        Ok(sent) => Ok(sent.subject),
+        Err(SendFailure::Unconfirmed { subject, .. }) => Ok(subject),
+        Err(other) => Err(other),
+    }
+}
+
 /// Sends a delete of Pending review `review` on `item` (#416). An answer that doesn't confirm the deletion
 /// is unconfirmed, so the caller reads the exact review back.
 pub(super) fn discard_review(

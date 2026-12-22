@@ -955,7 +955,10 @@ fn read_with_refused<D: DeserializeOwned>(
     let gone_node = |error: &&GraphqlError| {
         let place = error.path.first().and_then(Value::as_str);
         matches!(error.kind, Some(GraphqlErrorKind::NotFound))
-            && (place == Some("nodes") || (place == Some("repository") && error.path.len() == 2))
+            && ((place == Some("nodes")
+                && error.path.len() == 2
+                && error.path.get(1).is_some_and(Value::is_u64))
+                || (place == Some("repository") && error.path.len() == 2))
     };
     // A cross-reference can come from something this token can't see, such as a repository behind SAML. Its
     // event comes back null, and a PR Tsugiki can't read can't join a tree. Failing would hold back a whole

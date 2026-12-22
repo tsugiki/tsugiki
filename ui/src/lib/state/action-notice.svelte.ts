@@ -55,6 +55,8 @@ export class ActionNotice {
   text = $state<string>();
   /** Whether the panel offers an Undo button for the action it names (#1071). */
   undo = $state(false);
+  draftProblem = $state<{ message: string; body?: string }>();
+  restoreDraft = $state<(() => void) | undefined>();
   #timer: ReturnType<typeof setTimeout> | undefined;
   /** When the countdown ends, while it runs. */
   #endsAt = 0;
@@ -64,6 +66,7 @@ export class ActionNotice {
 
   /** Says what `words` did, replacing what the panel said, and starts the countdown again. */
   show(words: string, options?: { undo?: boolean }) {
+    this.restoreDraft = undefined;
     this.text = words;
     this.undo = options?.undo ?? false;
     this.#left = NOTICE_MS;
@@ -72,10 +75,27 @@ export class ActionNotice {
     if (!this.#held) this.#arm();
   }
 
+  /** A draft can be restored for ten seconds from confirmation, including time under the pointer. */
+  deleted(restore: () => void) {
+    this.#stop();
+    this.text = "Deleted ·";
+    this.undo = false;
+    this.#left = 10_000;
+    const undo = () => {
+      if (this.restoreDraft !== undo) return;
+      const inTime = Date.now() < this.#endsAt;
+      this.clear();
+      if (inTime) restore();
+    };
+    this.restoreDraft = undo;
+    this.#arm();
+  }
+
   /** The pointer is on the panel: the countdown waits where it stands. */
   hold() {
     if (this.text === undefined) return;
     this.#held = true;
+    if (this.restoreDraft) return;
     this.#left = Math.max(this.#endsAt - Date.now(), 0);
     this.#stop();
   }
@@ -84,11 +104,12 @@ export class ActionNotice {
   release() {
     if (!this.#held) return;
     this.#held = false;
-    this.#arm();
+    if (!this.restoreDraft) this.#arm();
   }
 
   /** Takes the panel away, as when the Repository changes. */
   clear() {
+    this.restoreDraft = undefined;
     this.text = undefined;
     this.undo = false;
     this.#held = false;
@@ -100,6 +121,7 @@ export class ActionNotice {
     this.#timer = setTimeout(() => {
       this.text = undefined;
       this.undo = false;
+      this.restoreDraft = undefined;
       this.#timer = undefined;
     }, this.#left);
   }

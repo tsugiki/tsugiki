@@ -578,6 +578,9 @@ impl Refreshes {
                             WriteAction::Discard { .. } => {
                                 "Tsugiki needs a GitHub token to discard a pending review."
                             }
+                            WriteAction::DeleteDraft { .. } => {
+                                "Tsugiki needs a GitHub token to delete a draft."
+                            }
                             WriteAction::EditDraft { .. } => {
                                 "Tsugiki needs a GitHub token to edit a draft comment."
                             }
@@ -863,6 +866,11 @@ enum ReadBack {
     /// A delete of Pending review `review` whose mutation may have reached GitHub (#416). The read-back
     /// matches that exact review's state; the mutation goes out once.
     Discard { review: NodeId },
+    DraftDelete {
+        draft: DraftId,
+        review: NodeId,
+        subject: NodeId,
+    },
     /// An edit of draft comment `draft` in Pending review `review` whose mutation may have reached GitHub
     /// (#417). The read-back matches that exact draft ID and review.
     DraftEdit {
@@ -1482,6 +1490,48 @@ impl PendingWrite {
                     }
                 }
             }
+            ReadBack::DraftDelete {
+                draft,
+                review,
+                subject,
+            } => {
+                use crate::github::pull_request_content::DraftDeletion;
+                let found = github.asking(thread_request(item), || {
+                    github.draft_deletion(subject, draft, review)
+                })?;
+                let result = match found {
+                    DraftDeletion::Removed { review_pending } => store.save_deleted_draft(
+                        (&item.repository, item.number),
+                        (draft.clone(), (!review_pending).then(|| review.clone())),
+                        self.sent_at,
+                    ),
+                    other @ (DraftDeletion::StillPending | DraftDeletion::NoLongerDraft) => {
+                        let key = UnsentKey {
+                            repository: item.repository.clone(),
+                            place: UnsentPlace::DraftDelete {
+                                number: item.number,
+                                draft: draft.clone(),
+                            },
+                        };
+                        store.clear_sending_comment(key, UnsentRevision::new(0))?;
+                        let message = if matches!(other, DraftDeletion::StillPending) {
+                            "GitHub still has your draft. Delete was not confirmed."
+                        } else {
+                            "This comment is no longer a draft."
+                        };
+                        Err(Error::new(ErrorKind::WriteRefused, message))
+                    }
+                };
+                context
+                    .refreshes
+                    .fetching
+                    .fetch_pull_request(item.repository.clone(), item.number);
+                board.changed(&written_item(item));
+                Ok(CheckOutcome::Done {
+                    result,
+                    follow_up: None,
+                })
+            }
             ReadBack::Discard { review } => {
                 let found =
                     github.asking(discard_request(item), || github.read_back_review(review));
@@ -1628,6 +1678,17 @@ impl ReadBackQueue {
                             },
                         ),
                         (
+                            PendingWriteTarget::DraftDelete { review },
+                            UnsentPlace::DraftDelete { number, draft },
+                        ) => (
+                            *number,
+                            ReadBack::DraftDelete {
+                                draft: draft.clone(),
+                                review: review.clone(),
+                                subject: check.subject.clone(),
+                            },
+                        ),
+                        (
                             PendingWriteTarget::DraftEdit { draft, review },
                             UnsentPlace::DraftEdit { draft: place_draft },
                         ) if draft == place_draft => {
@@ -1761,6 +1822,7 @@ impl ReadBackQueue {
                 (
                     ReadBack::NewThread { .. }
                     | ReadBack::Reply { .. }
+                    | ReadBack::DraftDelete { .. }
                     | ReadBack::DraftEdit { .. },
                     WriteAction::Submit { .. } | WriteAction::Discard { .. },
                 )
@@ -1768,11 +1830,14 @@ impl ReadBackQueue {
                     ReadBack::Submit { .. } | ReadBack::Discard { .. },
                     WriteAction::NewThread { .. }
                     | WriteAction::Reply { .. }
+                    | WriteAction::DeleteDraft { .. }
                     | WriteAction::EditDraft { .. },
                 ) => check.item.is(&ask.item),
                 (
-                    ReadBack::DraftEdit { draft: pending, .. },
-                    WriteAction::EditDraft { draft: asked, .. },
+                    ReadBack::DraftEdit { draft: pending, .. }
+                    | ReadBack::DraftDelete { draft: pending, .. },
+                    WriteAction::EditDraft { draft: asked, .. }
+                    | WriteAction::DeleteDraft { draft: asked, .. },
                 ) => check.item.is(&ask.item) && pending == asked,
                 _ => false,
             })
@@ -2872,6 +2937,60 @@ fn send_discard(
     }
 }
 
+fn send_delete_draft(
+    mut env: write::WriteEnv<'_>,
+    item: &Item,
+    (draft, original, sent_at): (DraftId, &str, OffsetDateTime),
+) -> Result<Option<ReadBack>, Error> {
+    let review = write::pending_draft(env.reader, item, &draft, original)?;
+    // The mutation can delete a submitted comment too. Check the draft on GitHub just before sending.
+    let read = || env.github.read_back_review_comment(&draft);
+    let current = env.github.asking(thread_request(item), read)?;
+    if !matches!(current, Some(ReadBackReviewComment { comment, review: Some(parent) })
+        if comment.submission == Submission::Pending && parent.state == ReviewState::Pending
+        && parent.id == review && normalized_markdown(&comment.body) == normalized_markdown(original))
+    {
+        return Err(Error::new(
+            ErrorKind::Conflict,
+            "The draft changed or is no longer pending. Reopen the PR to see it.",
+        ));
+    }
+    let key = UnsentKey {
+        repository: item.repository.clone(),
+        place: UnsentPlace::DraftDelete {
+            number: item.number,
+            draft: draft.clone(),
+        },
+    };
+    let store = env.store;
+    let revision = UnsentRevision::new(0);
+    let before_send = |subject: &NodeId, since| {
+        store.save_pending_comment_check(&PendingCommentCheck {
+            key: key.clone(),
+            revision,
+            subject: subject.clone(),
+            account: None,
+            since,
+            sent_at,
+            body: original.to_owned(),
+            close: None,
+            target: PendingWriteTarget::DraftDelete {
+                review: review.clone(),
+            },
+        })
+    };
+    let refused = |board: &mut StatusBoard, _: &Error| {
+        report_store_error(board, store.clear_sending_comment(key.clone(), revision))
+    };
+    let subject = write::delete_draft(&mut env, (item, &draft), before_send, refused)
+        .map_err(write::SendFailure::problem)?;
+    Ok(Some(ReadBack::DraftDelete {
+        draft,
+        review,
+        subject,
+    }))
+}
+
 /// Sends an edit of draft comment `draft` on `item` from `original_body` to `body` (#417). The cached
 /// draft must still be Pending in the same review and still hold `original_body`; otherwise nothing goes
 /// and the edit stays Unsent. An answer whose outcome GitHub leaves unknown reads the exact draft back
@@ -3310,6 +3429,19 @@ fn send_write(
             reader,
             (&item, &review, sent_at),
         ),
+        WriteAction::DeleteDraft {
+            draft,
+            original_body,
+        } => {
+            let env = write::WriteEnv {
+                github,
+                settings: &context.refreshes.settings,
+                store,
+                reader,
+                board,
+            };
+            send_delete_draft(env, &item, (draft, &original_body, sent_at))
+        }
         WriteAction::EditDraft {
             draft,
             original_body,

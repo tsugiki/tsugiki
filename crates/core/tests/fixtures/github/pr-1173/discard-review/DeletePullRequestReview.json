@@ -1,0 +1,14 @@
+{
+  "body": {
+    "data": {
+      "deletePullRequestReview": {
+        "pullRequestReview": {
+          "id": "PRR_kwDOVfKsgM8AAAABf8DP8Q"
+        }
+      }
+    }
+  },
+  "query": "mutation DeletePullRequestReview($input: DeletePullRequestReviewInput!) { deletePullRequestReview(input: $input) { pullRequestReview { id } } }",
+  "reset": 1797916810,
+  "status": 200
+}

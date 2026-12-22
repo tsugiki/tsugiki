@@ -1278,6 +1278,36 @@ fn a_started_review_answer_needs_a_pending_review() {
 }
 
 #[test]
+fn a_deleted_review_answer_must_name_the_deleted_review() {
+    let answer: DeletedReviewAnswer = serde_json::from_value(json!({
+        "deletePullRequestReview": { "pullRequestReview": { "id": "PRR_1" } }
+    }))
+    .unwrap();
+    answer.deleted(&NodeId::new("PRR_1".to_owned())).unwrap();
+    for (value, message) in [
+        (
+            json!({ "deletePullRequestReview": { "pullRequestReview": null } }),
+            "GitHub returned no deleted review.",
+        ),
+        (
+            json!({ "deletePullRequestReview": null }),
+            "GitHub returned no deleted review.",
+        ),
+        (
+            json!({ "deletePullRequestReview": { "pullRequestReview": { "id": "PRR_2" } } }),
+            "GitHub deleted another review.",
+        ),
+    ] {
+        let answer: DeletedReviewAnswer = serde_json::from_value(value).unwrap();
+        let problem = answer
+            .deleted(&NodeId::new("PRR_1".to_owned()))
+            .unwrap_err();
+        assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
+        assert_eq!(problem.message, message);
+    }
+}
+
+#[test]
 fn find_pending_review_returns_the_viewers_pending_review_or_none() {
     let (script, asked) = Scripted::new(vec![
         answer(

@@ -96,7 +96,12 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
     the Account page". A `NOT_FOUND` answer shows "Your Pending review was submitted or discarded on
     GitHub." and keeps the summary; a refusal shows GitHub's words, and an unknown outcome locks the
     summary while Tsugiki checks. Once GitHub accepts a submit, the rail closes with the review gone
-    unless the PR has other Unsent text.
+    unless the PR has other Unsent text. Discard review sits under the choices and shows only while a
+    Pending review is open. It asks first, naming the review the confirmation showed even if a refresh
+    replaces it, and stays unavailable through the check. On success the review and its drafts leave
+    GitHub and the view, while the PR's Unsent text stays. A review that is still Pending keeps its
+    drafts and reads "GitHub still has your Pending review. Discard was not confirmed."; one submitted
+    elsewhere reads "Your Pending review was submitted on GitHub." and refreshes the PR.
   - Search ([#686](https://github.com/tsugiki/tsugiki/issues/686)) searches the PR's code at the head of
     the diff the Files tab shows, as the core's text search does ([definitions.md](definitions.md)).
     `Ctrl+Shift+F` and "View: Search in the Rail" open the rail on it with the focus in its query box,

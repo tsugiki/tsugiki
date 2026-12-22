@@ -20,7 +20,9 @@ use crate::facts::pull_request_content::{
     AcceptedReviewWrite, NewThreadTarget, PullRequestContent, ThreadAction, ThreadId, ThreadState,
     Viewed, ViewedAction,
 };
-use crate::facts::pull_requests::{LatestReview, MergeObservation, NodeId, SubmitEvent};
+use crate::facts::pull_requests::{
+    LatestReview, MergeObservation, NodeId, ReviewState, SubmitEvent,
+};
 use crate::facts::unsent::{
     CloseAction, PendingClosePhase, PendingCommentCheck, PendingCommentClose, PendingWriteTarget,
     UnsentKey, UnsentPlace, UnsentRevision,
@@ -572,6 +574,9 @@ impl Refreshes {
                             WriteAction::Submit { .. } => {
                                 "Tsugiki needs a GitHub token to submit a review."
                             }
+                            WriteAction::Discard { .. } => {
+                                "Tsugiki needs a GitHub token to discard a pending review."
+                            }
                         },
                     )),
                 ),
@@ -851,6 +856,9 @@ enum ReadBack {
         /// The account that sent the Submit, whose latest review the confirmed save stands.
         account: Option<Login>,
     },
+    /// A delete of Pending review `review` whose mutation may have reached GitHub (#416). The read-back
+    /// matches that exact review's state; the mutation goes out once.
+    Discard { review: NodeId },
 }
 
 struct PendingFollowUpClose {
@@ -1379,6 +1387,52 @@ impl PendingWrite {
                     }
                 }
             }
+            ReadBack::Discard { review } => {
+                let found =
+                    github.asking(discard_request(item), || github.read_back_review(review));
+                let verdict = match found {
+                    Ok(verdict) => verdict,
+                    Err(problem) if final_read_back(&problem) => {
+                        return Ok(CheckOutcome::Done {
+                            result: Err(problem),
+                            follow_up: None,
+                        });
+                    }
+                    Err(problem) => return Err(problem),
+                };
+                match verdict {
+                    None => {
+                        let result = write::save_discarded(store, item, review, self.sent_at);
+                        if result.is_ok() {
+                            board.changed(&written_item(item));
+                        }
+                        Ok(CheckOutcome::Done {
+                            result,
+                            follow_up: None,
+                        })
+                    }
+                    Some(back) if back.state == ReviewState::Pending => Ok(CheckOutcome::Done {
+                        result: Err(Error::new(
+                            ErrorKind::WriteRefused,
+                            "GitHub still has your Pending review. Discard was not confirmed.",
+                        )),
+                        follow_up: None,
+                    }),
+                    Some(_) => {
+                        context
+                            .refreshes
+                            .fetching
+                            .fetch_pull_request(item.repository.clone(), item.number);
+                        Ok(CheckOutcome::Done {
+                            result: Err(Error::new(
+                                ErrorKind::WriteRefused,
+                                "Your Pending review was submitted on GitHub.",
+                            )),
+                            follow_up: None,
+                        })
+                    }
+                }
+            }
         }
     }
 
@@ -1572,13 +1626,16 @@ impl ReadBackQueue {
                     ReadBack::Viewed { path: pending, .. },
                     WriteAction::Viewed { path: asked, .. },
                 ) => check.item.is(&ask.item) && pending == asked,
-                (ReadBack::Submit { .. }, WriteAction::Submit { .. }) => check.item.is(&ask.item),
+                (
+                    ReadBack::Submit { .. } | ReadBack::Discard { .. },
+                    WriteAction::Submit { .. } | WriteAction::Discard { .. },
+                ) => check.item.is(&ask.item),
                 (
                     ReadBack::NewThread { .. } | ReadBack::Reply { .. },
-                    WriteAction::Submit { .. },
+                    WriteAction::Submit { .. } | WriteAction::Discard { .. },
                 )
                 | (
-                    ReadBack::Submit { .. },
+                    ReadBack::Submit { .. } | ReadBack::Discard { .. },
                     WriteAction::NewThread { .. } | WriteAction::Reply { .. },
                 ) => check.item.is(&ask.item),
                 _ => false,
@@ -1940,6 +1997,13 @@ fn viewed_request(item: &Item) -> Asking {
 
 fn submit_request(item: &Item) -> Asking {
     Asking::Submit {
+        repository: item.repository.clone(),
+        number: item.number,
+    }
+}
+
+fn discard_request(item: &Item) -> Asking {
+    Asking::Discard {
         repository: item.repository.clone(),
         number: item.number,
     }
@@ -2621,6 +2685,57 @@ fn send_submit(
     }
 }
 
+/// Sends a delete of Pending review `review` the user saw on `item` (#416). A refresh may have
+/// replaced it since the confirmation showed it; the store's kept Pending review ID must still match,
+/// or nothing goes: discarding the replacement would delete drafts the user never saw. An answer
+/// whose outcome GitHub leaves unknown, or a `NOT_FOUND`, reads the exact review back instead of
+/// sending again.
+fn send_discard(
+    ThreadParts {
+        board,
+        store,
+        github,
+    }: ThreadParts<'_>,
+    context: &WriteContext<'_>,
+    reader: &StoreReader,
+    (item, review, sent_at): (&Item, &NodeId, OffsetDateTime),
+) -> Result<Option<ReadBack>, Error> {
+    let shown = write::pending_review_id(reader, item)?;
+    if &shown != review {
+        return Err(Error::new(
+            ErrorKind::Conflict,
+            "Your Pending review has changed on GitHub. Reopen the PR, and discard the review it \
+             shows now.",
+        ));
+    }
+    let mut env = write::WriteEnv {
+        github,
+        settings: &context.refreshes.settings,
+        store,
+        reader,
+        board,
+    };
+    let on_refused = |_: &mut StatusBoard, _: &Error| {};
+    match write::discard_review(&mut env, (item, review), on_refused) {
+        Ok(()) => {
+            write::save_discarded(store, item, review, sent_at)?;
+            board.changed(&written_item(item));
+            Ok(None)
+        }
+        Err(write::SendFailure::Unconfirmed { .. }) => Ok(Some(ReadBack::Discard {
+            review: review.clone(),
+        })),
+        Err(write::SendFailure::Refused(problem)) if problem.kind == ErrorKind::NotFound => {
+            Ok(Some(ReadBack::Discard {
+                review: review.clone(),
+            }))
+        }
+        Err(write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem)) => {
+            Err(problem)
+        }
+    }
+}
+
 fn send_thread(
     ThreadParts {
         board,
@@ -2943,6 +3058,16 @@ fn send_write(
             &context,
             reader,
             (&item, review, event, body, revision, sent_at),
+        ),
+        WriteAction::Discard { review } => send_discard(
+            ThreadParts {
+                board,
+                store,
+                github,
+            },
+            &context,
+            reader,
+            (&item, &review, sent_at),
         ),
     };
     match result {

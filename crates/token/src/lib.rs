@@ -464,6 +464,8 @@ pub enum Write {
         event: SubmitReviewEvent,
         body: Option<String>,
     },
+    /// Deletes the named review and its drafts (#416).
+    DeletePullRequestReview { review: NodeId },
     /// Deletes a review comment, such as a draft in the user's Pending review.
     DeletePullRequestReviewComment { comment: NodeId },
 }
@@ -539,6 +541,11 @@ const SUBMIT_PULL_REQUEST_REVIEW: Mutation = Mutation {
     operation: "SubmitPullRequestReview",
     input: "SubmitPullRequestReviewInput",
     field: "submitPullRequestReview",
+};
+const DELETE_PULL_REQUEST_REVIEW: Mutation = Mutation {
+    operation: "DeletePullRequestReview",
+    input: "DeletePullRequestReviewInput",
+    field: "deletePullRequestReview",
 };
 const DELETE_PULL_REQUEST_REVIEW_COMMENT: Mutation = Mutation {
     operation: "DeletePullRequestReviewComment",
@@ -699,6 +706,9 @@ impl Write {
                     }
                 })
             }
+            Self::DeletePullRequestReview { review } => {
+                serde_json::json!({ "input": { "pullRequestReviewId": review } })
+            }
             Self::DeletePullRequestReviewComment { comment } => {
                 serde_json::json!({ "input": { "id": comment } })
             }
@@ -726,6 +736,7 @@ impl Write {
             Self::AddPullRequestReviewThread { .. } => &ADD_PULL_REQUEST_REVIEW_THREAD,
             Self::AddPullRequestReviewThreadReply { .. } => &ADD_PULL_REQUEST_REVIEW_THREAD_REPLY,
             Self::SubmitPullRequestReview { .. } => &SUBMIT_PULL_REQUEST_REVIEW,
+            Self::DeletePullRequestReview { .. } => &DELETE_PULL_REQUEST_REVIEW,
             Self::DeletePullRequestReviewComment { .. } => &DELETE_PULL_REQUEST_REVIEW_COMMENT,
         }
     }

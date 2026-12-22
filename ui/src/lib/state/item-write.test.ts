@@ -2,6 +2,7 @@ import { expect, it, vi } from "vitest";
 import { commands } from "$lib/data/bindings";
 import {
   closeItem,
+  discardReview,
   postComment,
   postReviewThread,
   replyToReviewThread,
@@ -21,6 +22,7 @@ vi.mock("$lib/data/bindings", () => ({
     setFileViewed: vi.fn(),
     setThreadResolution: vi.fn(),
     submitReview: vi.fn(),
+    discardReview: vi.fn(),
   },
 }));
 vi.mock("$lib/data/channel", () => ({ Channel: class {} }));
@@ -128,6 +130,19 @@ it("passes on a Submit and the wait for read-back", async () => {
     data: "2026-11-04T10:00:00Z",
   });
   expect(commands.submitReview).toHaveBeenCalledExactlyOnceWith(input, expect.anything());
+  expect(onChecking).toHaveBeenCalledOnce();
+});
+
+it("passes on a Discard and the wait for read-back", async () => {
+  const onChecking = vi.fn();
+  const input = { repository: "owner/project", number: 42, review: "PRR_1" } as const;
+  vi.mocked(commands.discardReview).mockImplementationOnce(async (_input, checking) => {
+    checking.onmessage(true);
+    return { status: "ok", data: null };
+  });
+
+  expect(await discardReview(input, onChecking)).toEqual({ status: "ok", data: null });
+  expect(commands.discardReview).toHaveBeenCalledExactlyOnceWith(input, expect.anything());
   expect(onChecking).toHaveBeenCalledOnce();
 });
 

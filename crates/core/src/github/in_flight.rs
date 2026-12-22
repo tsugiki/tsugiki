@@ -54,6 +54,11 @@ pub enum Asking {
         repository: RepositoryName,
         number: u32,
     },
+    /// The user's Pending review being discarded on a PR (#416).
+    Discard {
+        repository: RepositoryName,
+        number: u32,
+    },
     /// A file's Viewed mark of a PR that the user asked to change (#583).
     Viewed {
         repository: RepositoryName,

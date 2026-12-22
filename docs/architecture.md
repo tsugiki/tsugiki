@@ -212,6 +212,13 @@ PR's current review requests and latest reviews beside it, so a request made sin
 survives the recovery; an answer that doesn't confirm the Submit reads back the same way. The mutation
 goes out once, and thread and reply writes on the PR wait while it does.
 
+Discarding a **Pending review** uses the same write queue and names the review by node ID. A confirmed
+answer clears that review's drafts and kept ID through the shared save path, leaves a replacement
+Pending review's drafts open and the PR's Unsent text alone, and advances Last seen. An unknown outcome
+or `NOT_FOUND` reads the exact review back: absence counts as discarded, still Pending reports that
+discard was not confirmed, and another state reports that the review was submitted and refreshes the
+PR. Review writes on the PR wait while that read-back runs, and the mutation goes out once.
+
 ## Where the data lives
 
 - **What GitHub says**, and the user's own state such as Last seen, is in one SQLite file, `tsugiki.db`

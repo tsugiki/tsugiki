@@ -201,6 +201,15 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   confirmation, clears the record, and keeps the summary editable with “Not sent”. An answer that
   doesn't confirm the Submit — wrong state, wrong PR, or no PR payload — is unconfirmed the same
   way, and reads the review back: GitHub may already have published it. Each case sends one mutation.
+- Discard names the **Pending review** the confirmation showed, by node ID, and refuses before transport
+  when the store's kept ID no longer matches it. The mutation sends `deletePullRequestReview`; a
+  confirmed answer clears that review's drafts and kept ID and advances Last seen in one save, leaving
+  a replacement Pending review's drafts open and the PR's Unsent text untouched. An answer that
+  confirms nothing, or `NOT_FOUND`, reads the exact review back instead of sending again: absence on a
+  complete read counts as discarded; still Pending keeps it visible and says “GitHub still has your
+  Pending review. Discard was not confirmed.”; a submitted state says “Your Pending review was submitted
+  on GitHub.” and refreshes the PR. A Discard conflicts with Submit, thread and reply writes on the PR,
+  as a Submit does, and sends one mutation.
 - The user can reply to threads, resolve and unresolve them, post `suggestion` blocks, and leave comments on
   the PR as a whole.
 - The user's own **Pending review**, started on github.com, shows its draft comments in place, marked as the

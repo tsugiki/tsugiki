@@ -17,7 +17,7 @@ use crate::facts::pull_request_content::{
     ThreadPermissions, ThreadState, Viewed, ViewedSnapshot,
 };
 use crate::facts::pull_requests::{
-    MergeObservation, PrHead, PullRequestFacts, ReviewState, ReviewedCommit,
+    MergeObservation, NodeId, PrHead, PullRequestFacts, ReviewState, ReviewedCommit,
 };
 use crate::facts::unsent::{UnsentPlace, UnsentRevision};
 use crate::repository::RepositoryName;
@@ -575,6 +575,38 @@ pub(super) fn save_submitted(
         head: kept,
         reviewed_moved,
     }))
+}
+
+/// Commits a confirmed discard of the user's Pending review `review` (#416): when the cached Conversation
+/// still holds that review, its drafts leave the Store and its kept ID clears, in one transaction. A
+/// replacement Pending review a newer read cached stays open. Advances Last seen to `seen_at` while clearing
+/// Marked unseen either way. Gives whether the PR's Conversation is kept.
+pub(super) fn save_discarded(
+    connection: &mut Connection,
+    (repository, number): (&RepositoryName, u32),
+    review: &NodeId,
+    seen_at: OffsetDateTime,
+) -> rusqlite::Result<bool> {
+    let transaction = connection.transaction()?;
+    let Some(mut content) = read(&transaction, repository, number)? else {
+        return Ok(false);
+    };
+    if content.pending_review_id.as_ref() == Some(review) {
+        content.pending.clear();
+        for held in &mut content.reviews {
+            for thread in &mut held.threads {
+                thread
+                    .comments
+                    .retain(|comment| comment.submission != Submission::Pending);
+            }
+        }
+        content.pending_review_id = None;
+        save_reviews_in(&transaction, repository, number, &content)?;
+        issue_content::save_pending_review_id(&transaction, repository, number, None)?;
+    }
+    activity::seen_by_write_in(&transaction, repository, number, seen_at)?;
+    transaction.commit()?;
+    Ok(true)
 }
 
 /// Commits GitHub's accepted review thread write, clears the matching Unsent text revision and advances Last

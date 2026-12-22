@@ -1095,7 +1095,32 @@ fn the_recording_path_submits_a_fixture_pending_review() {
 }
 
 #[test]
-fn the_submit_recorder_reports_a_refused_write_and_a_missing_pending_review() {
+fn the_recording_path_discards_a_fixture_pending_review() {
+    let folder = crate::testing::temp_path("record-fixture-discard");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (transport, asked) = Scripted::new(vec![
+        pull_request_answer(fixture_pr_pending(), RATE_LIMIT),
+        answer(
+            json!({ "deletePullRequestReview": { "pullRequestReview": { "id": "R_pending" } } }),
+            RATE_LIMIT,
+        ),
+    ]);
+
+    record_fixture_discard(&github(transport), &folder.join("store.db")).unwrap();
+
+    let (read, variables) = asked.recv().unwrap();
+    assert_eq!(read, "FetchPullRequestContent");
+    assert_eq!(variables["number"], 1173);
+    let (write, variables) = asked.recv().unwrap();
+    assert_eq!(write, "DeletePullRequestReview");
+    assert_eq!(
+        variables,
+        json!({ "input": { "pullRequestReviewId": "R_pending" } })
+    );
+}
+
+#[test]
+fn the_submit_and_discard_recorders_report_a_refused_write_and_a_missing_pending_review() {
     let folder = crate::testing::temp_path("record-fixture-submit-refused");
     std::fs::create_dir_all(&folder).unwrap();
     let (refused, _) = Scripted::new(vec![
@@ -1122,5 +1147,21 @@ fn the_submit_recorder_reports_a_refused_write_and_a_missing_pending_review() {
         (crate::facts::pull_requests::SubmitEvent::Approve, None),
     )
     .unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::Conflict);
+
+    let (refused, _) = Scripted::new(vec![
+        pull_request_answer(fixture_pr_pending(), RATE_LIMIT),
+        replied(403, "Forbidden"),
+    ]);
+    let result = record_fixture_discard(&github(refused), &folder.join("discard-refused.db"));
+    assert_eq!(result.unwrap_err().kind, ErrorKind::WriteRefused);
+
+    let (no_pending, _) = Scripted::new(vec![pull_request_answer(
+        pr_content(&json!({})),
+        RATE_LIMIT,
+    )]);
+    let problem =
+        record_fixture_discard(&github(no_pending), &folder.join("discard-no-pending.db"))
+            .unwrap_err();
     assert_eq!(problem.kind, ErrorKind::Conflict);
 }

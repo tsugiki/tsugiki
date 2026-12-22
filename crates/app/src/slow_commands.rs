@@ -235,6 +235,36 @@ pub(crate) async fn submit_review(
     Ok(submitted_at)
 }
 
+#[derive(serde::Deserialize, specta::Type)]
+pub(crate) struct DiscardReviewInput {
+    repository: RepositoryName,
+    number: u32,
+    /// The node ID of the Pending review the confirmation showed (#416).
+    #[specta(type = String)]
+    review: NodeId,
+}
+
+/// Discards the user's Pending review on a PR and waits for GitHub and the Store off the window's
+/// thread (#416).
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn discard_review(
+    input: DiscardReviewInput,
+    checking: Channel<bool>,
+    calls: State<'_, Calls>,
+) -> Result<(), Error> {
+    let submitted_at = SubmittedAt::now();
+    let calls = calls.inner().clone();
+    check_aside(move || {
+        calls.discard_review(
+            (input.repository, input.number),
+            (input.review, submitted_at),
+            Some(tell_checking(checking)),
+        )
+    })
+    .await
+}
+
 /// Marks a file of a PR Viewed, or takes the mark off, and waits for GitHub and the Store off the window's
 /// thread (#583).
 #[tauri::command]

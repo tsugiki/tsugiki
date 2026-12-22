@@ -81,6 +81,12 @@ pub(crate) const STARTED_REVIEW: Selection<'static> = Selection {
     fragments: "",
 };
 
+/// The payload of a mutation that deletes a Pending review (#416).
+pub(crate) const DELETED_REVIEW: Selection<'static> = Selection {
+    payload: "{ pullRequestReview { id } }",
+    fragments: "",
+};
+
 /// The fragment definition a Submit's answer spreads on its PR: the shared PR fields, with its review
 /// requests, latest reviews and review decision (#402).
 pub(crate) fn submitted_pr_fragment() -> String {
@@ -1062,11 +1068,12 @@ impl GitHub {
         }
     }
 
-    /// Reads review `review` back by its node ID after a Submit whose outcome was unknown (#402). Gives
-    /// its state, or nothing when GitHub no longer returns it: a complete read that shows the review
-    /// still Pending, gone, or in a different state gives no confirmation. Its answer names the PR it
-    /// belongs to with the PR's current review requests and latest reviews, as `submitted_from_read`
-    /// needs them: a request made since the lost response must survive the recovery (#402).
+    /// Reads review `review` back by its node ID after a Submit or Discard whose outcome was unknown
+    /// (#402, #416). Gives its state, or nothing when GitHub no longer returns it: a complete read that
+    /// shows the review still Pending, gone, or in a different state gives no confirmation. Its answer
+    /// names the PR it belongs to with the PR's current review requests and latest reviews, as
+    /// `submitted_from_read` needs them: a request made since the lost response must survive the
+    /// recovery (#402).
     pub(crate) fn read_back_review(
         &self,
         review: &NodeId,
@@ -1355,6 +1362,47 @@ impl SubmittedReviewAnswer {
             facts,
             activity,
         })
+    }
+}
+
+/// GitHub's answer to a mutation that deletes a Pending review (#416).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DeletedReviewAnswer {
+    delete_pull_request_review: Option<DeletedReviewPayload>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DeletedReviewPayload {
+    pull_request_review: Option<DeletedReviewWire>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DeletedReviewWire {
+    id: NodeId,
+}
+
+impl DeletedReviewAnswer {
+    /// Whether GitHub's answer confirms that it deleted `review`, or why it confirms nothing.
+    pub(crate) fn deleted(self, review: &NodeId) -> Result<(), Error> {
+        let wire = self
+            .delete_pull_request_review
+            .and_then(|payload| payload.pull_request_review)
+            .ok_or_else(|| {
+                Error::new(
+                    ErrorKind::WriteOutcomeUnknown,
+                    "GitHub returned no deleted review.",
+                )
+            })?;
+        if &wire.id != review {
+            return Err(Error::new(
+                ErrorKind::WriteOutcomeUnknown,
+                "GitHub deleted another review.",
+            ));
+        }
+        Ok(())
     }
 }
 

@@ -390,6 +390,11 @@ export const commands = {
 	 *  thread (#402).
 	 */
 	submitReview: (input: SubmitReviewInput_Deserialize, checking: Channel<boolean>) => typedError<SubmittedAt_Serialize, Error_Serialize>(__TAURI_INVOKE("submit_review", { input, checking })),
+	/**
+	 *  Discards the user's Pending review on a PR and waits for GitHub and the Store off the window's
+	 *  thread (#416).
+	 */
+	discardReview: (input: DiscardReviewInput, checking: Channel<boolean>) => typedError<null, Error_Serialize>(__TAURI_INVOKE("discard_review", { input, checking })),
 	/**  Closes an Issue or PR and waits for GitHub and the Store off the window's thread. */
 	closeOnGithub: (input: CloseInput_Deserialize, checking: Channel<boolean>) => typedError<null, Error_Serialize>(__TAURI_INVOKE("close_on_github", { input, checking })),
 	/**
@@ -842,6 +847,8 @@ export type Asking =
 { kind: "thread"; repository: RepositoryName; number: number } | 
 /**  The user's Pending review being submitted on a PR (#402). */
 { kind: "submit"; repository: RepositoryName; number: number } | 
+/**  The user's Pending review being discarded on a PR (#416). */
+{ kind: "discard"; repository: RepositoryName; number: number } | 
 /**  A file's Viewed mark of a PR that the user asked to change (#583). */
 { kind: "viewed"; repository: RepositoryName; number: number } | 
 /**  A search typed in the Inbox, which GitHub answers (#465). */
@@ -1411,6 +1418,13 @@ export type DiffThreads_Serialize =
  *  threads' lines count in `newer`, so the tab holds back all `count` of them until its diff comes.
  */
 { kind: "held_back"; newer: string; count: number };
+
+export type DiscardReviewInput = {
+	repository: RepositoryName,
+	number: number,
+	/**  The node ID of the Pending review the confirmation showed (#416). */
+	review: string,
+};
 
 /**  GitHub's ID of a draft comment in the user's Pending review, which identifies an edit in progress. */
 export type DraftId = string;

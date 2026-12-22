@@ -480,6 +480,7 @@ fn an_answer_without_data_is_internal() {
 
 #[test]
 fn githubs_clock_goes_by_the_last_reply_that_has_a_date() {
+    log::set_max_level(log::LevelFilter::Info);
     let ahead = OffsetDateTime::now_utc() + Duration::minutes(5);
     let (script, _) = Scripted::new(vec![
         dated(signed_in_as("reviewer"), ahead),

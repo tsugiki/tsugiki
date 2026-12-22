@@ -13,7 +13,7 @@ use crate::error::{Error, ErrorKind};
 use crate::github::issue_content::ADDED_COMMENT;
 use crate::github::pull_request_content::{
     ADDED_REVIEW_REPLY, ADDED_REVIEW_THREAD, DELETED_REVIEW, FILE_VIEWED, STARTED_REVIEW,
-    THREAD_STATE, submitted_pr_fragment,
+    THREAD_STATE, UPDATED_REVIEW_COMMENT, submitted_pr_fragment,
 };
 use crate::github::testing::a_comment;
 use crate::token::WriteScope;
@@ -153,6 +153,13 @@ fn each_recorded_request_passes_the_token_crates_check_for_its_operation() {
                 review: TokenNodeId::new("PRR_1".to_owned()),
             },
             DELETED_REVIEW,
+        ),
+        (
+            Write::UpdatePullRequestReviewComment {
+                comment: TokenNodeId::new("PRRC_1".to_owned()),
+                body: body.clone(),
+            },
+            UPDATED_REVIEW_COMMENT,
         ),
     ]
     .map(|(write, selection)| {

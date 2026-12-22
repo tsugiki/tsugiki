@@ -151,6 +151,7 @@ export const prViewOf = (row: WorkbenchRow, overrides: Partial<PrView> = {}): Pr
     unsent: null,
     unsent_threads: [],
     unsent_replies: [],
+    unsent_edits: [],
     unsent_submit: null,
     own: false,
     pending_close: null,
@@ -165,7 +166,7 @@ export const pendingDraft = (more: Partial<PendingDraft> = {}): PendingDraft => 
   path: "Lib/ast.py",
   subject: { kind: "line", side: "RIGHT", line: 12, original: 12, start: null },
   words: "Why not a set?",
-  id: 1,
+  id: "PRRC_1",
   ...more,
 });
 
@@ -255,6 +256,7 @@ export const readyFiles = (rows: number, more: Partial<Omit<ReadyFiles, "state">
   viewed: null,
   unsent: [],
   unsent_replies: [],
+  unsent_edits: [],
   pending_review: false,
   ...more,
 });
@@ -362,9 +364,11 @@ export const reviewComment = (
   id: null,
   author: "some-reviewer",
   created_at: "2026-11-04T10:00:00Z",
+  body: "Why?",
   body_html: "<p>Why?</p>",
   hidden: null,
   submission: "submitted",
+  draft: null,
   ...more,
 });
 

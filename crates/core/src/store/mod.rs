@@ -66,8 +66,8 @@ use crate::facts::pull_requests::{
     MergeObservation, NodeId, PrLinks, PrState, PullRequestFacts, ReviewedCommit,
 };
 use crate::facts::unsent::{
-    CloseAction, PendingCommentCheck, PendingCommentClose, SavedCommentClose, SavedReplyUnsent,
-    SavedThreadUnsent, SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision,
+    CloseAction, PendingCommentCheck, PendingCommentClose, SavedCommentClose, SavedDraftUnsent,
+    SavedReplyUnsent, SavedThreadUnsent, SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision,
 };
 use crate::facts::{CommitSha, WorkFacts};
 use crate::filters::FilterQuery;
@@ -728,6 +728,10 @@ impl Store {
             pull_request_content::ReviewWriteSaved::NoThread => Err(Error::new(
                 ErrorKind::Conflict,
                 "Tsugiki no longer holds this review thread. Reopen the PR to read it again.",
+            )),
+            pull_request_content::ReviewWriteSaved::NoDraft => Err(Error::new(
+                ErrorKind::Conflict,
+                "Tsugiki no longer holds this draft comment. Reopen the PR to read it again.",
             )),
         }
     }
@@ -1842,6 +1846,11 @@ impl Snapshot<'_> {
     pub fn reply_unsent(&self, number: u32) -> Result<Vec<SavedReplyUnsent>, Error> {
         unsent::read_replies(&self.transaction, &self.repository, number).map_err(saying(CANT_READ))
     }
+
+    /// Saved Unsent text or active uncertain check for each draft edit of PR `number` (#417).
+    pub fn draft_edit_unsent(&self, number: u32) -> Result<Vec<SavedDraftUnsent>, Error> {
+        unsent::read_edits(&self.transaction, &self.repository, number).map_err(saying(CANT_READ))
+    }
 }
 
 /// Asks the read-only connection, from any thread. A question asked before the database opens waits for it.
@@ -1937,6 +1946,19 @@ impl StoreReader {
         let read = move |connection: &mut Connection| {
             unsent::read_replies(connection, &repository, number)
         };
+        let read = self.call(read)?;
+        read.map_err(saying(CANT_READ))
+    }
+
+    /// Saved Unsent text or active uncertain check for each draft edit of PR `number` (#417).
+    pub fn draft_edit_unsent(
+        &self,
+        repository: &RepositoryName,
+        number: u32,
+    ) -> Result<Vec<SavedDraftUnsent>, Error> {
+        let repository = repository.clone();
+        let read =
+            move |connection: &mut Connection| unsent::read_edits(connection, &repository, number);
         let read = self.call(read)?;
         read.map_err(saying(CANT_READ))
     }
@@ -2102,6 +2124,20 @@ impl Store {
         StoreHandle {
             jobs: Arc::downgrade(&self.jobs),
         }
+    }
+
+    /// The number of the Issue or PR of `repository` whose GitHub node ID is `node`, from its last read
+    /// (#417).
+    pub(crate) fn number_for_node(
+        &self,
+        repository: &RepositoryName,
+        node: &NodeId,
+    ) -> Result<Option<u32>, Error> {
+        let (repository, node) = (repository.clone(), node.clone());
+        let read = self.call(move |connection| {
+            issue_content::number_for_node(connection, &repository, &node)
+        })?;
+        read.map_err(saying(CANT_READ))
     }
 }
 

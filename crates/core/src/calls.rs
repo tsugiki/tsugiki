@@ -25,7 +25,8 @@ use crate::facts::pull_request_content::{
 };
 use crate::facts::pull_requests::{HeadInMirror, NodeId, SubmitEvent};
 use crate::facts::unsent::{
-    COMMENT_BODY_MAX_BYTES, SavedReplyUnsent, SavedThreadUnsent, UnsentKey, UnsentRevision,
+    COMMENT_BODY_MAX_BYTES, DraftId, SavedDraftUnsent, SavedReplyUnsent, SavedThreadUnsent,
+    UnsentKey, UnsentRevision,
 };
 pub use crate::fetching::{
     CloseAction, ItemFetch, ItemUnfetched, Queued, SubmittedAt, UndoOutcome,
@@ -644,6 +645,29 @@ impl Calls {
             .discard_review(item, (review, submitted_at.at()), checking)
     }
 
+    /// Edits draft comment `draft` from `original_body` to `body`, and waits until the Store has kept
+    /// GitHub's answer (#417).
+    pub fn update_review_comment(
+        &self,
+        item: (RepositoryName, u32),
+        (draft, original_body, body, revision, submitted_at): (
+            DraftId,
+            String,
+            String,
+            UnsentRevision,
+            SubmittedAt,
+        ),
+        checking: Option<Box<dyn FnOnce() + Send>>,
+    ) -> Result<(), Error> {
+        validate_comment_body(&body)?;
+        validate_revision(revision)?;
+        self.fetching.edit_review_comment(
+            item,
+            (draft, original_body, body, revision, submitted_at.at()),
+            checking,
+        )
+    }
+
     /// Closes an Issue or PR and waits until the Store has kept GitHub's answer.
     pub fn close_on_github(
         &self,
@@ -947,6 +971,8 @@ pub enum PrFiles {
         unsent: Vec<SavedThreadUnsent>,
         /// Saved Unsent text or active uncertain check for each review thread reply (#409).
         unsent_replies: Vec<SavedReplyUnsent>,
+        /// Saved Unsent text or active uncertain check for each draft edit (#417).
+        unsent_edits: Vec<SavedDraftUnsent>,
         /// Whether the user's Pending review has a draft comment on the PR or is open with none (#404,
         /// #409).
         pending_review: bool,
@@ -1081,6 +1107,10 @@ impl PullRequestWork<'_> {
                         .reader
                         .new_thread_unsent(repository, number)?,
                     unsent_replies: self.sources()?.reader.reply_unsent(repository, number)?,
+                    unsent_edits: self
+                        .sources()?
+                        .reader
+                        .draft_edit_unsent(repository, number)?,
                     pending_review: self.sources()?.reader.pending_review(repository, number)?,
                 }
             }
@@ -1099,6 +1129,10 @@ impl PullRequestWork<'_> {
                         .reader
                         .new_thread_unsent(repository, number)?,
                     unsent_replies: self.sources()?.reader.reply_unsent(repository, number)?,
+                    unsent_edits: self
+                        .sources()?
+                        .reader
+                        .draft_edit_unsent(repository, number)?,
                     pending_review: self.sources()?.reader.pending_review(repository, number)?,
                 }
             }

@@ -67,6 +67,7 @@ use tsugiki_token::testing::NO_GH;
 mod close;
 mod comment;
 mod discard;
+mod draft;
 mod held;
 mod in_flight;
 mod no_token;

@@ -837,7 +837,7 @@ const draft = (more: Partial<PendingDraft> = {}): PendingDraft => ({
   path: "Lib/ast.py",
   subject: { kind: "line", side: "RIGHT", line: 2, original: 2, start: null },
   words: "Why?",
-  id: 1,
+  id: "PRRC_1",
   ...more,
 });
 
@@ -929,7 +929,7 @@ it("lets the whole pane scroll, with no rail, for a PR without a view, though th
 it("opens the rail on Review by itself while the PR has a Pending review, counting its drafts, and closes it once the review goes", async () => {
   const panes = new PanesState();
   const state = await shown(
-    { ...view, pending_review: pendingReview([draft(), draft({ thread: "T2", id: 2 })]) },
+    { ...view, pending_review: pendingReview([draft(), draft({ thread: "T2", id: "PRRC_2" })]) },
     10,
     vi.fn(),
     vi.fn(),
@@ -1011,7 +1011,7 @@ it("opens a draft on its thread in the Files tab, showing the draft's file first
           thread: "T2",
           path: "Lib/test/test_re.py",
           subject: { kind: "line", side: "RIGHT", line: 3, original: 3, start: null },
-          id: 2,
+          id: "PRRC_2",
         }),
       ]),
     },

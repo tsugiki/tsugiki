@@ -25,6 +25,7 @@ use crate::facts::pull_request_content::{
 use crate::facts::pull_requests::{
     LatestReview, MergeObservation, MergeableState, NodeId, ReviewState,
 };
+use crate::facts::unsent::DraftId;
 use crate::login::Login;
 use crate::repository::RepositoryName;
 
@@ -53,7 +54,7 @@ pub(crate) const FILE_VIEWED: Selection<'static> = Selection {
 /// The comment fields a review thread write returns, including the states the read query leaves out.
 macro_rules! written_comment_fragment {
     () => {
-        "fragment WrittenReviewComment on PullRequestReviewComment { fullDatabaseId state \
+        "fragment WrittenReviewComment on PullRequestReviewComment { id body fullDatabaseId state \
          pullRequestReview { id state } author { login } createdAt bodyHTML bodyText isMinimized \
          minimizedReason diffHunk }"
     };
@@ -87,6 +88,12 @@ pub(crate) const DELETED_REVIEW: Selection<'static> = Selection {
     fragments: "",
 };
 
+/// The payload and fragment of a mutation that edits a draft review comment (#417).
+pub(crate) const UPDATED_REVIEW_COMMENT: Selection<'static> = Selection {
+    payload: "{ pullRequestReviewComment { ...WrittenReviewComment } }",
+    fragments: WRITTEN_COMMENT_FRAGMENT,
+};
+
 /// The fragment definition a Submit's answer spreads on its PR: the shared PR fields, with its review
 /// requests, latest reviews and review decision (#402).
 pub(crate) fn submitted_pr_fragment() -> String {
@@ -108,7 +115,7 @@ pub(super) const REVIEW_FIELDS: &str = " updatedAt baseRefOid headRefOid mergeab
      reviewThreads(last: 100) { nodes { ...ThreadState path line originalLine \
      startLine originalStartLine diffSide startDiffSide subjectType isOutdated \
      comments(first: 100) { \
-     totalCount nodes { fullDatabaseId pullRequestReview { id } \
+     totalCount nodes { id body fullDatabaseId pullRequestReview { id } \
      author { login } createdAt bodyHTML bodyText isMinimized \
      minimizedReason diffHunk } } } } \
      files(first: 100) { pageInfo { hasNextPage endCursor } nodes { path viewerViewedState } }";
@@ -196,6 +203,8 @@ impl CommentStateWire {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ThreadCommentWire {
+    #[serde(default)]
+    id: Option<DraftId>,
     #[serde(default, deserialize_with = "big_int")]
     full_database_id: Option<u64>,
     #[serde(default)]
@@ -515,7 +524,7 @@ pub(crate) struct ReviewReplyMatch<'a> {
 
 /// A body to compare as GitHub stores and returns Markdown: line endings are `\n`, and no line has trailing
 /// spaces.
-fn normalized_markdown(text: &str) -> String {
+pub(crate) fn normalized_markdown(text: &str) -> String {
     text.replace("\r\n", "\n")
         .replace('\r', "\n")
         .split('\n')
@@ -817,6 +826,9 @@ fn comment_from_wire(comment: ThreadCommentWire, pending: Option<&ReviewNodeId>)
             },
         }
     };
+    let draft = (submission == Submission::Pending)
+        .then_some(comment.id)
+        .flatten();
     ThreadComment {
         id: comment.full_database_id.map(ThreadCommentId::new),
         comment: Comment {
@@ -826,6 +838,8 @@ fn comment_from_wire(comment: ThreadCommentWire, pending: Option<&ReviewNodeId>)
             hidden: comment.minimized.reason(),
         },
         submission,
+        body: comment.body,
+        draft,
         words,
     }
 }
@@ -1068,6 +1082,55 @@ impl GitHub {
         }
     }
 
+    /// Reads draft comment `draft` back by its node ID after an edit whose outcome was unknown (#417).
+    /// Gives nothing when GitHub no longer returns that comment.
+    pub(crate) fn read_back_review_comment(
+        &self,
+        draft: &DraftId,
+    ) -> Result<Option<ReadBackReviewComment>, Error> {
+        #[derive(Deserialize)]
+        struct Data {
+            node: Option<CommentNode>,
+        }
+        #[derive(Deserialize)]
+        #[serde(tag = "__typename")]
+        enum CommentNode {
+            PullRequestReviewComment(Box<ThreadCommentWire>),
+            #[serde(other)]
+            Other,
+        }
+        let query = format!(
+            "query ReadBackReviewComment($id: ID!) {{ node(id: $id) {{ __typename ... on \
+             PullRequestReviewComment {{ ...WrittenReviewComment viewerDidAuthor }} }} \
+             {RATE_LIMIT_FIELDS} }} {WRITTEN_COMMENT_FRAGMENT}"
+        );
+        let Data { node } = self.query(&Request {
+            operation: "ReadBackReviewComment",
+            query: query.as_str().into(),
+            variables: json!({ "id": draft.node() }),
+        })?;
+        match node {
+            Some(CommentNode::PullRequestReviewComment(wire)) => {
+                let wire = *wire;
+                if wire.id.as_ref() != Some(draft) {
+                    return Err(Error::new(
+                        ErrorKind::QueryRefused,
+                        "GitHub returned another review comment.",
+                    ));
+                }
+                let review = wire.pull_request_review.as_ref().and_then(|review| {
+                    review.state.map(|state| ReviewRef {
+                        id: review.id.0.clone(),
+                        state,
+                    })
+                });
+                let comment = comment_from_wire(wire, None);
+                Ok(Some(ReadBackReviewComment { comment, review }))
+            }
+            _ => Ok(None),
+        }
+    }
+
     /// Reads review `review` back by its node ID after a Submit or Discard whose outcome was unknown
     /// (#402, #416). Gives its state, or nothing when GitHub no longer returns it: a complete read that
     /// shows the review still Pending, gone, or in a different state gives no confirmation. Its answer
@@ -1192,6 +1255,65 @@ impl AddedReviewThreadAnswer {
             head,
         })
     }
+}
+
+/// GitHub's answer to a mutation that edits a draft review comment (#417).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct UpdatedReviewCommentAnswer {
+    update_pull_request_review_comment: Option<UpdatedReviewCommentPayload>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdatedReviewCommentPayload {
+    pull_request_review_comment: Option<ThreadCommentWire>,
+}
+
+impl UpdatedReviewCommentAnswer {
+    /// The accepted edit to `draft`, in `review`, with `body`, or why GitHub's answer confirms nothing.
+    pub(crate) fn accepted(
+        self,
+        (draft, review, body): (&DraftId, &NodeId, &str),
+    ) -> Result<AcceptedReviewWrite, Error> {
+        let unconfirmed = || {
+            Error::new(
+                ErrorKind::WriteOutcomeUnknown,
+                "GitHub returned a comment that doesn't confirm the edit.",
+            )
+        };
+        let wire = self
+            .update_pull_request_review_comment
+            .and_then(|payload| payload.pull_request_review_comment)
+            .ok_or_else(unconfirmed)?;
+        if wire.id.as_ref() != Some(draft)
+            || normalized_markdown(&wire.body) != normalized_markdown(body)
+        {
+            return Err(unconfirmed());
+        }
+        let review_wire = wire.pull_request_review.as_ref().ok_or_else(unconfirmed)?;
+        if &review_wire.id.0 != review || review_wire.state != Some(ReviewState::Pending) {
+            return Err(unconfirmed());
+        }
+        let comment = comment_from_wire(wire, None);
+        if comment.submission != Submission::Pending || comment.draft.as_ref() != Some(draft) {
+            return Err(unconfirmed());
+        }
+        Ok(AcceptedReviewWrite::Edit {
+            comment,
+            review: ReviewRef {
+                id: review.clone(),
+                state: ReviewState::Pending,
+            },
+        })
+    }
+}
+
+/// A draft comment read back by its node ID after an edit whose outcome was unknown (#417).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReadBackReviewComment {
+    pub comment: ThreadComment,
+    pub review: Option<ReviewRef>,
 }
 
 /// GitHub's answer to a mutation that starts a Pending review (#409).

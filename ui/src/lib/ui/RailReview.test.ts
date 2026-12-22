@@ -48,9 +48,9 @@ it("lists each draft with its place and first words, and opens its thread on a c
         path: "Lib/os.py",
         subject: { kind: "line", side: "LEFT", line: null, original: 7, start: null },
         words: "A reply",
-        id: 2,
+        id: "PRRC_2",
       }),
-      draft({ thread: "T3", path: "README.rst", subject: { kind: "file" }, words: "", id: 3 }),
+      draft({ thread: "T3", path: "README.rst", subject: { kind: "file" }, words: "", id: "PRRC_3" }),
       draft({
         thread: "T4",
         subject: {
@@ -61,7 +61,7 @@ it("lists each draft with its place and first words, and opens its thread on a c
           start: { side: "LEFT", line: 12 },
         },
         words: "A range",
-        id: 4,
+        id: "PRRC_4",
       }),
     ],
   });

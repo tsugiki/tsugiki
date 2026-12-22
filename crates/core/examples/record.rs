@@ -71,6 +71,11 @@ fn main() {
         println!("Recorded to {}", fixtures.display());
         return;
     }
+    if writes.as_deref() == Some("edit-draft") {
+        record_edit_draft(&fixtures, &scout);
+        println!("Recorded to {}", fixtures.display());
+        return;
+    }
     if matches!(
         writes.as_deref(),
         Some("conversation-comment" | "thread-resolution" | "file-viewed")
@@ -279,6 +284,35 @@ fn record_discard_review(fixtures: &Path, scout: &GitHub) {
         Err(problem) => {
             println!(
                 "Skipped discard-review: {}. Start a Pending review on the fixture PR first.",
+                problem.message
+            );
+        }
+    }
+}
+
+/// Records an edit of a draft in the fixture PR's Pending review (#417). The maintainer starts a
+/// Pending review with a draft on github.com first.
+fn record_edit_draft(fixtures: &Path, scout: &GitHub) {
+    let viewer = scout.viewer().expect("ask GitHub who the user is");
+    let recorder = Recorder::writes_only(
+        Box::new(Https::new()),
+        fixtures.join("pr-1173").join("edit-draft"),
+        viewer.login.as_str(),
+    );
+    let github = GitHub::new(
+        Box::new(recorder),
+        read_token(TokenFrom::LIVE).expect("read the token"),
+    );
+    let scratch = tsugiki_test_git::temp_path("scratchpad/record-edit-draft");
+    std::fs::create_dir_all(&scratch).expect("create the recording scratch folder");
+    match tsugiki_core::session::write::record_fixture_edit_draft(
+        &github,
+        &scratch.join("tsugiki.db"),
+    ) {
+        Ok(()) => println!("Recorded edit-draft"),
+        Err(problem) => {
+            println!(
+                "Skipped edit-draft: {}. Add a draft to the fixture PR's Pending review first.",
                 problem.message
             );
         }

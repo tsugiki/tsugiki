@@ -175,6 +175,7 @@ test("an item with nothing waiting sits in the one list below what does, and Alt
     unsent: null,
     unsent_threads: [],
     unsent_replies: [],
+    unsent_edits: [],
     unsent_submit: null,
     own: true,
     pending_close: null,

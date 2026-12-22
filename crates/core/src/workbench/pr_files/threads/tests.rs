@@ -53,6 +53,8 @@ fn comment(hidden: Option<HiddenReason>) -> ThreadComment {
             hidden,
         },
         submission: Submission::Submitted,
+        body: String::new(),
+        draft: None,
         words: String::new(),
     }
 }

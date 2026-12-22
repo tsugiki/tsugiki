@@ -7,7 +7,7 @@ use rusqlite::{OptionalExtension, Row, Transaction, named_params};
 use time::OffsetDateTime;
 
 use super::Connection;
-use super::columns::{Items, NodeColumn, Numbers, UnixTime};
+use super::columns::{DraftColumn, Items, NodeColumn, Numbers, UnixTime};
 use super::{activity, issue_content, pull_requests, sync_state, unsent};
 use crate::facts::CommitSha;
 use crate::facts::issue_content::Comment;
@@ -156,6 +156,13 @@ pub(super) const COMMENT_WORDS: &str = "
 pub(super) const THREAD_RANGE: &str = "
     ALTER TABLE review_threads ADD COLUMN start_line INTEGER;
     ALTER TABLE review_threads ADD COLUMN start_side TEXT;
+";
+
+/// GitHub's node ID and raw Markdown of each review thread comment, which edit opens and names it by
+/// (#417). A draft read before this has neither until the next read.
+pub(super) const DRAFT_COMMENT: &str = "
+    ALTER TABLE review_thread_comments ADD COLUMN node_id TEXT;
+    ALTER TABLE review_thread_comments ADD COLUMN body TEXT NOT NULL DEFAULT '';
 ";
 
 /// Replaces PR `number`'s Viewed snapshot with `snapshot` in one transaction, and clears the read-ahead
@@ -374,6 +381,8 @@ pub(super) enum ReviewWriteSaved {
     Saved(ConversationSaved),
     NoContent,
     NoThread,
+    /// The store no longer holds the draft the edit changed (#417).
+    NoDraft,
 }
 
 /// Places `thread` in the submitted Reviews of `content`: replacing a thread with its identity, or starting
@@ -623,20 +632,32 @@ pub(super) fn save_accepted_review(
         return Ok(ReviewWriteSaved::NoContent);
     };
     let reviewed_before = reviewed_commit(&transaction, repository, number)?;
-    let (head, submitted_at) = match accepted {
-        AcceptedReviewWrite::NewThread { thread, head, .. } => (
-            head,
-            thread
-                .comments
-                .first()
-                .map(|comment| comment.comment.created_at)
-                .unwrap_or(seen_at),
-        ),
-        AcceptedReviewWrite::Reply { comment, head, .. } => (head, comment.comment.created_at),
+    let head = match accepted {
+        AcceptedReviewWrite::NewThread { head, .. } | AcceptedReviewWrite::Reply { head, .. } => {
+            Some(head)
+        }
+        AcceptedReviewWrite::Edit { .. } => None,
     };
-    content.head = Some(head.clone());
+    if let Some(head) = head {
+        content.head = Some(head.clone());
+    }
+    let submitted_at = match accepted {
+        AcceptedReviewWrite::NewThread { thread, .. } => thread
+            .comments
+            .first()
+            .map(|comment| comment.comment.created_at)
+            .unwrap_or(seen_at),
+        AcceptedReviewWrite::Reply { comment, .. } | AcceptedReviewWrite::Edit { comment, .. } => {
+            comment.comment.created_at
+        }
+    };
     match accepted {
-        AcceptedReviewWrite::NewThread { thread, review, .. } => {
+        AcceptedReviewWrite::NewThread {
+            thread,
+            review,
+            head,
+            ..
+        } => {
             if review.state == ReviewState::Pending {
                 for kept in &mut content.reviews {
                     kept.threads.retain(|kept| kept.id != thread.id);
@@ -661,7 +682,7 @@ pub(super) fn save_accepted_review(
             thread: target,
             comment,
             review,
-            ..
+            head,
         } => {
             let in_reviews = content
                 .reviews
@@ -695,17 +716,55 @@ pub(super) fn save_accepted_review(
                 place_submitted_thread(&mut content, moved, (review.state, head, submitted_at));
             }
         }
+        AcceptedReviewWrite::Edit { comment, .. } => {
+            let found = content
+                .pending
+                .iter_mut()
+                .chain(
+                    content
+                        .reviews
+                        .iter_mut()
+                        .flat_map(|review| &mut review.threads),
+                )
+                .any(|thread| {
+                    let Some((position, kept)) = thread
+                        .comments
+                        .iter_mut()
+                        .enumerate()
+                        .find(|(_, one)| one.draft.is_some() && one.draft == comment.draft)
+                    else {
+                        return false;
+                    };
+                    *kept = comment.clone();
+                    if position == 0 {
+                        thread.opening = match comment.comment.hidden {
+                            Some(reason) => Opening::Hidden { reason },
+                            None => Opening::Words {
+                                words: comment.words.clone(),
+                            },
+                        };
+                    }
+                    true
+                });
+            if !found {
+                return Ok(ReviewWriteSaved::NoDraft);
+            }
+        }
     }
     let review = match accepted {
         AcceptedReviewWrite::NewThread { review, .. }
-        | AcceptedReviewWrite::Reply { review, .. } => review,
+        | AcceptedReviewWrite::Reply { review, .. }
+        | AcceptedReviewWrite::Edit { review, .. } => review,
     };
     if review.state == ReviewState::Pending {
         content.pending_review_id = Some(review.id.clone());
     } else if content.pending_review_id.as_ref() == Some(&review.id) {
         content.pending_review_id = None;
     }
-    let kept = head_kept(&transaction, repository, number, (head, submitted_at))?;
+    let kept = match head {
+        Some(head) => head_kept(&transaction, repository, number, (head, submitted_at))?,
+        None => HeadKept::Unnamed,
+    };
     let reviewed_moved = reviewed_commit(&transaction, repository, number)? != reviewed_before;
     save_reviews_in(&transaction, repository, number, &content)?;
     let pending_id = content.pending_review_id.as_ref();
@@ -912,15 +971,19 @@ fn save_thread(
             id,
             comment,
             submission,
+            body,
+            draft,
             words,
         },
     ) in (0_u32..).zip(&thread.comments)
     {
+        let draft = DraftColumn(draft.clone());
         transaction.execute(
             "INSERT INTO review_thread_comments (repository, number, review, thread, position, database_id,
-                                                 author, created_at, body_html, hidden, submission, words)
-             VALUES (:repository, :number, :review, :thread, :position, :database_id, :author, :created_at,
-                     :body_html, :hidden, :submission, :words)",
+                                                 node_id, author, created_at, body_html, hidden, submission,
+                                                 body, words)
+             VALUES (:repository, :number, :review, :thread, :position, :database_id, :node_id, :author,
+                     :created_at, :body_html, :hidden, :submission, :body, :words)",
             named_params! {
                 ":repository": repository,
                 ":number": number,
@@ -928,11 +991,13 @@ fn save_thread(
                 ":thread": position,
                 ":position": at,
                 ":database_id": id,
+                ":node_id": draft,
                 ":author": comment.author,
                 ":created_at": comment.created_at.unix_timestamp(),
                 ":body_html": comment.body_html,
                 ":hidden": comment.hidden,
                 ":submission": submission,
+                ":body": body,
                 ":words": words,
             },
         ).map(drop)?;
@@ -1002,6 +1067,7 @@ fn thread_in(row: &Row<'_>) -> rusqlite::Result<((u32, u32), ThreadLine)> {
 
 fn comment_in(row: &Row<'_>) -> rusqlite::Result<((u32, u32), ThreadComment)> {
     let UnixTime(created_at) = row.get("created_at")?;
+    let DraftColumn(draft) = row.get("node_id")?;
     let comment = ThreadComment {
         id: row.get("database_id")?,
         comment: Comment {
@@ -1011,6 +1077,8 @@ fn comment_in(row: &Row<'_>) -> rusqlite::Result<((u32, u32), ThreadComment)> {
             hidden: row.get("hidden")?,
         },
         submission: row.get("submission")?,
+        body: row.get("body")?,
+        draft,
         words: row.get("words")?,
     };
     Ok(((row.get("review")?, row.get("thread")?), comment))
@@ -1040,8 +1108,10 @@ const SELECT_THREADS: &str =
      FROM review_threads WHERE repository = :repository AND number = :number ORDER BY review, position";
 
 const SELECT_COMMENTS: &str =
-    "SELECT review, thread, database_id, author, created_at, body_html, hidden, submission, words
-     FROM review_thread_comments WHERE repository = :repository AND number = :number ORDER BY review, thread, position";
+    "SELECT review, thread, database_id, node_id, author, created_at, body_html, hidden, submission, body,
+            words
+     FROM review_thread_comments WHERE repository = :repository AND number = :number
+     ORDER BY review, thread, position";
 
 /// The content kept for PR `number`, oldest Review first, with the threads of the user's Pending review.
 /// Nothing, until Tsugiki has read it once.

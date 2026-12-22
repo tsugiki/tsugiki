@@ -2,11 +2,14 @@ use time::OffsetDateTime;
 
 use crate::facts::CommitSha;
 use crate::facts::issue_content::{Comment, CommentId, IssueComment, IssueContent};
-use crate::facts::pull_request_content::{NewThreadStart, NewThreadTarget, Side, ThreadId};
-use crate::facts::pull_requests::NodeId;
+use crate::facts::pull_request_content::{
+    Anchor, NewThreadStart, NewThreadTarget, Opening, Resolution, Side, Subject, Submission,
+    ThreadComment, ThreadId, ThreadLine, ThreadPermissions,
+};
+use crate::facts::pull_requests::{NodeId, ReviewState};
 use crate::facts::unsent::{
-    DraftId, PendingCommentCheck, PendingWriteTarget, SavedThreadUnsent, SavedUnsent, UnsentKey,
-    UnsentPlace, UnsentRevision, UnsentState,
+    DraftId, PendingCommentCheck, PendingWriteTarget, SavedDraftUnsent, SavedThreadUnsent,
+    SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision, UnsentState,
 };
 use crate::login::Login;
 use crate::repository::RepositoryName;
@@ -288,6 +291,194 @@ fn new_thread_unsent_lists_each_target_of_one_pr_with_its_state() {
     assert!(
         db.reader
             .new_thread_unsent(&cpython(), 7)
+            .unwrap()
+            .is_empty()
+    );
+    db.close();
+}
+
+#[test]
+fn draft_edits_list_each_edited_draft_of_one_pr_with_its_state() {
+    use crate::facts::issue_content::IssueContent;
+    use crate::facts::pull_request_content::{PullRequestContent, Review};
+
+    let db = OpenStore::new("unsent-draft-edits");
+    let at = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
+    let draft_comment = |draft: &str, body: &str, submission| ThreadComment {
+        id: Some(crate::facts::pull_request_content::ThreadCommentId::new(91)),
+        comment: Comment {
+            author: Some(Login::new("octocat")),
+            created_at: at,
+            body_html: format!("<p>{body}</p>"),
+            hidden: None,
+        },
+        submission,
+        body: body.to_owned(),
+        draft: (submission == Submission::Pending).then(|| DraftId::new(draft)),
+        words: body.to_owned(),
+    };
+    let thread = |id: &str, comments: Vec<ThreadComment>| ThreadLine {
+        id: ThreadId::new(id),
+        path: "Lib/ast.py".to_owned(),
+        opening: Opening::Words {
+            words: "Draft".to_owned(),
+        },
+        replies: 0,
+        resolution: Resolution::Open,
+        anchor: Anchor::Current,
+        action: None,
+        permissions: ThreadPermissions::default(),
+        subject: Subject::File,
+        comments,
+        hunk: None,
+        line_check: None,
+    };
+    let content =
+        |number: u32, pending: Vec<ThreadLine>, reviews: Vec<Review>| PullRequestContent {
+            conversation: IssueContent {
+                id: Some(NodeId::new(format!("PR_{number}"))),
+                body_html: String::new(),
+                comments: vec![],
+                earlier_comments: 0,
+                events: vec![],
+                earlier_events: 0,
+                opened_at: None,
+            },
+            reviews,
+            earlier_reviews: 0,
+            head: None,
+            pending,
+            pending_review_id: Some(NodeId::new(format!("PRR_{number}"))),
+        };
+    let (saved, review) = (Submission::Submitted, ReviewState::Commented);
+    let draft = Submission::Pending;
+    db.store
+        .save_pull_request_content(
+            &cpython(),
+            8,
+            (
+                content(
+                    8,
+                    vec![
+                        thread("P1", vec![draft_comment("PRRC_1", "First", draft)]),
+                        thread("P2", vec![draft_comment("PRRC_2", "Second", draft)]),
+                    ],
+                    vec![Review {
+                        id: None,
+                        author: None,
+                        state: review,
+                        commit: None,
+                        submitted_at: at,
+                        body_html: String::new(),
+                        hidden: None,
+                        threads: vec![thread(
+                            "T1",
+                            vec![
+                                draft_comment("PRRC_submitted", "Submitted", saved),
+                                draft_comment("PRRC_3", "Reply", draft),
+                            ],
+                        )],
+                    }],
+                ),
+                at,
+            ),
+        )
+        .unwrap();
+    db.store
+        .save_pull_request_content(
+            &cpython(),
+            42,
+            (
+                content(
+                    42,
+                    vec![thread("P42", vec![draft_comment("PRRC_4", "Other", draft)])],
+                    vec![],
+                ),
+                at,
+            ),
+        )
+        .unwrap();
+    let key = |draft: &str| UnsentKey {
+        repository: cpython(),
+        place: UnsentPlace::DraftEdit {
+            draft: DraftId::new(draft),
+        },
+    };
+    db.store
+        .save_unsent_text(key("PRRC_1"), Some("First".to_owned()), rev(1))
+        .unwrap();
+    db.store
+        .save_unsent_text(key("PRRC_2"), Some("Second".to_owned()), rev(2))
+        .unwrap();
+    db.store
+        .save_unsent_text(key("PRRC_3"), Some("Reply".to_owned()), rev(3))
+        .unwrap();
+    db.store
+        .save_unsent_text(key("PRRC_4"), Some("Other".to_owned()), rev(1))
+        .unwrap();
+    db.store
+        .save_unsent_text(key("PRRC_missing"), Some("Gone".to_owned()), rev(1))
+        .unwrap();
+    db.store
+        .save_unsent_text(key("PRRC_submitted"), Some("Old".to_owned()), rev(1))
+        .unwrap();
+    let check = PendingCommentCheck {
+        key: key("PRRC_1"),
+        revision: rev(2),
+        subject: NodeId::new("PR_8".to_owned()),
+        account: Some(Login::new("octocat")),
+        since: at,
+        sent_at: at,
+        body: "First".to_owned(),
+        close: None,
+        target: PendingWriteTarget::DraftEdit {
+            draft: DraftId::new("PRRC_1"),
+            review: NodeId::new("PRR_8".to_owned()),
+        },
+    };
+    db.store.save_pending_comment_check(&check).unwrap();
+    assert_eq!(db.store.pending_comment_checks().unwrap(), vec![check]);
+
+    let saved = db.reader.draft_edit_unsent(&cpython(), 8).unwrap();
+
+    assert_eq!(
+        saved,
+        [
+            SavedDraftUnsent {
+                draft: DraftId::new("PRRC_1"),
+                saved: SavedUnsent {
+                    revision: rev(2),
+                    state: UnsentState::Checking {
+                        body: "First".to_owned(),
+                    },
+                },
+            },
+            SavedDraftUnsent {
+                draft: DraftId::new("PRRC_2"),
+                saved: SavedUnsent {
+                    revision: rev(2),
+                    state: UnsentState::Draft {
+                        body: "Second".to_owned(),
+                        not_sent: false,
+                    },
+                },
+            },
+            SavedDraftUnsent {
+                draft: DraftId::new("PRRC_3"),
+                saved: SavedUnsent {
+                    revision: rev(3),
+                    state: UnsentState::Draft {
+                        body: "Reply".to_owned(),
+                        not_sent: false,
+                    },
+                },
+            },
+        ],
+        "each draft of the PR is listed once, with its own saved state"
+    );
+    assert!(
+        db.reader
+            .draft_edit_unsent(&cpython(), 43)
             .unwrap()
             .is_empty()
     );

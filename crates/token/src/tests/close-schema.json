@@ -50,6 +50,11 @@
     "pullRequestReviewComment": "PullRequestReviewComment",
     "pullRequestReview": "PullRequestReview"
   },
+  "updateReviewCommentInput": {
+    "pullRequestReviewCommentId": "ID!",
+    "body": "String!"
+  },
+  "updateReviewCommentPayload": { "pullRequestReviewComment": "PullRequestReviewComment" },
   "submitReviewInput": {
     "pullRequestId": "ID",
     "pullRequestReviewId": "ID",

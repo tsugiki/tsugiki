@@ -105,6 +105,11 @@ pub enum ToItem {
     DeleteReviewComment {
         comment: NodeId,
     },
+    /// Changes review comment `comment`'s text to `body` (#417).
+    UpdateReviewComment {
+        comment: NodeId,
+        body: String,
+    },
 }
 
 impl ToItem {
@@ -155,6 +160,9 @@ impl ToItem {
             Self::DeleteReview { review } => Write::DeletePullRequestReview { review },
             Self::DeleteReviewComment { comment } => {
                 Write::DeletePullRequestReviewComment { comment }
+            }
+            Self::UpdateReviewComment { comment, body } => {
+                Write::UpdatePullRequestReviewComment { comment, body }
             }
         }
     }

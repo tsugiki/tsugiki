@@ -314,6 +314,13 @@ pub(crate) fn refuse_pending_reviews(store: &Store) {
     refusing.unwrap().unwrap();
 }
 
+/// Has `store` lose the table that finds an item by its node ID (#417).
+#[cfg(test)]
+pub(crate) fn refuse_node_lookup(store: &Store) {
+    let damaged = store.call(|connection| connection.execute_batch("DROP TABLE issue_content"));
+    damaged.unwrap().unwrap();
+}
+
 /// Has `store` refuse each Viewed mark update, as a full disk would (#583).
 #[cfg(test)]
 pub(crate) fn refuse_viewed_updates(store: &Store) {

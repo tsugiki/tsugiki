@@ -25,14 +25,34 @@ pub enum CloseAction {
     PullRequest,
 }
 
-/// GitHub's ID of a draft comment in the user's Pending review, which identifies an edit in progress.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize, Serialize, Type)]
+/// GitHub's node ID of a draft comment in the user's Pending review, which identifies an edit in progress.
+/// It comes from GitHub's answer or the Store, and only tests build one from text.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(transparent)]
-pub struct DraftId(String);
+pub struct DraftId(NodeId);
+
+impl Type for DraftId {
+    fn definition(types: &mut specta::Types) -> specta::datatype::DataType {
+        <String as Type>::definition(types)
+    }
+}
 
 impl DraftId {
+    /// GitHub's node ID of the draft comment, which an edit names it by.
+    pub fn node(&self) -> &NodeId {
+        &self.0
+    }
+
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+#[cfg(any(test, feature = "testing"))]
+impl DraftId {
+    /// The draft comment whose ID GitHub spells `id`.
     pub fn new(id: &str) -> Self {
-        Self(id.to_owned())
+        Self(NodeId::new(id.to_owned()))
     }
 }
 
@@ -133,6 +153,15 @@ pub struct SavedReplyUnsent {
     pub saved: SavedUnsent,
 }
 
+/// Saved Unsent text or an active uncertain check for editing draft `draft` (#417).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct SavedDraftUnsent {
+    /// The draft comment the edit changes.
+    pub draft: DraftId,
+    /// The saved text or active check for that draft.
+    pub saved: SavedUnsent,
+}
+
 /// The state of a saved Unsent text place.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -175,6 +204,9 @@ pub enum PendingWriteTarget {
     /// A Submit of Pending review `review` on PR `PendingCommentCheck::subject`, as `event` (#402). The
     /// read-back matches that exact review's state.
     Submit { review: NodeId, event: SubmitEvent },
+    /// An edit of draft comment `draft` in Pending review `review` on PR `PendingCommentCheck::subject`
+    /// (#417). The read-back reads that exact draft and requires it still in that Pending review.
+    DraftEdit { draft: DraftId, review: NodeId },
 }
 
 /// A comment committed as Sending before transport, or waiting for #396 read-back across restarts

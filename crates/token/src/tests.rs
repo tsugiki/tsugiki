@@ -790,6 +790,42 @@ fn delete_review_comment_mutation_uses_githubs_schema() {
 }
 
 #[test]
+fn update_review_comment_mutation_uses_githubs_schema() {
+    let schema: Value = serde_json::from_str(include_str!("tests/close-schema.json")).unwrap();
+    let comment = NodeId::new("PRRC_1".to_owned());
+    let write = Write::UpdatePullRequestReviewComment {
+        comment: comment.clone(),
+        body: "Changed text".to_owned(),
+    };
+    assert_eq!(write.operation(), "UpdatePullRequestReviewComment");
+    assert_eq!(
+        write.variables(),
+        serde_json::json!({ "input": {
+            "pullRequestReviewCommentId": comment,
+            "body": "Changed text",
+        } })
+    );
+    assert_eq!(
+        schema["updateReviewCommentInput"]["pullRequestReviewCommentId"],
+        "ID!"
+    );
+    assert_eq!(schema["updateReviewCommentInput"]["body"], "String!");
+    assert_eq!(
+        schema["updateReviewCommentPayload"]["pullRequestReviewComment"],
+        "PullRequestReviewComment"
+    );
+    let selection = Selection {
+        payload: "{ pullRequestReviewComment { id } }",
+        fragments: "",
+    };
+    assert_eq!(
+        write.query(selection).unwrap(),
+        "mutation UpdatePullRequestReviewComment($input: UpdatePullRequestReviewCommentInput!) \
+         { updatePullRequestReviewComment(input: $input) { pullRequestReviewComment { id } } }"
+    );
+}
+
+#[test]
 fn submit_review_mutation_uses_githubs_schema() {
     let schema: Value = serde_json::from_str(include_str!("tests/close-schema.json")).unwrap();
     let pull_request = NodeId::new("PR_1".to_owned());

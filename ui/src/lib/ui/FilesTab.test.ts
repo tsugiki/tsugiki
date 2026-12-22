@@ -26,10 +26,12 @@ import {
   saveUnsentText,
   setFileViewed,
   setThreadResolution,
+  updateReviewComment,
   type SavedUnsent,
 } from "$lib/state/item-write";
 type SavedThreadUnsent = Extract<PrFiles, { state: "ready" }>["unsent"][number];
 type SavedReplyUnsent = Extract<PrFiles, { state: "ready" }>["unsent_replies"][number];
+type SavedDraftUnsent = Extract<PrFiles, { state: "ready" }>["unsent_edits"][number];
 import {
   diffFile,
   diffThread,
@@ -111,6 +113,7 @@ vi.mock("$lib/state/item-write", () => ({
   replyToReviewThread: vi.fn(),
   setFileViewed: vi.fn(),
   setThreadResolution: vi.fn(),
+  updateReviewComment: vi.fn(),
 }));
 
 vi.mock("$lib/state/mirror-source", () => ({
@@ -140,6 +143,7 @@ const ready = (
     waiting: number;
     unsent: SavedThreadUnsent[];
     unsent_replies: SavedReplyUnsent[];
+    unsent_edits: SavedDraftUnsent[];
     pending_review: boolean;
   }> = {},
 ): PrFiles =>
@@ -160,6 +164,7 @@ const ready = (
     ],
     unsent: more.unsent ?? [],
     unsent_replies: more.unsent_replies ?? [],
+    unsent_edits: more.unsent_edits ?? [],
   });
 
 const onlink = vi.fn();
@@ -229,6 +234,7 @@ beforeEach(() => {
   vi.mocked(saveUnsentText).mockResolvedValue(done);
   vi.mocked(postReviewThread).mockResolvedValue(ok("2026-11-04T10:00:00Z"));
   vi.mocked(replyToReviewThread).mockResolvedValue(ok("2026-11-04T10:00:00Z"));
+  vi.mocked(updateReviewComment).mockResolvedValue(ok("2026-11-04T10:00:00Z"));
   vi.mocked(copyText).mockResolvedValue(undefined);
   vi.mocked(openOnGitHub).mockResolvedValue(undefined);
 });
@@ -5096,5 +5102,434 @@ describe("the review thread reply composer", () => {
       { repository: "python/cpython", number, thread: "T1", body: "Thanks", revision: 1 },
       expect.any(Function),
     );
+  });
+});
+
+describe("editing a draft comment", () => {
+  let nextPr = 800;
+  const nextNumber = () => (nextPr += 1);
+  const draftAt = (
+    id: string,
+    draft: string,
+    body = "Old draft",
+    submission: "pending" | "submitted" = "pending",
+    row = 4,
+  ) => ({
+    ...diffThread(id, row),
+    comments: [
+      reviewComment({
+        id: 91,
+        author: "octocat",
+        body,
+        body_html: `<p>${body}</p>`,
+        submission,
+        draft,
+      }),
+    ],
+  });
+  const draftBox = (body = "Old draft") => screen.getByText(body).closest<HTMLElement>(".thread")!;
+  const editButtonIn = (box: HTMLElement) =>
+    within(box).queryByRole<HTMLButtonElement>("button", { name: "Edit" });
+  const box = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
+  const show = (number: number, answer: PrFiles, repositoryState?: RepositoryState) =>
+    shown(answer, undefined, undefined, undefined, repositoryState, number);
+
+  it("opens the composer at a pending draft's place with its text and saves the edit", async () => {
+    const update = vi.mocked(updateReviewComment);
+    const number = nextNumber();
+    await show(
+      number,
+      ready(rows.length, {
+        threads: [draftAt("T1", "PRRC_1")],
+        pending_review: true,
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    const here = draftBox();
+    expect(screen.queryByRole("form", { name: "Edit draft comment" })).toBeNull();
+    await fireEvent.click(editButtonIn(here)!);
+    await tick();
+
+    expect(within(here).getByRole("form", { name: "Edit draft comment" })).toBeTruthy();
+    expect(within(here).queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(box().value).toBe("Old draft");
+    expect(document.activeElement).toBe(box());
+    expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
+    expect(screen.queryByText("joins your Pending review")).toBeNull();
+
+    await fireEvent.input(box(), { target: { value: "New draft" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update).toHaveBeenCalledExactlyOnceWith(
+      {
+        repository: "python/cpython",
+        number,
+        draft: "PRRC_1",
+        original_body: "Old draft",
+        body: "New draft",
+        revision: 1,
+      },
+      expect.any(Function),
+    );
+    await vi.waitFor(() =>
+      expect(within(here).queryByRole("form", { name: "Edit draft comment" })).toBeNull(),
+    );
+    expect(editButtonIn(here)).toBeTruthy();
+  });
+
+  it("keeps each draft's edit apart and restores it after closing or reload", async () => {
+    const save = vi.mocked(saveUnsentText);
+    const number = nextNumber();
+    const threads = [
+      { ...draftAt("T2", "PRRC_2", "Second draft", "pending", 2) },
+      { ...draftAt("T1", "PRRC_1", "First draft") },
+    ];
+    await show(number, ready(rows.length, { threads }));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+
+    const first = draftBox("First draft");
+    const second = draftBox("Second draft");
+    await fireEvent.click(editButtonIn(first)!);
+    await fireEvent.input(box(), { target: { value: "First edit" } });
+    await fireEvent.click(editButtonIn(second)!);
+    await tick();
+    expect(within(first).queryByRole("form", { name: "Edit draft comment" })).toBeNull();
+    expect(within(second).getByRole("form", { name: "Edit draft comment" })).toBeTruthy();
+    expect(box().value).toBe("Second draft");
+    await fireEvent.input(box(), { target: { value: "Second edit" } });
+    await vi.waitFor(() =>
+      expect(save).toHaveBeenCalledWith(
+        { repository: "python/cpython", kind: "draft_edit", draft: "PRRC_2" },
+        "Second edit",
+        1,
+      ),
+    );
+    await fireEvent.click(editButtonIn(first)!);
+    await tick();
+    expect(box().value).toBe("First edit");
+    expect(save).toHaveBeenCalledWith(
+      { repository: "python/cpython", kind: "draft_edit", draft: "PRRC_1" },
+      "First edit",
+      1,
+    );
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await tick();
+    expect(within(first).queryByRole("form", { name: "Edit draft comment" })).toBeNull();
+    await fireEvent.click(editButtonIn(first)!);
+    expect(box().value).toBe("First edit");
+
+    cleanup();
+    const restored: SavedUnsent = {
+      revision: 3,
+      state: { kind: "draft", body: "From store", not_sent: false },
+    };
+    await show(
+      nextNumber(),
+      ready(rows.length, {
+        threads,
+        unsent_edits: [{ draft: "PRRC_1", saved: restored }],
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    await fireEvent.click(editButtonIn(draftBox("First draft"))!);
+    expect(box().value).toBe("From store");
+  });
+
+  it("keeps one composer open at a time among a diff line, a reply and a draft edit", async () => {
+    const number = nextNumber();
+    const files = await shown(
+      ready(rows.length, {
+        threads: [draftAt("T2", "PRRC_2", "Other draft", "submitted", 2), draftAt("T1", "PRRC_1")],
+      }),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      number,
+    );
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    const lineButton = () =>
+      [...document.querySelectorAll<HTMLElement>(".row")]
+        .find((row) => row.textContent === "2+new line")!
+        .querySelector<HTMLButtonElement>("button.number")!;
+    const here = draftBox();
+    await fireEvent.click(editButtonIn(here)!);
+    await tick();
+    expect(files.editDraft).toEqual({
+      draft: "PRRC_1",
+      original: "Old draft",
+      where: { thread: "T1", at: 0 },
+    });
+
+    const other = draftBox("Other draft");
+    await fireEvent.click(within(other).getByRole("button", { name: "Reply" }));
+    await tick();
+    expect(files.editDraft).toBeUndefined();
+    expect(within(here).queryByRole("form", { name: "Edit draft comment" })).toBeNull();
+    expect(within(other).getByRole("form", { name: "Reply to review comment" })).toBeTruthy();
+
+    await fireEvent.click(editButtonIn(here)!);
+    await tick();
+    expect(files.replyThread).toBeUndefined();
+    expect(within(other).queryByRole("form", { name: "Reply to review comment" })).toBeNull();
+    expect(within(here).getByRole("form", { name: "Edit draft comment" })).toBeTruthy();
+
+    await fireEvent.click(lineButton());
+    await tick();
+    expect(files.editDraft).toBeUndefined();
+    expect(files.composer).toBeDefined();
+    expect(within(here).queryByRole("form", { name: "Edit draft comment" })).toBeNull();
+    expect(screen.getByRole("form", { name: "New review comment" })).toBeTruthy();
+  });
+
+  it("keeps the edit and disables Save when the draft changed or left the Pending review", async () => {
+    const update = vi.mocked(updateReviewComment);
+    const number = nextNumber();
+    const { files } = await shownView(
+      ready(rows.length, {
+        threads: [draftAt("T1", "PRRC_1")],
+        pending_review: true,
+      }),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      number,
+    );
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    const here = draftBox();
+    await fireEvent.click(editButtonIn(here)!);
+    await fireEvent.input(box(), { target: { value: "My edit" } });
+
+    core.pullRequestFiles.mockResolvedValue(
+      ok(
+        ready(rows.length, {
+          threads: [draftAt("T1", "PRRC_1", "Changed on GitHub")],
+          pending_review: true,
+        }),
+      ),
+    );
+    await files.ask();
+    await vi.waitFor(() =>
+      expect(
+        screen.getByText(
+          "This draft has changed on GitHub since you opened it. Your edit is kept; reopen the PR to see the change.",
+        ),
+      ).toBeTruthy(),
+    );
+    expect(box().value).toBe("My edit");
+    const save = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
+    expect(save.disabled).toBe(true);
+    await fireEvent.keyDown(box(), { key: "Enter", ctrlKey: true });
+    expect(update).not.toHaveBeenCalled();
+
+    core.pullRequestFiles.mockResolvedValue(
+      ok(
+        ready(rows.length, {
+          threads: [draftAt("T1", "PRRC_1", "Changed on GitHub", "submitted")],
+          pending_review: true,
+        }),
+      ),
+    );
+    await files.ask();
+    await vi.waitFor(() =>
+      expect(
+        screen.getByText(
+          "This draft is no longer in your Pending review. Your edit is kept; reopen the PR to see your drafts.",
+        ),
+      ).toBeTruthy(),
+    );
+    expect(box().value).toBe("My edit");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("keeps the edit in its thread when a refresh removes the draft from Pending", async () => {
+    const number = nextNumber();
+    const first = reviewComment({ body: "First comment", body_html: "<p>First comment</p>" });
+    const pendingReply = reviewComment({
+      id: 92,
+      author: "octocat",
+      body: "Old draft",
+      body_html: "<p>Old draft</p>",
+      submission: "pending",
+      draft: "PRRC_1",
+    });
+    const { files } = await shownView(
+      ready(rows.length, {
+        threads: [{ ...diffThread("T1", 4), comments: [first, pendingReply] }],
+        pending_review: true,
+      }),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      number,
+    );
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    await fireEvent.click(editButtonIn(draftBox())!);
+    await fireEvent.input(box(), { target: { value: "My edit" } });
+
+    core.pullRequestFiles.mockResolvedValue(
+      ok(
+        ready(rows.length, {
+          threads: [{ ...diffThread("T1", 4), comments: [first] }],
+          pending_review: true,
+        }),
+      ),
+    );
+    await files.ask();
+    await vi.waitFor(() =>
+      expect(
+        screen.getByText(
+          "This draft is no longer in your Pending review. Your edit is kept; reopen the PR to see your drafts.",
+        ),
+      ).toBeTruthy(),
+    );
+    expect(screen.getByRole("form", { name: "Edit draft comment" })).toBeTruthy();
+    expect(box().value).toBe("My edit");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await vi.waitFor(() => expect(screen.queryByRole("form", { name: "Edit draft comment" })).toBeNull());
+  });
+
+  it("shows a refused edit with Try again and keeps its text", async () => {
+    const update = vi.mocked(updateReviewComment);
+    update.mockResolvedValueOnce(refused("GitHub said: Validation failed"));
+    const number = nextNumber();
+    await show(
+      number,
+      ready(rows.length, {
+        threads: [draftAt("T1", "PRRC_1")],
+        pending_review: true,
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    await fireEvent.click(editButtonIn(draftBox())!);
+    await fireEvent.input(box(), { target: { value: "My edit" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await vi.waitFor(() =>
+      expect(screen.getByRole("alert").textContent?.trim()).toBe("GitHub said: Validation failed"),
+    );
+    expect(box().value).toBe("My edit");
+    expect(box().readOnly).toBe(false);
+    await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+    expect(update).toHaveBeenLastCalledWith(
+      {
+        repository: "python/cpython",
+        number,
+        draft: "PRRC_1",
+        original_body: "Old draft",
+        body: "My edit",
+        revision: 1,
+      },
+      expect.any(Function),
+    );
+  });
+
+  it("shows the checking status while a read-back waits on an edited draft", async () => {
+    const update = vi.mocked(updateReviewComment);
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof updateReviewComment>>>();
+    update.mockImplementationOnce((_input, checking) => {
+      checking();
+      return pending.promise;
+    });
+    const number = nextNumber();
+    await show(
+      number,
+      ready(rows.length, {
+        threads: [draftAt("T1", "PRRC_1")],
+        pending_review: true,
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    await fireEvent.click(editButtonIn(draftBox())!);
+    await fireEvent.input(box(), { target: { value: "Waiting on read-back" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await vi.waitFor(() => {
+      expect(screen.getByRole("status").textContent).toBe(
+        "May have been sent · checking when the connection is back",
+      );
+    });
+    expect(box().readOnly).toBe(true);
+    expect(box().value).toBe("Waiting on read-back");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
+
+    pending.resolve({ status: "error", error: { kind: "write_refused", message: "Not sent" } });
+    await vi.waitFor(() => {
+      expect(screen.getByRole("alert").textContent?.trim()).toBe("Not sent");
+    });
+    expect(box().value).toBe("Waiting on read-back");
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  });
+
+  it("shows no Edit on a Read-only Repository and links drafts to GitHub instead", async () => {
+    const readOnly = { read_only: ["token" as const], connection: "online" as const };
+    const number = nextNumber();
+    await show(
+      number,
+      ready(rows.length, {
+        threads: [draftAt("T1", "PRRC_1")],
+        pending_review: true,
+      }),
+      readOnly,
+    );
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    const here = draftBox();
+    expect(editButtonIn(here)).toBeNull();
+    const link = within(here).getByRole("button", { name: "Open on GitHub to submit or edit" });
+    await fireEvent.click(link);
+    expect(openOnGitHub).toHaveBeenCalledExactlyOnceWith("python/cpython", {
+      kind: "pull_request",
+      number,
+    });
+    expect(screen.queryByRole("form", { name: "Edit draft comment" })).toBeNull();
+
+    cleanup();
+    const saved: SavedUnsent = {
+      revision: 2,
+      state: { kind: "draft", body: "Saved edit", not_sent: false },
+    };
+    await show(
+      nextNumber(),
+      ready(rows.length, {
+        threads: [draftAt("T1", "PRRC_1")],
+        pending_review: true,
+        unsent_edits: [{ draft: "PRRC_1", saved }],
+      }),
+      readOnly,
+    );
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    const savedHere = draftBox();
+    await fireEvent.click(editButtonIn(savedHere)!);
+    await tick();
+    expect(within(savedHere).getByRole("form", { name: "Edit draft comment" })).toBeTruthy();
+    expect(box().value).toBe("Saved edit");
+    expect(box().readOnly).toBe(true);
+    expect(screen.getByText("Read-only: your token can't write to python/cpython")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
   });
 });

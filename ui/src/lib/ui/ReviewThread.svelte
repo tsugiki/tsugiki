@@ -2,9 +2,12 @@
      oldest first, or that one line alone once folded. A hidden comment folds to why GitHub hid it, and opens
      on a click. A thread on the whole file, an Outdated one, one on a line no hunk shows and one on a file no
      longer in the diff say so, and an Outdated one shows the last lines of the code it was written against,
-     or the whole hunk on "Show more". A draft from the user's Pending review is marked as theirs (#185). -->
+     or the whole hunk on "Show more". A draft from the user's Pending review is marked as theirs (#185),
+     and Edit opens the composer at its place (#417). On a Read-only Repository, drafts link to GitHub
+     instead. -->
 <script lang="ts">
   import { SvelteSet } from "svelte/reactivity";
+  import { openOnGitHub } from "$lib/state/browser";
   import { CODE_ROWS, type DiffThread, type PrFilesState } from "$lib/state/pr-files.svelte";
   import type { RepositoryState } from "$lib/state/repository-state.svelte";
   import type { PrState } from "$lib/state/workbench.svelte";
@@ -85,6 +88,32 @@
   const label = $derived([summary, ...marks.filter((mark) => mark !== undefined)].join(", "));
   const later = (count: number) =>
     count === 1 ? "1 later comment is on GitHub." : `${String(count)} later comments are on GitHub.`;
+
+  const link = $derived(
+    repository !== undefined && number !== undefined ? { repository, number } : undefined,
+  );
+
+  function openOnGitHubPage(target: { repository: string; number: number }) {
+    void openOnGitHub(target.repository, { kind: "pull_request", number: target.number });
+  }
+
+  /** Whether the comment at `at` shows the edit composer: the draft's own comment, or its last place
+   * after a refresh drops the draft from Pending (#417). */
+  function editingComment(comment: DiffThread["comments"][number], at: number) {
+    const edit = diff?.editDraft;
+    if (edit === undefined) return false;
+    if (comment.submission === "pending" && comment.draft === edit.draft) return true;
+    return edit.where?.thread === thread.id && edit.where.at === at;
+  }
+
+  const editHere = $derived(diff?.editDraft?.where?.thread === thread.id);
+  const editShown = $derived(
+    diff?.editDraft !== undefined && thread.comments.some((comment, at) => editingComment(comment, at)),
+  );
+
+  function openEditAt(target: PrFilesState, draft: string, original: string, readOnly: boolean, at: number) {
+    target.openEdit(draft, original, readOnly, { thread: thread.id, at });
+  }
 </script>
 
 <div class="head">
@@ -126,6 +155,10 @@
     {/if}
   {/if}
   {#each thread.comments as comment, at (at)}
+    {@const pending = comment.submission === "pending"}
+    {@const draft = pending ? comment.draft : null}
+    {@const edit = diff?.editDraft}
+    {@const editing = editingComment(comment, at)}
     <article>
       <p class="by" title={stampOf(comment.created_at)}>
         {#if comment.author}<PersonLink login={comment.author} onopen={onperson} />{:else}deleted user{/if}{` · ${ago(comment.created_at, now)}`}{#if comment.submission === "pending"}<span
@@ -133,7 +166,23 @@
             title="Only you see it until you submit your review on github.com.">Pending, yours</span
           >{/if}
       </p>
-      {#if comment.hidden === null}
+      {#if editing && edit !== undefined && diff !== undefined}
+        <div class="edit">
+          {#key edit.draft}
+            <ReviewComposer
+              {diff}
+              target={{
+                kind: "edit" as const,
+                draft: edit.draft,
+                original: edit.original,
+              }}
+              {repositoryState}
+              state={prState}
+              onclose={() => diff.closeEdit()}
+            />
+          {/key}
+        </div>
+      {:else if comment.hidden === null}
         <RenderedHtml html={comment.body_html} {onlink} />
       {:else}
         <button
@@ -148,8 +197,55 @@
           <RenderedHtml html={comment.body_html} {onlink} />
         {/if}
       {/if}
+      {#if pending && diff !== undefined}
+        <div class="draft-actions">
+          {#if readOnly}
+            {#if draft !== null && diff.canOpenEdit(draft, true) && !editing}
+              <button
+                type="button"
+                class="link edit-open"
+                onclick={() => {
+                  openEditAt(diff, draft, comment.body, true, at);
+                }}>Edit</button
+              >
+            {/if}
+            {#if link !== undefined}
+              <button type="button" class="link edit-open" onclick={() => openOnGitHubPage(link)}
+                >Open on GitHub to submit or edit</button
+              >
+            {/if}
+          {:else if draft !== null && !editing}
+            <button
+              type="button"
+              class="link edit-open"
+              onclick={() => {
+                openEditAt(diff, draft, comment.body, false, at);
+              }}>Edit</button
+            >
+          {/if}
+        </div>
+      {/if}
     </article>
   {/each}
+  {#if editHere && !editShown && diff !== undefined && diff.editDraft !== undefined}
+    <article>
+      <div class="edit">
+        {#key diff.editDraft.draft}
+          <ReviewComposer
+            {diff}
+            target={{
+              kind: "edit" as const,
+              draft: diff.editDraft.draft,
+              original: diff.editDraft.original,
+            }}
+            {repositoryState}
+            state={prState}
+            onclose={() => diff.closeEdit()}
+          />
+        {/key}
+      </div>
+    </article>
+  {/if}
   {#if thread.later_comments > 0}
     <p class="by">{later(thread.later_comments)}</p>
   {/if}
@@ -274,6 +370,26 @@
   }
 
   .reply-open {
+    margin: 0;
+    color: var(--fg-muted);
+  }
+
+  .edit {
+    padding: 0;
+  }
+
+  .edit :global(.composer) {
+    margin: 4px 0;
+  }
+
+  .draft-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    margin: 2px 0 4px;
+  }
+
+  .edit-open {
     margin: 0;
     color: var(--fg-muted);
   }

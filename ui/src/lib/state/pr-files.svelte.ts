@@ -165,6 +165,15 @@ export const EXPAND = 20;
 /** Lines that show on either side of a line no hunk shows, under which a thread sits, as on GitHub. */
 export const AROUND = 3;
 
+/** A draft's body with GitHub's line endings and trailing spaces, as the core compares them (#417). */
+const normalizedDraft = (text: string) =>
+  text
+    .replaceAll("\r\n", "\n")
+    .replaceAll("\r", "\n")
+    .split("\n")
+    .map((line) => line.trimEnd())
+    .join("\n");
+
 /** The rows of code an Outdated thread shows before the user asks for its whole hunk. */
 export const CODE_ROWS = 4;
 
@@ -398,6 +407,12 @@ export class PrFilesState {
   #anchor: { row: number; target: LineTarget } | undefined;
   /** The review thread whose reply composer is open, if any (#409). */
   replyThread = $state<string>();
+  /** The draft comment whose edit composer is open, with its text when editing began (#417). */
+  editDraft = $state<{
+    draft: string;
+    original: string;
+    where?: { thread: string; at: number };
+  }>();
   /** Whether Ctrl+F has asked the search box for focus, until the box takes it. */
   searchWantsFocus = $state(false);
   /** Whether the search has closed and handed the diff its focus back, until the diff takes it. */
@@ -469,6 +484,8 @@ export class PrFilesState {
   #lineSaved = new SvelteMap<string, SavedUnsent>();
   /** Unsent text for review thread replies as the composers last saved it, before a read brings it (#409). */
   #replySaved = new SvelteMap<string, SavedUnsent>();
+  /** Unsent text for draft edits as the composers last saved it, before a read brings it (#417). */
+  #editSaved = new SvelteMap<string, SavedUnsent>();
   /** The places of each open thread the tab has measured, by its id and the view it was drawn in: a thread
    * side by side is as wide as its column, so it wraps and takes more places than in the unified view. */
   #measured = new SvelteMap<string, number>();
@@ -821,7 +838,8 @@ export class PrFilesState {
     return this.threads.some((thread) => thread.comments.some((comment) => comment.submission === "pending"));
   }
 
-  /** Whether any new-thread or reply composer of the Files tab holds Unsent text (#413, #409). */
+  /** Whether any new-thread, reply or draft-edit composer of the Files tab holds Unsent text (#413, #409,
+   * #417). */
   get hasUnsentText(): boolean {
     const view = this.view;
     const ready = view?.state === "ready" ? view : undefined;
@@ -833,9 +851,11 @@ export class PrFilesState {
       ...(ready?.unsent_replies.map((entry) => entry.thread) ?? []),
       ...this.#replySaved.keys(),
     ];
+    const edits = [...(ready?.unsent_edits.map((entry) => entry.draft) ?? []), ...this.#editSaved.keys()];
     return (
       keys.some((key) => hasText(this.#savedAt(key))) ||
-      replies.some((thread) => hasText(this.#replySavedAt(thread)))
+      replies.some((thread) => hasText(this.#replySavedAt(thread))) ||
+      edits.some((draft) => hasText(this.#editSavedAt(draft)))
     );
   }
 
@@ -994,6 +1014,7 @@ export class PrFilesState {
     if (this.composer?.row === row && sameTarget(this.composer.target, target)) return;
     this.#measured.delete(this.#key(COMPOSER_ID));
     this.replyThread = undefined;
+    this.editDraft = undefined;
     this.composer = { row, target };
   }
 
@@ -1077,6 +1098,7 @@ export class PrFilesState {
     if (!this.canOpenReply(thread, readOnly)) return;
     if (this.replyThread !== thread) {
       this.closeComposer();
+      this.editDraft = undefined;
       this.replyThread = thread;
     }
   }
@@ -1109,6 +1131,63 @@ export class PrFilesState {
   /** Keeps the saved state a reply composer handed over before a read brings it back in the view. */
   noteReplyUnsent(thread: string, saved: SavedUnsent) {
     this.#replySaved.set(thread, saved);
+  }
+
+  /** Whether draft `draft` offers Edit: a writable Repository or saved Unsent text for its edit (#417). */
+  canOpenEdit(draft: string, readOnly: boolean): boolean {
+    return !readOnly || hasText(this.unsentEdit(draft));
+  }
+
+  /** Opens the edit composer at draft `draft`'s place, with the text `original` captured as the edit began
+   * (#417). `where` is the thread and comment index the draft showed at, which keeps the composer in place
+   * when a refresh drops the draft from Pending. */
+  openEdit(draft: string, original: string, readOnly = false, where?: { thread: string; at: number }) {
+    if (!this.canOpenEdit(draft, readOnly)) return;
+    if (this.editDraft?.draft === draft) return;
+    this.closeComposer();
+    this.replyThread = undefined;
+    this.editDraft = { draft, original, ...(where === undefined ? {} : { where }) };
+  }
+
+  /** Closes the edit composer, keeping its Unsent text. */
+  closeEdit() {
+    this.editDraft = undefined;
+  }
+
+  /** Saving draft `draft`'s edit from `original` is unsafe once GitHub's draft is gone, is no longer
+   * Pending, or holds another body; undefined while it is still Pending with that text (#417). */
+  editProblem(draft: string, original: string): string | undefined {
+    if (this.view?.state !== "ready") return undefined;
+    const comment = this.threads.flatMap((thread) => thread.comments).find((one) => one.draft === draft);
+    if (comment === undefined || comment.submission !== "pending") {
+      return "This draft is no longer in your Pending review. Your edit is kept; reopen the PR to see your drafts.";
+    }
+    if (normalizedDraft(comment.body) !== normalizedDraft(original)) {
+      return "This draft has changed on GitHub since you opened it. Your edit is kept; reopen the PR to see the change.";
+    }
+    return undefined;
+  }
+
+  /** The saved state of the edit of draft `draft`, as the view last read or a composer last saved it. */
+  unsentEdit(draft: string): SavedUnsent | undefined {
+    return this.#editSavedAt(draft);
+  }
+
+  /** The saved state of the edit of draft `draft`, with a newer read winning over what a composer saved
+   * before it. */
+  #editSavedAt(draft: string): SavedUnsent | undefined {
+    const local = this.#editSaved.get(draft);
+    const view = this.view;
+    const remote =
+      view?.state === "ready" ? view.unsent_edits.find((entry) => entry.draft === draft)?.saved : undefined;
+    if (local === undefined) return remote;
+    if (remote === undefined || local.revision >= remote.revision) return local;
+    return remote;
+  }
+
+  /** Keeps the saved state an edit composer handed over before a read brings it back in the view. */
+  noteEditUnsent(draft: string, saved: SavedUnsent) {
+    this.#editSaved.set(draft, saved);
   }
 
   /** The PR's newer head the mirror is fetching, and how many threads wait for its diff, while the tab

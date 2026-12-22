@@ -45,7 +45,7 @@
       }
     }
   },
-  "query": "mutation AddPullRequestReviewThread($input: AddPullRequestReviewThreadInput!) { addPullRequestReviewThread(input: $input) { thread { ...ThreadState path line originalLine startLine originalStartLine diffSide startDiffSide subjectType isOutdated pullRequest { headRefOid } comments(first: 100) { totalCount nodes { ...WrittenReviewComment } } } } } fragment ThreadState on PullRequestReviewThread { id isResolved viewerCanResolve viewerCanUnresolve } fragment WrittenReviewComment on PullRequestReviewComment { fullDatabaseId state pullRequestReview { id state } author { login } createdAt bodyHTML bodyText isMinimized minimizedReason diffHunk }",
+  "query": "mutation AddPullRequestReviewThread($input: AddPullRequestReviewThreadInput!) { addPullRequestReviewThread(input: $input) { thread { ...ThreadState path line originalLine startLine originalStartLine diffSide startDiffSide subjectType isOutdated pullRequest { headRefOid } comments(first: 100) { totalCount nodes { ...WrittenReviewComment } } } } } fragment ThreadState on PullRequestReviewThread { id isResolved viewerCanResolve viewerCanUnresolve } fragment WrittenReviewComment on PullRequestReviewComment { id body fullDatabaseId state pullRequestReview { id state } author { login } createdAt bodyHTML bodyText isMinimized minimizedReason diffHunk }",
   "reset": 1797849930,
   "status": 200
 }

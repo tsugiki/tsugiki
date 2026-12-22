@@ -11,8 +11,8 @@ use super::columns::{CloseActionColumn, NodeColumn, PendingTargetColumn, PlaceCo
 use crate::facts::pull_requests::NodeId;
 use crate::facts::unsent::{
     CloseAction, PendingClosePhase, PendingCommentCheck, PendingCommentClose, ResolvedClose,
-    SavedCommentClose, SavedReplyUnsent, SavedThreadUnsent, SavedUnsent, UnsentKey, UnsentPlace,
-    UnsentRevision, UnsentState,
+    SavedCommentClose, SavedDraftUnsent, SavedReplyUnsent, SavedThreadUnsent, SavedUnsent,
+    UnsentKey, UnsentPlace, UnsentRevision, UnsentState,
 };
 use crate::repository::RepositoryName;
 
@@ -217,6 +217,55 @@ pub(super) fn read_replies(
         if let Some(entry) = read(connection, repository, &place)? {
             saved.push(SavedReplyUnsent {
                 thread,
+                saved: entry,
+            });
+        }
+    }
+    Ok(saved)
+}
+
+/// Reads the saved Unsent text or active uncertain check for each edit of a draft comment that PR
+/// `number` keeps (#417).
+pub(super) fn read_edits(
+    connection: &Connection,
+    repository: &RepositoryName,
+    number: u32,
+) -> rusqlite::Result<Vec<SavedDraftUnsent>> {
+    let mut drafts = Vec::new();
+    for table in ["unsent_text", "pending_comment_checks"] {
+        let sql = format!(
+            "SELECT place FROM {table} u
+             WHERE u.repository = :repository
+               AND CASE WHEN json_valid(u.place)
+                        THEN json_extract(u.place, '$.kind') = 'draft_edit'
+                         AND EXISTS (
+                             SELECT 1 FROM review_thread_comments c
+                             WHERE c.repository = :repository AND c.number = :number
+                               AND c.node_id = json_extract(u.place, '$.draft')
+                         )
+                        ELSE 0 END
+             ORDER BY u.rowid"
+        );
+        let mut statement = connection.prepare(&sql)?;
+        let asked = named_params! { ":repository": repository, ":number": number };
+        let rows = statement.query_map(asked, place_in)?;
+        for row in rows {
+            let PlaceColumn(place) = row?;
+            if let UnsentPlace::DraftEdit { draft } = place
+                && !drafts.contains(&draft)
+            {
+                drafts.push(draft);
+            }
+        }
+    }
+    let mut saved = Vec::new();
+    for draft in drafts {
+        let place = UnsentPlace::DraftEdit {
+            draft: draft.clone(),
+        };
+        if let Some(entry) = read(connection, repository, &place)? {
+            saved.push(SavedDraftUnsent {
+                draft,
                 saved: entry,
             });
         }

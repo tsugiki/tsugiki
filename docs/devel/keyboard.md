@@ -29,7 +29,7 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
 | Next / previous tab in the PR view | `Ctrl+PageDown` / `Ctrl+PageUp` |
 | Next / previous file in the Files tab | `Alt+PageDown` / `Alt+PageUp` |
 | Scroll the diff up / down | `Ctrl+↑` / `Ctrl+↓` (`Option+↑` / `Option+↓` on macOS) |
-| Send comment or Submit review | `Ctrl+Enter` |
+| Send comment | `Ctrl+Enter` |
 | Open in editor | `Ctrl+Shift+E` |
 | Local mark | `Ctrl+K M` |
 | Pin or unpin | `Ctrl+K P` |

@@ -193,6 +193,7 @@ const row = {
   pending_review: null,
   unsent_threads: [],
   unsent_replies: [],
+  unsent_edits: [],
   unsent_submit: null,
   own: false,
 };

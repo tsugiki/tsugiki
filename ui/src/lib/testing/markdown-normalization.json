@@ -1,0 +1,6 @@
+[
+  ["plain", "plain"],
+  ["a\r\nb  \r\n", "a\nb\n"],
+  ["one\rtwo", "one\ntwo"],
+  ["  lead\t \nend  ", "  lead\nend"]
+]

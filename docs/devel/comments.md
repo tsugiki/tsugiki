@@ -147,6 +147,29 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   closed-PR notes follow the new-thread composer's rules. A refused reply or a started review whose reply
   failed keeps the text editable for “Try again”; a started review stays saved so the next try replies in
   it.
+- Edit on a draft card in the Files tab opens the inline composer at the draft's place, filled with the
+  draft's raw Markdown, and captures that original text as the edit began. Save sends
+  `updatePullRequestReviewComment` named by the draft's exact GitHub node ID within the viewer's Pending
+  review, and `Ctrl+Enter` sends too. Unsent text for the edit is keyed by the Repository and the draft's
+  node ID, restores after closing the composer, navigation or reload, and keeps newer local edits. The
+  answer saves through the accepted review-write path: the comment's raw Markdown, words and thread opening
+  come from GitHub, the PR head and Pending review stay as they were, **Last seen** advances to the
+  original submission time, and the matching Unsent revision and Sending record clear in the same commit
+  while a newer revision stays. Before transport, Tsugiki refuses an edit whose cached PR content is
+  missing, whose kept Pending review changed, whose draft is missing or no longer Pending, or whose draft
+  body differs from the original after the same line-ending and trailing-space normalization; the refusal
+  keeps the text editable and sends nothing. A refresh that changes the draft's body or drops it from
+  Pending before Save keeps the open edit with the reason and disables Save, and a refresh that removes the
+  draft's thread keeps the open composer below the diff with that reason.
+- An edit with an unknown outcome, or a stored Sending record at startup, reads the exact draft comment
+  back by node ID instead of sending again, and counts the edit as sent when the complete answer finds the
+  draft still Pending in the same review with the submitted raw Markdown after normalization. The match
+  saves through the accepted path above and clears only the submitted Unsent revision. A draft that is
+  missing, no longer Pending, in another review, or has different text refreshes the PR, marks the Unsent
+  text not sent with the outcome, and sends no automatic retry. An edit conflicts with Submit and Discard
+  on the PR and with another edit of the same draft while its check waits. On a **Read-only** Repository,
+  drafts show no Edit and offer “Open on GitHub to submit or edit”; saved Unsent edit text can reopen the
+  composer with the Read-only reason, “Copy and open on GitHub”, and “Discard”.
 - When a new thread is sent, Tsugiki compares the head its diff showed with the PR's latest stored head.
   If the head moved, it maps each selected line through the Mirror, using the diff's base for LEFT
   coordinates and its head for RIGHT coordinates, including every line inside a range, and requires each

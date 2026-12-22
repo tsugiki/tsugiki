@@ -17,15 +17,15 @@ use crate::error::{Error, ErrorKind};
 use crate::facts::CommitSha;
 use crate::facts::issue_content::IssueContent;
 use crate::facts::pull_request_content::{
-    AcceptedReviewWrite, NewThreadTarget, PullRequestContent, ThreadAction, ThreadId, ThreadState,
-    Viewed, ViewedAction,
+    AcceptedReviewWrite, NewThreadTarget, PullRequestContent, Submission, ThreadAction, ThreadId,
+    ThreadState, Viewed, ViewedAction,
 };
 use crate::facts::pull_requests::{
     LatestReview, MergeObservation, NodeId, ReviewState, SubmitEvent,
 };
 use crate::facts::unsent::{
-    CloseAction, PendingClosePhase, PendingCommentCheck, PendingCommentClose, PendingWriteTarget,
-    UnsentKey, UnsentPlace, UnsentRevision,
+    CloseAction, DraftId, PendingClosePhase, PendingCommentCheck, PendingCommentClose,
+    PendingWriteTarget, UnsentKey, UnsentPlace, UnsentRevision,
 };
 use crate::fetching::{
     DisplayedSurface, Fetched, Fetching, Headless, InboxSearchAsk, Item, ItemFetch, ItemUnfetched,
@@ -37,7 +37,8 @@ use crate::github::in_flight::{self, AnnounceInFlight, Asking};
 use crate::github::issue_content::CommentMatch;
 use crate::github::item::Numbered;
 use crate::github::pull_request_content::{
-    ChecksRead, ReviewReplyMatch, ReviewThreadMatch, ViewedRead, ViewedStep, ViewedWalk,
+    ChecksRead, ReadBackReviewComment, ReviewReplyMatch, ReviewThreadMatch, ViewedRead, ViewedStep,
+    ViewedWalk, normalized_markdown,
 };
 use crate::github::{GitHub, GitHubAccess};
 use crate::latest::{self, LatestReader, LatestWriter};
@@ -577,6 +578,9 @@ impl Refreshes {
                             WriteAction::Discard { .. } => {
                                 "Tsugiki needs a GitHub token to discard a pending review."
                             }
+                            WriteAction::EditDraft { .. } => {
+                                "Tsugiki needs a GitHub token to edit a draft comment."
+                            }
                         },
                     )),
                 ),
@@ -859,6 +863,14 @@ enum ReadBack {
     /// A delete of Pending review `review` whose mutation may have reached GitHub (#416). The read-back
     /// matches that exact review's state; the mutation goes out once.
     Discard { review: NodeId },
+    /// An edit of draft comment `draft` in Pending review `review` whose mutation may have reached GitHub
+    /// (#417). The read-back matches that exact draft ID and review.
+    DraftEdit {
+        revision: UnsentRevision,
+        draft: DraftId,
+        review: NodeId,
+        body: String,
+    },
 }
 
 struct PendingFollowUpClose {
@@ -1303,6 +1315,89 @@ impl PendingWrite {
                     }
                 }
             }
+            ReadBack::DraftEdit {
+                revision,
+                draft,
+                review,
+                body,
+            } => {
+                let found = github.asking(thread_request(item), || {
+                    github.read_back_review_comment(draft)
+                });
+                let verdict = match found {
+                    Ok(verdict) => verdict,
+                    Err(problem) if final_read_back(&problem) => {
+                        return Ok(CheckOutcome::Done {
+                            result: Err(problem),
+                            follow_up: None,
+                        });
+                    }
+                    Err(problem) => return Err(problem),
+                };
+                let place = UnsentPlace::DraftEdit {
+                    draft: draft.clone(),
+                };
+                let refuse = |board: &mut StatusBoard, message: &str| {
+                    report_store_error(
+                        board,
+                        store.finish_unmatched_comment_check(
+                            UnsentKey {
+                                repository: item.repository.clone(),
+                                place: place.clone(),
+                            },
+                            *revision,
+                        ),
+                    );
+                    context
+                        .refreshes
+                        .fetching
+                        .fetch_pull_request(item.repository.clone(), item.number);
+                    board.changed(&written_item(item));
+                    Ok(CheckOutcome::Done {
+                        result: Err(Error::new(ErrorKind::WriteRefused, message)),
+                        follow_up: None,
+                    })
+                };
+                match verdict {
+                    Some(ReadBackReviewComment {
+                        comment,
+                        review: Some(review_ref),
+                    }) if comment.submission == Submission::Pending
+                        && comment.draft.as_ref() == Some(draft)
+                        && &review_ref.id == review
+                        && review_ref.state == ReviewState::Pending =>
+                    {
+                        if normalized_markdown(&comment.body) != normalized_markdown(body) {
+                            return refuse(
+                                board,
+                                "GitHub has a different text for this draft. Your edit was not saved.",
+                            );
+                        }
+                        let accepted = AcceptedReviewWrite::Edit {
+                            comment,
+                            review: review_ref,
+                        };
+                        let result = keep_review_write(
+                            ThreadParts {
+                                board,
+                                store,
+                                github,
+                            },
+                            context,
+                            item,
+                            (accepted, &place, *revision, self.sent_at),
+                        );
+                        Ok(CheckOutcome::Done {
+                            result,
+                            follow_up: None,
+                        })
+                    }
+                    _ => refuse(
+                        board,
+                        "This draft is no longer in your Pending review. Your edit was not saved.",
+                    ),
+                }
+            }
             ReadBack::Submit {
                 revision,
                 review,
@@ -1532,6 +1627,39 @@ impl ReadBackQueue {
                                 account: check.account.clone(),
                             },
                         ),
+                        (
+                            PendingWriteTarget::DraftEdit { draft, review },
+                            UnsentPlace::DraftEdit { draft: place_draft },
+                        ) if draft == place_draft => {
+                            let number = match store
+                                .number_for_node(&check.key.repository, &check.subject)
+                            {
+                                Ok(Some(number)) => number,
+                                Ok(None) => {
+                                    let settled = store.finish_unmatched_comment_check(
+                                        check.key.clone(),
+                                        check.revision,
+                                    );
+                                    if let Err(problem) = settled {
+                                        board.problem(problem);
+                                    }
+                                    continue;
+                                }
+                                Err(problem) => {
+                                    board.problem(problem);
+                                    continue;
+                                }
+                            };
+                            (
+                                number,
+                                ReadBack::DraftEdit {
+                                    revision: check.revision,
+                                    draft: draft.clone(),
+                                    review: review.clone(),
+                                    body: check.body.clone(),
+                                },
+                            )
+                        }
                         _ => continue,
                     };
                     queue.writes.push_back(PendingWrite {
@@ -1631,13 +1759,21 @@ impl ReadBackQueue {
                     WriteAction::Submit { .. } | WriteAction::Discard { .. },
                 ) => check.item.is(&ask.item),
                 (
-                    ReadBack::NewThread { .. } | ReadBack::Reply { .. },
+                    ReadBack::NewThread { .. }
+                    | ReadBack::Reply { .. }
+                    | ReadBack::DraftEdit { .. },
                     WriteAction::Submit { .. } | WriteAction::Discard { .. },
                 )
                 | (
                     ReadBack::Submit { .. } | ReadBack::Discard { .. },
-                    WriteAction::NewThread { .. } | WriteAction::Reply { .. },
+                    WriteAction::NewThread { .. }
+                    | WriteAction::Reply { .. }
+                    | WriteAction::EditDraft { .. },
                 ) => check.item.is(&ask.item),
+                (
+                    ReadBack::DraftEdit { draft: pending, .. },
+                    WriteAction::EditDraft { draft: asked, .. },
+                ) => check.item.is(&ask.item) && pending == asked,
                 _ => false,
             })
             || (matches!(&ask.action, WriteAction::Close(_))
@@ -2736,6 +2872,111 @@ fn send_discard(
     }
 }
 
+/// Sends an edit of draft comment `draft` on `item` from `original_body` to `body` (#417). The cached
+/// draft must still be Pending in the same review and still hold `original_body`; otherwise nothing goes
+/// and the edit stays Unsent. An answer whose outcome GitHub leaves unknown reads the exact draft back
+/// instead of sending again.
+fn send_edit_draft(
+    ThreadParts {
+        board,
+        store,
+        github,
+    }: ThreadParts<'_>,
+    context: &WriteContext<'_>,
+    reader: &StoreReader,
+    (item, draft, original_body, body, revision, sent_at): (
+        &Item,
+        DraftId,
+        String,
+        String,
+        UnsentRevision,
+        OffsetDateTime,
+    ),
+) -> Result<Option<ReadBack>, Error> {
+    let review = write::pending_draft(reader, item, &draft, &original_body)?;
+    let account = sending_account(board, store);
+    let github_sent_at = github.clock().at(sent_at);
+    let key = UnsentKey {
+        repository: item.repository.clone(),
+        place: UnsentPlace::DraftEdit {
+            draft: draft.clone(),
+        },
+    };
+    let body_for_sending = body.clone();
+    let draft_for_sending = draft.clone();
+    let review_for_sending = review.clone();
+    let mut env = write::WriteEnv {
+        github,
+        settings: &context.refreshes.settings,
+        store,
+        reader,
+        board,
+    };
+    let before_send = |subject: &NodeId, began: OffsetDateTime| {
+        let sending = PendingCommentCheck {
+            key: key.clone(),
+            revision,
+            subject: subject.clone(),
+            account: account.clone(),
+            since: whole_second_since(began, github_sent_at),
+            sent_at,
+            body: body_for_sending.clone(),
+            close: None,
+            target: PendingWriteTarget::DraftEdit {
+                draft: draft_for_sending.clone(),
+                review: review_for_sending.clone(),
+            },
+        };
+        store.save_pending_comment_check(&sending)
+    };
+    let on_refused = |board: &mut StatusBoard, _: &Error| {
+        report_store_error(board, store.clear_sending_comment(key.clone(), revision));
+    };
+    match write::update_review_comment(
+        &mut env,
+        (item, &review, &draft, &body),
+        before_send,
+        on_refused,
+    ) {
+        Ok(accepted) => {
+            let place = UnsentPlace::DraftEdit { draft };
+            keep_review_write(
+                ThreadParts {
+                    board: env.board,
+                    store,
+                    github,
+                },
+                context,
+                item,
+                (accepted, &place, revision, sent_at),
+            )
+            .map(|()| None)
+        }
+        Err(write::SendFailure::Unconfirmed { .. }) => {
+            env.board.changed(&written_item(item));
+            Ok(Some(ReadBack::DraftEdit {
+                revision,
+                draft,
+                review,
+                body,
+            }))
+        }
+        Err(write::SendFailure::Refused(problem)) if problem.kind == ErrorKind::NotFound => {
+            context
+                .refreshes
+                .fetching
+                .fetch_pull_request(item.repository.clone(), item.number);
+            Err(Error::new(
+                ErrorKind::NotFound,
+                "This draft is no longer in your Pending review. Your edit was not saved.",
+            ))
+        }
+        Err(write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem)) => {
+            Err(problem)
+        }
+    }
+}
+
 fn send_thread(
     ThreadParts {
         board,
@@ -3068,6 +3309,21 @@ fn send_write(
             &context,
             reader,
             (&item, &review, sent_at),
+        ),
+        WriteAction::EditDraft {
+            draft,
+            original_body,
+            body,
+            revision,
+        } => send_edit_draft(
+            ThreadParts {
+                board,
+                store,
+                github,
+            },
+            &context,
+            reader,
+            (&item, draft, original_body, body, revision, sent_at),
         ),
     };
     match result {

@@ -12,11 +12,11 @@ use crate::facts::CommitSha;
 use crate::facts::issue_content::IssueComment;
 use crate::facts::issues::IssueState;
 use crate::facts::pull_request_content::{
-    AcceptedReviewWrite, NewThreadTarget, ReviewRef, SubmittedReview, ThreadAction, ThreadId,
-    ThreadState, Viewed, ViewedAction,
+    AcceptedReviewWrite, NewThreadTarget, ReviewRef, Submission, SubmittedReview, ThreadAction,
+    ThreadId, ThreadState, Viewed, ViewedAction,
 };
 use crate::facts::pull_requests::{NodeId, PrState, SubmitEvent};
-use crate::facts::unsent::{CloseAction, UnsentPlace, UnsentRevision};
+use crate::facts::unsent::{CloseAction, DraftId, UnsentPlace, UnsentRevision};
 use crate::fetching::Item;
 use crate::github::close::{Close, CloseAnswer, CloseFacts};
 use crate::github::in_flight::Asking;
@@ -24,7 +24,8 @@ use crate::github::issue_content::{ADDED_COMMENT, AddedComment};
 use crate::github::pull_request_content::{
     ADDED_REVIEW_REPLY, ADDED_REVIEW_THREAD, AddedReviewReplyAnswer, AddedReviewThreadAnswer,
     DELETED_REVIEW, DeletedReviewAnswer, FILE_VIEWED, STARTED_REVIEW, StartedReviewAnswer,
-    SubmittedReviewAnswer, THREAD_STATE, ThreadAnswer, ViewedAnswer, submitted_pr_fragment,
+    SubmittedReviewAnswer, THREAD_STATE, ThreadAnswer, UPDATED_REVIEW_COMMENT,
+    UpdatedReviewCommentAnswer, ViewedAnswer, normalized_markdown, submitted_pr_fragment,
 };
 use crate::github::{GitHub, IssueCloseReason, Selection, ToItem, WriteError};
 use crate::latest::LatestReader;
@@ -33,7 +34,7 @@ use crate::repository::RepositoryName;
 use crate::repository_settings::RepositorySettings;
 use crate::settings::SettingsView;
 use crate::status::StatusBoard;
-use crate::store::{ConversationSaved, Store, StoreReader};
+use crate::store::{ConversationSaved, Snapshot, Store, StoreReader};
 
 use super::read_only::{ThreadParts, mark_token_read_only};
 
@@ -181,7 +182,8 @@ fn reject_closed(
         | ToItem::UnmarkFileAsViewed { .. }
         | ToItem::SubmitReview { .. }
         | ToItem::DeleteReview { .. }
-        | ToItem::DeleteReviewComment { .. } => return Ok(()),
+        | ToItem::DeleteReviewComment { .. }
+        | ToItem::UpdateReviewComment { .. } => return Ok(()),
         ToItem::CloseIssue(_) => CloseTargetKind::Issue,
         ToItem::ClosePullRequest => CloseTargetKind::PullRequest,
     };
@@ -505,6 +507,104 @@ pub(super) fn submit_review(
         .map_err(|problem| {
             log::warn!(
                 "GitHub's Submit answer confirmed nothing: {}",
+                problem.message
+            );
+            unconfirmed
+        })
+}
+
+/// The Pending review that holds draft comment `draft`, and checks that the cached draft is still Pending
+/// and has `original_body`, or why Tsugiki refuses the edit before transport (#417).
+pub(super) fn pending_draft(
+    reader: &StoreReader,
+    item: &Item,
+    draft: &DraftId,
+    original_body: &str,
+) -> Result<NodeId, Error> {
+    let (repository, number) = (item.repository.clone(), item.number);
+    let draft_for_read = draft.clone();
+    let read = move |snapshot: &Snapshot<'_>| snapshot.pull_request_content(number);
+    let content = reader.read_snapshot(&repository, read)?;
+    let Some(content) = content else {
+        return Err(Error::new(
+            ErrorKind::Conflict,
+            "Tsugiki hasn't read this PR's reviews from GitHub yet. Open the PR again, and try once it \
+             has.",
+        ));
+    };
+    let Some(review) = content.pending_review_id else {
+        return Err(Error::new(
+            ErrorKind::Conflict,
+            "Your Pending review has changed on GitHub. Reopen the PR to edit this draft.",
+        ));
+    };
+    let comment = content
+        .pending
+        .iter()
+        .flat_map(|thread| &thread.comments)
+        .chain(
+            content
+                .reviews
+                .iter()
+                .flat_map(|review| &review.threads)
+                .flat_map(|thread| &thread.comments),
+        )
+        .find(|comment| comment.draft.as_ref() == Some(&draft_for_read));
+    let Some(comment) = comment else {
+        return Err(Error::new(
+            ErrorKind::Conflict,
+            "This draft is no longer in your Pending review. Reopen the PR to see your drafts.",
+        ));
+    };
+    if comment.submission != Submission::Pending {
+        return Err(Error::new(
+            ErrorKind::Conflict,
+            "This draft is no longer in your Pending review. Reopen the PR to see your drafts.",
+        ));
+    }
+    if normalized_markdown(&comment.body) != normalized_markdown(original_body) {
+        return Err(Error::new(
+            ErrorKind::Conflict,
+            "This draft has changed on GitHub since you opened it. Reopen the PR to see the change.",
+        ));
+    }
+    Ok(review)
+}
+
+/// Sends an edit of draft comment `draft` in Pending review `review` to `body`, and gives GitHub's accepted
+/// comment once it confirms the edit. An answer that doesn't confirm the edit is unconfirmed, so the caller
+/// reads the exact draft back (#417).
+pub(super) fn update_review_comment(
+    env: &mut WriteEnv<'_>,
+    (item, review, draft, body): (&Item, &NodeId, &DraftId, &str),
+    before_send: impl FnOnce(&NodeId, OffsetDateTime) -> Result<(), Error>,
+    mut on_refused: impl FnMut(&mut StatusBoard, &Error),
+) -> Result<AcceptedReviewWrite, SendFailure> {
+    let item_write = ItemWrite {
+        repository: item.repository.clone(),
+        number: item.number,
+        write: ToItem::UpdateReviewComment {
+            comment: draft.node().clone(),
+            body: body.to_owned(),
+        },
+        selection: UPDATED_REVIEW_COMMENT,
+    };
+    let asked = Asking::Thread {
+        repository: item.repository.clone(),
+        number: item.number,
+    };
+    let sent = env.github.asking(asked, || {
+        send_with::<UpdatedReviewCommentAnswer>(env, item_write, before_send, &mut on_refused)
+    })?;
+    let unconfirmed = SendFailure::Unconfirmed {
+        subject: sent.subject,
+        began: sent.began,
+    };
+    sent.answer
+        .accepted((draft, review, body))
+        .map_err(|problem| {
+            log::warn!(
+                "GitHub's UpdatePullRequestReviewComment answer confirmed nothing: {}",
                 problem.message
             );
             unconfirmed
@@ -1291,6 +1391,82 @@ pub fn record_fixture_discard(github: &GitHub, path: &std::path::Path) -> Result
         };
         discard_review(&mut env, (&item, &review), |_, _| {}).map_err(SendFailure::problem)?;
         save_discarded(&store, &item, &review, OffsetDateTime::now_utc())
+    });
+    open.close();
+    store.close();
+    result
+}
+
+/// Records an edit of a draft in the fixture PR's Pending review through the live write path (#417). The
+/// maintainer starts a Pending review with a draft on github.com first, as `record-discard-review` needs.
+#[cfg(any(test, feature = "testing"))]
+pub fn record_fixture_edit_draft(github: &GitHub, path: &std::path::Path) -> Result<(), Error> {
+    const FIXTURE_PR: u32 = 1173;
+    const EDITED: &str = "Fixture edited draft.";
+    let repository = RepositoryName::parse("tsugiki/tsugiki")?;
+    let item = Item {
+        repository,
+        number: FIXTURE_PR,
+    };
+    let read = github.pull_request_content(&item.repository, item.number)?;
+    let draft = std::iter::once(&read.content.pending)
+        .flat_map(|threads| threads.iter())
+        .flat_map(|thread| &thread.comments)
+        .chain(
+            read.content
+                .reviews
+                .iter()
+                .flat_map(|review| &review.threads)
+                .flat_map(|thread| &thread.comments),
+        )
+        .find_map(|comment| {
+            (comment.submission == Submission::Pending)
+                .then(|| comment.draft.clone())
+                .flatten()
+        })
+        .ok_or_else(|| {
+            Error::new(
+                ErrorKind::NotFound,
+                "The fixture PR has no draft comment in its Pending review. Add a draft on the fixture \
+                 PR first.",
+            )
+        })?;
+    let store = Store::open(path)?;
+    let (to_open, reader) = crate::store::reader();
+    let open = to_open.open(path)?;
+    let settings = crate::testing::listed(Vec::new());
+    let mut board = StatusBoard::quiet();
+    let saved = store
+        .save_pull_request_read(
+            &item.repository,
+            item.number,
+            (read.content, read.updated_at, read.merge),
+        )
+        .map(|_| ());
+    let result = saved.and_then(|()| {
+        let review = pending_review_id(&reader, &item)?;
+        let mut env = WriteEnv {
+            github,
+            settings: &settings,
+            store: &store,
+            reader: &reader,
+            board: &mut board,
+        };
+        let accepted = update_review_comment(
+            &mut env,
+            (&item, &review, &draft, EDITED),
+            |_, _| Ok(()),
+            |_, _| {},
+        )
+        .map_err(SendFailure::problem)?;
+        let place = UnsentPlace::DraftEdit { draft };
+        save_review_write(
+            &store,
+            &item,
+            accepted,
+            (&place, UnsentRevision::new(1), OffsetDateTime::now_utc()),
+        )
+        .map(|_| ())
     });
     open.close();
     store.close();

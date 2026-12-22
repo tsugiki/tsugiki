@@ -26,7 +26,7 @@ use tsugiki_core::facts::pull_request_content::{
     NewThreadTarget, ThreadAction, ThreadId, ViewedAction,
 };
 use tsugiki_core::facts::pull_requests::{NodeId, SubmitEvent};
-use tsugiki_core::facts::unsent::{UnsentKey, UnsentRevision};
+use tsugiki_core::facts::unsent::{DraftId, UnsentKey, UnsentRevision};
 use tsugiki_core::filters::{FilterName, FilterQuery};
 use tsugiki_core::highlight::Span;
 use tsugiki_core::mirror::CloneRefusal;
@@ -263,6 +263,45 @@ pub(crate) async fn discard_review(
         )
     })
     .await
+}
+
+#[derive(serde::Deserialize, specta::Type)]
+pub(crate) struct UpdateReviewCommentInput {
+    repository: RepositoryName,
+    number: u32,
+    /// GitHub's node ID of the draft comment the edit names (#417).
+    draft: DraftId,
+    /// The draft's text when the user began editing it.
+    original_body: String,
+    body: String,
+    revision: UnsentRevision,
+}
+
+/// Edits a draft review comment and waits for GitHub and the Store off the window's thread (#417).
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn update_review_comment(
+    input: UpdateReviewCommentInput,
+    checking: Channel<bool>,
+    calls: State<'_, Calls>,
+) -> Result<SubmittedAt, Error> {
+    let submitted_at = SubmittedAt::now();
+    let calls = calls.inner().clone();
+    check_aside(move || {
+        calls.update_review_comment(
+            (input.repository, input.number),
+            (
+                input.draft,
+                input.original_body,
+                input.body,
+                input.revision,
+                submitted_at,
+            ),
+            Some(tell_checking(checking)),
+        )
+    })
+    .await?;
+    Ok(submitted_at)
 }
 
 /// Marks a file of a PR Viewed, or takes the mark off, and waits for GitHub and the Store off the window's

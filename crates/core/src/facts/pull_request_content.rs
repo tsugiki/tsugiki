@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use crate::facts::CommitSha;
 use crate::facts::issue_content::{Comment, HiddenReason, IssueContent};
 use crate::facts::pull_requests::{NodeId, ReviewState};
+use crate::facts::unsent::DraftId;
 use crate::login::Login;
 
 /// A PR's description, its recent comments, and its Reviews.
@@ -193,6 +194,11 @@ pub enum AcceptedReviewWrite {
         review: ReviewRef,
         head: CommitSha,
     },
+    /// An edit of a draft comment, in Review `review` (#417). The comment carries its draft ID.
+    Edit {
+        comment: ThreadComment,
+        review: ReviewRef,
+    },
 }
 
 /// A thread's subject: a whole file, or a line on one side of the diff.
@@ -333,6 +339,12 @@ pub struct ThreadComment {
     #[serde(flatten)]
     pub comment: Comment,
     pub submission: Submission,
+    /// The comment's raw Markdown, which an edit opens (#417). Empty for a comment kept from before
+    /// Tsugiki kept it, until the next read.
+    pub body: String,
+    /// GitHub's node ID of this comment when it is a draft in the user's Pending review, which an edit
+    /// names it by (#417). Nothing for a submitted comment, or one kept from before Tsugiki asked for it.
+    pub draft: Option<DraftId>,
     /// The first words of its text, for the rail's list of drafts (#413). Empty for a comment kept from
     /// before Tsugiki kept them, until the next read.
     #[serde(skip)]

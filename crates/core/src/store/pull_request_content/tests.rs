@@ -1,19 +1,19 @@
 use time::OffsetDateTime;
 
 use super::*;
-use crate::facts::issue_content::{Comment, IssueContent};
+use crate::facts::issue_content::{Comment, HiddenReason, IssueContent};
 use crate::facts::pull_request_content::{
     Anchor, NewThreadTarget, Resolution, ReviewRef, Submission, ThreadAction, ThreadCommentId,
     ThreadState,
 };
 use crate::facts::pull_requests::{NodeId, PullRequestFacts, ReviewedCommit};
-use crate::facts::unsent::{UnsentKey, UnsentPlace, UnsentRevision, UnsentState};
+use crate::facts::unsent::{DraftId, UnsentKey, UnsentPlace, UnsentRevision, UnsentState};
 use crate::login::Login;
 use crate::repository::RepositoryName;
 use crate::store::Store;
 use crate::store::testing::{
-    OpenStore, World, at_second, database_before, migrated, record_statements, recorded_statements,
-    refuse_bad_viewed_file, refuse_viewed_updates, temp_database,
+    OpenStore, World, at_second, database_before, draft_comment, migrated, record_statements,
+    recorded_statements, refuse_bad_viewed_file, refuse_viewed_updates, temp_database,
 };
 use crate::testing::{cpython, pr_facts, sha};
 
@@ -81,6 +81,8 @@ fn a_conversation_kept_before_the_migration_has_no_numbers_until_the_next_read()
     let thread = &kept.reviews[0].threads[0];
     assert_eq!(thread.comments.len(), 1);
     assert_eq!(thread.comments[0].id, None);
+    assert_eq!(thread.comments[0].body, "");
+    assert_eq!(thread.comments[0].draft, None);
     assert_eq!(
         (thread.permissions, thread.action),
         (ThreadPermissions::default(), None),
@@ -378,6 +380,8 @@ fn thread(id: &str, resolution: Resolution, permissions: ThreadPermissions) -> T
                 hidden: None,
             },
             submission: Submission::Submitted,
+            body: String::new(),
+            draft: None,
             words: String::new(),
         }],
         hunk: None,
@@ -759,6 +763,8 @@ fn returned_comment(id: u64, submission: Submission, words: &str) -> ThreadComme
             hidden: None,
         },
         submission,
+        body: words.to_owned(),
+        draft: None,
         words: words.to_owned(),
     }
 }
@@ -1116,6 +1122,8 @@ fn a_submitted_reply_moves_a_cached_pending_thread_into_its_submitted_review() {
             hidden: None,
         },
         submission: Submission::Pending,
+        body: "A draft reply".to_owned(),
+        draft: None,
         words: String::new(),
     });
     pending.action = Some(ThreadAction::Resolve);
@@ -1237,6 +1245,8 @@ fn a_submitted_reply_to_a_full_thread_still_counts_it() {
                 hidden: None,
             },
             submission: Submission::Submitted,
+            body: "A reply".to_owned(),
+            draft: None,
             words: String::new(),
         });
     }
@@ -2474,5 +2484,219 @@ fn a_discarded_save_for_a_review_the_store_no_longer_holds_keeps_the_replacement
     );
     let activity = db.reader.work_facts(&cpython()).unwrap().activity;
     assert_eq!(activity.last_seen.get(&1), Some(&at_second(40)));
+    db.close();
+}
+
+/// GitHub's accepted edit of draft `draft` to raw body `body`, in Pending review `PRR_2`.
+fn accepted_edit(draft: &str, body: &str) -> AcceptedReviewWrite {
+    AcceptedReviewWrite::Edit {
+        comment: draft_comment(draft, body, Submission::Pending),
+        review: ReviewRef {
+            id: NodeId::new("PRR_2".to_owned()),
+            state: ReviewState::Pending,
+        },
+    }
+}
+
+#[test]
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "one test checks both the pending draft and the pending reply an edit replaces"
+)]
+fn a_draft_edit_replaces_the_kept_comment_and_clears_only_its_revision() {
+    let db = OpenStore::new("accepted-edit-draft");
+    let mut pending = thread("P_draft", Resolution::Open, ThreadPermissions::default());
+    pending.opening = Opening::Words {
+        words: "Old words".to_owned(),
+    };
+    pending.comments = vec![draft_comment("PRRC_1", "Old body", Submission::Pending)];
+    let mut reply_thread = thread("T1", Resolution::Open, ThreadPermissions::default());
+    reply_thread.comments[0].body = "Submitted body".to_owned();
+    reply_thread
+        .comments
+        .push(draft_comment("PRRC_2", "Old reply", Submission::Pending));
+    let mut content = with_threads(vec![reply_thread], vec![pending]);
+    content.pending_review_id = Some(NodeId::new("PRR_2".to_owned()));
+    db.store
+        .save_pull_request_content(&cpython(), 1, (content.clone(), at_second(0)))
+        .unwrap();
+
+    let read = db
+        .reader
+        .pull_request_content(&cpython(), 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.pending[0].comments[0].body, "Old body");
+    assert_eq!(
+        read.pending[0].comments[0].draft,
+        Some(DraftId::new("PRRC_1"))
+    );
+    assert_eq!(read.reviews[0].threads[0].comments[1].body, "Old reply");
+    assert_eq!(
+        read.reviews[0].threads[0].comments[0].body,
+        "Submitted body"
+    );
+    assert_eq!(
+        read.reviews[0].threads[0].comments[0].draft, None,
+        "a submitted comment has no draft ID"
+    );
+
+    let place = UnsentPlace::DraftEdit {
+        draft: DraftId::new("PRRC_1"),
+    };
+    let key = UnsentKey {
+        repository: cpython(),
+        place: place.clone(),
+    };
+    db.store
+        .save_unsent_text(key.clone(), Some("Old body edited".to_owned()), rev(2))
+        .unwrap();
+    let saved = db
+        .store
+        .save_accepted_review_write(
+            (&cpython(), 1),
+            accepted_edit("PRRC_1", "New body"),
+            (&place, rev(2), at_second(60)),
+        )
+        .unwrap();
+    assert_eq!(saved.head, HeadKept::Unnamed, "an edit names no head");
+    let read = db
+        .reader
+        .pull_request_content(&cpython(), 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.pending[0].comments[0].body, "New body");
+    assert_eq!(read.pending[0].comments[0].words, "New body");
+    assert_eq!(
+        read.pending[0].opening,
+        Opening::Words {
+            words: "New body".to_owned(),
+        }
+    );
+    assert_eq!(
+        read.pending_review_id.as_ref().map(NodeId::as_str),
+        Some("PRR_2")
+    );
+    assert_eq!(draft_of(&db, &key), Some(UnsentState::Empty));
+    assert_eq!(
+        db.reader
+            .work_facts(&cpython())
+            .unwrap()
+            .activity
+            .last_seen
+            .get(&1),
+        Some(&at_second(60))
+    );
+
+    let reply_place = UnsentPlace::DraftEdit {
+        draft: DraftId::new("PRRC_2"),
+    };
+    db.store
+        .save_accepted_review_write(
+            (&cpython(), 1),
+            accepted_edit("PRRC_2", "New reply"),
+            (&reply_place, rev(1), at_second(70)),
+        )
+        .map(|_| ())
+        .unwrap();
+    let read = db
+        .reader
+        .pull_request_content(&cpython(), 1)
+        .unwrap()
+        .unwrap();
+    let held = &read.reviews[0].threads[0];
+    assert_eq!(held.comments[1].body, "New reply");
+    assert_eq!(held.comments[1].draft, Some(DraftId::new("PRRC_2")));
+    assert_eq!(
+        held.opening,
+        Opening::Words {
+            words: "Why?".to_owned(),
+        },
+        "editing a later comment keeps the thread's opening"
+    );
+    db.close();
+}
+
+#[test]
+fn a_draft_edit_keeps_a_newer_unsent_revision_and_an_opening_hidden_reason() {
+    let db = OpenStore::new("accepted-edit-newer");
+    let mut pending = thread("P_draft", Resolution::Open, ThreadPermissions::default());
+    pending.comments = vec![draft_comment("PRRC_1", "Old body", Submission::Pending)];
+    db.store
+        .save_pull_request_content(
+            &cpython(),
+            1,
+            (with_threads(vec![], vec![pending]), at_second(0)),
+        )
+        .unwrap();
+    let place = UnsentPlace::DraftEdit {
+        draft: DraftId::new("PRRC_1"),
+    };
+    let key = UnsentKey {
+        repository: cpython(),
+        place: place.clone(),
+    };
+    db.store
+        .save_unsent_text(key.clone(), Some("Newer edit".to_owned()), rev(3))
+        .unwrap();
+    let mut comment = draft_comment("PRRC_1", "Accepted body", Submission::Pending);
+    comment.comment.hidden = Some(HiddenReason::Spam);
+    let accepted = AcceptedReviewWrite::Edit {
+        comment,
+        review: ReviewRef {
+            id: NodeId::new("PRR_2".to_owned()),
+            state: ReviewState::Pending,
+        },
+    };
+
+    db.store
+        .save_accepted_review_write((&cpython(), 1), accepted, (&place, rev(2), at_second(60)))
+        .map(|_| ())
+        .unwrap();
+
+    let read = db
+        .reader
+        .pull_request_content(&cpython(), 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        read.pending[0].opening,
+        Opening::Hidden {
+            reason: HiddenReason::Spam,
+        }
+    );
+    assert_eq!(
+        draft_of(&db, &key),
+        Some(UnsentState::Draft {
+            body: "Newer edit".to_owned(),
+            not_sent: false,
+        }),
+        "the accepted revision clears only its own text"
+    );
+    db.close();
+}
+
+#[test]
+fn an_accepted_edit_of_a_draft_the_store_no_longer_holds_is_refused() {
+    let db = OpenStore::new("accepted-edit-missing");
+    db.store
+        .save_pull_request_content(&cpython(), 1, (with_threads(vec![], vec![]), at_second(0)))
+        .unwrap();
+    let place = UnsentPlace::DraftEdit {
+        draft: DraftId::new("PRRC_missing"),
+    };
+    let problem = db
+        .store
+        .save_accepted_review_write(
+            (&cpython(), 1),
+            accepted_edit("PRRC_missing", "New body"),
+            (&place, rev(1), at_second(60)),
+        )
+        .unwrap_err();
+    assert_eq!(problem.kind, crate::error::ErrorKind::Conflict);
+    assert_eq!(
+        problem.message,
+        "Tsugiki no longer holds this draft comment. Reopen the PR to read it again."
+    );
     db.close();
 }

@@ -20,6 +20,7 @@
   import FindBar from "./FindBar.svelte";
   import { currentOs, withKey } from "./keys";
   import MirrorQuestion from "./MirrorQuestion.svelte";
+  import ReviewComposer from "./ReviewComposer.svelte";
   import SplitPeek from "./SplitPeek.svelte";
   import { cloningWords } from "./synced";
   import { PR_UNREAD } from "./unread-words";
@@ -61,6 +62,7 @@
     }
   };
   const os = currentOs();
+  const orphanEdit = $derived(files.orphanEdit);
   /** The bar's words for `page`: where its file comes among the files, and its path, or what it shows. */
   const pageWords = (page: Page) => {
     const counted = files.pages.counted(page);
@@ -188,6 +190,19 @@
           {repositoryState}
           state={prState}
         />
+        {#if orphanEdit !== undefined}
+          <div class="orphan-edit">
+            {#key orphanEdit.draft}
+              <ReviewComposer
+                diff={files}
+                target={{ kind: "edit" as const, draft: orphanEdit.draft, original: orphanEdit.original }}
+                {repositoryState}
+                state={prState}
+                onclose={() => files.closeEdit()}
+              />
+            {/key}
+          </div>
+        {/if}
       </div>
     </SplitPeek>
   {/if}
@@ -217,6 +232,10 @@
     align-items: center;
     padding: 2px 8px;
     font-size: 12px;
+  }
+
+  .orphan-edit {
+    padding: 0 8px;
   }
 
   .bar {

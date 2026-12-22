@@ -17,6 +17,18 @@ use crate::github::{Reply, Unreachable};
 use crate::login::Login;
 use crate::testing::{cpython, moment};
 
+/// The shared Markdown normalization cases agree with `normalized_markdown` (#417).
+#[test]
+fn markdown_normalization_matches_the_shared_cases() {
+    let cases: Vec<(String, String)> = serde_json::from_str(include_str!(
+        "../../../../../ui/src/lib/testing/markdown-normalization.json"
+    ))
+    .unwrap();
+    for (text, expected) in cases {
+        assert_eq!(normalized_markdown(&text), expected, "{text:?}");
+    }
+}
+
 /// A Review as GitHub answers with it.
 fn review(id: &str, state: &str, at: &str, body_html: &str) -> Value {
     json!({
@@ -75,6 +87,8 @@ fn read_comment(words: &str) -> ThreadComment {
             hidden: None,
         },
         submission: Submission::Submitted,
+        body: String::new(),
+        draft: None,
         words: first_words(words),
     }
 }
@@ -2137,4 +2151,179 @@ fn answered_node(node: Value) -> crate::github::testing::Scripted {
 
 fn github_for_node(node: Value) -> crate::github::testing::Scripted {
     Scripted::new(vec![answer(json!({ "node": node }), RATE_LIMIT)]).0
+}
+
+/// A written review comment as an edit's mutation returns it, naming draft `id`.
+fn edited_comment(id: &str, review: &str, review_state: &str, body: &str) -> Value {
+    let mut comment = written_comment("91", review, review_state, body);
+    comment["id"] = json!(id);
+    comment["body"] = json!(body);
+    comment
+}
+
+#[test]
+fn an_updated_review_comment_answer_confirms_only_the_edited_draft() {
+    let draft = DraftId::new("PRRC_1");
+    let review = NodeId::new("PRR_1".to_owned());
+    let accepted = |data: Value, body: &str| {
+        let answer: UpdatedReviewCommentAnswer = serde_json::from_value(data).unwrap();
+        answer.accepted((&draft, &review, body))
+    };
+
+    let comment = edited_comment("PRRC_1", "PRR_1", "PENDING", "A note\nwith spaces");
+    let edit = accepted(
+        json!({
+            "updatePullRequestReviewComment": { "pullRequestReviewComment": comment }
+        }),
+        "A note\r\nwith spaces  ",
+    )
+    .unwrap();
+    let AcceptedReviewWrite::Edit {
+        comment,
+        review: returned,
+    } = edit
+    else {
+        panic!("an accepted edit gives an edit");
+    };
+    assert_eq!(comment.body, "A note\nwith spaces");
+    assert_eq!(comment.draft, Some(DraftId::new("PRRC_1")));
+    assert_eq!(comment.comment.body_html, "<p>A note\nwith spaces</p>");
+    assert_eq!(returned.id, NodeId::new("PRR_1".to_owned()));
+    assert_eq!(returned.state, ReviewState::Pending);
+
+    let unconfirmed = |data: Value| {
+        let problem = accepted(data, "A note").unwrap_err();
+        assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
+        assert_eq!(
+            problem.message,
+            "GitHub returned a comment that doesn't confirm the edit."
+        );
+    };
+    for data in [
+        json!({ "updatePullRequestReviewComment": null }),
+        json!({ "updatePullRequestReviewComment": { "pullRequestReviewComment": null } }),
+    ] {
+        unconfirmed(data);
+    }
+    let with = |changes: &[(&str, Value)]| {
+        let mut comment = edited_comment("PRRC_1", "PRR_1", "PENDING", "A note");
+        for (key, value) in changes {
+            comment[*key] = value.clone();
+        }
+        json!({ "updatePullRequestReviewComment": { "pullRequestReviewComment": comment } })
+    };
+    for data in [
+        with(&[("id", json!("PRRC_other"))]),
+        with(&[("body", json!("Another note"))]),
+        with(&[("pullRequestReview", Value::Null)]),
+        with(&[(
+            "pullRequestReview",
+            json!({ "id": "PRR_other", "state": "PENDING" }),
+        )]),
+        with(&[(
+            "pullRequestReview",
+            json!({ "id": "PRR_1", "state": "COMMENTED" }),
+        )]),
+        with(&[("state", json!("SUBMITTED"))]),
+    ] {
+        unconfirmed(data);
+    }
+}
+
+#[test]
+fn reading_back_a_comment_asks_by_draft_id_and_checks_its_identity() {
+    let draft = DraftId::new("PRRC_1");
+    let node = |id: &str, review: Value| {
+        json!({ "node": {
+            "__typename": "PullRequestReviewComment",
+            "id": id,
+            "body": "A note",
+            "fullDatabaseId": "91",
+            "pullRequestReview": review,
+            "author": { "login": "octocat" },
+            "createdAt": "2026-11-04T10:00:00Z",
+            "bodyHTML": "<p>A note</p>",
+            "bodyText": "A note",
+            "isMinimized": false,
+            "minimizedReason": null,
+            "diffHunk": HUNK,
+        } })
+    };
+    let (script, asked) = Scripted::new(vec![answer(
+        node("PRRC_1", json!({ "id": "PRR_1", "state": "PENDING" })),
+        RATE_LIMIT,
+    )]);
+    let found = github(script)
+        .read_back_review_comment(&draft)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        asked.recv().unwrap(),
+        (
+            "ReadBackReviewComment".to_owned(),
+            json!({ "id": "PRRC_1" })
+        )
+    );
+    assert_eq!(found.comment.body, "A note");
+    assert_eq!(found.comment.draft, Some(DraftId::new("PRRC_1")));
+    assert_eq!(found.comment.submission, Submission::Pending);
+    assert_eq!(
+        found.review,
+        Some(ReviewRef {
+            id: NodeId::new("PRR_1".to_owned()),
+            state: ReviewState::Pending,
+        })
+    );
+
+    let (script, _) = Scripted::new(vec![answer(node("PRRC_1", Value::Null), RATE_LIMIT)]);
+    let found = github(script)
+        .read_back_review_comment(&draft)
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.review, None);
+
+    let mismatched = answer(
+        node("PRRC_other", json!({ "id": "PRR_1", "state": "PENDING" })),
+        RATE_LIMIT,
+    );
+    let problem = github(Scripted::new(vec![mismatched]).0)
+        .read_back_review_comment(&draft)
+        .unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::QueryRefused);
+    assert_eq!(problem.message, "GitHub returned another review comment.");
+
+    for node in [json!({ "__typename": "Issue", "id": "I_1" }), Value::Null] {
+        assert_eq!(
+            github(answered_node(node))
+                .read_back_review_comment(&draft)
+                .unwrap(),
+            None
+        );
+    }
+}
+
+#[test]
+fn the_edit_draft_recording_replays_as_an_accepted_edit() {
+    let write = crate::github::Write::UpdatePullRequestReviewComment {
+        comment: tsugiki_token::NodeId::new("PRRC_kwDOVfKsgM7J4kOl".to_owned()),
+        body: "Fixture edited draft.".to_owned(),
+    };
+    let data = replay_review_write("edit-draft", &write, UPDATED_REVIEW_COMMENT);
+    let answer: UpdatedReviewCommentAnswer = serde_json::from_value(data).unwrap();
+    let draft = DraftId::new("PRRC_kwDOVfKsgM7J4kOl");
+    let review = NodeId::new("PRR_kwDOVfKsgM8AAAABf8DP8Q".to_owned());
+    let AcceptedReviewWrite::Edit {
+        comment,
+        review: returned,
+    } = answer
+        .accepted((&draft, &review, "Fixture edited draft."))
+        .unwrap()
+    else {
+        panic!("the recording is an edit");
+    };
+    assert_eq!(comment.body, "Fixture edited draft.");
+    assert_eq!(comment.draft, Some(DraftId::new("PRRC_kwDOVfKsgM7J4kOl")));
+    assert_eq!(comment.id, Some(ThreadCommentId::new(4_999_672_817)));
+    assert_eq!(returned.state, ReviewState::Pending);
+    assert_eq!(returned.id.as_str(), "PRR_kwDOVfKsgM8AAAABf8DP8Q");
 }

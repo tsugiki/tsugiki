@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { expect, it, vi } from "vitest";
-import type { DiffThread } from "$lib/state/pr-files.svelte";
+import type { DiffThread, PrFilesState } from "$lib/state/pr-files.svelte";
 import { setThreadResolution } from "$lib/state/item-write";
 import { diffThread, done, reviewComment } from "$lib/testing/fixtures";
 import { stampOf } from "./time";
@@ -277,4 +277,31 @@ it("hides a thread's action on a Read-only Repository and disables it Offline", 
   await rerender({ ...props, repositoryState: { read_only: [], connection: "offline" } });
   const button = screen.getByRole<HTMLButtonElement>("button", { name: "Resolve" });
   expect(button.disabled).toBe(true);
+});
+
+it("offers a Read-only draft no Edit or GitHub link without the PR's address", () => {
+  const diff = {
+    editDraft: undefined,
+    canOpenEdit: () => false,
+    canOpenReply: () => false,
+  } as unknown as PrFilesState;
+  const props = {
+    thread: thread({
+      comments: [comment({ submission: "pending", draft: "PRRC_1", body: "Old", body_html: "<p>Old</p>" })],
+    }),
+    folded: false,
+    now: NOW,
+    ontoggle: vi.fn(),
+    onlink: vi.fn(),
+    onperson: vi.fn(),
+    diff,
+    repositoryState: { read_only: ["token" as const], connection: "online" as const },
+  };
+  for (const address of [{}, { repository: "owner/project" }]) {
+    render(ReviewThread, { ...props, ...address });
+    expect(screen.getByText("Old")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open on GitHub to submit or edit" })).toBeNull();
+    cleanup();
+  }
 });

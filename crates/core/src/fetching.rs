@@ -25,7 +25,7 @@ use crate::facts::pull_request_content::{
 };
 use crate::facts::pull_requests::{HeadInMirror, NodeId, PrHead, ReviewedCommit, SubmitEvent};
 pub use crate::facts::unsent::CloseAction;
-use crate::facts::unsent::UnsentRevision;
+use crate::facts::unsent::{DraftId, UnsentRevision};
 use crate::filters::FilterQuery;
 use crate::folders::Folders;
 use crate::login::Login;
@@ -133,6 +133,13 @@ pub(crate) enum WriteAction {
     /// A delete of the Pending review `review` the user saw (#416).
     Discard {
         review: NodeId,
+    },
+    /// An edit of draft comment `draft` from `original_body` to `body` (#417).
+    EditDraft {
+        draft: DraftId,
+        original_body: String,
+        body: String,
+        revision: UnsentRevision,
     },
 }
 
@@ -1037,6 +1044,34 @@ impl Fetching {
         checking: Option<Box<dyn FnOnce() + Send>>,
     ) -> Result<(), Error> {
         self.write_item(item, (WriteAction::Discard { review }, sent_at), checking)
+    }
+
+    /// Edits draft comment `draft` on PR `item` (#417).
+    pub(crate) fn edit_review_comment(
+        &self,
+        item: (RepositoryName, u32),
+        (draft, original_body, body, revision, sent_at): (
+            DraftId,
+            String,
+            String,
+            UnsentRevision,
+            OffsetDateTime,
+        ),
+        checking: Option<Box<dyn FnOnce() + Send>>,
+    ) -> Result<(), Error> {
+        self.write_item(
+            item,
+            (
+                WriteAction::EditDraft {
+                    draft,
+                    original_body,
+                    body,
+                    revision,
+                },
+                sent_at,
+            ),
+            checking,
+        )
     }
 
     pub(crate) fn write_item(

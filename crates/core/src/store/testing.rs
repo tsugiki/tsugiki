@@ -1,5 +1,8 @@
 use super::*;
 use crate::facts::activity::{Activity, ItemActivity};
+use crate::facts::issue_content::Comment;
+use crate::facts::pull_request_content::{Submission, ThreadComment, ThreadCommentId};
+use crate::facts::unsent::DraftId;
 use crate::links::LinkRule;
 use crate::testing::{TempPath, cpython, gcmon};
 use rusqlite::trace::{TraceEvent, TraceEventCodes};
@@ -314,6 +317,25 @@ pub(crate) fn refuse_pending_reviews(store: &Store) {
     refusing.unwrap().unwrap();
 }
 
+/// Has `store` lose the table that finds an item by its node ID (#417).
+#[cfg(test)]
+pub(crate) fn refuse_node_lookup(store: &Store) {
+    let damaged = store.call(|connection| connection.execute_batch("DROP TABLE issue_content"));
+    damaged.unwrap().unwrap();
+}
+
+/// Has `store` refuse deletes from `pending_comment_checks`, as a damaged database would (#417).
+#[cfg(test)]
+pub(crate) fn refuse_check_delete(store: &Store) {
+    let refusing = store.call(|connection| {
+        connection.execute_batch(
+            "CREATE TRIGGER refuse_check_delete BEFORE DELETE ON pending_comment_checks
+             BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+        )
+    });
+    refusing.unwrap().unwrap();
+}
+
 /// Has `store` refuse each Viewed mark update, as a full disk would (#583).
 #[cfg(test)]
 pub(crate) fn refuse_viewed_updates(store: &Store) {
@@ -341,6 +363,23 @@ pub(crate) fn kept_fixes(store: &Store) -> Vec<(String, u32, u32)> {
 /// The moment `seconds` after 1970, as a GitHub `updatedAt` a test orders reads by.
 pub(super) fn at_second(seconds: i64) -> OffsetDateTime {
     OffsetDateTime::UNIX_EPOCH + time::Duration::seconds(seconds)
+}
+
+/// A review comment `id` whose body and HTML are `body`, in `submission` (#417).
+pub(super) fn draft_comment(id: &str, body: &str, submission: Submission) -> ThreadComment {
+    ThreadComment {
+        id: Some(ThreadCommentId::new(93)),
+        comment: Comment {
+            author: Some(Login::new("octocat")),
+            created_at: at_second(60),
+            body_html: format!("<p>{body}</p>"),
+            hidden: None,
+        },
+        submission,
+        body: body.to_owned(),
+        draft: (submission == Submission::Pending).then(|| DraftId::new(id)),
+        words: body.to_owned(),
+    }
 }
 
 /// A database in a new temp folder, as [`temp_database`] makes it, at the age before the migration `sql`,

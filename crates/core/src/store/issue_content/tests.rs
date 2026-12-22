@@ -207,5 +207,13 @@ fn an_items_id_comes_from_its_last_read_in_its_own_repository() {
     assert_eq!(id(&gcmon, 1), named("I_<p>Elsewhere</p>"));
     assert_eq!(id(&cpython(), 2), None);
     assert_eq!(id(&cpython(), 3), None);
+    let number = |repository: &RepositoryName, node: &str| {
+        db.store
+            .number_for_node(repository, &NodeId::new(node.to_owned()))
+            .unwrap()
+    };
+    assert_eq!(number(&cpython(), "I_<p>One</p>"), Some(1));
+    assert_eq!(number(&gcmon, "I_<p>One</p>"), None);
+    assert_eq!(number(&cpython(), "I_missing"), None);
     db.close();
 }

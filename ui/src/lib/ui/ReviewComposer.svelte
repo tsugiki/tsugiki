@@ -1,6 +1,6 @@
-<!-- The review comment composer under a line of the diff (#404) or under a review thread (#409). It saves
-     Unsent text keyed by its target, starts or joins the Pending review, and keeps the text when a write is
-     refused or its outcome is unknown. -->
+<!-- The review comment composer under a line of the diff (#404), under a review thread (#409) or at a draft
+     comment's place (#417). It saves Unsent text keyed by its target, starts or joins the Pending review,
+     and keeps the text when a write is refused or its outcome is unknown. -->
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
   import type { PrState } from "$lib/state/workbench.svelte";
@@ -9,6 +9,7 @@
   import {
     postReviewThread,
     replyToReviewThread,
+    updateReviewComment,
     type SavedUnsent,
     type UnsentKey,
   } from "$lib/state/item-write";
@@ -19,8 +20,10 @@
   import CommentForm from "./CommentForm.svelte";
   import { rangeLabel } from "./line-range";
 
-  /** The new review thread target, or the thread a reply goes in (#409). */
-  type Target = NewThreadTarget | { kind: "reply"; thread: string };
+  /** The new review thread target, the thread a reply goes in (#409), or the draft comment an edit changes
+   * (#417). */
+  type Target =
+    NewThreadTarget | { kind: "reply"; thread: string } | { kind: "edit"; draft: string; original: string };
 
   let {
     diff,
@@ -37,10 +40,13 @@
   } = $props();
 
   const initial = untrack(() => target);
+  const original = untrack(() => (initial.kind === "edit" ? initial.original : ""));
   const id = untrack(() =>
     initial.kind === "reply"
       ? `reply:${diff.repository.toLowerCase()}#${String(diff.number)}:${initial.thread}`
-      : `thread:${diff.repository.toLowerCase()}#${String(diff.number)}:${newThreadKey(initial)}`,
+      : initial.kind === "edit"
+        ? `edit:${diff.repository.toLowerCase()}#${String(diff.number)}:${initial.draft}`
+        : `thread:${diff.repository.toLowerCase()}#${String(diff.number)}:${newThreadKey(initial)}`,
   );
   const key = untrack<UnsentKey>(() =>
     initial.kind === "reply"
@@ -50,22 +56,41 @@
           number: diff.number,
           thread: initial.thread,
         }
-      : {
-          repository: diff.repository,
-          kind: "new_thread",
-          number: diff.number,
-          target: initial,
-        },
+      : initial.kind === "edit"
+        ? {
+            repository: diff.repository,
+            kind: "draft_edit",
+            draft: initial.draft,
+          }
+        : {
+            repository: diff.repository,
+            kind: "new_thread",
+            number: diff.number,
+            target: initial,
+          },
   );
-  const saved = () => (target.kind === "reply" ? diff.unsentReply(target.thread) : diff.unsentFor(target));
+  const saved = () =>
+    target.kind === "reply"
+      ? diff.unsentReply(target.thread)
+      : target.kind === "edit"
+        ? diff.unsentEdit(target.draft)
+        : diff.unsentFor(target);
   const keep = (state: SavedUnsent) => {
     if (target.kind === "reply") diff.noteReplyUnsent(target.thread, state);
+    else if (target.kind === "edit") diff.noteEditUnsent(target.draft, state);
     else diff.noteLineUnsent(target, state);
   };
-  const draft = new UnsentDraft(id, key, untrack(saved), keep);
+  const draft = new UnsentDraft(id, key, untrack(saved), keep, original);
   const view = $derived(composerView(draft, repositoryState, diff.repository));
+  const problem = $derived(target.kind === "edit" ? diff.editProblem(target.draft, original) : undefined);
   const actionLabel = $derived(
-    draft.status.kind === "refused" ? "Try again" : diff.pendingReview ? "Add to review" : "Start a review",
+    draft.status.kind === "refused"
+      ? "Try again"
+      : target.kind === "edit"
+        ? "Save"
+        : diff.pendingReview
+          ? "Add to review"
+          : "Start a review",
   );
   const closedNote = $derived(closedPrNote(prState));
   const place = $derived(
@@ -82,16 +107,28 @@
   });
 
   async function send() {
-    const data = await draft.send(!view.cannotSend, (body, revision, onChecking) =>
+    const data = await draft.send(!view.cannotSend && problem === undefined, (body, revision, onChecking) =>
       target.kind === "reply"
         ? replyToReviewThread(
             { repository: diff.repository, number: diff.number, thread: target.thread, body, revision },
             onChecking,
           )
-        : postReviewThread(
-            { repository: diff.repository, number: diff.number, target, body, revision },
-            onChecking,
-          ),
+        : target.kind === "edit"
+          ? updateReviewComment(
+              {
+                repository: diff.repository,
+                number: diff.number,
+                draft: target.draft,
+                original_body: original,
+                body,
+                revision,
+              },
+              onChecking,
+            )
+          : postReviewThread(
+              { repository: diff.repository, number: diff.number, target, body, revision },
+              onChecking,
+            ),
     );
     if (data !== null && alive) onclose();
   }
@@ -121,14 +158,24 @@
   number={diff.number}
   {repositoryState}
   formClass="composer"
-  ariaLabel={target.kind === "reply" ? "Reply to review comment" : "New review comment"}
+  ariaLabel={target.kind === "reply"
+    ? "Reply to review comment"
+    : target.kind === "edit"
+      ? "Edit draft comment"
+      : "New review comment"}
   {place}
   focus
   {keydown}
   note={closedNote}
   uncertainStatus
   {actionLabel}
-  pendingHint={diff.pendingReview ? "joins your Pending review" : undefined}
+  reason={problem}
+  submitDisabled={problem === undefined ? undefined : true}
+  pendingHint={target.kind === "edit"
+    ? undefined
+    : diff.pendingReview
+      ? "joins your Pending review"
+      : undefined}
   onsend={() => void send()}
   oncancel={cancel}
   oncleared={onclose}

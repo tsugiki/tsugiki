@@ -20,7 +20,7 @@ use crate::github::testing::{
 use crate::github::{Reply, Request, Transport, Unreachable};
 use crate::mirror::HeardRequests;
 use crate::status::testing::quiet_board;
-use crate::store::testing::{OpenStore, refuse_bad_viewed_file};
+use crate::store::testing::{OpenStore, refuse_bad_viewed_file, refuse_check_delete};
 use crate::testing::{cpython, cpython_settings, listed};
 use crate::token::Token;
 
@@ -464,6 +464,65 @@ fn pending_comment_checks_skip_other_places_and_report_store_errors() {
     };
     assert_eq!(result.unwrap_err().message, "Not sent");
     db.close();
+}
+
+#[test]
+fn loading_draft_edit_checks_skips_one_without_its_pr_node_or_a_readable_store() {
+    use time::OffsetDateTime;
+
+    for (name, break_store, subject, refuse_settle) in [
+        (
+            "github-thread-draft-check-missing-node",
+            false,
+            "PR_missing",
+            false,
+        ),
+        ("github-thread-draft-check-unreadable", true, "PR_8", false),
+        (
+            "github-thread-draft-check-settle-refused",
+            false,
+            "PR_missing",
+            true,
+        ),
+    ] {
+        let db = OpenStore::new(name);
+        let now = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
+        let draft = DraftId::new("PRRC_1");
+        db.store
+            .save_pending_comment_check(&PendingCommentCheck {
+                key: UnsentKey {
+                    repository: cpython(),
+                    place: UnsentPlace::DraftEdit {
+                        draft: draft.clone(),
+                    },
+                },
+                revision: UnsentRevision::new(1),
+                subject: NodeId::new(subject.to_owned()),
+                account: None,
+                since: now,
+                sent_at: now,
+                body: "Edited draft".to_owned(),
+                close: None,
+                target: PendingWriteTarget::DraftEdit {
+                    draft,
+                    review: NodeId::new("PRR_1".to_owned()),
+                },
+            })
+            .unwrap();
+        if break_store {
+            crate::store::testing::refuse_node_lookup(&db.store);
+        }
+        if refuse_settle {
+            refuse_check_delete(&db.store);
+        }
+        let mut board = quiet_board();
+        let loaded = ReadBackQueue::load_persisted(&db.store, &mut board);
+
+        assert!(loaded.writes.is_empty(), "{name}");
+        let left = db.store.pending_comment_checks().unwrap();
+        assert_eq!(left.is_empty(), !break_store && !refuse_settle, "{name}");
+        db.close();
+    }
 }
 
 #[test]

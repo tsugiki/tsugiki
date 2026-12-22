@@ -152,6 +152,8 @@ erDiagram
         TEXT submission
         INTEGER database_id "nullable"
         TEXT words
+        TEXT node_id "nullable"
+        TEXT body
     }
     pr_viewed {
         TEXT repository PK, FK

@@ -490,5 +490,21 @@ pub(super) fn node_id(
     Ok(found.flatten().map(|NodeColumn(id)| id))
 }
 
+/// The number of the Issue or PR of `repository` whose GitHub node ID is `node`, from its last read.
+/// Nothing when no read kept that node (#417).
+pub(super) fn number_for_node(
+    connection: &Connection,
+    repository: &RepositoryName,
+    node: &NodeId,
+) -> rusqlite::Result<Option<u32>> {
+    connection
+        .query_row(
+            "SELECT number FROM issue_content WHERE repository = :repository AND node_id = :node_id",
+            named_params! { ":repository": repository, ":node_id": NodeColumn(node.clone()) },
+            |row| row.get(0),
+        )
+        .optional()
+}
+
 #[cfg(test)]
 mod tests;

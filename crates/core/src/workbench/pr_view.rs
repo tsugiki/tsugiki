@@ -10,11 +10,12 @@ use super::{Hidden, WorkbenchItem, WorkbenchRow, candidates};
 use crate::error::Error;
 use crate::facts::checks::PrChecks;
 use crate::facts::pull_request_content::{
-    Opening, PullRequestContent, Subject, Submission, ThreadCommentId, ThreadId, ThreadLine,
+    Opening, PullRequestContent, Subject, Submission, ThreadId, ThreadLine,
 };
 use crate::facts::pull_requests::{NodeId, PrTotals};
 use crate::facts::unsent::{
-    SavedCommentClose, SavedReplyUnsent, SavedThreadUnsent, SavedUnsent, UnsentPlace,
+    DraftId, SavedCommentClose, SavedDraftUnsent, SavedReplyUnsent, SavedThreadUnsent, SavedUnsent,
+    UnsentPlace,
 };
 use crate::repository_settings::RepositorySettings;
 use crate::store::{Snapshot, StoreReader};
@@ -54,6 +55,8 @@ pub struct PrView {
     /// Persisted Unsent text or active uncertain check for each review thread reply composer of this PR
     /// (#409).
     pub unsent_replies: Vec<SavedReplyUnsent>,
+    /// Persisted Unsent text or active uncertain check for each draft edit of this PR (#417).
+    pub unsent_edits: Vec<SavedDraftUnsent>,
     /// Persisted Unsent text or active uncertain check for the Submit summary of this PR (#415).
     pub unsent_submit: Option<SavedUnsent>,
     /// Whether the PR is the viewer's own, so GitHub refuses Approve and Request changes on it (#415).
@@ -84,9 +87,9 @@ pub struct PendingDraft {
     pub subject: Subject,
     /// The first words of the draft's text.
     pub words: String,
-    /// GitHub's number for the draft comment, which Edit and Delete name (#417, #418). Nothing for a comment
+    /// GitHub's node ID of the draft comment, which Edit and Delete name (#417, #418). Nothing for a comment
     /// kept from before Tsugiki asked for it.
-    pub id: Option<ThreadCommentId>,
+    pub id: Option<DraftId>,
 }
 
 /// The user's Pending review in `content`, with its drafts. Nothing when the PR has none; a Pending review
@@ -131,7 +134,7 @@ fn push_drafts(drafts: &mut Vec<PendingDraft>, thread: &ThreadLine) {
             path: thread.path.clone(),
             subject: thread.subject,
             words,
-            id: comment.id,
+            id: comment.draft.clone(),
         });
     }
 }
@@ -166,6 +169,7 @@ impl PrView {
                 snapshot.pull_request_checks(number)?,
                 snapshot.new_thread_unsent(number)?,
                 snapshot.reply_unsent(number)?,
+                snapshot.draft_edit_unsent(number)?,
                 snapshot.unsent_text(&UnsentPlace::SubmitSummary { number })?,
             ))
         };
@@ -177,7 +181,7 @@ impl PrView {
             links,
             unsent,
             pending_close,
-            more: (content, checks, unsent_threads, unsent_replies, unsent_submit),
+            more: (content, checks, unsent_threads, unsent_replies, unsent_edits, unsent_submit),
         } = read;
         let pr = facts.pull_requests.iter().find(|pr| pr.number == number);
         let own = pr.is_some_and(|pr| {
@@ -228,6 +232,7 @@ impl PrView {
             unsent,
             unsent_threads,
             unsent_replies,
+            unsent_edits,
             unsent_submit,
             own,
             pending_close,

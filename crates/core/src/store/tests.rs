@@ -310,6 +310,8 @@ fn view_statements(connection: &mut Connection) -> Vec<String> {
                     hidden: None,
                 },
                 submission: Submission::Submitted,
+                body: String::new(),
+                draft: None,
                 words: String::new(),
             }],
             hunk: None,
@@ -343,6 +345,8 @@ fn view_statements(connection: &mut Connection) -> Vec<String> {
                 hidden: None,
             },
             submission: Submission::Pending,
+            body: "A draft".to_owned(),
+            draft: None,
             words: String::new(),
         }],
         hunk: DiffHunk::parse("@@ -1,2 +1,2 @@\n x\n+y"),
@@ -565,7 +569,7 @@ fn a_row_for_an_item_the_store_doesnt_hold_is_refused() {
             "INSERT INTO review_threads VALUES ('python/cpython', 1, 0, 0, 'T1', 'a.py', 1, 'RIGHT', 1, 'Hm', NULL, 0,
                                                 'open', 'current', NULL, 0, 0, NULL, NULL, NULL)",
             "INSERT INTO review_thread_comments VALUES ('python/cpython', 1, 0, 0, 0, 'someone', 0, '<p>Hm</p>', NULL,
-                                                        'submitted', 1, 'Hm')",
+                                                        'submitted', 1, 'Hm', NULL, '')",
         ];
     let refused = orphans.map(|sql| {
         let refusal = connection.execute(sql, []).err();

@@ -53,6 +53,8 @@ fn thread_line(
             } else {
                 Submission::Submitted
             },
+            body: String::new(),
+            draft: None,
             words: String::new(),
         }],
         hunk: None,

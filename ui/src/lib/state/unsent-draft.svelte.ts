@@ -48,6 +48,7 @@ export class UnsentDraft {
     key: UnsentKey,
     unsent: SavedUnsent | null | undefined,
     onsaved?: (saved: SavedUnsent) => void,
+    seed = "",
   ) {
     this.id = id;
     this.key = key;
@@ -64,7 +65,7 @@ export class UnsentDraft {
           ? ""
           : initialUnsent && initialUnsent.state.kind !== "empty"
             ? initialUnsent.state.body
-            : "";
+            : seed;
   }
 
   /** The live send state at this revision or a newer one, if the window holds one. */

@@ -19,7 +19,7 @@ use crate::facts::pull_request_content::{
 use crate::facts::pull_requests::{
     CiState, Mergeable, NodeId, PrState, ReviewDecision, ReviewState,
 };
-use crate::facts::unsent::{CloseAction, PendingWriteTarget, UnsentPlace, UnsentRevision};
+use crate::facts::unsent::{CloseAction, DraftId, PendingWriteTarget, UnsentPlace, UnsentRevision};
 use crate::filters::FilterQuery;
 use crate::github::refresh::Etag;
 use crate::login::Login;
@@ -171,6 +171,36 @@ impl FromSql for CloseActionColumn {
     }
 }
 
+/// A draft comment's node ID in a column, as text, or nothing for a comment that isn't a draft (#417).
+pub(super) struct DraftColumn(pub(super) Option<DraftId>);
+
+impl ToSql for DraftColumn {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        match &self.0 {
+            Some(draft) => Ok(ToSqlOutput::from(draft.as_str())),
+            None => Ok(ToSqlOutput::Owned(rusqlite::types::Value::Null)),
+        }
+    }
+}
+
+impl FromSql for DraftColumn {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        match value {
+            ValueRef::Null => Ok(Self(None)),
+            other @ (ValueRef::Integer(_)
+            | ValueRef::Real(_)
+            | ValueRef::Text(_)
+            | ValueRef::Blob(_)) => {
+                let text = other.as_str()?;
+                let draft = serde_json::from_value(serde_json::Value::String(text.to_owned()))
+                    .map_err(Cause::from)
+                    .map_err(FromSqlError::Other)?;
+                Ok(Self(Some(draft)))
+            }
+        }
+    }
+}
+
 /// A review write target in a column, as JSON, with nothing for a Conversation comment so existing
 /// records stay readable (#732).
 pub(super) struct PendingTargetColumn(pub(super) PendingWriteTarget);
@@ -183,7 +213,8 @@ impl ToSql for PendingTargetColumn {
             }
             PendingWriteTarget::NewThread { .. }
             | PendingWriteTarget::Reply { .. }
-            | PendingWriteTarget::Submit { .. } => serde_json::to_string(&self.0)
+            | PendingWriteTarget::Submit { .. }
+            | PendingWriteTarget::DraftEdit { .. } => serde_json::to_string(&self.0)
                 .map(ToSqlOutput::from)
                 .map_err(Cause::from)
                 .map_err(rusqlite::Error::ToSqlConversionFailure),

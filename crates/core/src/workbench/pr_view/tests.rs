@@ -10,8 +10,8 @@ use crate::facts::pull_request_content::{
 };
 use crate::facts::pull_requests::{CiState, NodeId, PrTotals, PullRequestFacts};
 use crate::facts::unsent::{
-    SavedReplyUnsent, SavedThreadUnsent, SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision,
-    UnsentState,
+    DraftId, SavedDraftUnsent, SavedReplyUnsent, SavedThreadUnsent, SavedUnsent, UnsentKey,
+    UnsentPlace, UnsentRevision, UnsentState,
 };
 use crate::login::Login;
 use crate::store::testing::OpenStore;
@@ -295,6 +295,8 @@ fn a_pr_shows_its_pending_review_and_each_draft_in_its_threads() {
             hidden: None,
         },
         submission,
+        body: words.to_owned(),
+        draft: (submission == Submission::Pending).then(|| DraftId::new(&format!("PRRC_{id}"))),
         words: words.to_owned(),
     };
     let mut pending = content.reviews[0].threads[0].clone();
@@ -339,7 +341,7 @@ fn a_pr_shows_its_pending_review_and_each_draft_in_its_threads() {
                     start: None,
                 },
                 words: "A draft".to_owned(),
-                id: Some(ThreadCommentId::new(77)),
+                id: Some(DraftId::new("PRRC_77")),
             },
             PendingDraft {
                 thread: replied,
@@ -351,7 +353,7 @@ fn a_pr_shows_its_pending_review_and_each_draft_in_its_threads() {
                     start: None,
                 },
                 words: "A reply".to_owned(),
-                id: Some(ThreadCommentId::new(91)),
+                id: Some(DraftId::new("PRRC_91")),
             },
         ]
     );
@@ -412,6 +414,8 @@ fn a_draft_without_its_own_words_shows_its_threads_opening() {
                 hidden: None,
             },
             submission: Submission::Pending,
+            body: "Old draft".to_owned(),
+            draft: Some(DraftId::new(&format!("PRRC_{id}"))),
             words: String::new(),
         }],
         ..template.clone()
@@ -525,6 +529,71 @@ fn a_pr_shows_the_unsent_text_of_each_reply_composer() {
                 revision: UnsentRevision::new(1),
                 state: UnsentState::Draft {
                     body: "A reply".to_owned(),
+                    not_sent: false,
+                },
+            },
+        }]
+    );
+    world.finish();
+}
+
+#[test]
+fn a_pr_shows_the_unsent_text_of_each_draft_edit() {
+    let world = ViewWorld::new("pr-view-unsent-edits");
+    world.has(
+        vec![PullRequestFacts {
+            number: 9,
+            ..stranger()
+        }],
+        vec![],
+    );
+    let mut content = reviewed();
+    let mut pending = content.reviews[0].threads[0].clone();
+    pending.id = ThreadId::new("T_draft");
+    pending.comments = vec![ThreadComment {
+        id: Some(ThreadCommentId::new(77)),
+        comment: Comment {
+            author: Some(Login::new("octocat")),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            body_html: "<p>A draft</p>".to_owned(),
+            hidden: None,
+        },
+        submission: Submission::Pending,
+        body: "A draft".to_owned(),
+        draft: Some(DraftId::new("PRRC_77")),
+        words: "A draft".to_owned(),
+    }];
+    content.pending = vec![pending];
+    content.pending_review_id = Some(NodeId::new("PRR_pending".to_owned()));
+    let name = world.settings().name;
+    world
+        .db
+        .store
+        .save_pull_request_content(&name, 9, (content, OffsetDateTime::UNIX_EPOCH))
+        .unwrap();
+    let draft = DraftId::new("PRRC_77");
+    let key = UnsentKey {
+        repository: name,
+        place: UnsentPlace::DraftEdit {
+            draft: draft.clone(),
+        },
+    };
+    world
+        .db
+        .store
+        .save_unsent_text(key, Some("Edited draft".to_owned()), UnsentRevision::new(2))
+        .unwrap();
+
+    let view = view(&world, 9).unwrap();
+
+    assert_eq!(
+        view.unsent_edits,
+        [SavedDraftUnsent {
+            draft,
+            saved: SavedUnsent {
+                revision: UnsentRevision::new(2),
+                state: UnsentState::Draft {
+                    body: "Edited draft".to_owned(),
                     not_sent: false,
                 },
             },

@@ -181,13 +181,14 @@ export class PrViewState extends DetailState<PrView> {
   }
 
   /** Whether the PR holds Unsent text in a composer of either of its tabs or in the Submit form (#413,
-   * #415). */
+   * #415, #417). */
   get hasUnsentText(): boolean {
     const view = this.view;
     return (
       hasText(view?.unsent) ||
       (view?.unsent_threads.some((entry) => hasText(entry.saved)) ?? false) ||
       (view?.unsent_replies.some((entry) => hasText(entry.saved)) ?? false) ||
+      (view?.unsent_edits.some((entry) => hasText(entry.saved)) ?? false) ||
       hasText(this.submitUnsent) ||
       this.files.hasUnsentText
     );

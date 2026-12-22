@@ -395,6 +395,8 @@ export const commands = {
 	 *  thread (#416).
 	 */
 	discardReview: (input: DiscardReviewInput, checking: Channel<boolean>) => typedError<null, Error_Serialize>(__TAURI_INVOKE("discard_review", { input, checking })),
+	/**  Edits a draft review comment and waits for GitHub and the Store off the window's thread (#417). */
+	updateReviewComment: (input: UpdateReviewCommentInput, checking: Channel<boolean>) => typedError<SubmittedAt_Serialize, Error_Serialize>(__TAURI_INVOKE("update_review_comment", { input, checking })),
 	/**  Closes an Issue or PR and waits for GitHub and the Store off the window's thread. */
 	closeOnGithub: (input: CloseInput_Deserialize, checking: Channel<boolean>) => typedError<null, Error_Serialize>(__TAURI_INVOKE("close_on_github", { input, checking })),
 	/**
@@ -1425,9 +1427,6 @@ export type DiscardReviewInput = {
 	/**  The node ID of the Pending review the confirmation showed (#416). */
 	review: string,
 };
-
-/**  GitHub's ID of a draft comment in the user's Pending review, which identifies an edit in progress. */
-export type DraftId = string;
 
 /**  What checking a new draft's placement found after the PR head moved while GitHub placed it (#401). */
 export type DraftLineCheck = 
@@ -3324,10 +3323,10 @@ export type PendingDraft_Deserialize = {
 	/**  The first words of the draft's text. */
 	words: string,
 	/**
-	 *  GitHub's number for the draft comment, which Edit and Delete name (#417, #418). Nothing for a comment
+	 *  GitHub's node ID of the draft comment, which Edit and Delete name (#417, #418). Nothing for a comment
 	 *  kept from before Tsugiki asked for it.
 	 */
-	id?: ThreadCommentId | null,
+	id?: string | null,
 };
 
 /**  A draft comment in the user's Pending review (#413). */
@@ -3341,10 +3340,10 @@ export type PendingDraft_Serialize = {
 	/**  The first words of the draft's text. */
 	words: string,
 	/**
-	 *  GitHub's number for the draft comment, which Edit and Delete name (#417, #418). Nothing for a comment
+	 *  GitHub's node ID of the draft comment, which Edit and Delete name (#417, #418). Nothing for a comment
 	 *  kept from before Tsugiki asked for it.
 	 */
-	id: ThreadCommentId | null,
+	id: string | null,
 };
 
 /**  The user's Pending review on a PR, with its drafts (#413). */
@@ -3579,6 +3578,8 @@ export type PrFiles_Deserialize =
 	unsent: SavedThreadUnsent_Deserialize[],
 	/**  Saved Unsent text or active uncertain check for each review thread reply (#409). */
 	unsent_replies: SavedReplyUnsent[],
+	/**  Saved Unsent text or active uncertain check for each draft edit (#417). */
+	unsent_edits: SavedDraftUnsent[],
 	/**
 	 *  Whether the user's Pending review has a draft comment on the PR or is open with none (#404,
 	 *  #409).
@@ -3614,6 +3615,8 @@ export type PrFiles_Serialize =
 	unsent: SavedThreadUnsent_Serialize[],
 	/**  Saved Unsent text or active uncertain check for each review thread reply (#409). */
 	unsent_replies: SavedReplyUnsent[],
+	/**  Saved Unsent text or active uncertain check for each draft edit (#417). */
+	unsent_edits: SavedDraftUnsent[],
 	/**
 	 *  Whether the user's Pending review has a draft comment on the PR or is open with none (#404,
 	 *  #409).
@@ -3692,6 +3695,8 @@ export type PrView_Deserialize = {
 	 *  (#409).
 	 */
 	unsent_replies: SavedReplyUnsent[],
+	/**  Persisted Unsent text or active uncertain check for each draft edit of this PR (#417). */
+	unsent_edits: SavedDraftUnsent[],
 	/**  Persisted Unsent text or active uncertain check for the Submit summary of this PR (#415). */
 	unsent_submit?: SavedUnsent | null,
 	/**  Whether the PR is the viewer's own, so GitHub refuses Approve and Request changes on it (#415). */
@@ -3743,6 +3748,8 @@ export type PrView_Serialize = {
 	 *  (#409).
 	 */
 	unsent_replies: SavedReplyUnsent[],
+	/**  Persisted Unsent text or active uncertain check for each draft edit of this PR (#417). */
+	unsent_edits: SavedDraftUnsent[],
 	/**  Persisted Unsent text or active uncertain check for the Submit summary of this PR (#415). */
 	unsent_submit: SavedUnsent | null,
 	/**  Whether the PR is the viewer's own, so GitHub refuses Approve and Request changes on it (#415). */
@@ -4281,6 +4288,14 @@ export type SavedCommentClose_Serialize =
 { kind: "checking" } | 
 /**  Close failed after the comment posted; Retry close sends only the close action. */
 { kind: "failed"; action: CloseAction; message: string; resets_at: string | null };
+
+/**  Saved Unsent text or an active uncertain check for editing draft `draft` (#417). */
+export type SavedDraftUnsent = {
+	/**  The draft comment the edit changes. */
+	draft: string,
+	/**  The saved text or active check for that draft. */
+	saved: SavedUnsent,
+};
 
 /**  Saved Unsent text or an active uncertain check for a reply in review thread `thread` (#409). */
 export type SavedReplyUnsent = {
@@ -5156,6 +5171,16 @@ export type ThreadComment_Deserialize = {
 	/**  Nothing, for a comment kept from before Tsugiki asked for it, until the next read. */
 	id?: ThreadCommentId | null,
 	submission: Submission,
+	/**
+	 *  The comment's raw Markdown, which an edit opens (#417). Empty for a comment kept from before
+	 *  Tsugiki kept it, until the next read.
+	 */
+	body: string,
+	/**
+	 *  GitHub's node ID of this comment when it is a draft in the user's Pending review, which an edit
+	 *  names it by (#417). Nothing for a submitted comment, or one kept from before Tsugiki asked for it.
+	 */
+	draft?: string | null,
 } & Comment_Deserialize;
 
 /**  A comment in a review thread. */
@@ -5163,6 +5188,16 @@ export type ThreadComment_Serialize = {
 	/**  Nothing, for a comment kept from before Tsugiki asked for it, until the next read. */
 	id: ThreadCommentId | null,
 	submission: Submission,
+	/**
+	 *  The comment's raw Markdown, which an edit opens (#417). Empty for a comment kept from before
+	 *  Tsugiki kept it, until the next read.
+	 */
+	body: string,
+	/**
+	 *  GitHub's node ID of this comment when it is a draft in the user's Pending review, which an edit
+	 *  names it by (#417). Nothing for a submitted comment, or one kept from before Tsugiki asked for it.
+	 */
+	draft: string | null,
 } & Comment_Serialize;
 
 /**  One thread a Review started: a line of the Conversation, and the comments Files shows under the code. */
@@ -5457,7 +5492,7 @@ export type UnsentPlace_Deserialize =
 /**  A new review thread placed on PR `number` at `target`. */
 { kind: "new_thread"; number: number; target: NewThreadTarget_Deserialize } | 
 /**  An edit in progress on a draft comment in the user's Pending review. */
-{ kind: "draft_edit"; draft: DraftId } | 
+{ kind: "draft_edit"; draft: string } | 
 /**  The Pending review's Submit summary on a PR. */
 { kind: "submit_summary"; number: number };
 
@@ -5470,7 +5505,7 @@ export type UnsentPlace_Serialize =
 /**  A new review thread placed on PR `number` at `target`. */
 { kind: "new_thread"; number: number; target: NewThreadTarget_Serialize } | 
 /**  An edit in progress on a draft comment in the user's Pending review. */
-{ kind: "draft_edit"; draft: DraftId } | 
+{ kind: "draft_edit"; draft: string } | 
 /**  The Pending review's Submit summary on a PR. */
 { kind: "submit_summary"; number: number };
 
@@ -5491,6 +5526,17 @@ export type UnsentState =
 not_sent: boolean } | 
 /**  A send for this revision had an uncertain outcome and waits for read-back to confirm or clear it. */
 { kind: "checking"; body: string };
+
+export type UpdateReviewCommentInput = {
+	repository: RepositoryName,
+	number: number,
+	/**  GitHub's node ID of the draft comment the edit names (#417). */
+	draft: string,
+	/**  The draft's text when the user began editing it. */
+	original_body: string,
+	body: string,
+	revision: UnsentRevision,
+};
 
 /**  Whether GitHub marks a file of a PR as Viewed, and whether the user has changed it since they marked it. */
 export type Viewed = 

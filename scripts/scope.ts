@@ -30,6 +30,8 @@ const READ_BY_RUST = new Set([
   "ui/src/app.html",
   // crates/app/tests/rules.rs checks that the UI and core agree on GitHub's comment byte limit.
   "ui/src/lib/state/comment-size.ts",
+  // crates/core/src/github/pull_request_content/tests.rs checks the Markdown normalization cases too.
+  "ui/src/lib/testing/markdown-normalization.json",
 ]);
 
 /** Files under `crates/` that a UI job reads, so a change to one runs the UI jobs too. */

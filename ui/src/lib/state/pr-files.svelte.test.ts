@@ -7,9 +7,11 @@ import {
   ok,
   readyFiles,
   refused,
+  reviewComment,
   type ReadyFiles,
 } from "$lib/testing/fixtures";
 import { nextTask } from "$lib/testing/helpers";
+import normalizationCases from "$lib/testing/markdown-normalization.json";
 import {
   CHUNK,
   DiffViewChoice,
@@ -17,6 +19,7 @@ import {
   NOTICE_MS,
   PrFilesState,
   SPANS_WAIT,
+  normalizedDraft,
   type DiffFile,
   type DiffRow,
   type DiffThread,
@@ -1071,6 +1074,160 @@ it("offers Reply in a Read-only Repository only for a thread with saved reply Un
   expect(withReply.canOpenReply("T1", true)).toBe(true);
   withReply.openReply("T1", true);
   expect(withReply.replyThread).toBe("T1");
+});
+
+/** A thread under row 4 with one comment: a pending draft `draft` with `body`, or a submitted comment. */
+const draftThread = (
+  id: string,
+  draft: string,
+  body: string,
+  submission: "pending" | "submitted" = "pending",
+): DiffThread => ({
+  ...diffThread(id, 4),
+  comments: [
+    reviewComment({
+      id: 91,
+      author: "octocat",
+      body,
+      body_html: `<p>${body}</p>`,
+      submission,
+      draft,
+    }),
+  ],
+});
+
+it("keeps draft-edit Unsent text keyed by draft and counts it among the tab's Unsent text", async () => {
+  const draft = { revision: 2, state: { kind: "draft", body: "Edited draft", not_sent: false } } as const;
+  const empty = { revision: 3, state: { kind: "draft", body: "", not_sent: false } } as const;
+  const files = await loaded(readyFiles(0));
+  expect(files.hasUnsentText).toBe(false);
+
+  files.noteEditUnsent("PRRC_1", draft);
+  expect(files.unsentEdit("PRRC_1")).toEqual(draft);
+  expect(files.unsentEdit("PRRC_2")).toBeUndefined();
+  expect(files.hasUnsentText).toBe(true);
+
+  const remote = async (
+    saved: typeof draft | { revision: number; state: { kind: "checking"; body: string } },
+  ) => (await loaded(readyFiles(0, { unsent_edits: [{ draft: "PRRC_1", saved }] }))).hasUnsentText;
+  expect(await remote(draft)).toBe(true);
+  expect(await remote({ revision: 2, state: { kind: "checking", body: "" } })).toBe(true);
+  files.noteEditUnsent("PRRC_1", empty);
+  expect(files.hasUnsentText).toBe(false);
+
+  const remoteLater = await loaded(readyFiles(0, { unsent_edits: [{ draft: "PRRC_1", saved: empty }] }));
+  remoteLater.noteEditUnsent("PRRC_1", draft);
+  expect(remoteLater.unsentEdit("PRRC_1")).toEqual(empty);
+
+  const older = { revision: 1, state: { kind: "draft", body: "Older", not_sent: false } } as const;
+  const localLater = await loaded(readyFiles(0, { unsent_edits: [{ draft: "PRRC_1", saved: older }] }));
+  localLater.noteEditUnsent("PRRC_1", draft);
+  expect(localLater.unsentEdit("PRRC_1")).toEqual(draft);
+
+  const offline = await loaded(readyFiles(0, { unsent_edits: [{ draft: "PRRC_1", saved: empty }] }));
+  offline.view = { state: "fetching" };
+  expect(offline.unsentEdit("PRRC_1")).toBeUndefined();
+  offline.noteEditUnsent("PRRC_1", draft);
+  expect(offline.unsentEdit("PRRC_1")).toEqual(draft);
+});
+
+it("normalizes draft Markdown as the shared cases say", () => {
+  for (const [text, expected] of normalizationCases as [string, string][]) {
+    expect(normalizedDraft(text)).toBe(expected);
+  }
+});
+
+it("offers Edit in a Read-only Repository only for a draft with saved edit Unsent text", async () => {
+  const answer = (saved?: {
+    revision: number;
+    state: { kind: "draft"; body: string; not_sent: boolean };
+  }) => ({
+    ...readyFiles(0),
+    threads: { kind: "shown" as const, threads: [draftThread("T1", "PRRC_1", "Old draft")] },
+    unsent_edits: saved === undefined ? [] : [{ draft: "PRRC_1", saved }],
+  });
+  const files = await loaded(answer());
+  expect(files.canOpenEdit("PRRC_1", true)).toBe(false);
+  expect(files.canOpenEdit("PRRC_1", false)).toBe(true);
+  expect(files.orphanEdit).toBeUndefined();
+  files.openEdit("PRRC_1", "Old draft", true);
+  expect(files.editDraft).toBeUndefined();
+  files.openEdit("PRRC_1", "Old draft");
+  expect(files.editDraft).toEqual({ draft: "PRRC_1", original: "Old draft" });
+  expect(files.orphanEdit).toBeUndefined();
+  files.openEdit("PRRC_1", "Changed draft");
+  expect(files.editDraft).toEqual({ draft: "PRRC_1", original: "Old draft" });
+  files.closeEdit();
+  expect(files.editDraft).toBeUndefined();
+
+  const noThread = await loaded(readyFiles(0));
+  noThread.openEdit("PRRC_1", "Old draft");
+  expect(noThread.orphanEdit).toEqual({ draft: "PRRC_1", original: "Old draft" });
+  const lost = await loaded({
+    ...readyFiles(0),
+    threads: { kind: "shown", threads: [diffThread("T2", 4)] },
+  });
+  lost.openEdit("PRRC_1", "Old draft", false, { thread: "T1", at: 0 });
+  expect(lost.orphanEdit).toEqual({
+    draft: "PRRC_1",
+    original: "Old draft",
+    where: { thread: "T1", at: 0 },
+  });
+
+  const saved = { revision: 1, state: { kind: "draft" as const, body: "Saved edit", not_sent: false } };
+  const withEdit = await loaded(answer(saved));
+  expect(withEdit.canOpenEdit("PRRC_1", true)).toBe(true);
+  withEdit.openEdit("PRRC_1", "Old draft", true);
+  expect(withEdit.editDraft).toEqual({ draft: "PRRC_1", original: "Old draft" });
+});
+
+it("reports a draft gone, submitted or changed elsewhere before an edit saves", async () => {
+  const original = "Line\r\nNext  ";
+  const files = await loaded({
+    ...readyFiles(0),
+    threads: { kind: "shown", threads: [draftThread("T1", "PRRC_1", "Line\nNext")] },
+  });
+  expect(files.editProblem("PRRC_1", original)).toBeUndefined();
+  expect(files.editProblem("PRRC_2", original)).toBe(
+    "This draft is no longer in your Pending review. Your edit is kept; reopen the PR to see your drafts.",
+  );
+  const submitted = await loaded({
+    ...readyFiles(0),
+    threads: {
+      kind: "shown",
+      threads: [draftThread("T1", "PRRC_1", "Line\nNext", "submitted")],
+    },
+  });
+  expect(submitted.editProblem("PRRC_1", original)).toBe(
+    "This draft is no longer in your Pending review. Your edit is kept; reopen the PR to see your drafts.",
+  );
+  const changed = await loaded({
+    ...readyFiles(0),
+    threads: { kind: "shown", threads: [draftThread("T1", "PRRC_1", "Other")] },
+  });
+  expect(changed.editProblem("PRRC_1", original)).toBe(
+    "This draft has changed on GitHub since you opened it. Your edit is kept; reopen the PR to see the change.",
+  );
+  files.view = { state: "fetching" };
+  expect(files.editProblem("PRRC_1", original)).toBeUndefined();
+});
+
+it("keeps one composer open at a time between a reply and a draft edit", async () => {
+  const files = await loaded({
+    ...readyFiles(0),
+    threads: {
+      kind: "shown",
+      threads: [draftThread("T1", "PRRC_1", "Old draft"), diffThread("T2", 4)],
+    },
+  });
+  files.openReply("T2");
+  expect(files.replyThread).toBe("T2");
+  files.openEdit("PRRC_1", "Old draft");
+  expect(files.editDraft).toEqual({ draft: "PRRC_1", original: "Old draft" });
+  expect(files.replyThread).toBeUndefined();
+  files.openReply("T2");
+  expect(files.replyThread).toBe("T2");
+  expect(files.editDraft).toBeUndefined();
 });
 
 it("keeps an unsent Viewed mark through a newer or equal answer and lets a later one replace it", async () => {

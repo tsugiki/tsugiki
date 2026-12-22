@@ -1008,6 +1008,8 @@ fn fixture_pr_pending() -> Value {
             "comments": {
                 "totalCount": 1,
                 "nodes": [{
+                    "id": "PRRC_fixture",
+                    "body": "Original draft",
                     "fullDatabaseId": "91",
                     "state": "PENDING",
                     "pullRequestReview": { "id": "R_pending", "state": "PENDING" },
@@ -1164,4 +1166,57 @@ fn the_submit_and_discard_recorders_report_a_refused_write_and_a_missing_pending
         record_fixture_discard(&github(no_pending), &folder.join("discard-no-pending.db"))
             .unwrap_err();
     assert_eq!(problem.kind, ErrorKind::Conflict);
+}
+
+#[test]
+fn the_recording_path_edits_a_fixture_pending_draft() {
+    let folder = crate::testing::temp_path("record-fixture-edit");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut comment = written_comment("91", "R_pending", "PENDING", "Fixture edited draft.");
+    comment["id"] = json!("PRRC_fixture");
+    comment["body"] = json!("Fixture edited draft.");
+    let (transport, asked) = Scripted::new(vec![
+        pull_request_answer(fixture_pr_pending(), RATE_LIMIT),
+        answer(
+            json!({ "updatePullRequestReviewComment": { "pullRequestReviewComment": comment } }),
+            RATE_LIMIT,
+        ),
+    ]);
+
+    record_fixture_edit_draft(&github(transport), &folder.join("store.db")).unwrap();
+
+    let (read, variables) = asked.recv().unwrap();
+    assert_eq!(read, "FetchPullRequestContent");
+    assert_eq!(variables["number"], 1173);
+    let (write, variables) = asked.recv().unwrap();
+    assert_eq!(write, "UpdatePullRequestReviewComment");
+    assert_eq!(
+        variables,
+        json!({ "input": {
+            "pullRequestReviewCommentId": "PRRC_fixture",
+            "body": "Fixture edited draft.",
+        } })
+    );
+}
+
+#[test]
+fn the_edit_draft_recorder_reports_a_missing_draft_and_a_refused_write() {
+    let folder = crate::testing::temp_path("record-fixture-edit-problems");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut no_draft = fixture_pr_pending();
+    let _ = no_draft["reviewThreads"]["nodes"][0]["comments"]["nodes"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("id");
+    let (missing, _) = Scripted::new(vec![pull_request_answer(no_draft, RATE_LIMIT)]);
+    let problem =
+        record_fixture_edit_draft(&github(missing), &folder.join("no-draft.db")).unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::NotFound);
+
+    let (refused, _) = Scripted::new(vec![
+        pull_request_answer(fixture_pr_pending(), RATE_LIMIT),
+        replied(403, "Forbidden"),
+    ]);
+    let result = record_fixture_edit_draft(&github(refused), &folder.join("refused.db"));
+    assert_eq!(result.unwrap_err().kind, ErrorKind::WriteRefused);
 }

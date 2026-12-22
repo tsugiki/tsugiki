@@ -1,5 +1,5 @@
 // The words for a review thread's line range, as its composer and draft card name it (#407).
-import type { NewThreadStart } from "$lib/data/bindings";
+import type { NewThreadStart } from "$lib/state/pr-files.svelte";
 
 /** The sign of `side`'s line, as github.com writes a line on either side of the diff. */
 const sign = (side: NewThreadStart["side"]) => (side === "LEFT" ? "−" : "+");

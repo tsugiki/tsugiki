@@ -43,6 +43,7 @@ import {
   type NewsBlock,
   type NewsEntry_Serialize,
   type NewsPiece,
+  type NewThreadStart,
   type NewThreadTarget_Serialize as NewThreadTarget,
   type PrFiles_Serialize,
   type SavedUnsent,
@@ -135,7 +136,7 @@ export type LaidBlock = LaidThread & {
 export const COMPOSER_ID = "new thread composer";
 /** The places the new thread composer guesses it takes before the tab measures it. */
 export const COMPOSER_ROWS = 12;
-export type { NewThreadTarget, ReviewSide, SavedUnsent };
+export type { NewThreadStart, NewThreadTarget, ReviewSide, SavedUnsent };
 export type {
   Cloning,
   CodeRow,

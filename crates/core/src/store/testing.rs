@@ -460,10 +460,14 @@ impl World {
     }
 
     pub(crate) fn finishes_its_first_sync(&self) {
-        let started_at = crate::testing::hours_ago(72);
+        self.finishes_its_first_sync_at(crate::testing::hours_ago(72));
+    }
+
+    /// Records a first sync that started and finished at `at`.
+    pub(crate) fn finishes_its_first_sync_at(&self, at: OffsetDateTime) {
         let state = SyncState {
-            started_at,
-            finished_at: started_at,
+            started_at: at,
+            finished_at: at,
             check: ChangeCheck::Skipped,
             refresh_under_way: false,
         };

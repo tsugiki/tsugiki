@@ -1969,7 +1969,9 @@ fn a_colleagues_fresh_open_issue_counts_only_in_a_maintained_repository() {
 
 #[test]
 fn issues_before_or_at_first_sync_closed_or_without_creation_time_stay_quiet_for_creation() {
-    let world = World::new("attention-new-issue-boundaries");
+    let synced_at = hours_ago(72);
+    let world = World::before_its_first_sync("attention-new-issue-boundaries");
+    world.finishes_its_first_sync_at(synced_at);
     let edited = hours_ago(1);
     let fresh = hours_ago(2);
     world.has_issues(vec![
@@ -1983,7 +1985,7 @@ fn issues_before_or_at_first_sync_closed_or_without_creation_time_stay_quiet_for
         // Created at first sync (72h ago), edited later.
         IssueFacts {
             author: Some(me()),
-            created_at: Some(hours_ago(72)),
+            created_at: Some(synced_at),
             updated_at: edited,
             ..issue(2)
         },

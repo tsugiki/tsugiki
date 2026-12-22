@@ -628,6 +628,60 @@ fn a_discard_goes_to_the_session_and_back_with_its_error() {
 }
 
 #[test]
+fn an_edit_draft_goes_to_the_session_and_back_with_its_error() {
+    let (folders, _root) = temp_folders("wired-edit-draft");
+    let wired = Wired::start(Ok(folders), no_network());
+
+    let edit = wired.ask(
+        "update_review_comment",
+        json!({
+            "input": {
+                "repository": CPYTHON,
+                "number": 12,
+                "draft": "PRRC_1",
+                "original_body": "Old draft",
+                "body": "New draft",
+                "revision": 1
+            },
+            "checking": "__CHANNEL__:20"
+        }),
+    );
+    let empty = wired.ask(
+        "update_review_comment",
+        json!({
+            "input": {
+                "repository": CPYTHON,
+                "number": 12,
+                "draft": "PRRC_1",
+                "original_body": "Old draft",
+                "body": "  ",
+                "revision": 1
+            },
+            "checking": "__CHANNEL__:21"
+        }),
+    );
+    let bad_revision = wired.ask(
+        "update_review_comment",
+        json!({
+            "input": {
+                "repository": CPYTHON,
+                "number": 12,
+                "draft": "PRRC_1",
+                "original_body": "Old draft",
+                "body": "New draft",
+                "revision": 0
+            },
+            "checking": "__CHANNEL__:22"
+        }),
+    );
+    drop(wired.stop());
+
+    assert_eq!(edit.unwrap_err()["kind"], "conflict");
+    assert_eq!(empty.unwrap_err()["kind"], "query_refused");
+    assert_eq!(bad_revision.unwrap_err()["kind"], "query_refused");
+}
+
+#[test]
 fn a_thread_resolution_goes_to_the_session_and_back_with_its_error() {
     let (folders, _root) = temp_folders("wired-thread-resolution");
     let wired = Wired::start(Ok(folders), no_network());

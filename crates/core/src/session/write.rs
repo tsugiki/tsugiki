@@ -34,7 +34,7 @@ use crate::repository::RepositoryName;
 use crate::repository_settings::RepositorySettings;
 use crate::settings::SettingsView;
 use crate::status::StatusBoard;
-use crate::store::{ConversationSaved, Store, StoreReader};
+use crate::store::{ConversationSaved, Snapshot, Store, StoreReader};
 
 use super::read_only::{ThreadParts, mark_token_read_only};
 
@@ -523,9 +523,8 @@ pub(super) fn pending_draft(
 ) -> Result<NodeId, Error> {
     let (repository, number) = (item.repository.clone(), item.number);
     let draft_for_read = draft.clone();
-    let content = reader.read_snapshot(&repository, move |snapshot| {
-        snapshot.pull_request_content(number)
-    })?;
+    let read = move |snapshot: &Snapshot<'_>| snapshot.pull_request_content(number);
+    let content = reader.read_snapshot(&repository, read)?;
     let Some(content) = content else {
         return Err(Error::new(
             ErrorKind::Conflict,

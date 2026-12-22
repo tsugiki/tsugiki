@@ -2134,9 +2134,10 @@ impl Store {
         node: &NodeId,
     ) -> Result<Option<u32>, Error> {
         let (repository, node) = (repository.clone(), node.clone());
-        let read = self.call(move |connection| {
+        let read = move |connection: &mut Connection| {
             issue_content::number_for_node(connection, &repository, &node)
-        })?;
+        };
+        let read = self.call(read)?;
         read.map_err(saying(CANT_READ))
     }
 }

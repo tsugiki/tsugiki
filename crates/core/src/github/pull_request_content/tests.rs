@@ -2153,15 +2153,18 @@ fn edited_comment(id: &str, review: &str, review_state: &str, body: &str) -> Val
 fn an_updated_review_comment_answer_confirms_only_the_edited_draft() {
     let draft = DraftId::new("PRRC_1");
     let review = NodeId::new("PRR_1".to_owned());
-    let accepted = |data: Value| {
+    let accepted = |data: Value, body: &str| {
         let answer: UpdatedReviewCommentAnswer = serde_json::from_value(data).unwrap();
-        answer.accepted((&draft, &review, "A note\r\nwith spaces  "))
+        answer.accepted((&draft, &review, body))
     };
 
     let comment = edited_comment("PRRC_1", "PRR_1", "PENDING", "A note\nwith spaces");
-    let edit = accepted(json!({
-        "updatePullRequestReviewComment": { "pullRequestReviewComment": comment }
-    }))
+    let edit = accepted(
+        json!({
+            "updatePullRequestReviewComment": { "pullRequestReviewComment": comment }
+        }),
+        "A note\r\nwith spaces  ",
+    )
     .unwrap();
     let AcceptedReviewWrite::Edit {
         comment,
@@ -2177,7 +2180,7 @@ fn an_updated_review_comment_answer_confirms_only_the_edited_draft() {
     assert_eq!(returned.state, ReviewState::Pending);
 
     let unconfirmed = |data: Value| {
-        let problem = accepted(data).unwrap_err();
+        let problem = accepted(data, "A note").unwrap_err();
         assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
         assert_eq!(
             problem.message,

@@ -2025,12 +2025,14 @@
     <p role="alert">{`Tsugiki couldn't mark this item: ${markProblem}`}</p>
   {/if}
   {#if notice.draftProblem}
-    <div role="alert">
-      {notice.draftProblem.message}
-      {#if notice.draftProblem.body !== undefined}
+    {#if notice.draftProblem.body !== undefined}
+      <div role="alert">
+        {notice.draftProblem.message}
         <pre>{notice.draftProblem.body}</pre>
-      {/if}
-    </div>
+      </div>
+    {:else}
+      <p role="alert">{notice.draftProblem.message}</p>
+    {/if}
   {/if}
   {#if undoProblem}
     <p role="alert">{undoProblem}</p>

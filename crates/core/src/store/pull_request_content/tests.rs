@@ -2487,6 +2487,80 @@ fn a_discarded_save_for_a_review_the_store_no_longer_holds_keeps_the_replacement
     db.close();
 }
 
+#[test]
+fn deleting_a_draft_while_holding_a_replacement_review_keeps_the_other_drafts() {
+    let db = OpenStore::new("deleted-replaced");
+    let repository = cpython();
+    let mut pending = returned_thread("PRRT_replacement", Submission::Pending);
+    let mut existing = returned_thread("PRRT_existing", Submission::Submitted);
+    pending.comments = vec![draft_comment(
+        "replacement",
+        "A replacement draft",
+        Submission::Pending,
+    )];
+    existing.comments.push(draft_comment(
+        "deleted",
+        "A deleted reply",
+        Submission::Pending,
+    ));
+    let review = NodeId::new("PRR_replacement".to_owned());
+    let mut content = with_threads(vec![existing], vec![pending]);
+    content.pending_review_id = Some(review.clone());
+    db.store
+        .save_pull_request_content(&repository, 1, (content, at_second(0)))
+        .unwrap();
+
+    db.store
+        .save_deleted_draft(
+            (&repository, 1),
+            (
+                DraftId::new("deleted"),
+                Some(NodeId::new("PRR_earlier".to_owned())),
+            ),
+            at_second(40),
+        )
+        .unwrap();
+
+    let read = db
+        .reader
+        .pull_request_content(&repository, 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.pending_review_id, Some(review));
+    assert_eq!(
+        read.pending[0].comments[0].draft,
+        Some(DraftId::new("replacement"))
+    );
+    assert_eq!(read.reviews[0].threads[0].comments.len(), 1);
+    db.close();
+}
+
+#[test]
+fn a_confirmed_deletion_without_cached_content_still_marks_the_pr_seen() {
+    let db = OpenStore::new("deleted-no-content");
+    let repository = cpython();
+    let seen_at = at_second(40);
+    db.store
+        .save_deleted_draft((&repository, 1), (DraftId::new("deleted"), None), seen_at)
+        .unwrap();
+    assert!(
+        db.reader
+            .pull_request_content(&repository, 1)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        db.reader
+            .work_facts(&repository)
+            .unwrap()
+            .activity
+            .last_seen
+            .get(&1),
+        Some(&seen_at)
+    );
+    db.close();
+}
+
 /// GitHub's accepted edit of draft `draft` to raw body `body`, in Pending review `PRR_2`.
 fn accepted_edit(draft: &str, body: &str) -> AcceptedReviewWrite {
     AcceptedReviewWrite::Edit {

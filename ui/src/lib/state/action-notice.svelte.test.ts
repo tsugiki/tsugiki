@@ -52,6 +52,28 @@ describe("the countdown", () => {
     expect(restore).not.toHaveBeenCalled();
   });
 
+  it("counts time while hovered even after the pointer leaves", () => {
+    vi.useFakeTimers();
+    const notice = new ActionNotice();
+    notice.deleted(vi.fn());
+    notice.hold();
+    vi.advanceTimersByTime(9000);
+    notice.release();
+    vi.advanceTimersByTime(1000);
+    expect(notice.restoreDraft).toBeUndefined();
+  });
+
+  it("refuses Undo past the deadline when the timeout callback has yet to run", () => {
+    vi.useFakeTimers();
+    const notice = new ActionNotice();
+    const restore = vi.fn();
+    notice.deleted(restore);
+    vi.setSystemTime(Date.now() + 10_000);
+    notice.restoreDraft?.();
+    expect(restore).not.toHaveBeenCalled();
+    expect(notice.text).toBeUndefined();
+  });
+
   it("restores a deleted draft when Undo is clicked before expiry", () => {
     vi.useFakeTimers();
     const notice = new ActionNotice();

@@ -12,6 +12,7 @@ import type { ItemKey, MuteAuthor } from "$lib/state/workbench.svelte";
 import {
   actionHistoryPage,
   diffFile,
+  diffThread,
   done,
   fileRow,
   inboxPage,
@@ -19,6 +20,7 @@ import {
   placeholderItem,
   readyFiles,
   refused,
+  reviewComment,
   workbenchPage,
   workbenchRow,
 } from "$lib/testing/fixtures";
@@ -74,6 +76,8 @@ const core = vi.hoisted(() => ({
   fetchItem: vi.fn(),
   pullRequestFiles: vi.fn(),
   acceptDiff: vi.fn(),
+  deleteReviewComment: vi.fn(),
+  restoreDraftText: vi.fn(),
   pullRequestRows: vi.fn(),
   pullRequestSpans: vi.fn(),
   pullRequestRow: vi.fn(),
@@ -140,6 +144,8 @@ vi.mock("$lib/data/bindings", async () => {
       fetchItem: core.fetchItem,
       pullRequestFiles: core.pullRequestFiles,
       acceptDiff: core.acceptDiff,
+      deleteReviewComment: core.deleteReviewComment,
+      restoreDraftText: core.restoreDraftText,
       pullRequestRows: core.pullRequestRows,
       pullRequestSpans: core.pullRequestSpans,
       pullRequestRow: core.pullRequestRow,
@@ -2591,7 +2597,10 @@ it("adds a history entry for a file view F12 opens from another, and Alt+← com
 
 /** Opens PR #160662's Files tab with a real multi-line diff in `Lib/gc.py` (120 rows) so F12 jumps run
  * end-to-end through `PrFilesState.#go` and `RepositoryHome`'s shared history (#1236). */
-const openJumpDiff = async (extra: Partial<Parameters<typeof diffFile>[2]> = {}) => {
+const openJumpDiff = async (
+  extra: Partial<Parameters<typeof diffFile>[2]> = {},
+  more: Parameters<typeof readyFiles>[1] = {},
+) => {
   const diffRows = [
     {
       kind: "file" as const,
@@ -2610,6 +2619,7 @@ const openJumpDiff = async (extra: Partial<Parameters<typeof diffFile>[2]> = {})
     ok(
       readyFiles(diffRows.length, {
         files: [diffFile("Lib/gc.py", 0, { change: { kind: "lines", added: 118, removed: 0 }, ...extra })],
+        ...more,
       }),
     ),
   );
@@ -2630,15 +2640,48 @@ const openJumpDiff = async (extra: Partial<Parameters<typeof diffFile>[2]> = {})
   core.definitionSpans.mockImplementation(({ start, end }: { start: number; end: number }) =>
     Promise.resolve(ok(Array.from({ length: Math.min(end, 151) - start }, () => []))),
   );
-  const { component, treeRow } = await listing();
+  const { component, treeRow, rerender } = await listing();
   await fireEvent.click(treeRow);
   await fireEvent.click(await screen.findByRole("tab", { name: "Files" }));
   const diff = await screen.findByRole("region", { name: "Diff" });
   await vi.waitFor(() => {
     expect(diff.querySelector('[data-row="2"]')).not.toBeNull();
   });
-  return { component, diff, treeRow };
+  return { component, diff, treeRow, rerender };
 };
+
+it("reports a refused draft deletion and preserves copyable text if Undo fails", async () => {
+  const comment = reviewComment({
+    submission: "pending",
+    draft: "pending-reply",
+    body: "Keep this review text",
+  });
+  const reply = { ...diffThread("T1", 2), comments: [reviewComment(), comment] };
+  const { rerender } = await openJumpDiff(
+    {},
+    { threads: { kind: "shown", threads: [reply] }, pending_review: true },
+  );
+  const remove = await screen.findByRole("button", { name: "Delete" });
+  core.deleteReviewComment.mockResolvedValueOnce(refused("GitHub still has the draft"));
+  await fireEvent.click(remove);
+  const refusedAlert = await screen.findByText("GitHub still has the draft");
+  expect(refusedAlert.querySelector("pre")).toBeNull();
+
+  core.deleteReviewComment.mockResolvedValueOnce(done);
+  core.restoreDraftText.mockResolvedValueOnce(refused("Could not save this reply"));
+  await fireEvent.click(remove);
+  await fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  const alert = await screen.findByText("Could not save this reply");
+  expect(within(alert).getByText(comment.body).tagName).toBe("PRE");
+
+  const pending = Promise.withResolvers<ReturnType<typeof refused>>();
+  core.deleteReviewComment.mockReturnValueOnce(pending.promise);
+  await fireEvent.click(remove);
+  await rerender({ name: "python/other" });
+  pending.resolve(refused("An answer for the previous Repository"));
+  await tick();
+  expect(screen.queryByText("An answer for the previous Repository")).toBeNull();
+});
 
 /** The picked word text rendered in `container`, joined across the caret split. */
 const pickedWordIn = (container: Element) =>

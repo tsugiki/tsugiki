@@ -1496,9 +1496,8 @@ impl PendingWrite {
                 subject,
             } => {
                 use crate::github::pull_request_content::DraftDeletion;
-                let found = github.asking(thread_request(item), || {
-                    github.draft_deletion(subject, draft, review)
-                })?;
+                let check = || github.draft_deletion(subject, draft, review);
+                let found = github.asking(thread_request(item), check)?;
                 let result = match found {
                     DraftDeletion::Removed { review_pending } => store.save_deleted_draft(
                         (&item.repository, item.number),

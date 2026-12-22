@@ -2216,7 +2216,7 @@ pub(crate) struct UnsentWriter {
 impl UnsentWriter {
     /// Reserves an empty composer for Undo. A newer edit or an uncertain send keeps its text.
     pub fn restore_text(&self, key: UnsentKey, body: String) -> Result<UnsentRevision, Error> {
-        let saved = self.call(move |connection| -> rusqlite::Result<_> {
+        let restore = move |connection: &mut Connection| -> rusqlite::Result<_> {
             let held = unsent::read(connection, &key.repository, &key.place)?;
             if held
                 .as_ref()
@@ -2228,7 +2228,8 @@ impl UnsentWriter {
                 UnsentRevision::new(held.map_or(1, |one| one.revision.get().saturating_add(1)));
             unsent::save(connection, &key, Some(&body), revision)?;
             Ok(Some(revision))
-        })?;
+        };
+        let saved = self.call(restore)?;
         saved.map_err(saying(CANT_WRITE))?.ok_or_else(|| Error::new(ErrorKind::Conflict,
             "The original place already has Unsent text. Your deleted draft is available to copy."))
     }

@@ -2027,7 +2027,9 @@
   {#if notice.draftProblem}
     <div role="alert">
       {notice.draftProblem.message}
-      {#if notice.draftProblem.body}<pre>{notice.draftProblem.body}</pre>{/if}
+      {#if notice.draftProblem.body !== undefined}
+        <pre>{notice.draftProblem.body}</pre>
+      {/if}
     </div>
   {/if}
   {#if undoProblem}

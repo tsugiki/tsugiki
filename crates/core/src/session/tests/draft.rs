@@ -718,6 +718,15 @@ fn another_edit_of_the_same_draft_is_refused_while_it_reads_back() {
     let problem = send_edit(&session, DRAFT, ORIGINAL, EDITED, 1, sent_at).unwrap_err();
 
     assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
+    let deletion = session
+        .fetching()
+        .delete_draft(
+            (gcmon(), 8),
+            (DraftId::new(DRAFT), ORIGINAL.to_owned(), sent_at),
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(deletion.kind, ErrorKind::WriteOutcomeUnknown);
     let operations = asked_operations(&asked);
     assert_eq!(
         operations
@@ -924,6 +933,62 @@ fn restarting_with_a_pending_delete_checks_a_reply_without_sending_again() {
             .any(|op| op == "DeletePullRequestReviewComment")
     );
     session.stop(PLENTY);
+}
+
+#[test]
+fn the_same_draft_cannot_be_edited_or_deleted_during_a_delete_read_back() {
+    let (folders, _folder) = seeded_draft("delete-conflict");
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    draft_text(&folders, DRAFT, EDITED, 1);
+    let (session, _, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            read_back_answer(DRAFT, PENDING, "PENDING", "PENDING", ORIGINAL),
+            Err(Unreachable::WriteOutcomeUnknown),
+            replied(503, "Unavailable"),
+        ],
+    );
+    let (checking, waiting) = mpsc::channel();
+    let fetching = session.fetching();
+    let sending = std::thread::spawn(move || {
+        fetching.delete_draft(
+            (gcmon(), 8),
+            (DraftId::new(DRAFT), ORIGINAL.to_owned(), sent_at),
+            Some(Box::new(move || checking.send(()).unwrap())),
+        )
+    });
+    waiting.recv_timeout(WAIT).unwrap();
+
+    let edit = send_edit(&session, DRAFT, ORIGINAL, EDITED, 1, sent_at).unwrap_err();
+    let deletion = session
+        .fetching()
+        .delete_draft(
+            (gcmon(), 8),
+            (DraftId::new(DRAFT), ORIGINAL.to_owned(), sent_at),
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(edit.kind, ErrorKind::WriteOutcomeUnknown);
+    assert_eq!(deletion.kind, ErrorKind::WriteOutcomeUnknown);
+    let operations = asked_operations(&asked);
+    assert_eq!(
+        operations
+            .iter()
+            .filter(|op| op.as_str() == "DeletePullRequestReviewComment")
+            .count(),
+        1,
+    );
+    assert!(
+        !operations
+            .iter()
+            .any(|op| op == "UpdatePullRequestReviewComment")
+    );
+    session.stop(PLENTY);
+    assert_eq!(
+        sending.join().unwrap().unwrap_err().kind,
+        ErrorKind::WriteOutcomeUnknown
+    );
 }
 
 #[test]

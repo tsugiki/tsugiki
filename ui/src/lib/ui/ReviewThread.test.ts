@@ -313,8 +313,7 @@ it("offers a Read-only draft no Edit or GitHub link without the PR's address", (
   }
 });
 
-it("offers Undo after confirmation and makes a failed restoration's text available", async () => {
-  const notice = new ActionNotice();
+const deletion = (getNotice?: () => ActionNotice | undefined) => {
   const diff = {
     repository: "owner/project",
     number: 12,
@@ -331,8 +330,13 @@ it("offers Undo after confirmation and makes a failed restoration's text availab
     onperson: vi.fn(),
     onlink: vi.fn(),
   };
-  render(ReviewThread, { props, context: new Map([[ActionNotice, () => notice]]) });
-  const button = screen.getByRole("button", { name: "Delete" });
+  render(ReviewThread, { props, context: new Map(getNotice && [[ActionNotice, getNotice]]) });
+  return { diff, button: screen.getByRole<HTMLButtonElement>("button", { name: "Delete" }) };
+};
+
+it("offers Undo after confirmation and makes a failed restoration's text available", async () => {
+  const notice = new ActionNotice();
+  const { diff, button } = deletion(() => notice);
   vi.mocked(deleteReviewComment).mockImplementationOnce(async (_repo, _pr, _draft, _body, checking) => {
     checking();
     return done;
@@ -363,3 +367,60 @@ it("offers Undo after confirmation and makes a failed restoration's text availab
   await waitFor(() => expect(notice.draftProblem?.message).toBe("Still pending"));
   expect(notice.restoreDraft).toBeUndefined();
 });
+
+it("ignores Delete when there is no action panel", async () => {
+  const { button } = deletion();
+  vi.mocked(deleteReviewComment).mockClear();
+  await fireEvent.click(button);
+  expect(deleteReviewComment).not.toHaveBeenCalled();
+});
+
+it("keeps Delete disabled while sending or checking and drops notices for another Repository", async () => {
+  let notice = new ActionNotice();
+  const original = notice;
+  const { button } = deletion(() => notice);
+  const request = Promise.withResolvers<typeof done>();
+  let check = () => {};
+  vi.mocked(deleteReviewComment)
+    .mockClear()
+    .mockImplementationOnce((_repo, _pr, _draft, _body, checking) => {
+      check = checking;
+      return request.promise;
+    });
+
+  button.click();
+  button.click();
+  expect(deleteReviewComment).toHaveBeenCalledOnce();
+  await screen.findByRole("button", { name: "Deleting…" });
+  expect(button.disabled).toBe(true);
+  check();
+  await screen.findByRole("button", { name: "Checking…" });
+  expect(button.disabled).toBe(true);
+  notice = new ActionNotice();
+  request.resolve(done);
+  await screen.findByRole("button", { name: "Delete" });
+  expect(original.restoreDraft).toBeUndefined();
+  expect(notice.restoreDraft).toBeUndefined();
+});
+
+it.each([false, true])(
+  "keeps the panel clear after Undo when a Repository changed (%s)",
+  async (switched) => {
+    let notice = new ActionNotice();
+    const original = notice;
+    const { button } = deletion(() => notice);
+    const request = Promise.withResolvers<string | undefined>();
+    vi.mocked(deleteReviewComment).mockResolvedValueOnce(done);
+    vi.mocked(restoreDraft).mockClear().mockReturnValueOnce(request.promise);
+
+    await fireEvent.click(button);
+    await waitFor(() => expect(original.restoreDraft).toBeDefined());
+    original.restoreDraft?.();
+    expect(restoreDraft).toHaveBeenCalledOnce();
+    if (switched) notice = new ActionNotice();
+    request.resolve(switched ? "The thread was removed." : undefined);
+    await request.promise;
+    expect(original.draftProblem).toBeUndefined();
+    expect(notice.draftProblem).toBeUndefined();
+  },
+);

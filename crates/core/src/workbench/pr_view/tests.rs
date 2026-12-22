@@ -534,6 +534,62 @@ fn a_pr_shows_the_unsent_text_of_each_reply_composer() {
 }
 
 #[test]
+fn a_pr_shows_the_unsent_text_of_the_submit_summary() {
+    let world = ViewWorld::new("pr-view-unsent-submit");
+    world.has(
+        vec![PullRequestFacts {
+            number: 9,
+            ..stranger()
+        }],
+        vec![],
+    );
+    let key = UnsentKey {
+        repository: world.settings().name.clone(),
+        place: UnsentPlace::SubmitSummary { number: 9 },
+    };
+    world
+        .db
+        .store
+        .save_unsent_text(key, Some("Looks good".to_owned()), UnsentRevision::new(1))
+        .unwrap();
+
+    let view = view(&world, 9).unwrap();
+
+    assert_eq!(
+        view.unsent_submit,
+        Some(SavedUnsent {
+            revision: UnsentRevision::new(1),
+            state: UnsentState::Draft {
+                body: "Looks good".to_owned(),
+                not_sent: false,
+            },
+        })
+    );
+    world.finish();
+}
+
+#[test]
+fn a_pr_says_whether_the_viewer_wrote_it() {
+    let world = ViewWorld::new("pr-view-own");
+    world.has(
+        vec![
+            fixing(5, 1),
+            PullRequestFacts {
+                number: 6,
+                ..stranger()
+            },
+        ],
+        vec![issue(1)],
+    );
+
+    let own = view(&world, 5).unwrap().own;
+    let other = view(&world, 6).unwrap().own;
+
+    assert_eq!((own, other), (true, false));
+    world.finish();
+}
+
+#[test]
 fn the_window_gets_githubs_number_for_each_comment_and_review() {
     let world = ViewWorld::new("pr-view-numbers");
     world.has(

@@ -3678,6 +3678,10 @@ export type PrView_Deserialize = {
 	 *  (#409).
 	 */
 	unsent_replies: SavedReplyUnsent[],
+	/**  Persisted Unsent text or active uncertain check for the Submit summary of this PR (#415). */
+	unsent_submit?: SavedUnsent | null,
+	/**  Whether the PR is the viewer's own, so GitHub refuses Approve and Request changes on it (#415). */
+	own: boolean,
 	/**  Persisted follow-up close state from Comment and close after the comment was confirmed (#397). */
 	pending_close?: SavedCommentClose_Deserialize | null,
 } & WorkbenchRow_Deserialize;
@@ -3725,6 +3729,10 @@ export type PrView_Serialize = {
 	 *  (#409).
 	 */
 	unsent_replies: SavedReplyUnsent[],
+	/**  Persisted Unsent text or active uncertain check for the Submit summary of this PR (#415). */
+	unsent_submit: SavedUnsent | null,
+	/**  Whether the PR is the viewer's own, so GitHub refuses Approve and Request changes on it (#415). */
+	own: boolean,
 	/**  Persisted follow-up close state from Comment and close after the comment was confirmed (#397). */
 	pending_close: SavedCommentClose_Serialize | null,
 } & WorkbenchRow_Serialize;

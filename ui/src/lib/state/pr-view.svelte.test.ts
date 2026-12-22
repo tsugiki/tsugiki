@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { commands, events, type FailedRead } from "$lib/data/bindings";
+import { commands, events, type FailedRead, type SavedUnsent } from "$lib/data/bindings";
 import { diffFile, diffThread, done, ok, readyFiles, workbenchRow } from "$lib/testing/fixtures";
 import { hud } from "./hud.svelte";
 import { PanesState } from "./panes.svelte";
@@ -34,6 +34,8 @@ const view: PrView = {
   pending_review: null,
   unsent_threads: [],
   unsent_replies: [],
+  unsent_submit: null,
+  own: false,
   checks: null,
   totals: null,
   shares_review_of: null,
@@ -279,6 +281,55 @@ describe("PrViewState", () => {
 
     expect([before, conversation, files, reply, local]).toEqual([false, true, true, true, true]);
     state.stop();
+  });
+
+  it("keeps the newest Submit summary and counts it as Unsent text", () => {
+    const state = new PrViewState("python/cpython", 11, undefined, new PanesState());
+    const at = (revision: number, body: string): SavedUnsent => ({
+      revision,
+      state: { kind: "draft", body, not_sent: false },
+    });
+    const remote = at(2, "From the read");
+    state.view = { ...view, unsent_submit: remote };
+    const fromRead = state.submitUnsent;
+    const unsentFromRead = state.hasUnsentText;
+
+    state.noteSubmitUnsent(at(3, "From the form"));
+    const localNewer = state.submitUnsent;
+    const unsentFromForm = state.hasUnsentText;
+
+    state.noteSubmitUnsent(at(2, "An older edit"));
+    const olderIgnored = state.submitUnsent;
+
+    state.view = { ...view, unsent_submit: at(4, "A newer read") };
+    const readNewer = state.submitUnsent;
+
+    state.view = { ...view, unsent_submit: null };
+    const onlyLocal = state.submitUnsent;
+    const cleared = new PrViewState("python/cpython", 12, undefined, new PanesState());
+    cleared.view = { ...view, unsent_submit: null };
+
+    expect([
+      fromRead,
+      unsentFromRead,
+      localNewer,
+      unsentFromForm,
+      olderIgnored,
+      readNewer,
+      onlyLocal,
+    ]).toEqual([
+      remote,
+      true,
+      at(3, "From the form"),
+      true,
+      at(3, "From the form"),
+      at(4, "A newer read"),
+      at(3, "From the form"),
+    ]);
+    expect(cleared.submitUnsent).toBeUndefined();
+    expect(cleared.hasUnsentText).toBe(false);
+    state.stop();
+    cleared.stop();
   });
 
   it("asks both the Conversation and Files view again after one store change", async () => {

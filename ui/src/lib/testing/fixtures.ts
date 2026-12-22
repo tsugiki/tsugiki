@@ -16,7 +16,9 @@ import type {
   LoadedSettings_Serialize as LoadedSettings,
   NewsEntry_Serialize as NewsEntry,
   Opened_Serialize as Opened,
+  PendingDraft_Serialize as PendingDraft,
   PrFiles_Serialize as PrFiles,
+  PrView_Serialize as PrView,
   RepositoryCheck_Serialize as RepositoryCheck,
   RepositorySettings_Serialize as RepositorySettings,
   Settings_Serialize as Settings,
@@ -127,6 +129,44 @@ export const workbenchRow = (
   seen: { mark: { numbers: [number], up_to: null, findings: [] }, state: "seen" },
   mute_author: { kind: "mute", login: "pr-author" },
   ...overrides,
+});
+
+/** PR `row`'s view with nothing read yet, no Pending review and no Unsent text, with what `overrides`
+ * says instead. */
+export const prViewOf = (row: WorkbenchRow, overrides: Partial<PrView> = {}): PrView => {
+  const number = overrides.number ?? row.number;
+  return {
+    ...row,
+    totals: null,
+    content: null,
+    pending_review: null,
+    checks: null,
+    shares_review_of: null,
+    hidden: null,
+    issues: [],
+    holding: {
+      key: { kind: "pull_request", number },
+      mark: { numbers: [number], up_to: null, findings: [] },
+    },
+    unsent: null,
+    unsent_threads: [],
+    unsent_replies: [],
+    unsent_submit: null,
+    own: false,
+    pending_close: null,
+    ...overrides,
+  };
+};
+
+/** A draft comment in the user's Pending review: at `Lib/ast.py` line 12 with "Why not a set?", with what
+ * `more` says instead. */
+export const pendingDraft = (more: Partial<PendingDraft> = {}): PendingDraft => ({
+  thread: "T1",
+  path: "Lib/ast.py",
+  subject: { kind: "line", side: "RIGHT", line: 12, original: 12, start: null },
+  words: "Why not a set?",
+  id: 1,
+  ...more,
 });
 
 /** Issue `number` as a list holds it: open, with no PRs, seen, nothing that Needs attention, and not

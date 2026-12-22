@@ -10,6 +10,7 @@ import {
   type PullRequestContent_Serialize,
   type ReviewState as ReviewStateData,
   type Review_Serialize,
+  type SavedUnsent,
   type ThreadLine_Serialize,
 } from "$lib/data/bindings";
 import { DetailState } from "./detail-view.svelte";
@@ -54,6 +55,8 @@ export class PrViewState extends DetailState<PrView> {
   /** A PR opens on its Conversation. */
   #tab = $state<PrTab>("conversation");
   #filesLoaded = false;
+  /** The Submit summary's saved state as the form last handed it over (#415). */
+  #submitSaved = $state<SavedUnsent>();
 
   /** `panes` is the layout of the panes the Repository's page read, which holds the Definition peek's
    * height, `choice` the view of the diff, which the page keeps from PR to PR, `mode` whether the Files
@@ -162,13 +165,30 @@ export class PrViewState extends DetailState<PrView> {
     this.files.showChanges();
   }
 
-  /** Whether the PR holds Unsent text in a composer of either of its tabs (#413). */
+  /** The saved state of the Submit summary, as the view last read or the form last saved it (#415). */
+  get submitUnsent(): SavedUnsent | undefined {
+    const local = this.#submitSaved;
+    const remote = this.view?.unsent_submit ?? undefined;
+    if (local === undefined) return remote;
+    if (remote === undefined || local.revision >= remote.revision) return local;
+    return remote;
+  }
+
+  /** Keeps the saved state the Submit form handed over before a read brings it back in the view (#415). */
+  noteSubmitUnsent(saved: SavedUnsent) {
+    if (this.#submitSaved !== undefined && saved.revision < this.#submitSaved.revision) return;
+    this.#submitSaved = saved;
+  }
+
+  /** Whether the PR holds Unsent text in a composer of either of its tabs or in the Submit form (#413,
+   * #415). */
   get hasUnsentText(): boolean {
     const view = this.view;
     return (
       hasText(view?.unsent) ||
       (view?.unsent_threads.some((entry) => hasText(entry.saved)) ?? false) ||
       (view?.unsent_replies.some((entry) => hasText(entry.saved)) ?? false) ||
+      hasText(this.submitUnsent) ||
       this.files.hasUnsentText
     );
   }

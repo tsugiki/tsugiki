@@ -13,6 +13,7 @@ import {
   OCTOCAT_ONLINE,
   ok,
   openOn,
+  prViewOf,
   readyFiles,
   refused,
   statusOf,
@@ -911,18 +912,7 @@ function listOnePr() {
     workbenchPage([{ kind: "standalone_pr", ...pr, key, backports: [], attention: null }]),
   );
   core.openPullRequest.mockResolvedValue(done);
-  core.pullRequest.mockResolvedValue({
-    status: "ok",
-    data: {
-      ...pr,
-      content: null,
-      totals: null,
-      shares_review_of: null,
-      hidden: null,
-      issues: [],
-      holding: { key, mark: pr.seen.mark },
-    },
-  });
+  core.pullRequest.mockResolvedValue(ok(prViewOf(pr, { holding: { key, mark: pr.seen.mark } })));
   core.mirrorsHeld.mockResolvedValue(false);
   core.pullRequestFiles.mockResolvedValue(diff);
   core.pullRequestRows.mockResolvedValue({ status: "ok", data: [] });

@@ -7,6 +7,7 @@ import {
   listedIssue,
   OCTOCAT_ONLINE,
   ok,
+  prViewOf,
   refused,
   workbenchPage,
   workbenchRow,
@@ -174,6 +175,8 @@ test("an item with nothing waiting sits in the one list below what does, and Alt
     unsent: null,
     unsent_threads: [],
     unsent_replies: [],
+    unsent_submit: null,
+    own: true,
     pending_close: null,
   };
   await mockCore(page, {
@@ -420,23 +423,13 @@ async function openFarDown(page: Page) {
     home,
     workbench: workbenchPage(thirty, { count: 30 }),
     openPullRequest: done,
-    pullRequest: ok({
-      ...reviewRow,
-      number: 1020,
-      title: "Item 1020",
-      content: null,
-      pending_review: null,
-      unsent_threads: [],
-      unsent_replies: [],
-      totals: null,
-      checks: null,
-      shares_review_of: null,
-      issues: [],
-      hidden: null,
-      holding: { key: { kind: "pull_request", number: 1020 }, mark: reviewRow.seen.mark },
-      unsent: null,
-      pending_close: null,
-    }),
+    pullRequest: ok(
+      prViewOf(reviewRow, {
+        number: 1020,
+        title: "Item 1020",
+        holding: { key: { kind: "pull_request", number: 1020 }, mark: reviewRow.seen.mark },
+      }),
+    ),
   });
   await page.goto("/");
   const list = page.locator(".list");

@@ -2665,14 +2665,14 @@ it("reports a refused draft deletion and preserves copyable text if Undo fails",
   core.deleteReviewComment.mockResolvedValueOnce(refused("GitHub still has the draft"));
   await fireEvent.click(remove);
   const refusedAlert = await screen.findByText("GitHub still has the draft");
-  expect(refusedAlert.querySelector("pre")).toBeNull();
+  expect(refusedAlert.closest("[role=alert]")?.querySelector("pre")).toBeNull();
 
   core.deleteReviewComment.mockResolvedValueOnce(done);
   core.restoreDraftText.mockResolvedValueOnce(refused("Could not save this reply"));
   await fireEvent.click(remove);
   await fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
   const alert = await screen.findByText("Could not save this reply");
-  expect(within(alert).getByText(comment.body).tagName).toBe("PRE");
+  expect(alert.closest("[role=alert]")?.querySelector("pre")?.textContent).toBe(comment.body);
 
   const pending = Promise.withResolvers<ReturnType<typeof refused>>();
   core.deleteReviewComment.mockReturnValueOnce(pending.promise);

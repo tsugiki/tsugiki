@@ -38,6 +38,7 @@ fn thread_line(
             side: Side::Right,
             line: Some(2),
             original: Some(2),
+            start: None,
         },
         comments: vec![ThreadComment {
             id: None,

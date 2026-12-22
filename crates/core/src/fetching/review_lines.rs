@@ -254,12 +254,13 @@ fn verdict(
     }
 }
 
-/// Whether `mapped` is the path, side and end line GitHub placed `placed`.
+/// Whether `mapped` is the path, sides and lines GitHub placed `placed`.
 fn placement_matches(mapped: &NewThreadTarget, path: &str, subject: Subject) -> bool {
     let NewThreadTarget::Line {
         path: mapped_path,
         side,
         line,
+        start,
         ..
     } = mapped
     else {
@@ -271,8 +272,11 @@ fn placement_matches(mapped: &NewThreadTarget, path: &str, subject: Subject) -> 
             Subject::Line {
                 side: placed_side,
                 line: Some(placed_line),
+                start: placed_start,
                 ..
-            } if placed_side == *side && placed_line == *line
+            } if placed_side == *side
+                && placed_line == *line
+                && placed_start == *start
         )
 }
 

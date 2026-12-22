@@ -113,7 +113,14 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   carries the diff head on screen. Expanded hidden lines open no composer. Side by side, a left number
   targets LEFT, a right one RIGHT, and a context line's left number counts as RIGHT; the composer opens in
   its target's column, as a thread does, and switching between the views keeps an open composer and its
-  text. The composer sends on its button or `Ctrl+Enter` and shows “Start a review” when the PR has no
+  text. Shift+click on a second line number, or a drag from one number to another, selects a range within
+  one hunk of one file. It compares with the last commentable line clicked in that hunk, and a click or
+  drag in another hunk or file starts a new single-line anchor. A drag stops at the last eligible line in
+  its starting hunk and file. In the unified view a range may mix sides, from a removed line on the LEFT
+  through an added or context line on the RIGHT. Side by side it stays on one side: a drag on the LEFT
+  stops before a context line, and a Shift+click on that context line starts a new single-line RIGHT
+  anchor. The composer names the range above its text box, and the draft card shows the range after
+  sending. The composer sends on its button or `Ctrl+Enter` and shows “Start a review” when the PR has no
   **Pending review**, or “Add to review” with “joins your Pending review” when one exists, including a
   Pending review begun on github.com, read from the cached review. Escape or Cancel closes the composer
   and keeps the text. The text saves as Unsent text scoped to the PR and the line target, so opening the

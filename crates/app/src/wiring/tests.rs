@@ -3210,6 +3210,7 @@ fn conversation_of_pr_1(head: &str) -> PullRequestContent {
             side: Side::Right,
             line,
             original: Some(line.unwrap_or(7)),
+            start: None,
         },
         opening: Opening::Words {
             words: "Why?".to_owned(),

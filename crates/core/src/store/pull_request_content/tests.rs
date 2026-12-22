@@ -764,6 +764,12 @@ fn returned_comment(id: u64, submission: Submission, words: &str) -> ThreadComme
 }
 
 fn returned_thread(id: &str, submission: Submission) -> ThreadLine {
+    let subject = Subject::Line {
+        side: Side::Right,
+        line: Some(12),
+        original: Some(12),
+        start: None,
+    };
     ThreadLine {
         id: ThreadId::new(id),
         path: "Lib/ast.py".to_owned(),
@@ -775,11 +781,7 @@ fn returned_thread(id: &str, submission: Submission) -> ThreadLine {
         anchor: Anchor::Current,
         action: None,
         permissions: ThreadPermissions::default(),
-        subject: Subject::Line {
-            side: Side::Right,
-            line: Some(12),
-            original: Some(12),
-        },
+        subject,
         comments: vec![returned_comment(91, submission, "A note")],
         hunk: None,
         line_check: None,
@@ -883,6 +885,7 @@ fn an_accepted_new_thread_clears_its_revision_and_advances_last_seen() {
             side: Side::Right,
             line: Some(12),
             original: Some(12),
+            start: None,
         }
     );
     assert_eq!(thread.action, Some(ThreadAction::Resolve));

@@ -1109,6 +1109,48 @@ const changedFile = diffFile("a.py", 0, {
   ],
 });
 
+/** A file whose one hunk replaces line 12 at the base with line 13 at the head, then shares line 14. */
+const ranged: DiffRow[] = [
+  { kind: "file", path: "news.txt", old_path: null, change: { kind: "lines", added: 1, removed: 1 } },
+  { kind: "hunk", text: "@@ -12,2 +13,2 @@" },
+  { kind: "removed", old: 12, text: "old" },
+  { kind: "added", new: 13, text: "new" },
+  { kind: "context", old: 13, new: 14, text: "same" },
+];
+const rangedFile = diffFile("news.txt", 0, {
+  change: { kind: "lines", added: 1, removed: 1 },
+  columns: 10,
+  pairs: [{ row: 2, removed: 1, added: 1 }],
+});
+
+/** A file whose one hunk removes lines 2 and 3, then shares line 4. */
+const boundary: DiffRow[] = [
+  { kind: "file", path: "a.py", old_path: null, change: { kind: "lines", added: 0, removed: 2 } },
+  { kind: "hunk", text: "@@ -1,4 +1,2 @@" },
+  { kind: "context", old: 1, new: 1, text: "a" },
+  { kind: "removed", old: 2, text: "b" },
+  { kind: "removed", old: 3, text: "c" },
+  { kind: "context", old: 4, new: 2, text: "d" },
+];
+const boundaryFile = diffFile("a.py", 0, {
+  change: { kind: "lines", added: 0, removed: 2 },
+  columns: 8,
+  pairs: [{ row: 3, removed: 2, added: 0 }],
+});
+
+/** Two files, each with one hunk adding a line after a context line. */
+const acrossFiles: DiffRow[] = [
+  { kind: "file", path: "a.py", old_path: null, change: { kind: "lines", added: 1, removed: 0 } },
+  { kind: "hunk", text: "@@ -1 +1,2 @@" },
+  { kind: "context", old: 1, new: 1, text: "a" },
+  { kind: "added", new: 2, text: "b" },
+  { kind: "file", path: "b.py", old_path: null, change: { kind: "lines", added: 1, removed: 0 } },
+  { kind: "hunk", text: "@@ -1 +1,2 @@" },
+  { kind: "context", old: 1, new: 1, text: "c" },
+  { kind: "added", new: 2, text: "d" },
+];
+const acrossFilesFiles = [diffFile("a.py", 0), diffFile("b.py", 4)];
+
 /** A choice of the side-by-side view. */
 const sideBySide = () => {
   const choice = new DiffViewChoice();
@@ -3576,7 +3618,7 @@ describe("the new review thread composer", () => {
     view: (answer: PrFiles, repositoryState?: RepositoryState, prState?: "OPEN" | "CLOSED" | "MERGED") =>
       shownView(answer, undefined, undefined, undefined, repositoryState, prState, number),
   });
-  const keyFor = (number: number, target: typeof addedTarget) => ({
+  const keyFor = (number: number, target: SavedThreadUnsent["target"]) => ({
     repository: "python/cpython",
     kind: "new_thread" as const,
     number,
@@ -3761,6 +3803,558 @@ describe("the new review thread composer", () => {
         head: "abc",
       }),
     ).toContain('"LEFT",1');
+  });
+
+  it("makes a mixed-side range with Shift+click, names it, and sends both sides", async () => {
+    const post = vi.mocked(postReviewThread);
+    const number = nextNumber();
+    core.pullRequestRows.mockResolvedValue(ok(ranged));
+    const files = await tab(number).shown(ready(ranged.length, { files: [rangedFile] }));
+    await vi.waitFor(() => {
+      expect(lines()[2]).toBe("12-old");
+    });
+    const rangeTarget = {
+      kind: "line",
+      path: "news.txt",
+      side: "RIGHT",
+      line: 14,
+      start: { side: "LEFT", line: 12 },
+      head: "abc",
+    } as const;
+
+    await fireEvent.click(commentButton("12-old")!);
+    expect(files.composer?.target).toEqual({
+      kind: "line",
+      path: "news.txt",
+      side: "LEFT",
+      line: 12,
+      start: null,
+      head: "abc",
+    });
+    await fireEvent.click(commentButton("1314 same", 1)!, { shiftKey: true });
+    await tick();
+    expect(files.composer).toEqual({ row: 4, target: rangeTarget });
+    expect(screen.getByText("Lines −12 to +14")).toBeTruthy();
+    const block = document.querySelector<HTMLElement>(".composer-block");
+    expect(Number.parseInt(block!.style.top, 10)).toBe(
+      Number.parseInt(rowByText("1314 same")!.style.top, 10) + 20,
+    );
+
+    const textbox = box()!;
+    await fireEvent.input(textbox, { target: { value: "Spans both sides" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Start a review" }));
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post).toHaveBeenCalledExactlyOnceWith(
+      { repository: "python/cpython", number, target: rangeTarget, body: "Spans both sides", revision: 1 },
+      expect.any(Function),
+    );
+    await vi.waitFor(() => expect(composer()).toBeNull());
+  });
+
+  it("makes a range by dragging across line numbers and stops at the hunk's edge", async () => {
+    const number = nextNumber();
+    core.pullRequestRows.mockResolvedValue(ok(ranged));
+    const files = await tab(number).shown(ready(ranged.length, { files: [rangedFile] }));
+    await vi.waitFor(() => {
+      expect(lines()[2]).toBe("12-old");
+    });
+    files.dragLines(0, undefined, 4, undefined);
+    expect(files.composer).toBeUndefined();
+    files.dragLines(2, undefined, 2, undefined);
+    expect(files.composer?.target).toEqual({
+      kind: "line",
+      path: "news.txt",
+      side: "LEFT",
+      line: 12,
+      start: null,
+      head: "abc",
+    });
+    await fireEvent.click(commentButton("12-old")!);
+    await fireEvent.click(commentButton("12-old")!, { shiftKey: true });
+    await tick();
+    expect(files.composer?.target).toEqual({
+      kind: "line",
+      path: "news.txt",
+      side: "LEFT",
+      line: 12,
+      start: null,
+      head: "abc",
+    });
+    await fireEvent.pointerOver(commentButton("12-old")!);
+    await fireEvent.pointerDown(commentButton("12-old")!, { button: 2 });
+    await fireEvent.pointerDown(commentButton("12-old")!, { shiftKey: true });
+    await fireEvent.pointerUp(window);
+    await fireEvent.pointerDown(commentButton("12-old")!, { button: 0 });
+    await fireEvent.pointerOver(commentButton("12-old")!);
+    await fireEvent.pointerUp(window);
+    await fireEvent.pointerDown(commentButton("12-old")!, { button: 0 });
+    await fireEvent.pointerOver(commentButton("1314 same", 0)!);
+    await fireEvent.pointerCancel(window);
+    await fireEvent.pointerUp(window);
+    expect(files.composer?.target).toEqual({
+      kind: "line",
+      path: "news.txt",
+      side: "LEFT",
+      line: 12,
+      start: null,
+      head: "abc",
+    });
+    await fireEvent.pointerDown(commentButton("12-old")!, { button: 0 });
+    await fireEvent.pointerOver(commentButton("1314 same", 0)!);
+    await fireEvent.pointerUp(window);
+    await tick();
+    expect(files.composer?.target).toEqual({
+      kind: "line",
+      path: "news.txt",
+      side: "RIGHT",
+      line: 14,
+      start: { side: "LEFT", line: 12 },
+      head: "abc",
+    });
+    expect(screen.getByText("Lines −12 to +14")).toBeTruthy();
+    await fireEvent.pointerDown(commentButton("1314 same", 0)!, { button: 0 });
+    await fireEvent.pointerOver(commentButton("12-old")!);
+    await fireEvent.pointerUp(window);
+    await tick();
+    expect(files.composer).toEqual({
+      row: 4,
+      target: {
+        kind: "line",
+        path: "news.txt",
+        side: "RIGHT",
+        line: 14,
+        start: { side: "LEFT", line: 12 },
+        head: "abc",
+      },
+    });
+
+    cleanup();
+    setUpGapped();
+    core.pullRequestRows.mockResolvedValue(ok(gapped));
+    const gappedFiles = await tab(nextNumber()).shown(ready(gapped.length, { files: [gappedFile] }));
+    await vi.waitFor(() => {
+      expect(lines()[3]).toBe("51-b");
+    });
+    await fireEvent.pointerDown(commentButton("51-b")!, { button: 0 });
+    await fireEvent.pointerOver(commentButton("106106 d")!);
+    await fireEvent.pointerUp(window);
+    await tick();
+    expect(gappedFiles.composer?.target).toEqual({
+      kind: "line",
+      path: "a.py",
+      side: "RIGHT",
+      line: 52,
+      start: { side: "LEFT", line: 51 },
+      head: "abc",
+    });
+
+    await fireEvent.click(commentButton("51-b")!);
+    await fireEvent.click(commentButton("106106 d")!, { shiftKey: true });
+    await tick();
+    expect(gappedFiles.composer?.target).toEqual({
+      kind: "line",
+      path: "a.py",
+      side: "RIGHT",
+      line: 106,
+      start: null,
+      head: "abc",
+    });
+  });
+
+  it("drags a range across a note row", async () => {
+    const number = nextNumber();
+    core.pullRequestRows.mockResolvedValue(ok(changed));
+    const files = await tab(number).shown(ready(changed.length, { files: [changedFile] }));
+    await vi.waitFor(() => {
+      expect(lines()[2]).toBe("11 a");
+    });
+    await fireEvent.pointerDown(commentButton("11 a")!, { button: 0 });
+    await fireEvent.pointerOver(commentButton("43 d")!);
+    await fireEvent.pointerUp(window);
+    await tick();
+    expect(files.composer).toEqual({
+      row: 7,
+      target: {
+        kind: "line",
+        path: "a.py",
+        side: "RIGHT",
+        line: 3,
+        start: { side: "RIGHT", line: 1 },
+        head: "abc",
+      },
+    });
+  });
+
+  it("keeps a range in its file, and Shift+click across an edge starts a new single-line anchor", async () => {
+    const number = nextNumber();
+    core.pullRequestRows.mockResolvedValue(ok(acrossFiles));
+    const files = await tab(number).shown(ready(acrossFiles.length, { files: acrossFilesFiles }));
+    await vi.waitFor(() => {
+      expect(lines()[2]).toBe("11 a");
+    });
+    await fireEvent.pointerDown(commentButton("11 a", 0)!, { button: 0 });
+    await fireEvent.pointerOver(commentButton("2+d")!);
+    await fireEvent.pointerUp(window);
+    await tick();
+    expect(files.composer?.target).toEqual({
+      kind: "line",
+      path: "a.py",
+      side: "RIGHT",
+      line: 2,
+      start: { side: "RIGHT", line: 1 },
+      head: "abc",
+    });
+    expect(screen.getByText("Lines +1–2")).toBeTruthy();
+    await fireEvent.pointerDown(commentButton("2+b")!, { button: 0 });
+    await fireEvent.pointerOver(commentButton("2+d")!);
+    await fireEvent.pointerUp(window);
+    await tick();
+    expect(files.composer).toEqual({
+      row: 3,
+      target: {
+        kind: "line",
+        path: "a.py",
+        side: "RIGHT",
+        line: 2,
+        start: null,
+        head: "abc",
+      },
+    });
+
+    await fireEvent.click(commentButton("11 c", 0)!, { shiftKey: true });
+    await tick();
+    expect(files.composer?.target).toEqual({
+      kind: "line",
+      path: "b.py",
+      side: "RIGHT",
+      line: 1,
+      start: null,
+      head: "abc",
+    });
+    expect(screen.queryByText(/^Lines /)).toBeNull();
+  });
+
+  it("stops a LEFT drag before a context line side by side, and Shift+click starts a new RIGHT anchor", async () => {
+    const choice = sideBySide();
+    const number = nextNumber();
+    core.pullRequestRows.mockResolvedValue(ok(boundary));
+    const files = (
+      await shownView(
+        ready(boundary.length, { files: [boundaryFile] }),
+        choice,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        number,
+      )
+    ).files;
+    await vi.waitFor(() => {
+      expect(lines()[2]).toBe("1 a1 a");
+    });
+    const removed = (text: string) => rowByText(text)!.querySelector<HTMLButtonElement>("button.number")!;
+    const context = () => rowByText("4 d2 d")!.querySelectorAll<HTMLButtonElement>("button.number")[0]!;
+
+    await fireEvent.click(removed("2-b"));
+    await fireEvent.click(removed("3-c"), { shiftKey: true });
+    await tick();
+    expect(files.composer?.target).toEqual({
+      kind: "line",
+      path: "a.py",
+      side: "LEFT",
+      line: 3,
+      start: { side: "LEFT", line: 2 },
+      head: "abc",
+    });
+    expect(screen.getByText("Lines −2–3")).toBeTruthy();
+
+    await fireEvent.pointerDown(removed("2-b"), { button: 0 });
+    await fireEvent.pointerOver(context());
+    await fireEvent.pointerUp(window);
+    await tick();
+    expect(files.composer?.target).toEqual({
+      kind: "line",
+      path: "a.py",
+      side: "LEFT",
+      line: 3,
+      start: { side: "LEFT", line: 2 },
+      head: "abc",
+    });
+    expect(screen.getByText("Lines −2–3")).toBeTruthy();
+    const block = document.querySelector<HTMLElement>(".composer-block");
+    expect(block?.classList.contains("left")).toBe(true);
+    expect(block?.classList.contains("right")).toBe(false);
+
+    await fireEvent.click(context(), { shiftKey: true });
+    await tick();
+    expect(files.composer?.target).toEqual({
+      kind: "line",
+      path: "a.py",
+      side: "RIGHT",
+      line: 2,
+      start: null,
+      head: "abc",
+    });
+    expect(screen.queryByText(/^Lines /)).toBeNull();
+    expect(block?.classList.contains("right")).toBe(true);
+    expect(block?.classList.contains("left")).toBe(false);
+
+    await fireEvent.click(removed("3-c"));
+    await fireEvent.click(removed("2-b"), { shiftKey: true });
+    await tick();
+    expect(files.composer).toEqual({
+      row: 4,
+      target: {
+        kind: "line",
+        path: "a.py",
+        side: "LEFT",
+        line: 3,
+        start: { side: "LEFT", line: 2 },
+        head: "abc",
+      },
+    });
+    await fireEvent.pointerDown(removed("3-c"), { button: 0 });
+    await fireEvent.pointerOver(context());
+    await fireEvent.pointerUp(window);
+    await tick();
+    expect(files.composer).toEqual({
+      row: 4,
+      target: {
+        kind: "line",
+        path: "a.py",
+        side: "LEFT",
+        line: 3,
+        start: null,
+        head: "abc",
+      },
+    });
+
+    await fireEvent.pointerDown(removed("3-c"), { button: 0 });
+    await fireEvent.pointerOver(removed("2-b"));
+    await fireEvent.pointerUp(window);
+    await tick();
+    expect(files.composer).toEqual({
+      row: 4,
+      target: {
+        kind: "line",
+        path: "a.py",
+        side: "LEFT",
+        line: 3,
+        start: { side: "LEFT", line: 2 },
+        head: "abc",
+      },
+    });
+  });
+
+  it("drags and Shift+clicks a RIGHT range across paired removed lines side by side", async () => {
+    const choice = sideBySide();
+    const number = nextNumber();
+    core.pullRequestRows.mockResolvedValue(ok(changed));
+    const files = (
+      await shownView(
+        ready(changed.length, {
+          files: [changedFile],
+          threads: [diffThread("T1", 7, "resolved")],
+        }),
+        choice,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        number,
+      )
+    ).files;
+    await vi.waitFor(() => {
+      expect(lines()[3]).toBe("2-b2+B");
+    });
+    const right = (text: string) =>
+      rowByText(text)!.querySelector<HTMLButtonElement>(
+        ".side.added button.number, .side.context button.number",
+      )!;
+    const left = (text: string) =>
+      rowByText(text)!.querySelector<HTMLButtonElement>(".side.removed button.number")!;
+    const fromContext = {
+      kind: "line",
+      path: "a.py",
+      side: "RIGHT",
+      line: 2,
+      start: { side: "RIGHT", line: 1 },
+      head: "abc",
+    } as const;
+
+    await fireEvent.pointerDown(right("1 a1 a"), { button: 0 });
+    await fireEvent.pointerOver(right("2-b2+B"));
+    await fireEvent.pointerUp(window);
+    await tick();
+    expect(files.composer).toEqual({ row: 6, target: fromContext });
+
+    await fireEvent.click(right("1 a1 a"));
+    await fireEvent.click(right("2-b2+B"), { shiftKey: true });
+    await tick();
+    expect(files.composer).toEqual({ row: 6, target: fromContext });
+    expect(screen.getByText("Lines +1–2")).toBeTruthy();
+
+    await fireEvent.pointerDown(right("4 d3 d"), { button: 0 });
+    await fireEvent.pointerOver(right("5+g"));
+    await fireEvent.pointerUp(window);
+    await tick();
+    const fromLine3 = {
+      kind: "line",
+      path: "a.py",
+      side: "RIGHT",
+      line: 5,
+      start: { side: "RIGHT", line: 3 },
+      head: "abc",
+    } as const;
+    expect(files.composer).toEqual({ row: 10, target: fromLine3 });
+    expect(screen.getByText("Lines +3–5")).toBeTruthy();
+
+    await fireEvent.pointerDown(left("2-b2+B"), { button: 0 });
+    await fireEvent.pointerOver(right("2-b2+B"));
+    await fireEvent.pointerUp(window);
+    await tick();
+    expect(files.composer).toEqual({
+      row: 3,
+      target: {
+        kind: "line",
+        path: "a.py",
+        side: "LEFT",
+        line: 2,
+        start: null,
+        head: "abc",
+      },
+    });
+
+    await fireEvent.click(right("4 d3 d"));
+    await fireEvent.click(right("5+g"), { shiftKey: true });
+    await tick();
+    expect(files.composer).toEqual({ row: 10, target: fromLine3 });
+
+    await fireEvent.click(left("2-b2+B"));
+    await fireEvent.click(left("5-e"), { shiftKey: true });
+    await tick();
+    expect(files.composer).toEqual({
+      row: 8,
+      target: {
+        kind: "line",
+        path: "a.py",
+        side: "LEFT",
+        line: 5,
+        start: null,
+        head: "abc",
+      },
+    });
+  });
+
+  it("stops a side-by-side drag at its file edge", async () => {
+    const choice = sideBySide();
+    const number = nextNumber();
+    core.pullRequestRows.mockResolvedValue(ok(acrossFiles));
+    const files = (
+      await shownView(
+        ready(acrossFiles.length, { files: acrossFilesFiles }),
+        choice,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        number,
+      )
+    ).files;
+    await vi.waitFor(() => {
+      expect(lines()[2]).toBe("1 a1 a");
+    });
+    const button = (text: string, at = 0) =>
+      rowByText(text)!.querySelectorAll<HTMLButtonElement>("button.number")[at]!;
+
+    await fireEvent.pointerDown(button("1 a1 a"), { button: 0 });
+    await fireEvent.pointerOver(button("2+d"));
+    await fireEvent.pointerUp(window);
+    await tick();
+    expect(files.composer).toEqual({
+      row: 3,
+      target: {
+        kind: "line",
+        path: "a.py",
+        side: "RIGHT",
+        line: 2,
+        start: { side: "RIGHT", line: 1 },
+        head: "abc",
+      },
+    });
+  });
+
+  it("opens a dragged range in a Read-only Repository only when its Unsent text is saved", async () => {
+    const readOnly = { read_only: ["token" as const], connection: "online" as const };
+    const saved = (body: string): SavedUnsent => ({
+      revision: 1,
+      state: { kind: "draft", body, not_sent: false },
+    });
+    const rangeTarget = {
+      kind: "line",
+      path: "news.txt",
+      side: "LEFT",
+      line: 2,
+      start: { side: "RIGHT" as const, line: 1 },
+      head: "abc",
+    } as const;
+    const endpoints = [
+      { target: contextTarget, saved: saved("Context note") },
+      { target: removedTarget, saved: saved("Old note") },
+    ];
+    const number = nextNumber();
+    await tab(number).shown(ready(rows.length, { unsent: endpoints }), readOnly);
+    await vi.waitFor(() => {
+      expect(lines()[3]).toBe("2-old line");
+    });
+    await fireEvent.pointerDown(commentButton("11 Notes")!, { button: 0 });
+    await fireEvent.pointerOver(commentButton("2-old line")!);
+    await fireEvent.pointerUp(window);
+    await tick();
+    expect(composer()).toBeNull();
+
+    cleanup();
+    const files = await tab(number).shown(
+      ready(rows.length, { unsent: [...endpoints, { target: rangeTarget, saved: saved("Range note") }] }),
+      readOnly,
+    );
+    await vi.waitFor(() => {
+      expect(lines()[3]).toBe("2-old line");
+    });
+    await fireEvent.pointerDown(commentButton("11 Notes")!, { button: 0 });
+    await fireEvent.pointerOver(commentButton("2-old line")!);
+    await fireEvent.pointerUp(window);
+    await tick();
+    expect(files.composer?.target).toEqual(rangeTarget);
+    expect(box()!.value).toBe("Range note");
+  });
+
+  it("shows a range on its draft card after sending", async () => {
+    const post = vi.mocked(postReviewThread);
+    const number = nextNumber();
+    core.pullRequestRows.mockResolvedValue(ok(ranged));
+    const files = await tab(number).shown(ready(ranged.length, { files: [rangedFile] }));
+    await vi.waitFor(() => {
+      expect(lines()[2]).toBe("12-old");
+    });
+    await fireEvent.click(commentButton("12-old")!);
+    await fireEvent.click(commentButton("1314 same", 1)!, { shiftKey: true });
+    await fireEvent.input(box()!, { target: { value: "Range note" } });
+    const pending = {
+      ...diffThread("T1", 4),
+      range: { start: { side: "LEFT" as const, line: 12 }, end: { side: "RIGHT" as const, line: 14 } },
+      comments: [reviewComment({ submission: "pending", body_html: "<p>Range note</p>" })],
+    };
+    core.pullRequestFiles.mockResolvedValueOnce(
+      ok(ready(ranged.length, { files: [rangedFile], threads: [pending] })),
+    );
+    await fireEvent.click(screen.getByRole("button", { name: "Start a review" }));
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(composer()).toBeNull());
+    await files.ask();
+    await vi.waitFor(() => expect(screen.getByText("Range note")).toBeTruthy());
+    expect(screen.getByText("Lines −12 to +14")).toBeTruthy();
+    expect(screen.getByText("Pending, yours")).toBeTruthy();
   });
 
   it("adds to a Pending review while the diff's threads are held back", async () => {

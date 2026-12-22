@@ -123,6 +123,17 @@ it("says how many later comments are on GitHub, two or more", () => {
   expect(screen.getByText("2 later comments are on GitHub.")).toBeTruthy();
 });
 
+it("shows a range on a draft card", () => {
+  shown(
+    thread({
+      range: { start: { side: "LEFT", line: 12 }, end: { side: "RIGHT", line: 14 } },
+    }),
+  );
+
+  expect(head().textContent).toContain("Lines −12 to +14");
+  expect(toggle().getAttribute("aria-label")).toContain("Lines −12 to +14");
+});
+
 it("says when a thread is on the whole file, Outdated, outside the diff or on a file no longer in it", () => {
   const places: DiffThread["at"][] = [
     { kind: "file", file: 0 },

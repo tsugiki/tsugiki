@@ -74,6 +74,7 @@ fn placed(path: &str, side: Side, line: u32) -> ThreadLine {
             side,
             line: Some(line),
             original: Some(line),
+            start: None,
         },
         opening: Opening::Words {
             words: "Looks good".to_owned(),
@@ -351,6 +352,7 @@ fn verdict_reports_changed_unavailable_and_file_targets() {
         side: Side::Right,
         line: Some(line),
         original: Some(line),
+        start: None,
     };
     let changed = line(5, &chain.old);
     assert_eq!(

@@ -122,8 +122,12 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   Escape or Cancel closes it and keeps the text, and reopening the line restores it. Expanded lines keep
   their plain numbers and open no composer. Side by side, a left number targets `LEFT`, a right one
   `RIGHT`, and a context line's left number counts as `RIGHT` on its new line
-  ([#406](https://github.com/tsugiki/tsugiki/issues/406)). The composer stays in its target's column there,
-  as a thread does, and switching between the views keeps an open composer and its text.
+  ([#406](https://github.com/tsugiki/tsugiki/issues/406)). Shift+click on a second number or a drag
+  across numbers selects a range in one hunk of one file, and the composer and draft card name it
+  ([#407](https://github.com/tsugiki/tsugiki/issues/407)). The unified view may mix sides, from a removed
+  line on the LEFT to an added or context line on the RIGHT; side by side a range stays on one side, and a
+  drag on the LEFT stops before a context line. The composer stays in its target's column there, as a
+  thread does, and switching between the views keeps an open composer and its text.
 - Each file's header has a ▸/▾ chevron that collapses the file to its header or opens it, as on github.com.
   Generated files start collapsed and shown with line counts, and the rest start open. Whether a file is
   generated comes from `.gitattributes` on the PR's **Target branch**. Tsugiki saves nothing of a click and

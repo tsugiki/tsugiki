@@ -29,6 +29,7 @@ pub(crate) fn reviewed() -> PullRequestContent {
             side: Side::Right,
             line,
             original: Some(7),
+            start: None,
         },
         comments: vec![ThreadComment {
             id: Some(ThreadCommentId::new(number)),

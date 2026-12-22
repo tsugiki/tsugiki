@@ -7,8 +7,8 @@ use specta::Type;
 
 use crate::diff::{Diff, DiffFile, FileNotes, row_of};
 use crate::facts::pull_request_content::{
-    Anchor, CodeRow, DiffHunk, DraftLineCheck, Resolution, Side, Subject, Submission, ThreadAction,
-    ThreadComment, ThreadId, ThreadLine,
+    Anchor, CodeRow, DiffHunk, DraftLineCheck, NewThreadStart, Resolution, Side, Subject,
+    Submission, ThreadAction, ThreadComment, ThreadId, ThreadLine,
 };
 use crate::highlight::{Language, Parsed, Span};
 
@@ -28,6 +28,15 @@ pub struct DiffThread {
     pub later_comments: u32,
     /// The result of checking a draft's line after the PR head moved while GitHub placed it (#401).
     pub line_check: Option<DraftLineCheck>,
+    /// The range it covers, when it covers more than one line (#407).
+    pub range: Option<ThreadRange>,
+}
+
+/// A review thread's range: its first and last line, each with its side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub struct ThreadRange {
+    pub start: NewThreadStart,
+    pub end: NewThreadStart,
 }
 
 /// Where Files shows a thread. A file is named by its place among the diff's files.
@@ -97,12 +106,31 @@ pub(super) fn place<'a>(
                 comments: thread.comments.clone(),
                 later_comments: thread.later_comments(),
                 line_check: thread.line_check,
+                range: range_of(thread.subject),
             };
             (order, shown)
         })
         .collect();
     placed.sort_by(|(one, _), (other, _)| one.cmp(other));
     placed.into_iter().map(|(_, thread)| thread).collect()
+}
+
+/// The range `subject` covers, when it names both lines of one.
+fn range_of(subject: Subject) -> Option<ThreadRange> {
+    let Subject::Line {
+        side,
+        line,
+        original,
+        start: Some(start),
+    } = subject
+    else {
+        return None;
+    };
+    let line = line.or(original)?;
+    Some(ThreadRange {
+        start,
+        end: NewThreadStart { side, line },
+    })
 }
 
 /// What each of `files` holds of `threads`, which `place` placed among them, by the file's place: the

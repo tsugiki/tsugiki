@@ -1364,6 +1364,8 @@ export type DiffThread_Deserialize = {
 	later_comments: number,
 	/**  The result of checking a draft's line after the PR head moved while GitHub placed it (#401). */
 	line_check?: DraftLineCheck | null,
+	/**  The range it covers, when it covers more than one line (#407). */
+	range?: ThreadRange | null,
 };
 
 /**  A review thread, and where Files shows it. */
@@ -1383,6 +1385,8 @@ export type DiffThread_Serialize = {
 	later_comments: number,
 	/**  The result of checking a draft's line after the PR head moved while GitHub placed it (#401). */
 	line_check: DraftLineCheck | null,
+	/**  The range it covers, when it covers more than one line (#407). */
+	range: ThreadRange | null,
 };
 
 /**  The review threads the Files tab shows with a diff. */
@@ -4909,7 +4913,9 @@ export type Subject_Deserialize =
  */
 line?: number | null; 
 /**  The line it was on when it began. */
-original?: number | null };
+original?: number | null; 
+/**  The first line of a range, when the thread covers one. It can sit on either side of the diff. */
+start?: NewThreadStart | null };
 
 /**  A thread's subject: a whole file, or a line on one side of the diff. */
 export type Subject_Serialize = 
@@ -4923,7 +4929,9 @@ export type Subject_Serialize =
  */
 line: number | null; 
 /**  The line it was on when it began. */
-original: number | null };
+original: number | null; 
+/**  The first line of a range, when the thread covers one. It can sit on either side of the diff. */
+start: NewThreadStart | null };
 
 /**
  *  Whether others can read a comment, or it is a draft in the user's Pending review, which only they see
@@ -5170,6 +5178,12 @@ export type ThreadLine_Serialize = {
 	anchor: Anchor,
 	/**  The action the viewer may take on this thread, if any. */
 	action: ThreadAction | null,
+};
+
+/**  A review thread's range: its first and last line, each with its side. */
+export type ThreadRange = {
+	start: NewThreadStart,
+	end: NewThreadStart,
 };
 
 export type ThreadResolutionInput = {

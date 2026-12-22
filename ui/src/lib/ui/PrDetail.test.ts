@@ -460,7 +460,7 @@ it("opens a thread's place in the Files tab", async () => {
   const thread = {
     id: "T1",
     path: "Lib/ast.py",
-    subject: { kind: "line" as const, side: "RIGHT" as const, line: 12, original: 12 },
+    subject: { kind: "line" as const, side: "RIGHT" as const, line: 12, original: 12, start: null },
     opening: { kind: "words" as const, words: "Why not a set?" },
     replies: 0,
     resolution: "open" as const,
@@ -651,7 +651,7 @@ it("passes the Repository state to a thread's action in both the Conversation an
   const thread = {
     id: "T1",
     path: "Lib/ast.py",
-    subject: { kind: "line" as const, side: "RIGHT" as const, line: 12, original: 12 },
+    subject: { kind: "line" as const, side: "RIGHT" as const, line: 12, original: 12, start: null },
     opening: { kind: "words" as const, words: "Why?" },
     replies: 0,
     resolution: "open" as const,
@@ -842,7 +842,7 @@ const reviewList = () => screen.getByRole("list", { name: "Drafts" });
 const draft = (more: Partial<PendingDraft> = {}): PendingDraft => ({
   thread: "T1",
   path: "Lib/ast.py",
-  subject: { kind: "line", side: "RIGHT", line: 2, original: 2 },
+  subject: { kind: "line", side: "RIGHT", line: 2, original: 2, start: null },
   words: "Why?",
   id: 1,
   ...more,
@@ -1017,7 +1017,7 @@ it("opens a draft on its thread in the Files tab, showing the draft's file first
         draft({
           thread: "T2",
           path: "Lib/test/test_re.py",
-          subject: { kind: "line", side: "RIGHT", line: 3, original: 3 },
+          subject: { kind: "line", side: "RIGHT", line: 3, original: 3, start: null },
           id: 2,
         }),
       ]),

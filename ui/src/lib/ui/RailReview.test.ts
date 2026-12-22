@@ -7,7 +7,7 @@ import RailReview from "./RailReview.svelte";
 const draft = (more: Partial<PendingDraft> = {}): PendingDraft => ({
   thread: "T1",
   path: "Lib/ast.py",
-  subject: { kind: "line", side: "RIGHT", line: 12, original: 12 },
+  subject: { kind: "line", side: "RIGHT", line: 12, original: 12, start: null },
   words: "Why not a set?",
   id: 1,
   ...more,
@@ -37,11 +37,23 @@ it("lists each draft with its place and first words, and opens its thread on a c
       draft({
         thread: "T2",
         path: "Lib/os.py",
-        subject: { kind: "line", side: "LEFT", line: null, original: 7 },
+        subject: { kind: "line", side: "LEFT", line: null, original: 7, start: null },
         words: "A reply",
         id: 2,
       }),
       draft({ thread: "T3", path: "README.rst", subject: { kind: "file" }, words: "", id: 3 }),
+      draft({
+        thread: "T4",
+        subject: {
+          kind: "line",
+          side: "RIGHT",
+          line: 14,
+          original: 14,
+          start: { side: "LEFT", line: 12 },
+        },
+        words: "A range",
+        id: 4,
+      }),
     ],
   });
 
@@ -49,8 +61,14 @@ it("lists each draft with its place and first words, and opens its thread on a c
     "Lib/ast.py:12 Why not a set?",
     "Lib/os.py:7 A reply",
     "README.rst",
+    "Lib/ast.py:−12 to +14 A range",
   ]);
-  expect(drafts().map((button) => button.title)).toEqual(["Why not a set?", "A reply", "README.rst"]);
+  expect(drafts().map((button) => button.title)).toEqual([
+    "Why not a set?",
+    "A reply",
+    "README.rst",
+    "A range",
+  ]);
   await fireEvent.click(drafts()[1] as HTMLElement);
 
   expect(pr.openThread).toHaveBeenCalledExactlyOnceWith("T2");

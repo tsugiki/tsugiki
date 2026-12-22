@@ -427,6 +427,7 @@ fn a_thread_tsugiki_read_in_the_conversation_sits_under_its_line() {
         side: Side::Right,
         line: Some(line),
         original: Some(line),
+        start: None,
     };
     let numbered = thread.comments[0].id.map(ThreadCommentId::get).unwrap();
     let name = world.repository();

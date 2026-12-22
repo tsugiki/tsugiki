@@ -332,6 +332,7 @@ fn view_statements(connection: &mut Connection) -> Vec<String> {
             side: Side::Right,
             line: Some(2),
             original: Some(2),
+            start: None,
         },
         comments: vec![ThreadComment {
             id: None,
@@ -562,7 +563,7 @@ fn a_row_for_an_item_the_store_doesnt_hold_is_refused() {
             "INSERT INTO issue_comments VALUES ('python/cpython', 7, 0, 'someone', 0, '<p>Hi</p>', NULL, 1)",
             "INSERT INTO pr_reviews VALUES ('python/cpython', 1, 0, 'someone', 'APPROVED', NULL, 0, '', NULL, 1)",
             "INSERT INTO review_threads VALUES ('python/cpython', 1, 0, 0, 'T1', 'a.py', 1, 'RIGHT', 1, 'Hm', NULL, 0,
-                                                'open', 'current', NULL, 0, 0, NULL)",
+                                                'open', 'current', NULL, 0, 0, NULL, NULL, NULL)",
             "INSERT INTO review_thread_comments VALUES ('python/cpython', 1, 0, 0, 0, 'someone', 0, '<p>Hm</p>', NULL,
                                                         'submitted', 1, 'Hm')",
         ];

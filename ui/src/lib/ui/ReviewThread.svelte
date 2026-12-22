@@ -13,6 +13,7 @@
   import ReviewComposer from "./ReviewComposer.svelte";
   import ThreadAction from "./ThreadAction.svelte";
   import ThreadCode from "./ThreadCode.svelte";
+  import { rangeLabel } from "./line-range";
   import { stampOf } from "./time";
   import { ago, commentCount } from "./workbench-row";
   import PersonLink from "./PersonLink.svelte";
@@ -77,7 +78,7 @@
       thread.comments.some((comment) => comment.submission === "pending"),
   );
   const marks = $derived([
-    where,
+    where ?? (thread.range ? rangeLabel(thread.range.start, thread.range.end) : undefined),
     thread.resolution === "resolved" ? "Resolved" : undefined,
     checkLine ? "check its line" : undefined,
   ]);

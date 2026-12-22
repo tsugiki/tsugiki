@@ -122,6 +122,9 @@ section's file in [devel/](devel/) says how it behaves. Read the files a ticket 
 
 - The whole PR as one list, unified or side by side, with hidden lines on demand, any file collapsible to its
   header, Generated files collapsed from the start, and the NEWS entries on top.
+- Comments on one line or a range of lines, with the mouse: Shift+click a second line number or drag across
+  line numbers. A range stays within one hunk of one file, may mix sides in the unified view, and is named
+  in the composer and on the draft card.
 - Each file header shows GitHub's Viewed checkbox at its right end, and a click on it, `Ctrl+K V` or "Toggle
   Viewed" in the command palette marks the file Viewed on GitHub or takes the mark off. Ticking collapses
   the file at once and sends the mutation behind it, keeping its place in the list and scrolling it to the

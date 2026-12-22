@@ -209,6 +209,8 @@ pub enum Subject {
         line: Option<u32>,
         /// The line it was on when it began.
         original: Option<u32>,
+        /// The first line of a range, when the thread covers one. It can sit on either side of the diff.
+        start: Option<NewThreadStart>,
     },
 }
 

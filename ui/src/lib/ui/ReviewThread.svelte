@@ -6,6 +6,10 @@
      and Edit opens the composer at its place (#417). On a Read-only Repository, drafts link to GitHub
      instead. -->
 <script lang="ts">
+  import { getContext } from "svelte";
+  import { ActionNotice } from "$lib/state/action-notice.svelte";
+  import { draftPlace, restoreDraft } from "$lib/state/draft-deletion";
+  import { deleteReviewComment } from "$lib/state/item-write";
   import { SvelteSet } from "svelte/reactivity";
   import { openOnGitHub } from "$lib/state/browser";
   import { CODE_ROWS, type DiffThread, type PrFilesState } from "$lib/state/pr-files.svelte";
@@ -47,6 +51,34 @@
     repositoryState?: RepositoryState | undefined;
     state?: PrState;
   } = $props();
+
+  const panel = getContext<((repository: string) => ActionNotice | undefined) | undefined>(ActionNotice);
+  const deleting = new SvelteSet<string>();
+  const checking = new SvelteSet<string>();
+
+  async function remove(files: PrFilesState, draft: string, body: string, index: number) {
+    const notice = panel?.(files.repository);
+    if (!notice || deleting.has(draft)) return;
+    const place = draftPlace(files, thread, index, draft);
+    deleting.add(draft);
+    notice.draftProblem = undefined;
+    const result = await deleteReviewComment(files.repository, files.number, draft, body, () =>
+      checking.add(draft),
+    );
+    deleting.delete(draft);
+    checking.delete(draft);
+    if (panel?.(files.repository) !== notice) return;
+    if (result.status === "error") {
+      notice.draftProblem = { message: result.error.message };
+      return;
+    }
+    notice.deleted(() => {
+      void restoreDraft(place, body).then((message) => {
+        if (message !== undefined && panel?.(files.repository) === notice)
+          notice.draftProblem = { message, body };
+      });
+    });
+  }
 
   const readOnly = $derived((repositoryState?.read_only.length ?? 0) > 0);
 
@@ -224,6 +256,13 @@
               onclick={() => {
                 openEditAt(diff, draft, comment.body, false, at);
               }}>Edit</button
+            >
+            <button
+              type="button"
+              class="link edit-open"
+              disabled={deleting.has(draft) || repositoryState?.connection === "offline"}
+              onclick={() => void remove(diff, draft, comment.body, at)}
+              >{checking.has(draft) ? "Checking…" : deleting.has(draft) ? "Deleting…" : "Delete"}</button
             >
           {/if}
         </div>

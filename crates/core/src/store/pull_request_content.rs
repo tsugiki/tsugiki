@@ -19,7 +19,7 @@ use crate::facts::pull_request_content::{
 use crate::facts::pull_requests::{
     MergeObservation, NodeId, PrHead, PullRequestFacts, ReviewState, ReviewedCommit,
 };
-use crate::facts::unsent::{UnsentPlace, UnsentRevision};
+use crate::facts::unsent::{DraftId, UnsentKey, UnsentPlace, UnsentRevision};
 use crate::repository::RepositoryName;
 
 /// The Reviews, and a line for each thread one started (#156). A comment hidden on GitHub keeps its reason.
@@ -586,6 +586,61 @@ pub(super) fn save_submitted(
     }))
 }
 
+fn clear_pending(content: &mut PullRequestContent) {
+    content.pending.clear();
+    for held in &mut content.reviews {
+        for thread in &mut held.threads {
+            thread
+                .comments
+                .retain(|comment| comment.submission != Submission::Pending);
+        }
+    }
+    content.pending_review_id = None;
+}
+
+/// Removes the exact comment and its check together. A replacement Pending review stays open.
+pub(super) fn save_deleted_draft(
+    connection: &mut Connection,
+    (repository, number): (&RepositoryName, u32),
+    (draft, ended_review): (DraftId, Option<&NodeId>),
+    seen_at: OffsetDateTime,
+) -> rusqlite::Result<()> {
+    let transaction = connection.transaction()?;
+    if let Some(mut content) = read(&transaction, repository, number)? {
+        for threads in std::iter::once(&mut content.pending)
+            .chain(content.reviews.iter_mut().map(|one| &mut one.threads))
+        {
+            threads.retain_mut(|thread| {
+                let Some(at) = thread
+                    .comments
+                    .iter()
+                    .position(|one| one.draft.as_ref() == Some(&draft))
+                else {
+                    return true;
+                };
+                if at == 0 {
+                    return false;
+                }
+                drop(thread.comments.remove(at));
+                thread.replies = thread.replies.saturating_sub(1);
+                true
+            });
+        }
+        if ended_review.is_some() && content.pending_review_id.as_ref() == ended_review {
+            clear_pending(&mut content);
+            issue_content::save_pending_review_id(&transaction, repository, number, None)?;
+        }
+        save_reviews_in(&transaction, repository, number, &content)?;
+    }
+    let key = UnsentKey {
+        repository: repository.clone(),
+        place: UnsentPlace::DraftDelete { number, draft },
+    };
+    unsent::clear_sending(&transaction, &key, UnsentRevision::new(0))?;
+    activity::seen_by_write_in(&transaction, repository, number, seen_at)?;
+    transaction.commit()
+}
+
 /// Commits a confirmed discard of the user's Pending review `review` (#416): when the cached Conversation
 /// still holds that review, its drafts leave the Store and its kept ID clears, in one transaction. A
 /// replacement Pending review a newer read cached stays open. Advances Last seen to `seen_at` while clearing
@@ -601,15 +656,7 @@ pub(super) fn save_discarded(
         return Ok(false);
     };
     if content.pending_review_id.as_ref() == Some(review) {
-        content.pending.clear();
-        for held in &mut content.reviews {
-            for thread in &mut held.threads {
-                thread
-                    .comments
-                    .retain(|comment| comment.submission != Submission::Pending);
-            }
-        }
-        content.pending_review_id = None;
+        clear_pending(&mut content);
         save_reviews_in(&transaction, repository, number, &content)?;
         issue_content::save_pending_review_id(&transaction, repository, number, None)?;
     }

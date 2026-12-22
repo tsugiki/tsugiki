@@ -428,6 +428,23 @@ fn a_batch_still_fails_on_any_other_error() {
 }
 
 #[test]
+fn a_batch_fails_when_not_found_does_not_name_a_node_index() {
+    for path in [json!(["nodes", "0"]), json!(["nodes", 0, "body"])] {
+        let body = json!({
+            "data": {"nodes": [null]},
+            "errors": [{"type": "NOT_FOUND", "path": path, "message": "The field is missing"}],
+        });
+        let (script, _) = Scripted::new(vec![reply_ok(&body.to_string())]);
+
+        let problem = github(script)
+            .fetch_pull_requests(PrFetch::Work, &ids(&["gone"]), 25)
+            .unwrap_err();
+
+        assert_eq!(problem.message, "GitHub said: The field is missing");
+    }
+}
+
+#[test]
 fn a_null_in_a_pull_requests_lists_is_left_out() {
     let node = json!({
         "number": 7,

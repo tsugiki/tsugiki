@@ -901,6 +901,18 @@ fn read_with_refused<D: DeserializeOwned>(
         Other,
     }
 
+    // GitHub returns null at these exact paths when it no longer knows the requested ID or number.
+    fn gone_node(error: &&GraphqlError) -> bool {
+        if !matches!(error.kind, Some(GraphqlErrorKind::NotFound)) {
+            return false;
+        }
+        match error.path.as_slice() {
+            [Value::String(field), index] if field == "nodes" => index.is_u64(),
+            [Value::String(field), _] => field == "repository",
+            _ => false,
+        }
+    }
+
     let internal = |message: &str| ReplyError::Other(Error::new(ErrorKind::Internal, message));
     // The reset is GitHub's here, which the client turns into this computer's as it holds its gate.
     // `x-ratelimit-reset` is the hour's reset, which a secondary limit doesn't wait for: GitHub asks for
@@ -950,13 +962,6 @@ fn read_with_refused<D: DeserializeOwned>(
     if let Ok(Some(points)) = points {
         count(points);
     }
-    // `nodes(ids:)` answers null for an ID GitHub no longer knows, and adds this error. `issues.rs` gets the
-    // same for a number nothing has, one level inside `repository`. The others are still good.
-    let gone_node = |error: &&GraphqlError| {
-        let place = error.path.first().and_then(Value::as_str);
-        matches!(error.kind, Some(GraphqlErrorKind::NotFound))
-            && (place == Some("nodes") || (place == Some("repository") && error.path.len() == 2))
-    };
     // A cross-reference can come from something this token can't see, such as a repository behind SAML. Its
     // event comes back null, and a PR Tsugiki can't read can't join a tree. Failing would hold back a whole
     // page of Issues on every retry.

@@ -1,0 +1,16 @@
+{
+  "body": {
+    "data": {
+      "deletePullRequestReviewComment": {
+        "pullRequestReviewComment": {
+          "id": "PRRC_kwDOVfKsgM8AAAABKvep9Q"
+        },
+        "pullRequestReview": {
+          "id": "PRR_kwDOVfKsgM8AAAABgPFLZw"
+        }
+      }
+    }
+  },
+  "query": "mutation DeletePullRequestReviewComment($input: DeletePullRequestReviewCommentInput!) { deletePullRequestReviewComment(input: $input) { pullRequestReviewComment { id } pullRequestReview { id } } }",
+  "status": 200
+}

@@ -623,6 +623,12 @@ fn an_edit_without_a_token_reports_why_nothing_was_sent() {
         problem.message,
         "Tsugiki needs a GitHub token to edit a draft comment."
     );
+    let deletion = session.fetching().delete_draft(
+        (gcmon(), 8),
+        (DraftId::new(DRAFT), ORIGINAL.to_owned(), sent_at),
+        None,
+    );
+    assert_eq!(deletion.unwrap_err().kind, ErrorKind::NoToken);
     assert!(asked.try_recv().is_err());
     session.stop(PLENTY);
 }
@@ -712,6 +718,15 @@ fn another_edit_of_the_same_draft_is_refused_while_it_reads_back() {
     let problem = send_edit(&session, DRAFT, ORIGINAL, EDITED, 1, sent_at).unwrap_err();
 
     assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
+    let deletion = session
+        .fetching()
+        .delete_draft(
+            (gcmon(), 8),
+            (DraftId::new(DRAFT), ORIGINAL.to_owned(), sent_at),
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(deletion.kind, ErrorKind::WriteOutcomeUnknown);
     let operations = asked_operations(&asked);
     assert_eq!(
         operations
@@ -777,4 +792,249 @@ fn an_edit_read_back_that_fails_transiently_keeps_the_check() {
     session.stop(PLENTY);
     let problem = send.join().unwrap().unwrap_err();
     assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
+}
+
+#[test]
+fn deleting_the_last_draft_reads_back_both_ids_after_a_lost_reply() {
+    let (folders, _folder) = seeded_draft("delete-last-draft");
+    let (session, _changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            read_back_answer(DRAFT, PENDING, "PENDING", "PENDING", ORIGINAL),
+            Err(Unreachable::WriteOutcomeUnknown),
+            answer(
+                json!({"nodes": [{"__typename": "PullRequest", "id": "PR_8"}, null, null]}),
+                RATE_LIMIT,
+            ),
+        ],
+    );
+    session
+        .fetching()
+        .delete_draft(
+            (gcmon(), 8),
+            (DraftId::new(DRAFT), ORIGINAL.to_owned(), hours_ago(1)),
+            None,
+        )
+        .unwrap();
+    let content = session
+        .reader()
+        .pull_request_content(&gcmon(), 8)
+        .unwrap()
+        .unwrap();
+    assert!(content.pending.is_empty());
+    assert!(content.pending_review_id.is_none());
+    let operations: Vec<_> = asked.try_iter().take(4).collect();
+    assert_eq!(
+        operations[2],
+        (
+            "DeletePullRequestReviewComment".into(),
+            json!({"input": {"id": DRAFT}})
+        )
+    );
+    assert_eq!(
+        operations[3],
+        (
+            "ReadDeletedDraft".into(),
+            json!({"ids":["PR_8",DRAFT,PENDING]})
+        )
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn deleting_a_submitted_comment_is_not_confirmed() {
+    let (folders, _folder) = seeded_draft("delete-submitted");
+    let (session, _changes, _asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            read_back_answer(DRAFT, PENDING, "PENDING", "PENDING", ORIGINAL),
+            Err(Unreachable::WriteOutcomeUnknown),
+            answer(
+                json!({"nodes":[{"__typename":"PullRequest","id":"PR_8"},
+            {"__typename":"PullRequestReviewComment","id":DRAFT,"commentState":"SUBMITTED",
+             "pullRequestReview":{"id":PENDING,"state":"COMMENTED"}},
+            {"__typename":"PullRequestReview","id":PENDING,"state":"COMMENTED"}]}),
+                RATE_LIMIT,
+            ),
+        ],
+    );
+    let result = session.fetching().delete_draft(
+        (gcmon(), 8),
+        (DraftId::new(DRAFT), ORIGINAL.to_owned(), hours_ago(1)),
+        None,
+    );
+    assert_eq!(
+        result.unwrap_err().message,
+        "This comment is no longer a draft."
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn restarting_with_a_pending_delete_checks_a_reply_without_sending_again() {
+    let (folders, _folder) = seeded_pr_named(
+        "delete-reply-restart",
+        vec![submitted_review(vec![reply_with_draft(
+            "PRRT_existing",
+            DRAFT,
+            ORIGINAL,
+        )])],
+        vec![],
+        Some(PENDING),
+    );
+    let store = Store::open(&folders.database()).unwrap();
+    let (draft, review) = (DraftId::new(DRAFT), NodeId::new(PENDING.to_owned()));
+    let sent_at = hours_ago(1);
+    let place = UnsentPlace::DraftDelete { number: 8, draft };
+    let check = PendingCommentCheck {
+        key: UnsentKey {
+            repository: gcmon(),
+            place: place.clone(),
+        },
+        revision: UnsentRevision::new(0),
+        subject: NodeId::new("PR_8".to_owned()),
+        account: None,
+        since: sent_at,
+        sent_at,
+        body: ORIGINAL.to_owned(),
+        close: None,
+        target: PendingWriteTarget::DraftDelete { review },
+    };
+    store.save_pending_comment_check(&check).unwrap();
+    store.close();
+    let (session, changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            answer(
+                json!({"nodes":[{"__typename":"PullRequest","id":"PR_8"},null,
+        {"__typename":"PullRequestReview","id":PENDING,"state":"PENDING"}]}),
+                RATE_LIMIT,
+            ),
+        ],
+    );
+    expect_written_change(&changes);
+    let content = session
+        .reader()
+        .pull_request_content(&gcmon(), 8)
+        .unwrap()
+        .unwrap();
+    assert_eq!(content.reviews[0].threads[0].comments.len(), 1);
+    assert_eq!(
+        content.pending_review_id.as_ref().map(NodeId::as_str),
+        Some(PENDING)
+    );
+    assert!(saved_text(&session, &place).is_none());
+    assert!(
+        !asked_operations(&asked)
+            .iter()
+            .any(|op| op == "DeletePullRequestReviewComment")
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn the_same_draft_cannot_be_edited_or_deleted_during_a_delete_read_back() {
+    let (folders, _folder) = seeded_draft("delete-conflict");
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    draft_text(&folders, DRAFT, EDITED, 1);
+    let (session, _, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            read_back_answer(DRAFT, PENDING, "PENDING", "PENDING", ORIGINAL),
+            Err(Unreachable::WriteOutcomeUnknown),
+            replied(503, "Unavailable"),
+        ],
+    );
+    let (checking, waiting) = mpsc::channel();
+    let fetching = session.fetching();
+    let sending = std::thread::spawn(move || {
+        fetching.delete_draft(
+            (gcmon(), 8),
+            (DraftId::new(DRAFT), ORIGINAL.to_owned(), sent_at),
+            Some(Box::new(move || checking.send(()).unwrap())),
+        )
+    });
+    waiting.recv_timeout(WAIT).unwrap();
+
+    let edit = send_edit(&session, DRAFT, ORIGINAL, EDITED, 1, sent_at).unwrap_err();
+    let deletion = session
+        .fetching()
+        .delete_draft(
+            (gcmon(), 8),
+            (DraftId::new(DRAFT), ORIGINAL.to_owned(), sent_at),
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(edit.kind, ErrorKind::WriteOutcomeUnknown);
+    assert_eq!(deletion.kind, ErrorKind::WriteOutcomeUnknown);
+    let operations = asked_operations(&asked);
+    assert_eq!(
+        operations
+            .iter()
+            .filter(|op| op.as_str() == "DeletePullRequestReviewComment")
+            .count(),
+        1,
+    );
+    assert!(
+        !operations
+            .iter()
+            .any(|op| op == "UpdatePullRequestReviewComment")
+    );
+    session.stop(PLENTY);
+    assert_eq!(
+        sending.join().unwrap().unwrap_err().kind,
+        ErrorKind::WriteOutcomeUnknown
+    );
+}
+
+#[test]
+fn delete_checks_the_fresh_draft_and_clears_a_refused_write() {
+    for (name, fetched, answers, expected) in [
+        ("changed", "Other body", vec![], ErrorKind::Conflict),
+        (
+            "refused",
+            ORIGINAL,
+            vec![replied(403, "Forbidden")],
+            ErrorKind::WriteRefused,
+        ),
+        (
+            "still-pending",
+            ORIGINAL,
+            vec![
+                answer(json!({"deletePullRequestReviewComment":{}}), RATE_LIMIT),
+                answer(
+                    json!({"nodes":[{"__typename":"PullRequest","id":"PR_8"},
+              {"__typename":"PullRequestReviewComment","id":DRAFT,"commentState":"PENDING",
+               "pullRequestReview":{"id":PENDING,"state":"PENDING"}},
+              {"__typename":"PullRequestReview","id":PENDING,"state":"PENDING"}]}),
+                    RATE_LIMIT,
+                ),
+            ],
+            ErrorKind::WriteRefused,
+        ),
+    ] {
+        let (folders, _folder) = seeded_draft(&format!("delete-{name}"));
+        let mut replies = vec![
+            signed_in(),
+            read_back_answer(DRAFT, PENDING, "PENDING", "PENDING", fetched),
+        ];
+        replies.extend(answers);
+        let (session, _changes, _asked) = write_session(folders, replies);
+        let draft = DraftId::new(DRAFT);
+        let error = session
+            .fetching()
+            .delete_draft(
+                (gcmon(), 8),
+                (draft.clone(), ORIGINAL.to_owned(), hours_ago(1)),
+                None,
+            )
+            .unwrap_err();
+        assert_eq!(error.kind, expected, "{name}");
+        assert!(saved_text(&session, &UnsentPlace::DraftDelete { number: 8, draft }).is_none());
+        session.stop(PLENTY);
+    }
 }

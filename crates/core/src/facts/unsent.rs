@@ -121,6 +121,8 @@ pub enum UnsentPlace {
     },
     /// An edit in progress on a draft comment in the user's Pending review.
     DraftEdit { draft: DraftId },
+    /// A delete waiting for its exact draft and review to be read back.
+    DraftDelete { number: u32, draft: DraftId },
     /// The Pending review's Submit summary on a PR.
     SubmitSummary { number: u32 },
 }
@@ -203,10 +205,19 @@ pub enum PendingWriteTarget {
     },
     /// A Submit of Pending review `review` on PR `PendingCommentCheck::subject`, as `event` (#402). The
     /// read-back matches that exact review's state.
-    Submit { review: NodeId, event: SubmitEvent },
+    Submit {
+        review: NodeId,
+        event: SubmitEvent,
+    },
     /// An edit of draft comment `draft` in Pending review `review` on PR `PendingCommentCheck::subject`
     /// (#417). The read-back reads that exact draft and requires it still in that Pending review.
-    DraftEdit { draft: DraftId, review: NodeId },
+    DraftEdit {
+        draft: DraftId,
+        review: NodeId,
+    },
+    DraftDelete {
+        review: NodeId,
+    },
 }
 
 /// A comment committed as Sending before transport, or waiting for #396 read-back across restarts

@@ -480,6 +480,7 @@ fn an_answer_without_data_is_internal() {
 
 #[test]
 fn githubs_clock_goes_by_the_last_reply_that_has_a_date() {
+    log::set_max_level(log::LevelFilter::Info);
     let ahead = OffsetDateTime::now_utc() + Duration::minutes(5);
     let (script, _) = Scripted::new(vec![
         dated(signed_in_as("reviewer"), ahead),
@@ -494,6 +495,17 @@ fn githubs_clock_goes_by_the_last_reply_that_has_a_date() {
 
     assert!(before < ahead - Duration::minutes(4));
     assert!(ahead <= now && now < ahead + Duration::seconds(10), "{now}");
+}
+
+#[test]
+fn githubs_clock_also_uses_small_offsets() {
+    let now = OffsetDateTime::now_utc();
+    let behind = now - Duration::seconds(10);
+    let github = github(Canned(dated(signed_in_as("reviewer"), behind)));
+
+    drop(github.viewer().unwrap());
+
+    assert!(github.clock().at(now) <= behind);
 }
 
 #[test]

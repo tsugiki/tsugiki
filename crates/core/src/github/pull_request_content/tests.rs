@@ -2327,3 +2327,62 @@ fn the_edit_draft_recording_replays_as_an_accepted_edit() {
     assert_eq!(returned.state, ReviewState::Pending);
     assert_eq!(returned.id.as_str(), "PRR_kwDOVfKsgM8AAAABf8DP8Q");
 }
+
+#[test]
+fn recorded_deletions_show_whether_the_pending_review_survived() {
+    let subject = NodeId::new("PR_kwDOVfKsgM8AAAABSrOHKQ".to_owned());
+    let review = NodeId::new("PRR_kwDOVfKsgM8AAAABgPFLZw".to_owned());
+    for (scenario, id, pending) in [
+        ("delete-draft", "PRRC_kwDOVfKsgM8AAAABKveiWA", true),
+        ("delete-last-draft", "PRRC_kwDOVfKsgM8AAAABKvep9Q", false),
+    ] {
+        let draft = DraftId::new(id);
+        let write = crate::github::Write::DeletePullRequestReviewComment {
+            comment: draft.node().clone(),
+        };
+        let payload = replay_review_write(scenario, &write, DELETED_COMMENT);
+        assert_eq!(
+            payload["deletePullRequestReviewComment"]["pullRequestReviewComment"]["id"],
+            id
+        );
+        let dir = crate::testing::recordings().join("pr-1173").join(scenario);
+        let back = github(Replayer::new(dir))
+            .draft_deletion(&subject, &draft, &review)
+            .unwrap();
+        assert!(
+            matches!(back, DraftDeletion::Removed { review_pending } if review_pending == pending)
+        );
+    }
+}
+
+#[test]
+fn incomplete_or_mismatched_deletion_reads_cannot_confirm_undo() {
+    let pr = json!({"__typename":"PullRequest","id":"PR"});
+    let pending = json!({"__typename":"PullRequestReview","id":"review","state":"PENDING"});
+    let comment = json!({"__typename":"PullRequestReviewComment","id":"draft","commentState":"PENDING",
+        "pullRequestReview":{"id":"review","state":"PENDING"}});
+    for (nodes, expected_pending) in [
+        (json!([null, null, null]), false),
+        (json!([pr, null, pr]), false),
+        (json!([pr, pr, pending]), false),
+        (json!([pr, comment, pending]), true),
+    ] {
+        let (script, _) = Scripted::new(vec![answer(json!({"nodes":nodes}), RATE_LIMIT)]);
+        let back = github(script).draft_deletion(
+            &NodeId::new("PR".to_owned()),
+            &DraftId::new("draft"),
+            &NodeId::new("review".to_owned()),
+        );
+        if expected_pending {
+            assert!(matches!(back, Ok(DraftDeletion::StillPending)));
+        } else {
+            assert!(matches!(
+                back,
+                Err(Error {
+                    kind: ErrorKind::QueryRefused,
+                    ..
+                })
+            ));
+        }
+    }
+}

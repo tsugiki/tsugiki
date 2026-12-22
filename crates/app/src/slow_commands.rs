@@ -265,6 +265,42 @@ pub(crate) async fn discard_review(
     .await
 }
 
+#[tauri::command(async)]
+#[specta::specta]
+pub(crate) fn restore_draft_text(
+    key: UnsentKey,
+    body: String,
+    calls: State<'_, Calls>,
+) -> Result<UnsentRevision, Error> {
+    calls.restore_draft_text(key, body)
+}
+
+#[derive(serde::Deserialize, specta::Type)]
+pub(crate) struct DeleteReviewCommentInput {
+    repository: RepositoryName,
+    number: u32,
+    draft: DraftId,
+    original_body: String,
+}
+
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn delete_review_comment(
+    input: DeleteReviewCommentInput,
+    checking: Channel<bool>,
+    calls: State<'_, Calls>,
+) -> Result<(), Error> {
+    let calls = calls.inner().clone();
+    check_aside(move || {
+        calls.delete_review_comment(
+            (input.repository, input.number),
+            (input.draft, input.original_body),
+            Some(tell_checking(checking)),
+        )
+    })
+    .await
+}
+
 #[derive(serde::Deserialize, specta::Type)]
 pub(crate) struct UpdateReviewCommentInput {
     repository: RepositoryName,

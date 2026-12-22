@@ -214,6 +214,7 @@ impl ToSql for PendingTargetColumn {
             PendingWriteTarget::NewThread { .. }
             | PendingWriteTarget::Reply { .. }
             | PendingWriteTarget::Submit { .. }
+            | PendingWriteTarget::DraftDelete { .. }
             | PendingWriteTarget::DraftEdit { .. } => serde_json::to_string(&self.0)
                 .map(ToSqlOutput::from)
                 .map_err(Cause::from)

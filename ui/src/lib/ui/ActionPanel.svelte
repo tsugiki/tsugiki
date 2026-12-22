@@ -122,14 +122,14 @@
   bind:offsetWidth={drawnWidth}
   bind:offsetHeight={drawnHeight}
 >
-  <span>{notice.text ?? ""}</span>{#if notice.undo && canUndo && onundo}<button
+  <span>{notice.text ?? ""}</span>{#if notice.restoreDraft || (notice.undo && canUndo && onundo)}<button
       type="button"
       class="undo"
-      title={undoTitle}
+      title={notice.restoreDraft ? "Restore deleted draft" : undoTitle}
       onmousedown={(e) => {
         e.preventDefault();
       }}
-      onclick={onundo}>Undo</button
+      onclick={notice.restoreDraft ?? onundo}>Undo</button
     >{/if}
 </aside>
 

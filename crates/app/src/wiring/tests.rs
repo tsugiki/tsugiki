@@ -682,6 +682,33 @@ fn an_edit_draft_goes_to_the_session_and_back_with_its_error() {
 }
 
 #[test]
+fn delete_checks_the_draft_and_undo_preserves_existing_unsent_text() {
+    let (folders, _root) = temp_folders("wired-delete-draft");
+    let wired = Wired::start(Ok(folders), no_network());
+    let deletion = wired.ask("delete_review_comment", json!({
+        "input": {"repository": CPYTHON, "number": 12, "draft":"PRRC_1","original_body":"Original"},
+        "checking":"__CHANNEL__:20"
+    }));
+    assert_eq!(deletion.unwrap_err()["kind"], "conflict");
+    let key = json!({"repository": CPYTHON, "kind":"reply", "thread":"PRRT_1", "number":12});
+    let save = json!({"key":key, "body":"Original"});
+    let first = wired.ask("restore_draft_text", save.clone()).unwrap();
+    assert_eq!(first, 1);
+    let collision = wired.ask("restore_draft_text", save.clone()).unwrap_err();
+    assert_eq!(collision["kind"], "conflict");
+    drop(
+        wired
+            .ask(
+                "save_unsent_text",
+                json!({"key":key,"body":null,"revision":2}),
+            )
+            .unwrap(),
+    );
+    assert_eq!(wired.ask("restore_draft_text", save).unwrap(), 3);
+    drop(wired.stop());
+}
+
+#[test]
 fn a_thread_resolution_goes_to_the_session_and_back_with_its_error() {
     let (folders, _root) = temp_folders("wired-thread-resolution");
     let wired = Wired::start(Ok(folders), no_network());

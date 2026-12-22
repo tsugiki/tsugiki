@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, tick } from "svelte";
+  import { onDestroy, setContext, tick } from "svelte";
   import {
     ActionNotice,
     authorWords,
@@ -157,6 +157,7 @@
 
   /** What the last action on an item did, which the action panel says (#1072). */
   const notice = new ActionNotice();
+  setContext(ActionNotice, (repository: string) => (repository === name ? notice : undefined));
   /** The action ID the current action panel notice was shown for, if undoable (#1071). */
   let noticeActionId = $state<number>();
   /** Monotonic sequence of triage and Undo actions so a late Undo reload never overwrites a newer action
@@ -205,6 +206,7 @@
       undoProblem = undefined;
       noticeActionId = undefined;
       undoingId = undefined;
+      notice.draftProblem = undefined;
       actionSeq += 1;
       notice.clear();
     };
@@ -2021,6 +2023,14 @@
   {/if}
   {#if markProblem}
     <p role="alert">{`Tsugiki couldn't mark this item: ${markProblem}`}</p>
+  {/if}
+  {#if notice.draftProblem}
+    <div role="alert">
+      <p>{notice.draftProblem.message}</p>
+      {#if notice.draftProblem.body !== undefined}
+        <pre>{notice.draftProblem.body}</pre>
+      {/if}
+    </div>
   {/if}
   {#if undoProblem}
     <p role="alert">{undoProblem}</p>

@@ -645,6 +645,29 @@ impl Calls {
             .discard_review(item, (review, submitted_at.at()), checking)
     }
 
+    /// Keeps the deleted draft's body before Undo checks its placement or sends the replacement.
+    pub fn restore_draft_text(
+        &self,
+        key: UnsentKey,
+        body: String,
+    ) -> Result<UnsentRevision, Error> {
+        self.unsent_writer.restore_text(key, body)
+    }
+
+    /// Deletes the displayed draft and returns once its absence is confirmed and saved.
+    pub fn delete_review_comment(
+        &self,
+        item: (RepositoryName, u32),
+        (draft, original_body): (DraftId, String),
+        checking: Option<Box<dyn FnOnce() + Send>>,
+    ) -> Result<(), Error> {
+        self.fetching.delete_draft(
+            item,
+            (draft, original_body, SubmittedAt::now().at()),
+            checking,
+        )
+    }
+
     /// Edits draft comment `draft` from `original_body` to `body`, and waits until the Store has kept
     /// GitHub's answer (#417).
     pub fn update_review_comment(

@@ -8,7 +8,9 @@ use serde_json::Value;
 use crate::error::{Error, ErrorKind};
 use crate::facts::pull_request_content::{NewThreadTarget, Side};
 use crate::facts::pull_requests::NodeId;
-use crate::github::pull_request_content::{PendingDraft, PendingReview, PendingReviewRead};
+use crate::github::pull_request_content::{
+    DELETED_COMMENT, PendingDraft, PendingReview, PendingReviewRead,
+};
 use crate::github::{GitHub, Selection, ToItem, WriteError};
 use crate::read_only::WritableRepository;
 use crate::repository::RepositoryName;
@@ -24,11 +26,6 @@ const CHECK_BODY: &str = "Tsugiki release write check.";
 
 const ADDED_THREAD: Selection<'static> = Selection {
     payload: "{ thread { id comments(first: 1) { nodes { id pullRequestReview { id } } } } }",
-    fragments: "",
-};
-
-const DELETED_COMMENT: Selection<'static> = Selection {
-    payload: "{ pullRequestReviewComment { id } pullRequestReview { id } }",
     fragments: "",
 };
 

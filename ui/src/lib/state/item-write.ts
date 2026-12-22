@@ -97,6 +97,21 @@ export function updateReviewComment(input: UpdateReviewCommentInput, onChecking:
   return withWriteCheck((checking) => commands.updateReviewComment(input, checking), onChecking);
 }
 
+/** Deletes one draft and waits until its absence has been confirmed. */
+export function deleteReviewComment(
+  repository: string,
+  number: number,
+  draft: string,
+  original: string,
+  checking: () => void,
+) {
+  return withWriteCheck(
+    (channel) =>
+      commands.deleteReviewComment({ repository, number, draft, original_body: original }, channel),
+    checking,
+  );
+}
+
 /** Resolves or unresolves a review thread while keeping the checking callback informed. */
 export function setThreadResolution(input: ThreadResolutionInput, onChecking: () => void) {
   return withWriteCheck((checking) => commands.setThreadResolution(input, checking), onChecking);

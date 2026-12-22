@@ -30,6 +30,9 @@ pub struct DiffThread {
     pub line_check: Option<DraftLineCheck>,
     /// The range it covers, when it covers more than one line (#407).
     pub range: Option<ThreadRange>,
+    /// Original path and coordinates for restoring a deleted thread, including one outside the visible diff.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub draft_subject: Option<(String, Subject)>,
 }
 
 /// A review thread's range: its first and last line, each with its side.
@@ -107,6 +110,11 @@ pub(super) fn place<'a>(
                 later_comments: thread.later_comments(),
                 line_check: thread.line_check,
                 range: range_of(thread.subject),
+                draft_subject: thread
+                    .comments
+                    .first()
+                    .filter(|one| one.submission == Submission::Pending)
+                    .map(|_| (thread.path.clone(), thread.subject)),
             };
             (order, shown)
         })

@@ -7,6 +7,41 @@ release's body, and fails without it
 
 ## WIP
 
+## Version 0.3.12 (2026-12-23)
+
+Write and submit a GitHub review from Tsugiki. The rail's Review tab lists your Pending review's drafts.
+Click a draft to open its thread in the Files tab.
+
+### Added
+
+- Start a review or add a draft from either side of the side-by-side diff. Shift-click a second line number
+  or drag across line numbers to comment on a range within one hunk.
+- Reply under an expanded thread in the Files tab. Tsugiki adds the reply to your Pending review or starts
+  one if needed, and restores unsent reply text when you reopen the composer.
+- Edit a draft in place from the Files tab. After deleting a draft, choose Undo within ten seconds. Tsugiki
+  keeps the text if it can't restore the draft. Deleting the last draft also removes its Pending review.
+- In the Review tab, submit the Pending review as Comment, Approve or Request changes. Comment and Request
+  changes require a summary or a draft. Discard review asks for confirmation before removing the review
+  and its drafts from GitHub.
+
+### Changed
+
+- Submitting a review clears the review request as a reason the PR needs attention. A new review request can
+  bring the PR back to Needs attention.
+
+### Fixed
+
+- If GitHub's response to a review submission or draft edit is lost, Tsugiki checks the review or comment
+  on GitHub before allowing another attempt. Tsugiki keeps the unsent text when it can't confirm the write.
+
+### Database
+
+0.3.12 upgrades the database and keeps a backup as `tsugiki.db.v58.bak` when upgrading from 0.3.11, or
+`tsugiki.db.v<N>.bak` for the starting schema of an earlier release. The upgraded file requires 0.3.12 or
+later. To go back, close Tsugiki and replace `tsugiki.db` with the backup.
+
+The existing cache stays in place and needs no full resync.
+
 ## Version 0.3.11 (2026-12-20)
 
 Start a Pending review from the unified PR diff, or add a line comment to a review already in progress.

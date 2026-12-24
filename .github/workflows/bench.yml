@@ -68,7 +68,7 @@ jobs:
       - run: cargo codspeed build -p tsugiki-core --features testing
         if: ${{ steps.scope.outputs.rust == 'true' }}
       # The command itself, not a variable it reads, so it doesn't depend on what CodSpeed's runner passes on.
-      - uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
+      - uses: CodSpeedHQ/action@3035313c2eadbc2a714709ef24bffd2f82b9c469 # v5.8.2
         with:
           mode: simulation
           run: >-

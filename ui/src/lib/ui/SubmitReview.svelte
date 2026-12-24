@@ -57,7 +57,17 @@
   const size = $derived(composer.size);
   const hasSummary = $derived(draft.body.trim() !== "");
   const hasDrafts = $derived((review?.drafts.length ?? 0) > 0);
-  const pending = $derived(review === null ? "none" : review.id === null ? "unread" : "ready");
+  // No view or no read Conversation yet is unread, not none: Tsugiki doesn't know GitHub reports no
+  // Pending review until a read says so (#1308).
+  const pending = $derived(
+    view == null || view.content == null
+      ? "unread"
+      : review === null
+        ? "none"
+        : review.id === null
+          ? "unread"
+          : "ready",
+  );
   const selected = $derived(own ? "comment" : choice);
   const reason = $derived(submitBlocker({ choice: selected, own, offline, pending, hasSummary, hasDrafts }));
   const canDiscard = $derived(
@@ -76,7 +86,11 @@
 
   async function send() {
     const reviewId = review?.id;
-    if (reviewId == null || cannotSubmit) return;
+    // A Pending review the view knows but cannot name keeps Submit off (#1308); with none shown, the
+    // Submit creates and submits a new Review instead.
+    if ((review !== null && reviewId == null) || cannotSubmit) return;
+    const target =
+      reviewId == null ? { kind: "new" as const } : { kind: "pending" as const, review: reviewId };
     const sentChoice = selected;
     const answer = await draft.send(!cannotSubmit, (body, revision, onChecking) => {
       const text = body.trim() === "" ? null : body;
@@ -84,7 +98,7 @@
         {
           repository,
           number: pr.number,
-          review: reviewId,
+          target,
           event: { kind: sentChoice },
           body: text,
           revision: text === null ? null : revision,

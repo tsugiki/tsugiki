@@ -11,6 +11,7 @@ import {
   type SavedUnsent,
   type SubmitEvent,
   type SubmitReviewInput_Deserialize as SubmitReviewInput,
+  type SubmitTarget,
   type ThreadAction,
   type ThreadResolutionInput,
   type UnsentKey_Deserialize as UnsentKey,
@@ -32,6 +33,7 @@ export type {
   SavedUnsent,
   SubmitEvent,
   SubmitReviewInput,
+  SubmitTarget,
   ThreadAction,
   ThreadResolutionInput,
   UnsentKey,
@@ -80,8 +82,8 @@ export function replyToReviewThread(input: ReviewThreadReplyInput, onChecking: (
   return withWriteCheck((checking) => commands.replyToReviewThread(input, checking), onChecking);
 }
 
-/** Submits the Pending review the form showed, keeping the checking callback informed while a read-back
- * waits (#402, #415). */
+/** Submits the Pending review the form showed, or a new Review when it showed none, keeping the
+ * checking callback informed while a read-back waits (#402, #415, #1308). */
 export function submitReview(input: SubmitReviewInput, onChecking: () => void) {
   return withWriteCheck((checking) => commands.submitReview(input, checking), onChecking);
 }

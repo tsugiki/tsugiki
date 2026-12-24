@@ -86,15 +86,21 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
     review on this PR." A closed or merged PR shows the same note as the composer.
   - The Submit form sits at the foot of the Review tab, not behind a button
     ([#415](https://github.com/tsugiki/tsugiki/issues/415)). It has the summary and the choices Comment,
-    Approve and Request changes, starts on Comment, and returns to Comment after each submit. Comment
-    and Request changes need a summary or a draft, while Approve needs nothing; until then Submit is
-    off with the reason. Submission stays off while the PR has no Pending review Tsugiki can name, and
-    while offline with "Offline · send it once the connection is back". On the user's own PR, Approve
+    Approve and Request changes, starts on Comment, and returns to Comment after each submit. With a
+    Pending review, Comment and Request changes need a summary or a draft, while Approve needs
+    nothing; until then Submit is off with the reason. With no Pending review
+    ([#1308](https://github.com/tsugiki/tsugiki/issues/1308)), Approve needs nothing and Comment and
+    Request changes need a summary, and Submitting creates the Review and submits it in one write.
+    Submission stays off while Tsugiki knows a Pending review is open but has no ID to name it, and
+    while offline with "Offline · send it once the connection is back". If a refresh reveals a
+    Pending review before that submission is sent, the submission stops and the refreshed review
+    shows, so the user decides what to submit. On the user's own PR, Approve
     and Request changes are disabled with "GitHub doesn't let you approve or request changes on your
     own PR." The summary is Unsent text, one per PR, restored after a reload, and `Ctrl+Enter` or
     `Cmd+Enter` in it submits. On a Read-only Repository the form gives way to "Change the token on
-    the Account page". A `NOT_FOUND` answer shows "Your Pending review was submitted or discarded on
-    GitHub." and keeps the summary; a refusal shows GitHub's words, and an unknown outcome locks the
+    the Account page". A `NOT_FOUND` answer to submitting a Pending review shows "Your Pending
+    review was submitted or discarded on GitHub." and keeps the summary; a refusal shows GitHub's
+    words, and an unknown outcome locks the
     summary while Tsugiki checks. Once GitHub accepts a submit, the rail closes with the review gone
     unless the PR has other Unsent text. Discard review sits under the choices and shows only while a
     Pending review is open. It asks first, naming the review the confirmation showed even if a refresh

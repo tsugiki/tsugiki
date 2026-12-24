@@ -103,8 +103,18 @@ export const ALLOWED: readonly Allowed[] = [
   },
   {
     files: ["crates/core/src/session/tests/review_thread.rs", "crates/core/src/session/tests/submit.rs"],
-    tokens: [61, 67, 97],
-    why: "Restart tests for a thread write and a Submit drive the same stall and recovery, and each checks its own write kind's record and verdict (#732, #402).",
+    tokens: [61, 65, 67, 97],
+    why: "Restart tests for a thread write and a Submit drive the same stall and recovery, and each checks its own write kind's record and verdict (#732, #402); a direct Comment checks its requests as a reply checks its own (#1308).",
+  },
+  {
+    files: ["crates/core/src/session/tests/discard.rs", "crates/core/src/session/tests/submit.rs"],
+    tokens: [69],
+    why: "A discarded Pending review and a replayed direct Submit are each checked by the Conversation they leave: no Pending review, and its one submitted Review (#416, #1308).",
+  },
+  {
+    files: ["crates/core/src/session/tests/submit.rs", "crates/core/src/store/pull_request_content/tests.rs"],
+    tokens: [63],
+    why: "A saved submitted Review and a replayed direct Submit are each checked by the Conversation they leave: no Pending review, and its one submitted Review (#402, #1308).",
   },
   {
     files: ["ui/src/lib/state/hit-code.svelte.test.ts", "ui/src/lib/ui/PeekCode.test.ts"],

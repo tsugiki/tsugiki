@@ -445,6 +445,12 @@ pub enum Write {
         pull_request: NodeId,
         commit_oid: Option<String>,
     },
+    /// Adds a Review to a PR and submits it as `event` at once, with an optional summary `body` (#1308).
+    AddSubmittedPullRequestReview {
+        pull_request: NodeId,
+        event: SubmitReviewEvent,
+        body: Option<String>,
+    },
     /// Adds a thread to the user's Pending review on a PR, without naming a review.
     AddPullRequestReviewThread {
         pull_request: NodeId,
@@ -621,6 +627,27 @@ impl Write {
                     }
                 })
             }
+            Self::AddSubmittedPullRequestReview {
+                pull_request,
+                event,
+                body,
+            } => {
+                #[derive(Serialize)]
+                #[serde(rename_all = "camelCase")]
+                struct Input<'a> {
+                    pull_request_id: &'a NodeId,
+                    event: SubmitReviewEvent,
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    body: Option<&'a str>,
+                }
+                serde_json::json!({
+                    "input": Input {
+                        pull_request_id: pull_request,
+                        event: *event,
+                        body: body.as_deref(),
+                    }
+                })
+            }
             Self::AddPullRequestReviewThread {
                 pull_request,
                 target,
@@ -742,7 +769,9 @@ impl Write {
             Self::UnresolveReviewThread { .. } => &UNRESOLVE_REVIEW_THREAD,
             Self::MarkFileAsViewed { .. } => &MARK_FILE_AS_VIEWED,
             Self::UnmarkFileAsViewed { .. } => &UNMARK_FILE_AS_VIEWED,
-            Self::AddPullRequestReview { .. } => &ADD_PULL_REQUEST_REVIEW,
+            Self::AddPullRequestReview { .. } | Self::AddSubmittedPullRequestReview { .. } => {
+                &ADD_PULL_REQUEST_REVIEW
+            }
             Self::AddPullRequestReviewThread { .. } => &ADD_PULL_REQUEST_REVIEW_THREAD,
             Self::AddPullRequestReviewThreadReply { .. } => &ADD_PULL_REQUEST_REVIEW_THREAD_REPLY,
             Self::SubmitPullRequestReview { .. } => &SUBMIT_PULL_REQUEST_REVIEW,

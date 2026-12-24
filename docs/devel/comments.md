@@ -216,6 +216,15 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   of the sync, for outdated drafts and the Review's summary body. On `NOT_FOUND` (the review was
   submitted or discarded on github.com) Tsugiki reads the PR again, says “Your Pending review was
   submitted or discarded on GitHub”, and keeps the summary as Unsent text.
+- With no Pending review, a direct Submit sends no review ID: one `addPullRequestReview` with the PR, the
+  chosen event and the optional summary creates the Review and submits it at once
+  ([#1308](https://github.com/tsugiki/tsugiki/issues/1308)). Approve may send no summary; Comment and
+  Request changes send a nonblank one, or Tsugiki refuses before transport. The store checks the
+  PR's kept Pending review ID before sending: one a refresh revealed stops the write, sends
+  nothing, and leaves the refreshed review on show for the user to submit instead. The answer saves
+  as a Pending Submit's does. The Review stands in the Conversation, the summary revision clears,
+  Last seen advances, the review requests and Stale review rules apply, and one read of the PR is
+  queued, except that no drafts go out with it, as there were none.
 - A Submit follows the Sending and read-back rules above, keyed by the Submit summary's place. After
   local checks and before transport, it commits its Sending record with the named review and event,
   under the summary's revision, or revision 0 for a bare Submit with no summary text, so a quit or
@@ -231,6 +240,12 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   confirmation, clears the record, and keeps the summary editable with “Not sent”. An answer that
   doesn't confirm the Submit — wrong state, wrong PR, or no PR payload — is unconfirmed the same
   way, and reads the review back: GitHub may already have published it. Each case sends one mutation.
+  A direct Submit's record also keeps the ID of the sending account's latest submitted Review on the
+  PR, taken before sending as the baseline. Its read-back looks for a Review after that baseline with
+  the same account, in the event's state, and with the sent summary as its body; a match confirms
+  and saves as above, and an older match confirms nothing. A completed read with no match clears
+  the record and keeps the summary editable with “Not sent”, and a read that gives no verdict keeps
+  it locked in Checking, with no second mutation either way.
 - Discard names the **Pending review** the confirmation showed, by node ID, and refuses before transport
   when the store's kept ID no longer matches it. The mutation sends `deletePullRequestReview`; a
   confirmed answer clears that review's drafts and kept ID and advances Last seen in one save, leaving

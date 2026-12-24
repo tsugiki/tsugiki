@@ -210,7 +210,10 @@ transaction, then the thread queues one read of the PR ahead of the sync. A `NOT
 same read and keeps the summary. An unknown outcome reads that exact review back by node ID, with the
 PR's current review requests and latest reviews beside it, so a request made since the lost response
 survives the recovery; an answer that doesn't confirm the Submit reads back the same way. The mutation
-goes out once, and thread and reply writes on the PR wait while it does.
+goes out once, and thread and reply writes on the PR wait while it does. With no Pending review open,
+the same queue sends one `addPullRequestReview` with the event and optional summary instead (#1308):
+the confirmed save is the same, and an unknown outcome reads back a matching Review after the
+baseline the Sending record kept, with no second mutation.
 
 Discarding a **Pending review** uses the same write queue and names the review by node ID. A confirmed
 answer clears that review's drafts and kept ID through the shared save path, leaves a replacement

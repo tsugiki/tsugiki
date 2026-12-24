@@ -25,7 +25,7 @@ use tsugiki_core::facts::activity::{ActionHistory, ActionHistoryPage, ShowMuted}
 use tsugiki_core::facts::pull_request_content::{
     NewThreadTarget, ThreadAction, ThreadId, ViewedAction,
 };
-use tsugiki_core::facts::pull_requests::{NodeId, SubmitEvent};
+use tsugiki_core::facts::pull_requests::{NodeId, SubmitEvent, SubmitTarget};
 use tsugiki_core::facts::unsent::{DraftId, UnsentKey, UnsentRevision};
 use tsugiki_core::filters::{FilterName, FilterQuery};
 use tsugiki_core::highlight::Span;
@@ -197,9 +197,9 @@ pub(crate) async fn reply_to_review_thread(
 pub(crate) struct SubmitReviewInput {
     repository: RepositoryName,
     number: u32,
-    /// The node ID of the Pending review the form showed, which the Submit names (#402).
-    #[specta(type = String)]
-    review: NodeId,
+    /// What the Submit acts on: the Pending review the form showed, by its node ID (#402), or a new
+    /// Review when the form showed none (#1308).
+    target: SubmitTarget,
     event: SubmitEvent,
     #[serde(default)]
     body: Option<String>,
@@ -222,7 +222,7 @@ pub(crate) async fn submit_review(
         calls.submit_review(
             (input.repository, input.number),
             (
-                input.review,
+                input.target,
                 input.event,
                 input.body,
                 input.revision,

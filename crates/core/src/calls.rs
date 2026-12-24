@@ -23,7 +23,7 @@ use crate::facts::activity::{ActionHistory, ActionHistoryPage, ItemKey, ShowMute
 use crate::facts::pull_request_content::{
     NewThreadTarget, ThreadAction, ThreadId, Viewed, ViewedAction,
 };
-use crate::facts::pull_requests::{HeadInMirror, NodeId, SubmitEvent};
+use crate::facts::pull_requests::{HeadInMirror, NodeId, SubmitEvent, SubmitTarget};
 use crate::facts::unsent::{
     COMMENT_BODY_MAX_BYTES, DraftId, SavedDraftUnsent, SavedReplyUnsent, SavedThreadUnsent,
     UnsentKey, UnsentRevision,
@@ -605,14 +605,15 @@ impl Calls {
             .send_review_reply(item, (thread, body, revision, submitted_at.at()), checking)
     }
 
-    /// Submits the Pending review `review` the user saw on PR `item` as `event` with an optional
-    /// summary `body`, and waits until the Store has kept GitHub's answer (#402). `revision` is the
-    /// summary's Unsent revision, or nothing when no summary was sent.
+    /// Submits on PR `item` as `event` with an optional summary `body`, and waits until the Store has
+    /// kept GitHub's answer: the Pending review `target` names (#402), or a new Review when GitHub
+    /// reports none open (#1308). `revision` is the summary's Unsent revision, or nothing when no
+    /// summary was sent.
     pub fn submit_review(
         &self,
         item: (RepositoryName, u32),
-        (review, event, body, revision, submitted_at): (
-            NodeId,
+        (target, event, body, revision, submitted_at): (
+            SubmitTarget,
             SubmitEvent,
             Option<String>,
             Option<UnsentRevision>,
@@ -623,12 +624,25 @@ impl Calls {
         if let Some(body) = &body {
             validate_summary_body(body)?;
         }
+        if matches!(target, SubmitTarget::New)
+            && event != SubmitEvent::Approve
+            && body.as_deref().is_none_or(|body| body.trim().is_empty())
+        {
+            return Err(Error::new(
+                ErrorKind::QueryRefused,
+                if event == SubmitEvent::RequestChanges {
+                    "Request changes needs a summary."
+                } else {
+                    "A Comment needs a summary."
+                },
+            ));
+        }
         if let Some(revision) = revision {
             validate_revision(revision)?;
         }
         self.fetching.submit_review(
             item,
-            (review, event, body, revision, submitted_at.at()),
+            (target, event, body, revision, submitted_at.at()),
             checking,
         )
     }

@@ -899,6 +899,73 @@ fn submit_review_mutation_uses_githubs_schema() {
 }
 
 #[test]
+fn a_direct_review_mutation_uses_githubs_schema() {
+    let schema: Value = serde_json::from_str(include_str!("tests/close-schema.json")).unwrap();
+    let pull_request = NodeId::new("PR_1".to_owned());
+    let selection = Selection {
+        payload: "{ pullRequestReview { id state } }",
+        fragments: "",
+    };
+    for (event, spelling) in [
+        (SubmitReviewEvent::Comment, "COMMENT"),
+        (SubmitReviewEvent::Approve, "APPROVE"),
+        (SubmitReviewEvent::RequestChanges, "REQUEST_CHANGES"),
+    ] {
+        let write = Write::AddSubmittedPullRequestReview {
+            pull_request: pull_request.clone(),
+            event,
+            body: Some("Looks good".to_owned()),
+        };
+        assert_eq!(write.operation(), "AddPullRequestReview");
+        assert_eq!(
+            write.variables(),
+            serde_json::json!({ "input": {
+                "pullRequestId": pull_request,
+                "event": spelling,
+                "body": "Looks good",
+            } })
+        );
+        assert_eq!(schema["addPullRequestReviewInput"]["pullRequestId"], "ID!");
+        assert_eq!(
+            schema["addPullRequestReviewInput"]["event"],
+            "PullRequestReviewEvent"
+        );
+        assert_eq!(schema["addPullRequestReviewInput"]["body"], "String");
+        assert!(
+            schema["submitReviewEvents"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|known| known == spelling),
+            "{spelling} is a PullRequestReviewEvent"
+        );
+        assert_eq!(
+            schema["addPullRequestReviewPayload"]["pullRequestReview"],
+            "PullRequestReview"
+        );
+        assert_eq!(
+            write.query(selection).unwrap(),
+            "mutation AddPullRequestReview($input: AddPullRequestReviewInput!) \
+             { addPullRequestReview(input: $input) \
+             { pullRequestReview { id state } } }"
+        );
+    }
+    let bare = Write::AddSubmittedPullRequestReview {
+        pull_request: pull_request.clone(),
+        event: SubmitReviewEvent::Approve,
+        body: None,
+    };
+    assert_eq!(
+        bare.variables(),
+        serde_json::json!({ "input": {
+            "pullRequestId": pull_request,
+            "event": "APPROVE",
+        } }),
+        "a direct Approve with no summary sends no body"
+    );
+}
+
+#[test]
 fn a_selection_with_no_fragments_goes_out() {
     let selection = Selection {
         payload: "{ clientMutationId }",

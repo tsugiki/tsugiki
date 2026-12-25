@@ -288,10 +288,10 @@
 </script>
 
 <!-- One row, so the sync words take the room they need and the status gets the rest. -->
-<div class="bar" class:empty={barEmpty} bind:clientHeight={drawn}>
+<div class="bar" class:offline class:empty={barEmpty} bind:offsetHeight={drawn}>
   <!-- Always in the page, because screen readers only announce changes in a live region that already
        exists. -->
-  <footer role="status" class:offline class:empty={barEmpty}>
+  <footer role="status" class:empty={barEmpty}>
     {#if error}
       Tsugiki can't read its status: {error}
     {:else}
@@ -333,7 +333,7 @@
   <!-- Outside the live region, or a screen reader would read it out each second. The tooltip holds what
        a long subject's ellipsis cuts. -->
   {#if waiting !== null}
-    <span class="in-flight" class:offline title={`${waiting.asking}${waiting.waited}`}
+    <span class="in-flight" title={`${waiting.asking}${waiting.waited}`}
       ><span class="asking">{waiting.asking}</span><span class="waited">{waiting.waited}</span></span
     >
   {/if}
@@ -343,7 +343,6 @@
   {#if lastSync !== null && showStatus}
     <button
       class="sync-status"
-      class:offline
       title={syncTip}
       aria-label={ringProgress === null ? undefined : "Refresh"}
       onclick={onrefresh}
@@ -376,47 +375,52 @@
   {#if points !== null}
     {@const words = pointsWords(points)}
     {@const tip = pointsTip(points)}
-    <span class="points" class:offline
+    <span class="points"
       ><span aria-hidden="true" title={tip}>{words}</span><span class="for-screen-readers"
         >{`${words} · ${tip}`}</span
       ></span
     >
   {/if}
   {#if chord !== null && visible}
-    <kbd class:offline>{keyLabel(chord, currentOs())}</kbd>
+    <kbd>{keyLabel(chord, currentOs())}</kbd>
   {/if}
 </div>
 
 <style>
-  /* The last row of the window, under the screen. The divider is drawn once here, not on each part, so
-     a part shorter than the row (the refresh ring alone) cannot dip it (#1309). */
+  /* The last row of the window, under the screen. The bar carries the chrome its parts sit in: the
+     divider, drawn once here so no shorter part (the refresh ring alone) can dip it, the background
+     and text, the vertical padding, and the centering of every part (#1309, #1317). Drawing the
+     offset height includes that divider, which the window's clearance above the bar counts. */
   .bar {
     display: flex;
     flex: none;
+    align-items: center;
+    padding: 2px 0;
     border-top: 1px solid var(--border);
+    background: var(--bg-chrome);
+    color: var(--fg-chrome);
+    font-size: 12px;
   }
 
   footer {
     flex: 1;
     min-width: 0;
-    padding: 2px 8px;
-    font-size: 12px;
-    background: var(--bg-chrome);
-    color: var(--fg-chrome);
+    padding: 0 8px;
   }
 
+  /* A part's place in the row and its room beside its neighbours. Its chrome is the bar's, so a
+     button's and a chord key's own background and font only reset to inherit theirs. */
   button,
   .in-flight,
   .points,
   kbd {
     flex: none;
-    align-self: flex-end;
     white-space: nowrap;
-    padding: 2px 8px;
+    padding: 0 8px;
     border: none;
-    font-size: 12px;
-    background: var(--bg-chrome);
-    color: var(--fg-chrome);
+    background: transparent;
+    color: inherit;
+    font: inherit;
   }
 
   /* One width whatever it asks, so the bar doesn't jump as the subject changes, and in a narrow window no
@@ -443,11 +447,9 @@
     border-radius: 0;
   }
 
-  /* Full row height instead of the parts' bottom alignment, so the ring centers in the row (#1309). */
   .sync-status {
     display: inline-flex;
     align-items: center;
-    align-self: stretch;
     gap: 6px;
   }
 

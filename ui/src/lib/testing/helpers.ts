@@ -9,16 +9,11 @@ import { onTestFinished, vi } from "vitest";
 export const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 /** Draws every element `height` tall for the rest of the test, and `width` wide if given, which jsdom leaves
- * at nothing. A `client` size fills the client box instead of the offset box. */
-export function measureHeight(
-  height: number,
-  { width, dimension = "offset" }: { width?: number; dimension?: "offset" | "client" } = {},
-) {
-  const heightName = dimension === "offset" ? "offsetHeight" : "clientHeight";
-  const widthName = dimension === "offset" ? "offsetWidth" : "clientWidth";
-  vi.spyOn(HTMLElement.prototype, heightName, "get").mockReturnValue(height);
+ * at nothing. Both fill the offset box, borders included. */
+export function measureHeight(height: number, { width }: { width?: number } = {}) {
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(height);
   if (width !== undefined) {
-    vi.spyOn(HTMLElement.prototype, widthName, "get").mockReturnValue(width);
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(width);
   }
   onTestFinished(() => {
     vi.restoreAllMocks();

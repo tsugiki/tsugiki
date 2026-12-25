@@ -79,7 +79,8 @@ describe("StatusBar's last sync", () => {
 
   it("stays beside Offline, tinted like the bar", () => {
     render(StatusBar, { status: statusOf({ state: "offline" }), lastSync: { repository, at: null } });
-    expect(screen.getByRole("button").parentElement?.classList.contains("offline")).toBe(true);
+    expect(screen.getByRole("button")).toBeTruthy();
+    expect(barRow()?.classList.contains("offline")).toBe(true);
   });
 });
 
@@ -1314,7 +1315,6 @@ describe("StatusBar's automatic refresh countdown", () => {
 describe("StatusBar's divider (#1309)", () => {
   const online = OCTOCAT_ONLINE;
   const repository = "python/cpython";
-  const container = () => bar().parentElement;
 
   afterEach(() => {
     vi.useRealTimers();
@@ -1333,7 +1333,7 @@ describe("StatusBar's divider (#1309)", () => {
       },
     });
     expect(document.querySelector(".refresh-ring")).not.toBeNull();
-    expect(container()?.classList.contains("empty")).toBe(false);
+    expect(barRow()?.classList.contains("empty")).toBe(false);
 
     await rerender({
       status: online,
@@ -1344,15 +1344,15 @@ describe("StatusBar's divider (#1309)", () => {
       },
     });
     expect(screen.getByRole("button").textContent).toBe("Refreshing · 0 s elapsed");
-    expect(container()?.classList.contains("empty")).toBe(false);
+    expect(barRow()?.classList.contains("empty")).toBe(false);
 
     await rerender({ status: online, lastSync, refreshSchedule: null });
     expect(screen.getByRole("button", { name: "Refresh" }).textContent).toBe("Refresh");
-    expect(container()?.classList.contains("empty")).toBe(false);
+    expect(barRow()?.classList.contains("empty")).toBe(false);
   });
 
   it("takes no room and draws no divider when the hidden bar has nothing to say", () => {
     render(StatusBar, { status: online, visible: false });
-    expect(container()?.classList.contains("empty")).toBe(true);
+    expect(barRow()?.classList.contains("empty")).toBe(true);
   });
 });

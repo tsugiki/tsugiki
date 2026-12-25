@@ -85,9 +85,9 @@ test("the HUD follows a status bar that wraps as the window narrows", async ({ p
   await expect
     .poll(async () => {
       // The bar the HUD sits above, whose top the status line sits below its divider and padding (#1317).
-      const bar = await status.evaluate((element) => element.parentElement?.getBoundingClientRect().y);
+      const barTop = (await page.locator(".bar").boundingBox())?.y;
       const panel = await hud(page).boundingBox();
-      return bar !== undefined && panel ? Math.abs(bar - panel.y - panel.height - 8) : Infinity;
+      return barTop !== undefined && panel ? Math.abs(barTop - panel.y - panel.height - 8) : Infinity;
     })
     .toBeLessThan(0.5);
 });

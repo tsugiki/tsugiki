@@ -473,11 +473,9 @@
   /* A line of the status, which reads as a link to the question. */
   .question {
     padding: 0;
-    border: none;
     white-space: normal;
     font: inherit;
     color: inherit;
-    background: none;
     text-decoration: underline;
   }
 

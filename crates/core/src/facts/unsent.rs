@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use time::OffsetDateTime;
 
-use crate::facts::pull_request_content::{NewThreadTarget, ThreadId};
+use crate::facts::pull_request_content::{NewThreadTarget, ReviewId, ThreadId};
 use crate::facts::pull_requests::{NodeId, SubmitEvent};
 use crate::login::Login;
 use crate::repository::RepositoryName;
@@ -207,6 +207,13 @@ pub enum PendingWriteTarget {
     /// read-back matches that exact review's state.
     Submit {
         review: NodeId,
+        event: SubmitEvent,
+    },
+    /// A direct Submit with no Pending review (#1308). `baseline` is the ID of the sending account's
+    /// latest submitted Review when the write went out, or nothing when they had none, so an older
+    /// matching Review can't confirm the read-back.
+    SubmitNew {
+        baseline: Option<ReviewId>,
         event: SubmitEvent,
     },
     /// An edit of draft comment `draft` in Pending review `review` on PR `PendingCommentCheck::subject`

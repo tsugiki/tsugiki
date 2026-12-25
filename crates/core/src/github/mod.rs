@@ -97,6 +97,12 @@ pub enum ToItem {
         event: SubmitEvent,
         body: Option<String>,
     },
+    /// Adds a Review to the PR and submits it as `event` at once, with an optional summary `body`
+    /// (#1308).
+    SubmitNewReview {
+        event: SubmitEvent,
+        body: Option<String>,
+    },
     /// Deletes Pending review `review` and its drafts (#416).
     DeleteReview {
         review: NodeId,
@@ -129,7 +135,7 @@ impl ToItem {
                 pull_request: subject,
                 path,
             },
-            Self::StartReview { commit_oid } => Write::AddPullRequestReview {
+            Self::StartReview { commit_oid } => Write::StartPendingPullRequestReview {
                 pull_request: subject,
                 commit_oid: commit_oid.map(|sha| sha.as_str().to_owned()),
             },
@@ -151,13 +157,18 @@ impl ToItem {
                 review,
                 event,
                 body,
-            } => Write::SubmitPullRequestReview {
+            } => Write::SubmitPendingPullRequestReview {
                 pull_request: subject,
                 review,
                 event: submit_event(event),
                 body,
             },
-            Self::DeleteReview { review } => Write::DeletePullRequestReview { review },
+            Self::SubmitNewReview { event, body } => Write::AddAndSubmitPullRequestReview {
+                pull_request: subject,
+                event: submit_event(event),
+                body,
+            },
+            Self::DeleteReview { review } => Write::DeletePendingPullRequestReview { review },
             Self::DeleteReviewComment { comment } => {
                 Write::DeletePullRequestReviewComment { comment }
             }

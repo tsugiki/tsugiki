@@ -23,7 +23,9 @@ use crate::facts::patch_ids::PatchesOf;
 use crate::facts::pull_request_content::{
     NewThreadTarget, ThreadAction, ThreadId, ThreadLine, ViewedAction,
 };
-use crate::facts::pull_requests::{HeadInMirror, NodeId, PrHead, ReviewedCommit, SubmitEvent};
+use crate::facts::pull_requests::{
+    HeadInMirror, NodeId, PrHead, ReviewedCommit, SubmitEvent, SubmitTarget,
+};
 pub use crate::facts::unsent::CloseAction;
 use crate::facts::unsent::{DraftId, UnsentRevision};
 use crate::filters::FilterQuery;
@@ -122,10 +124,10 @@ pub(crate) enum WriteAction {
         body: String,
         revision: UnsentRevision,
     },
-    /// A Submit of the Pending review `review` the user saw, with its summary text and Unsent revision
-    /// (#402).
+    /// A Submit of the Pending review the user saw, or of a new Review (#402, #1308), with its summary
+    /// text and Unsent revision.
     Submit {
-        review: NodeId,
+        target: SubmitTarget,
         event: SubmitEvent,
         body: Option<String>,
         revision: Option<UnsentRevision>,
@@ -1010,14 +1012,14 @@ impl Fetching {
         )
     }
 
-    /// Submits the Pending review `review` the user saw on PR `item` as `event` with an optional
-    /// summary `body` (#402). `revision` is the Submit summary's Unsent revision, or nothing when no
-    /// summary was sent.
+    /// Submits on PR `item` as `event` with an optional summary `body`: the Pending review `target`
+    /// names, or a new Review (#402, #1308). `revision` is the Submit summary's Unsent revision, or
+    /// nothing when no summary was sent.
     pub(crate) fn submit_review(
         &self,
         item: (RepositoryName, u32),
-        (review, event, body, revision, sent_at): (
-            NodeId,
+        (target, event, body, revision, sent_at): (
+            SubmitTarget,
             SubmitEvent,
             Option<String>,
             Option<UnsentRevision>,
@@ -1029,7 +1031,7 @@ impl Fetching {
             item,
             (
                 WriteAction::Submit {
-                    review,
+                    target,
                     event,
                     body,
                     revision,

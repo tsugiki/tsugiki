@@ -67,11 +67,12 @@ These are the writes Tsugiki may send:
 | `UnresolveReviewThread` | [`unresolveReviewThread`](https://docs.github.com/en/graphql/reference/mutations#unresolvereviewthread) | Marks a PR's review thread unresolved. |
 | `MarkFileAsViewed` | [`markFileAsViewed`](https://docs.github.com/en/graphql/reference/mutations#markfileasviewed) | Marks a file of a PR as Viewed. |
 | `UnmarkFileAsViewed` | [`unmarkFileAsViewed`](https://docs.github.com/en/graphql/reference/mutations#unmarkfileasviewed) | Takes the Viewed mark off a file of a PR. |
-| `AddPullRequestReview` | [`addPullRequestReview`](https://docs.github.com/en/graphql/reference/mutations#addpullrequestreview) | Starts an empty Pending review on a PR, the review a reply joins. |
+| `StartPendingPullRequestReview` | [`addPullRequestReview`](https://docs.github.com/en/graphql/reference/mutations#addpullrequestreview) | Starts an empty Pending review on a PR, the review a reply joins. |
+| `AddAndSubmitPullRequestReview` | [`addPullRequestReview`](https://docs.github.com/en/graphql/reference/mutations#addpullrequestreview) | Adds a Review to a PR and submits it as Approve, Request changes or Comment at once, with an optional summary, when the user has no Pending review. |
 | `AddPullRequestReviewThread` | [`addPullRequestReviewThread`](https://docs.github.com/en/graphql/reference/mutations#addpullrequestreviewthread) | Adds a review thread on a line, a range or a whole file to the user's Pending review, or starts one. |
 | `AddPullRequestReviewThreadReply` | [`addPullRequestReviewThreadReply`](https://docs.github.com/en/graphql/reference/mutations#addpullrequestreviewthreadreply) | Replies to an existing review thread in the named Pending review. |
-| `SubmitPullRequestReview` | [`submitPullRequestReview`](https://docs.github.com/en/graphql/reference/mutations#submitpullrequestreview) | Submits the named Pending review as Approve, Request changes or Comment, with an optional summary. |
-| `DeletePullRequestReview` | [`deletePullRequestReview`](https://docs.github.com/en/graphql/reference/mutations#deletepullrequestreview) | Deletes a Pending review with its drafts. |
+| `SubmitPendingPullRequestReview` | [`submitPullRequestReview`](https://docs.github.com/en/graphql/reference/mutations#submitpullrequestreview) | Submits the named Pending review as Approve, Request changes or Comment, with an optional summary. |
+| `DeletePendingPullRequestReview` | [`deletePullRequestReview`](https://docs.github.com/en/graphql/reference/mutations#deletepullrequestreview) | Deletes a Pending review with its drafts. |
 | `DeletePullRequestReviewComment` | [`deletePullRequestReviewComment`](https://docs.github.com/en/graphql/reference/mutations#deletepullrequestreviewcomment) | Deletes a review comment, such as a draft in the user's Pending review. Deleting the last draft removes the Pending review. |
 | `UpdatePullRequestReviewComment` | [`updatePullRequestReviewComment`](https://docs.github.com/en/graphql/reference/mutations#updatepullrequestreviewcomment) | Changes the text of a review comment, such as a draft in the user's Pending review. |
 

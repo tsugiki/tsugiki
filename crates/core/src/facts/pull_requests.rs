@@ -46,7 +46,8 @@ pub enum ReviewState {
     Dismissed,
 }
 
-/// The three choices a Submit sends the user's **Pending review** as (#402).
+/// The three choices a Submit sends a Review as (#402): a Pending review's, or a new Review's at
+/// once (#1308).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SubmitEvent {
@@ -67,6 +68,20 @@ impl SubmitEvent {
             Self::Comment => ReviewState::Commented,
         }
     }
+}
+
+/// What a Submit from the rail's form acts on (#1308): a Pending review it names, or a new Review
+/// submitted in one write when GitHub reports none open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SubmitTarget {
+    /// The Pending review the form showed, by the node ID Tsugiki read for it (#402).
+    Pending {
+        #[specta(type = String)]
+        review: NodeId,
+    },
+    /// A new Review, created and submitted in one write (#1308).
+    New,
 }
 
 /// GitHub's `PullRequest.reviewDecision` of a PR (#402). Nothing is kept for one GitHub names no decision.

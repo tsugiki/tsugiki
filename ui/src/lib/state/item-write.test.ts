@@ -142,7 +142,7 @@ it("passes on a Submit and the wait for read-back", async () => {
   const input = {
     repository: "owner/project",
     number: 42,
-    review: "PRR_1",
+    target: { kind: "pending", review: "PRR_1" },
     event: { kind: "comment" },
     body: "Looks good",
     revision: 2,

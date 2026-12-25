@@ -2303,6 +2303,22 @@ fn reading_back_a_comment_asks_by_draft_id_and_checks_its_identity() {
 }
 
 #[test]
+fn a_direct_read_back_without_a_pull_request_confirms_nothing() {
+    let gone = answer(
+        json!({ "repository": { "pullRequest": Value::Null } }),
+        RATE_LIMIT,
+    );
+    let found = github(Scripted::new(vec![gone]).0)
+        .read_back_new_review(
+            &cpython(),
+            8,
+            (None, SubmitEvent::Approve, Some(&Login::new("octocat")), ""),
+        )
+        .unwrap();
+    assert_eq!(found, None);
+}
+
+#[test]
 fn the_edit_draft_recording_replays_as_an_accepted_edit() {
     let write = crate::github::Write::UpdatePullRequestReviewComment {
         comment: tsugiki_token::NodeId::new("PRRC_kwDOVfKsgM7J4kOl".to_owned()),

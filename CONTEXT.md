@@ -253,7 +253,8 @@ _Avoid_: Draft review, local draft
 
 **Submit**:
 A user's act of submitting their **Pending review** on GitHub, as Approve, Request changes or Comment,
-with an optional summary. It moves **Last seen** like any accepted write.
+with an optional summary. With no Pending review open, a **direct Submit** creates the Review and
+submits it in one write. It moves **Last seen** like any accepted write.
 _Avoid_: Send review, post review
 
 **Unsent text**:

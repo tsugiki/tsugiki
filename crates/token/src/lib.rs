@@ -441,9 +441,15 @@ pub enum Write {
     /// Takes the Viewed mark off a file of a PR.
     UnmarkFileAsViewed { pull_request: NodeId, path: String },
     /// Starts a Pending review on a PR, optionally for `commit_oid`, without submitting it (#409).
-    AddPullRequestReview {
+    StartPendingPullRequestReview {
         pull_request: NodeId,
         commit_oid: Option<String>,
+    },
+    /// Adds a Review to a PR and submits it as `event` at once, with an optional summary `body` (#1308).
+    AddAndSubmitPullRequestReview {
+        pull_request: NodeId,
+        event: SubmitReviewEvent,
+        body: Option<String>,
     },
     /// Adds a thread to the user's Pending review on a PR, without naming a review.
     AddPullRequestReviewThread {
@@ -458,14 +464,14 @@ pub enum Write {
         body: String,
     },
     /// Submits the named Pending review on a PR as `event`, with an optional summary `body` (#402).
-    SubmitPullRequestReview {
+    SubmitPendingPullRequestReview {
         pull_request: NodeId,
         review: NodeId,
         event: SubmitReviewEvent,
         body: Option<String>,
     },
-    /// Deletes the named review and its drafts (#416).
-    DeletePullRequestReview { review: NodeId },
+    /// Deletes the named Pending review and its drafts (#416).
+    DeletePendingPullRequestReview { review: NodeId },
     /// Deletes a review comment, such as a draft in the user's Pending review.
     DeletePullRequestReviewComment { comment: NodeId },
     /// Changes the text of review comment `comment`, such as a draft in the user's Pending review (#417).
@@ -603,7 +609,7 @@ impl Write {
             | Self::UnmarkFileAsViewed { pull_request, path } => {
                 serde_json::json!({ "input": { "pullRequestId": pull_request, "path": path } })
             }
-            Self::AddPullRequestReview {
+            Self::StartPendingPullRequestReview {
                 pull_request,
                 commit_oid,
             } => {
@@ -618,6 +624,27 @@ impl Write {
                     "input": Input {
                         pull_request_id: pull_request,
                         commit_oid: commit_oid.as_deref(),
+                    }
+                })
+            }
+            Self::AddAndSubmitPullRequestReview {
+                pull_request,
+                event,
+                body,
+            } => {
+                #[derive(Serialize)]
+                #[serde(rename_all = "camelCase")]
+                struct Input<'a> {
+                    pull_request_id: &'a NodeId,
+                    event: SubmitReviewEvent,
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    body: Option<&'a str>,
+                }
+                serde_json::json!({
+                    "input": Input {
+                        pull_request_id: pull_request,
+                        event: *event,
+                        body: body.as_deref(),
                     }
                 })
             }
@@ -689,7 +716,7 @@ impl Write {
                     }
                 })
             }
-            Self::SubmitPullRequestReview {
+            Self::SubmitPendingPullRequestReview {
                 pull_request,
                 review,
                 event,
@@ -713,7 +740,7 @@ impl Write {
                     }
                 })
             }
-            Self::DeletePullRequestReview { review } => {
+            Self::DeletePendingPullRequestReview { review } => {
                 serde_json::json!({ "input": { "pullRequestReviewId": review } })
             }
             Self::DeletePullRequestReviewComment { comment } => {
@@ -742,11 +769,12 @@ impl Write {
             Self::UnresolveReviewThread { .. } => &UNRESOLVE_REVIEW_THREAD,
             Self::MarkFileAsViewed { .. } => &MARK_FILE_AS_VIEWED,
             Self::UnmarkFileAsViewed { .. } => &UNMARK_FILE_AS_VIEWED,
-            Self::AddPullRequestReview { .. } => &ADD_PULL_REQUEST_REVIEW,
+            Self::StartPendingPullRequestReview { .. }
+            | Self::AddAndSubmitPullRequestReview { .. } => &ADD_PULL_REQUEST_REVIEW,
             Self::AddPullRequestReviewThread { .. } => &ADD_PULL_REQUEST_REVIEW_THREAD,
             Self::AddPullRequestReviewThreadReply { .. } => &ADD_PULL_REQUEST_REVIEW_THREAD_REPLY,
-            Self::SubmitPullRequestReview { .. } => &SUBMIT_PULL_REQUEST_REVIEW,
-            Self::DeletePullRequestReview { .. } => &DELETE_PULL_REQUEST_REVIEW,
+            Self::SubmitPendingPullRequestReview { .. } => &SUBMIT_PULL_REQUEST_REVIEW,
+            Self::DeletePendingPullRequestReview { .. } => &DELETE_PULL_REQUEST_REVIEW,
             Self::DeletePullRequestReviewComment { .. } => &DELETE_PULL_REQUEST_REVIEW_COMMENT,
             Self::UpdatePullRequestReviewComment { .. } => &UPDATE_PULL_REQUEST_REVIEW_COMMENT,
         }

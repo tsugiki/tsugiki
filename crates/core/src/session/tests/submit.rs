@@ -1,5 +1,6 @@
-//! Submitting the user's Pending review (#402): the accepted saves, the queued read, `NOT_FOUND`, and
-//! the read-back of a Submit whose outcome is unknown.
+//! Submitting a review (#402, #1308): a Pending review by ID, or a new one at once when none is open.
+//! The accepted saves, the queued read, `NOT_FOUND`, and the read-back of a Submit whose outcome is
+//! unknown.
 
 use super::comment::start_watched;
 use super::review_thread::{
@@ -7,8 +8,10 @@ use super::review_thread::{
     written_operations,
 };
 use super::*;
-use crate::facts::pull_request_content::Submission;
-use crate::facts::pull_requests::{LatestReview, NodeId, ReviewDecision, SubmitEvent};
+use crate::facts::pull_request_content::{ReviewId, Submission};
+use crate::facts::pull_requests::{
+    LatestReview, NodeId, ReviewDecision, SubmitEvent, SubmitTarget,
+};
 use crate::facts::unsent::{
     PendingCommentCheck, PendingWriteTarget, UnsentKey, UnsentRevision, UnsentState,
 };
@@ -44,7 +47,9 @@ fn send_submit_for(
     session.fetching().submit_review(
         (gcmon(), 8),
         (
-            NodeId::new(review.to_owned()),
+            SubmitTarget::Pending {
+                review: NodeId::new(review.to_owned()),
+            },
             event,
             body.map(ToOwned::to_owned),
             revision.map(UnsentRevision::new),
@@ -613,7 +618,9 @@ fn a_stalled_submit_check_restores_locked_and_resumes_without_sending_again() {
         fetching1.submit_review(
             (gcmon(), 8),
             (
-                NodeId::new(PENDING.to_owned()),
+                SubmitTarget::Pending {
+                    review: NodeId::new(PENDING.to_owned()),
+                },
                 SubmitEvent::Approve,
                 Some(SUMMARY.to_owned()),
                 Some(UnsentRevision::new(1)),
@@ -1219,7 +1226,9 @@ fn a_thread_write_is_refused_while_a_submit_reads_back() {
         fetching.submit_review(
             (gcmon(), 8),
             (
-                NodeId::new(PENDING.to_owned()),
+                SubmitTarget::Pending {
+                    review: NodeId::new(PENDING.to_owned()),
+                },
                 SubmitEvent::Approve,
                 Some(SUMMARY.to_owned()),
                 Some(UnsentRevision::new(1)),
@@ -1264,7 +1273,9 @@ fn a_confirmed_read_back_without_the_prs_facts_settles_unlocked_and_sends_nothin
         fetching1.submit_review(
             (gcmon(), 8),
             (
-                NodeId::new(PENDING.to_owned()),
+                SubmitTarget::Pending {
+                    review: NodeId::new(PENDING.to_owned()),
+                },
                 SubmitEvent::Approve,
                 Some(SUMMARY.to_owned()),
                 Some(UnsentRevision::new(1)),
@@ -1625,7 +1636,9 @@ fn a_confirmed_read_back_credits_the_sending_account_not_another_lagging_review(
         fetching.submit_review(
             (gcmon(), 8),
             (
-                NodeId::new(PENDING.to_owned()),
+                SubmitTarget::Pending {
+                    review: NodeId::new(PENDING.to_owned()),
+                },
                 SubmitEvent::Approve,
                 Some(SUMMARY.to_owned()),
                 Some(UnsentRevision::new(1)),
@@ -1762,7 +1775,9 @@ fn a_confirmed_read_back_the_store_cannot_read_stays_locked_for_the_next_try() {
         fetching.submit_review(
             (gcmon(), 8),
             (
-                NodeId::new(PENDING.to_owned()),
+                SubmitTarget::Pending {
+                    review: NodeId::new(PENDING.to_owned()),
+                },
                 SubmitEvent::Approve,
                 Some(SUMMARY.to_owned()),
                 Some(UnsentRevision::new(1)),
@@ -1802,5 +1817,685 @@ fn a_confirmed_read_back_the_store_cannot_read_stays_locked_for_the_next_try() {
         1,
         "the Sending record stays for the next try"
     );
+    store.close();
+}
+
+const DIRECT: &str = "PRR_direct";
+
+fn send_submit_new(
+    session: &Session,
+    event: SubmitEvent,
+    (body, revision): (Option<&str>, Option<i64>),
+    sent_at: OffsetDateTime,
+) -> Result<(), Error> {
+    session.fetching().submit_review(
+        (gcmon(), 8),
+        (
+            SubmitTarget::New,
+            event,
+            body.map(ToOwned::to_owned),
+            revision.map(UnsentRevision::new),
+            sent_at,
+        ),
+        None,
+    )
+}
+
+fn direct_answer_for(
+    review: &str,
+    event_state: &str,
+    decision: &str,
+) -> Result<Reply, Unreachable> {
+    let mut pr = submitted_pr_node(event_state, decision);
+    pr["reviewDecision"] = json!(decision);
+    answer(
+        json!({ "addPullRequestReview": { "pullRequestReview": {
+            "id": review,
+            "author": { "login": "octocat" },
+            "fullDatabaseId": "78",
+            "state": event_state,
+            "submittedAt": "2026-11-04T10:00:00Z",
+            "pullRequest": pr,
+        } } }),
+        RATE_LIMIT,
+    )
+}
+
+/// The queued read's answer after a direct Submit: the submitted Review in the Conversation.
+fn direct_content(state: &str) -> Result<Reply, Unreachable> {
+    pull_request_answer(
+        pr_content(&json!({
+            "headRefOid": RETURNED_HEAD_LIKE,
+            "reviews": { "totalCount": 1, "nodes": [{
+                "id": DIRECT,
+                "fullDatabaseId": "78",
+                "author": { "login": "octocat" },
+                "state": state,
+                "submittedAt": "2026-11-04T10:00:00Z",
+                "bodyHTML": "<p>Looks good overall.</p>",
+                "isMinimized": false,
+                "minimizedReason": null,
+                "commit": { "oid": RETURNED_HEAD_LIKE },
+            }] },
+        })),
+        RATE_LIMIT,
+    )
+}
+
+fn seeded_direct(
+    name: &str,
+    prior: Vec<crate::facts::pull_request_content::Review>,
+) -> (Folders, TempPath) {
+    seeded_pr_named(name, prior, vec![], None)
+}
+
+/// The viewer's earlier submitted Review, which a direct send's baseline names.
+fn prior_direct_review() -> crate::facts::pull_request_content::Review {
+    crate::facts::pull_request_content::Review {
+        id: Some(ReviewId::new(77)),
+        author: Some(Login::new("octocat")),
+        state: ReviewState::Approved,
+        commit: None,
+        submitted_at: hours_ago(2),
+        body_html: "<p>Looks good overall.</p>".to_owned(),
+        hidden: None,
+        threads: vec![],
+    }
+}
+
+fn read_back_new_answer(
+    reviews: &[(&str, u64, &str, &str, &str)],
+    review_requests: &[&str],
+    latest_reviews: &[(&str, &str)],
+) -> Result<Reply, Unreachable> {
+    answer(
+        json!({ "repository": { "pullRequest": {
+            "id": "PR_8",
+            "reviews": { "totalCount": reviews.len(), "nodes": reviews.iter().map(|(id, database_id, author, state, body)| json!({
+                "id": id,
+                "fullDatabaseId": database_id.to_string(),
+                "author": { "login": author },
+                "state": state,
+                "body": body,
+            })).collect::<Vec<_>>() },
+            "reviewRequests": { "nodes": review_requests.iter().map(|login| json!({
+                "requestedReviewer": { "login": login },
+            })).collect::<Vec<_>>() },
+            "latestReviews": { "nodes": latest_reviews.iter().map(|(login, state)| json!({
+                "author": { "login": login },
+                "state": state,
+            })).collect::<Vec<_>>() },
+        } } }),
+        RATE_LIMIT,
+    )
+}
+
+fn request_octocat_facts(folders: &Folders) {
+    let store = Store::open(&folders.database()).unwrap();
+    let mut facts = crate::testing::pr_facts(8);
+    facts.author = Some(Login::new("some-author"));
+    facts.review_requests = vec![Login::new("octocat")];
+    facts.updated_at = crate::testing::moment("2026-11-01T10:00:00Z");
+    store.save_pull_requests(&gcmon(), vec![facts]).unwrap();
+    store.close();
+}
+
+#[test]
+fn accepting_a_direct_submit_saves_the_review_and_its_state_and_queues_one_read() {
+    let (folders, _folder) = seeded_direct("direct-approve", vec![]);
+    let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
+    draft_summary(&folders, SUMMARY, 1);
+    let (session, changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            direct_answer_for(DIRECT, "APPROVED", "APPROVED"),
+            direct_content("APPROVED"),
+        ],
+    );
+
+    send_submit_new(
+        &session,
+        SubmitEvent::Approve,
+        (Some(SUMMARY), Some(1)),
+        sent_at,
+    )
+    .unwrap();
+
+    expect_written_change(&changes);
+    assert_eq!(changes.recv_timeout(WAIT).unwrap().items, vec![8]);
+    let read = session
+        .reader()
+        .pull_request_content(&gcmon(), 8)
+        .unwrap()
+        .unwrap();
+    assert!(read.pending.is_empty(), "no Pending review stands");
+    assert!(read.pending_review_id.is_none());
+    assert_eq!(read.reviews.len(), 1);
+    assert_eq!(read.reviews[0].state, ReviewState::Approved);
+    let facts = store_facts(&session);
+    assert_eq!(facts.review_decision, Some(ReviewDecision::Approved));
+    assert_eq!(
+        facts.latest_reviews,
+        vec![LatestReview {
+            author: Login::new("octocat"),
+            state: ReviewState::Approved,
+        }]
+    );
+    assert!(facts.review_requests.is_empty());
+    let asked = accepted_review_operations(
+        &session,
+        &summary_place(),
+        (earlier, flagged, sent_at),
+        &asked,
+    );
+    assert_eq!(
+        asked
+            .iter()
+            .map(|(operation, _)| operation.as_str())
+            .collect::<Vec<_>>(),
+        ["Viewer", "AddPullRequestReview", "FetchPullRequestContent"],
+        "one write, then one read of the PR"
+    );
+    assert_eq!(
+        asked[1].1,
+        json!({ "input": {
+            "pullRequestId": "PR_8",
+            "event": "APPROVE",
+            "body": SUMMARY,
+        } })
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_direct_approve_without_a_summary_sends_no_body() {
+    let (folders, _folder) = seeded_direct("direct-approve-bare", vec![]);
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    let (session, _changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            direct_answer_for(DIRECT, "APPROVED", "APPROVED"),
+            pull_request_answer(pr_content(&json!({})), RATE_LIMIT),
+        ],
+    );
+
+    send_submit_new(&session, SubmitEvent::Approve, (None, None), sent_at).unwrap();
+
+    let asked = written_operations(&asked);
+    assert_eq!(
+        asked[1].1,
+        json!({ "input": {
+            "pullRequestId": "PR_8",
+            "event": "APPROVE",
+        } })
+    );
+    let saved = saved_text(&session, &summary_place()).unwrap();
+    assert_eq!(saved.revision, UnsentRevision::new(1));
+    assert_eq!(saved.state, UnsentState::Empty);
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_direct_submit_is_refused_when_a_refresh_revealed_a_pending_review() {
+    let (folders, _folder) = seeded_submit("direct-revealed-pending");
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    draft_summary(&folders, SUMMARY, 1);
+    let (session, _changes, asked) = write_session(folders, vec![signed_in()]);
+
+    let problem = send_submit_new(
+        &session,
+        SubmitEvent::Approve,
+        (Some(SUMMARY), Some(1)),
+        sent_at,
+    )
+    .unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::Conflict);
+    assert_eq!(
+        problem.message,
+        "You now have a Pending review on GitHub. Reopen the PR, and submit the review it shows \
+         now."
+    );
+    assert_eq!(asked_operations(&asked), ["Viewer"]);
+    let saved = saved_text(&session, &summary_place()).unwrap();
+    assert_eq!(
+        saved.state,
+        UnsentState::Draft {
+            body: SUMMARY.to_owned(),
+            not_sent: false,
+        }
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_direct_submit_is_refused_when_a_kept_pending_draft_has_no_review_id() {
+    let (folders, _folder) = seeded_pr_named(
+        "direct-kept-draft",
+        vec![],
+        vec![thread_line("PRRT_draft", Submission::Pending)],
+        None,
+    );
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    draft_summary(&folders, SUMMARY, 1);
+    let (session, _changes, asked) = write_session(folders, vec![signed_in()]);
+
+    let problem = send_submit_new(
+        &session,
+        SubmitEvent::Approve,
+        (Some(SUMMARY), Some(1)),
+        sent_at,
+    )
+    .unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::Conflict);
+    assert_eq!(
+        problem.message,
+        "Tsugiki hasn't read this PR's Pending review from GitHub yet. Open the PR again, and \
+         submit once it has."
+    );
+    assert_eq!(asked_operations(&asked), ["Viewer"]);
+    let saved = saved_text(&session, &summary_place()).unwrap();
+    assert_eq!(
+        saved.state,
+        UnsentState::Draft {
+            body: SUMMARY.to_owned(),
+            not_sent: false,
+        }
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_refused_direct_submit_keeps_the_summary_and_sends_nothing_more() {
+    let (folders, _folder) = seeded_direct("direct-refused", vec![]);
+    let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
+    draft_summary(&folders, SUMMARY, 1);
+    let refused = erring(
+        json!({ "addPullRequestReview": { "pullRequestReview": Value::Null } }),
+        ("UNPROCESSABLE", "Review can't be submitted."),
+        json!(["addPullRequestReview"]),
+    );
+    let (session, _changes, asked) = write_session(folders.clone(), vec![signed_in(), refused]);
+
+    let problem = send_submit_new(
+        &session,
+        SubmitEvent::Approve,
+        (Some(SUMMARY), Some(1)),
+        sent_at,
+    )
+    .unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::QueryRefused);
+    assert_eq!(problem.message, "GitHub said: Review can't be submitted.");
+    let saved = saved_text(&session, &summary_place()).unwrap();
+    assert_eq!(
+        saved.state,
+        UnsentState::Draft {
+            body: SUMMARY.to_owned(),
+            not_sent: false,
+        }
+    );
+    assert_eq!(
+        gcmon_write_marks(&session),
+        (Some(earlier), true, Some(earlier), Some(flagged))
+    );
+    assert_eq!(
+        asked_operations(&asked),
+        ["Viewer", "AddPullRequestReview"],
+        "one mutation, no read-back: GitHub refused it outright"
+    );
+    session.stop(PLENTY);
+    let store = Store::open(&folders.database()).unwrap();
+    assert!(store.pending_comment_checks().unwrap().is_empty());
+    store.close();
+}
+
+#[test]
+fn an_unknown_direct_submit_is_read_back_after_its_baseline_and_never_sent_twice() {
+    // Confirmed: a new matching Review after the baseline confirms the write.
+    let (folders, _folder) =
+        seeded_direct("direct-readback-confirmed", vec![prior_direct_review()]);
+    let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
+    draft_summary(&folders, SUMMARY, 1);
+    request_octocat_facts(&folders);
+    let (session, _changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            Err(Unreachable::WriteOutcomeUnknown),
+            read_back_new_answer(
+                &[
+                    (PENDING, 77, "octocat", "APPROVED", SUMMARY),
+                    (DIRECT, 78, "octocat", "APPROVED", SUMMARY),
+                ],
+                &[],
+                &[("octocat", "APPROVED")],
+            ),
+            direct_content("APPROVED"),
+        ],
+    );
+
+    send_submit_new(
+        &session,
+        SubmitEvent::Approve,
+        (Some(SUMMARY), Some(1)),
+        sent_at,
+    )
+    .unwrap();
+
+    let saved = saved_text(&session, &summary_place()).unwrap();
+    assert_eq!(saved.state, UnsentState::Empty);
+    assert_eq!(
+        gcmon_write_marks(&session),
+        (Some(sent_at), false, Some(earlier), Some(flagged))
+    );
+    let facts = store_facts(&session);
+    assert!(facts.review_requests.is_empty());
+    assert_eq!(
+        asked_operations(&asked),
+        [
+            "Viewer",
+            "AddPullRequestReview",
+            "ReadBackNewReview",
+            "FetchPullRequestContent"
+        ],
+        "one mutation, then the read-back and its read"
+    );
+    session.stop(PLENTY);
+
+    // Not confirmed: only the older matching Review stands, so nothing confirms the send.
+    let (folders, _folder) = seeded_direct("direct-readback-older", vec![prior_direct_review()]);
+    let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
+    draft_summary(&folders, SUMMARY, 1);
+    let (session, _changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            Err(Unreachable::WriteOutcomeUnknown),
+            read_back_new_answer(
+                &[(PENDING, 77, "octocat", "APPROVED", SUMMARY)],
+                &["octocat"],
+                &[("octocat", "APPROVED")],
+            ),
+        ],
+    );
+
+    let problem = send_submit_new(
+        &session,
+        SubmitEvent::Approve,
+        (Some(SUMMARY), Some(1)),
+        sent_at,
+    )
+    .unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::WriteRefused);
+    assert_eq!(problem.message, "Not sent");
+    let saved = saved_text(&session, &summary_place()).unwrap();
+    assert_eq!(
+        saved.state,
+        UnsentState::Draft {
+            body: SUMMARY.to_owned(),
+            not_sent: true,
+        }
+    );
+    assert_eq!(
+        gcmon_write_marks(&session),
+        (Some(earlier), true, Some(earlier), Some(flagged))
+    );
+    assert_eq!(
+        asked_operations(&asked),
+        ["Viewer", "AddPullRequestReview", "ReadBackNewReview"],
+        "one mutation, and the older match confirms nothing"
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn accepting_a_direct_comment_submits_one_review_and_leaves_no_pending() {
+    let (folders, _folder) = seeded_direct("direct-comment", vec![]);
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    draft_summary(&folders, SUMMARY, 1);
+    let (session, changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            direct_answer_for(DIRECT, "COMMENTED", "APPROVED"),
+            direct_content("COMMENTED"),
+        ],
+    );
+
+    send_submit_new(
+        &session,
+        SubmitEvent::Comment,
+        (Some(SUMMARY), Some(1)),
+        sent_at,
+    )
+    .unwrap();
+
+    expect_written_change(&changes);
+    assert_eq!(changes.recv_timeout(WAIT).unwrap().items, vec![8]);
+    let read = session
+        .reader()
+        .pull_request_content(&gcmon(), 8)
+        .unwrap()
+        .unwrap();
+    assert!(read.pending.is_empty(), "the Pending threads are submitted");
+    assert!(read.pending_review_id.is_none());
+    assert_eq!(read.reviews.len(), 1);
+    assert_eq!(read.reviews[0].state, ReviewState::Commented);
+    assert_eq!(
+        saved_text(&session, &summary_place()).unwrap().state,
+        UnsentState::Empty
+    );
+    let asked = written_operations(&asked);
+    assert_eq!(
+        asked
+            .iter()
+            .map(|(operation, _)| operation.as_str())
+            .collect::<Vec<_>>(),
+        ["Viewer", "AddPullRequestReview", "FetchPullRequestContent"],
+        "one write, then one read of the PR"
+    );
+    assert_eq!(
+        asked[1].1,
+        json!({ "input": {
+            "pullRequestId": "PR_8",
+            "event": "COMMENT",
+            "body": SUMMARY,
+        } })
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_direct_submit_without_a_read_conversation_is_refused_before_transport() {
+    let (folders, _folder) = temp_folders("direct-never-read");
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    draft_summary(&folders, SUMMARY, 1);
+    let (session, _changes, asked) = write_session(folders, vec![signed_in()]);
+
+    let problem = send_submit_new(
+        &session,
+        SubmitEvent::Approve,
+        (Some(SUMMARY), Some(1)),
+        sent_at,
+    )
+    .unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::Conflict);
+    assert_eq!(
+        problem.message,
+        "Tsugiki hasn't read this PR's Pending review from GitHub yet. Open the PR again, and \
+         submit once it has."
+    );
+    assert_eq!(asked_operations(&asked), ["Viewer"]);
+    let saved = saved_text(&session, &summary_place()).unwrap();
+    assert_eq!(
+        saved.state,
+        UnsentState::Draft {
+            body: SUMMARY.to_owned(),
+            not_sent: false,
+        }
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_direct_submit_whose_baseline_review_has_no_id_is_refused_before_transport() {
+    let mut prior = prior_direct_review();
+    prior.id = None;
+    let (folders, _folder) = seeded_direct("direct-baseline-unknown", vec![prior]);
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    draft_summary(&folders, SUMMARY, 1);
+    let (session, _changes, asked) = write_session(folders, vec![signed_in()]);
+
+    let problem = send_submit_new(
+        &session,
+        SubmitEvent::Approve,
+        (Some(SUMMARY), Some(1)),
+        sent_at,
+    )
+    .unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::Conflict);
+    assert_eq!(asked_operations(&asked), ["Viewer"]);
+    let saved = saved_text(&session, &summary_place()).unwrap();
+    assert_eq!(
+        saved.state,
+        UnsentState::Draft {
+            body: SUMMARY.to_owned(),
+            not_sent: false,
+        }
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn replays_the_direct_submit_recording() {
+    let (folders, _folder) = seeded_direct("replay-direct-submit-approve", vec![]);
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    draft_summary(&folders, SUMMARY, 1);
+    let dir = recordings().join("pr-1173").join("direct-submit-approve");
+    let (board, changes) = changes_board();
+    let session = Session::start(
+        board,
+        Ok(folders),
+        reaching(access(ReplayedWrites(Replayer::new(dir)))),
+        HOURLY,
+    );
+
+    send_submit_new(
+        &session,
+        SubmitEvent::Approve,
+        (Some(SUMMARY), Some(1)),
+        sent_at,
+    )
+    .unwrap();
+
+    expect_written_change(&changes);
+    let read = session
+        .reader()
+        .pull_request_content(&gcmon(), 8)
+        .unwrap()
+        .unwrap();
+    assert!(read.pending.is_empty());
+    assert!(read.pending_review_id.is_none());
+    assert_eq!(read.reviews.len(), 1);
+    assert_eq!(read.reviews[0].state, ReviewState::Approved);
+    assert_eq!(
+        saved_text(&session, &summary_place()).unwrap().state,
+        UnsentState::Empty
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "a restart test checks the saved record, locked state and resumed recovery in one flow"
+)]
+fn a_stalled_direct_check_restores_locked_and_resumes_without_sending_again() {
+    let (folders, _folder) = seeded_direct("direct-stall", vec![prior_direct_review()]);
+    let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
+    draft_summary(&folders, SUMMARY, 1);
+    request_octocat_facts(&folders);
+    let sent1 = sent_at;
+    let stalled = stalled_write(folders.clone(), move |fetching1, checking| {
+        fetching1.submit_review(
+            (gcmon(), 8),
+            (
+                SubmitTarget::New,
+                SubmitEvent::Approve,
+                Some(SUMMARY.to_owned()),
+                Some(UnsentRevision::new(1)),
+                sent1,
+            ),
+            Some(Box::new(move || checking.send(()).unwrap())),
+        )
+    });
+    let problem = stop_stalled(stalled);
+    assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
+
+    let store = Store::open(&folders.database()).unwrap();
+    let checks = store.pending_comment_checks().unwrap();
+    assert_eq!(checks.len(), 1);
+    assert_eq!(checks[0].key.place, summary_place());
+    assert_eq!(checks[0].revision, UnsentRevision::new(1));
+    assert_eq!(checks[0].body, SUMMARY);
+    assert_eq!(checks[0].sent_at, sent_at);
+    assert!(matches!(
+        &checks[0].target,
+        PendingWriteTarget::SubmitNew { baseline, event }
+        if *baseline == Some(ReviewId::new(77)) && *event == SubmitEvent::Approve
+    ));
+    store.close();
+
+    let (session2, changed2, asked2) = start_watched(
+        folders.clone(),
+        vec![
+            Err(Unreachable::Offline),
+            signed_in(),
+            read_back_new_answer(
+                &[
+                    (PENDING, 77, "octocat", "APPROVED", SUMMARY),
+                    (DIRECT, 78, "octocat", "APPROVED", SUMMARY),
+                ],
+                &[],
+                &[("octocat", "APPROVED")],
+            ),
+            direct_content("APPROVED"),
+        ],
+    );
+    assert_locked(&session2, &summary_place(), SUMMARY, 1);
+    assert!(changed2.try_recv().is_err(), "no verdict while offline");
+    let duplicate = send_submit_new(
+        &session2,
+        SubmitEvent::Approve,
+        (Some(SUMMARY), Some(1)),
+        sent_at,
+    )
+    .unwrap_err();
+    assert_eq!(duplicate.kind, ErrorKind::WriteOutcomeUnknown);
+
+    session2.fetching().refresh();
+    assert_eq!(changed2.recv_timeout(WAIT).unwrap().items, vec![8]);
+    let saved = saved_text(&session2, &summary_place()).unwrap();
+    assert_eq!(saved.revision, UnsentRevision::new(2));
+    assert_eq!(saved.state, UnsentState::Empty);
+    assert_eq!(
+        gcmon_write_marks(&session2),
+        (Some(sent_at), false, Some(earlier), Some(flagged))
+    );
+    assert_eq!(
+        asked_operations(&asked2),
+        ["Viewer", "ReadBackNewReview", "FetchPullRequestContent"],
+        "recovery sends no mutation"
+    );
+    session2.stop(PLENTY);
+    let store = Store::open(&folders.database()).unwrap();
+    assert!(store.pending_comment_checks().unwrap().is_empty());
     store.close();
 }

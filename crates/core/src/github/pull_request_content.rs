@@ -23,7 +23,7 @@ use crate::facts::pull_request_content::{
     ThreadState, Viewed, ViewedSnapshot,
 };
 use crate::facts::pull_requests::{
-    LatestReview, MergeObservation, MergeableState, NodeId, ReviewState,
+    LatestReview, MergeObservation, MergeableState, NodeId, ReviewState, SubmitEvent,
 };
 use crate::facts::unsent::DraftId;
 use crate::login::Login;
@@ -1209,6 +1209,7 @@ impl GitHub {
                     ..
                 } = pr;
                 Ok(Some(ReadBackReview {
+                    review: wire.id,
                     state: wire.state,
                     review_requests: super::pull_requests::requested_logins(review_requests),
                     latest_reviews: super::pull_requests::reviews_of(latest_reviews),
@@ -1216,6 +1217,93 @@ impl GitHub {
             }
             _ => Ok(None),
         }
+    }
+
+    /// Looks for the Review a direct Submit created (#1308): the sending account's Review in
+    /// `event`'s state with `body` as its summary, after `baseline`, the ID of their latest
+    /// submitted Review when the write went out. Gives nothing when no Review after the baseline
+    /// matches, so an older matching Review can't confirm the send. The answer names the PR's
+    /// current review requests and latest reviews with it, as `submitted_from_read` needs them.
+    pub(crate) fn read_back_new_review(
+        &self,
+        repository: &RepositoryName,
+        number: u32,
+        (baseline, event, account, body): (Option<ReviewId>, SubmitEvent, Option<&Login>, &str),
+    ) -> Result<Option<ReadBackReview>, Error> {
+        #[derive(Deserialize)]
+        struct Data {
+            repository: Holder,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Holder {
+            pull_request: Option<PrWire>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct PrWire {
+            reviews: ReviewsWire,
+            review_requests: Nodes<super::pull_requests::ReviewRequestWire>,
+            latest_reviews: Nodes<super::pull_requests::LatestReviewWire>,
+        }
+        #[derive(Deserialize)]
+        struct ReviewsWire {
+            nodes: Vec<Option<ReviewBodyWire>>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct ReviewBodyWire {
+            id: NodeId,
+            #[serde(default, deserialize_with = "big_int")]
+            full_database_id: Option<u64>,
+            author: Option<Person>,
+            state: ReviewState,
+            #[serde(default)]
+            body: String,
+        }
+        const REQUESTS_AND_LATEST: &str = "reviewRequests(first: 100) { nodes { \
+             requestedReviewer { ... on User { login } ... on Bot { login } } } } \
+             latestReviews(first: 100) { nodes { author { login } state } }";
+        let query = format!(
+            "query ReadBackNewReview($owner: String!, $name: String!, $number: Int!) {{ \
+             repository(owner: $owner, name: $name) {{ pullRequest(number: $number) {{ \
+             reviews(last: 100) {{ nodes {{ id fullDatabaseId author {{ login }} state body }} }} \
+             {REQUESTS_AND_LATEST} }} }} {RATE_LIMIT_FIELDS} }}"
+        );
+        let Data { repository: holder } = self.query(&Request {
+            operation: "ReadBackNewReview",
+            query: query.into(),
+            variables: json!({
+                "owner": repository.owner(),
+                "name": repository.name(),
+                "number": number,
+            }),
+        })?;
+        let Some(pr) = holder.pull_request else {
+            return Ok(None);
+        };
+        let sent = normalized_markdown(body);
+        let matched = pr.reviews.nodes.into_iter().flatten().rev().find(|review| {
+            review.state == event.state()
+                && account.is_some_and(|account| {
+                    review
+                        .author
+                        .as_ref()
+                        .is_some_and(|author| &author.login == account)
+                })
+                && normalized_markdown(&review.body) == sent
+                && baseline.is_none_or(|baseline| {
+                    review
+                        .full_database_id
+                        .is_some_and(|id| id > baseline.get())
+                })
+        });
+        Ok(matched.map(|review| ReadBackReview {
+            review: review.id,
+            state: review.state,
+            review_requests: super::pull_requests::requested_logins(pr.review_requests),
+            latest_reviews: super::pull_requests::reviews_of(pr.latest_reviews),
+        }))
     }
 }
 
@@ -1495,16 +1583,19 @@ impl AddedReviewReplyAnswer {
 /// the PR's current review requests and latest reviews as GitHub named them with it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReadBackReview {
+    pub review: NodeId,
     pub state: ReviewState,
     pub review_requests: Vec<Login>,
     pub latest_reviews: Vec<LatestReview>,
 }
 
-/// GitHub's answer to a mutation that submits a Pending review (#402).
+/// GitHub's answer to a mutation that submits a Pending review (#402), or that adds a Review and
+/// submits it at once (#1308).
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SubmittedReviewAnswer {
     submit_pull_request_review: Option<SubmittedReviewPayload>,
+    add_pull_request_review: Option<SubmittedReviewPayload>,
 }
 
 #[derive(Deserialize)]
@@ -1548,17 +1639,39 @@ impl SubmittedReviewAnswer {
             u32,
         ),
     ) -> Result<SubmittedReview, Error> {
-        let unconfirmed = || {
-            Error::new(
-                ErrorKind::WriteOutcomeUnknown,
-                "GitHub returned a review that doesn't confirm the Submit.",
-            )
-        };
         let wire = self
             .submit_pull_request_review
             .and_then(|payload| payload.pull_request_review)
+            .filter(|wire| &wire.id == review)
             .ok_or_else(unconfirmed)?;
-        if &wire.id != review || wire.state != event.state() {
+        Self::confirm(wire, event, repository, number)
+    }
+
+    /// The submitted new Review and the PR's facts as `addPullRequestReview`'s answer gave them (#1308),
+    /// or why GitHub's answer confirms nothing. No Review is named beforehand, so only its state and
+    /// PR matching confirm it; the caller reads back otherwise.
+    pub(crate) fn submitted_new(
+        self,
+        (event, repository, number): (
+            crate::facts::pull_requests::SubmitEvent,
+            &RepositoryName,
+            u32,
+        ),
+    ) -> Result<SubmittedReview, Error> {
+        let wire = self
+            .add_pull_request_review
+            .and_then(|payload| payload.pull_request_review)
+            .ok_or_else(unconfirmed)?;
+        Self::confirm(wire, event, repository, number)
+    }
+
+    fn confirm(
+        wire: SubmittedReviewWire,
+        event: crate::facts::pull_requests::SubmitEvent,
+        repository: &RepositoryName,
+        number: u32,
+    ) -> Result<SubmittedReview, Error> {
+        if wire.state != event.state() {
             return Err(unconfirmed());
         }
         let Some(SubmittedPrWire::PullRequest(pr)) = wire.pull_request else {
@@ -1578,6 +1691,13 @@ impl SubmittedReviewAnswer {
             activity,
         })
     }
+}
+
+fn unconfirmed() -> Error {
+    Error::new(
+        ErrorKind::WriteOutcomeUnknown,
+        "GitHub returned a review that doesn't confirm the Submit.",
+    )
 }
 
 /// GitHub's answer to a mutation that deletes a Pending review (#416).

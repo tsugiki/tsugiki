@@ -12,12 +12,7 @@ import {
 import type { PendingDraft, PendingReview, PrViewState } from "$lib/state/pr-view.svelte";
 
 import type { RepositoryState } from "$lib/state/repository-state.svelte";
-import {
-  NO_PENDING_REASON,
-  OFFLINE_REASON,
-  OWN_PR_REASON,
-  UNREAD_PENDING_REASON,
-} from "$lib/state/submit-review";
+import { OFFLINE_REASON, OWN_PR_REASON, UNREAD_PENDING_REASON } from "$lib/state/submit-review";
 import { pendingDraft as draft } from "$lib/testing/fixtures";
 import SubmitReview from "./SubmitReview.svelte";
 
@@ -70,6 +65,7 @@ const shown = (
         ? null
         : {
             state: "OPEN",
+            content: {},
             pending_review: options.pending_review === undefined ? pendingReview() : options.pending_review,
             own: options.own ?? false,
             unsent_submit: options.submit ?? null,
@@ -133,17 +129,75 @@ it("enables Comment and Request changes with a draft and no summary", () => {
   expect([radio("Comment").checked, button().disabled, why()]).toEqual([true, false, null]);
 });
 
-it("says why Submit is off while no Pending review can be named", () => {
-  shown({ pending_review: null });
-  expect([button().disabled, why()]).toEqual([true, NO_PENDING_REASON]);
-  cleanup();
-
+it("says why Submit is off while a Pending review shows without its ID", () => {
   shown({ pending_review: pendingReview([draft()], null) });
   expect([button().disabled, why()]).toEqual([true, UNREAD_PENDING_REASON]);
   cleanup();
 
   shown({ view: "none" });
-  expect([button().disabled, why()]).toEqual([true, NO_PENDING_REASON]);
+  expect([button().disabled, why()]).toEqual([true, UNREAD_PENDING_REASON]);
+});
+
+it("with no Pending review, Approve needs no summary and Comment and Request changes need one", async () => {
+  shown({ pending_review: null });
+
+  expect([button().disabled, why()]).toEqual([true, "A Comment needs a summary."]);
+
+  await fireEvent.input(summary(), { target: { value: "  \n" } });
+  expect([button().disabled, why()]).toEqual([true, "A Comment needs a summary."]);
+
+  await fireEvent.click(radio("Request changes"));
+  expect([button().disabled, why()]).toEqual([true, "Request changes needs a summary."]);
+
+  await fireEvent.click(radio("Approve"));
+  expect([button().disabled, why()]).toEqual([false, null]);
+
+  await fireEvent.click(radio("Comment"));
+  await fireEvent.input(summary(), { target: { value: "Looks good" } });
+  expect([button().disabled, why()]).toEqual([false, null]);
+});
+
+it("submits a bare Approve as a new Review when there is no Pending review", async () => {
+  const pr = shown({ pending_review: null });
+  await fireEvent.click(radio("Approve"));
+  await fireEvent.click(button());
+
+  expect(submit.mock.calls[0]?.[0]).toEqual({
+    repository: "python/cpython",
+    number: pr.number,
+    target: { kind: "new" },
+    event: { kind: "approve" },
+    body: null,
+    revision: null,
+  });
+});
+
+it("submits Comment and Request changes as a new Review with their summary", async () => {
+  const pr = shown({ pending_review: null });
+  await fireEvent.input(summary(), { target: { value: "Please look" } });
+  await fireEvent.click(button());
+
+  expect(submit.mock.calls[0]?.[0]).toEqual({
+    repository: "python/cpython",
+    number: pr.number,
+    target: { kind: "new" },
+    event: { kind: "comment" },
+    body: "Please look",
+    revision: 1,
+  });
+  await waitFor(() => {
+    expect(summary().value).toBe("");
+  });
+
+  await fireEvent.click(radio("Request changes"));
+  await fireEvent.input(summary(), { target: { value: "Please fix" } });
+  await fireEvent.click(button());
+
+  expect(submit.mock.calls[1]?.[0]).toMatchObject({
+    target: { kind: "new" },
+    event: { kind: "request_changes" },
+    body: "Please fix",
+  });
 });
 
 it("submits Comment with the exact summary and its revision, then clears it", async () => {
@@ -155,7 +209,7 @@ it("submits Comment with the exact summary and its revision, then clears it", as
     {
       repository: "python/cpython",
       number: pr.number,
-      review: "PRR_1",
+      target: { kind: "pending", review: "PRR_1" },
       event: { kind: "comment" },
       body: "Looks good",
       revision: 1,
@@ -192,7 +246,7 @@ it("submits a bare Approve with no body or revision and returns to Comment", asy
   expect(submit.mock.calls[0]?.[0]).toEqual({
     repository: "python/cpython",
     number: pr.number,
-    review: "PRR_1",
+    target: { kind: "pending", review: "PRR_1" },
     event: { kind: "approve" },
     body: null,
     revision: null,
@@ -267,15 +321,27 @@ it("submits on Ctrl+Enter or Cmd+Enter in the summary, and does nothing while Su
   submit.mockClear();
   cleanup();
 
-  // Offline, or with no Pending review to name.
+  // Offline, or with a Pending review Tsugiki cannot name.
   shown({ repositoryState: OFFLINE });
   await fireEvent.keyDown(summary(), { key: "Enter", ctrlKey: true });
   expect(submit).not.toHaveBeenCalled();
   cleanup();
 
-  shown({ pending_review: null });
+  shown({ pending_review: pendingReview([draft()], null) });
   await fireEvent.keyDown(summary(), { key: "Enter", ctrlKey: true });
   expect(submit).not.toHaveBeenCalled();
+  cleanup();
+
+  // With no Pending review, Ctrl+Enter submits the new Review through the same handler.
+  shown({ pending_review: null });
+  await fireEvent.input(summary(), { target: { value: "Looks good" } });
+  await fireEvent.keyDown(summary(), { key: "Enter", ctrlKey: true });
+  await waitFor(() => {
+    expect(submit).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ target: { kind: "new" }, body: "Looks good" }),
+      expect.any(Function),
+    );
+  });
 });
 
 it("disables Approve and Request changes on the user's own PR with the reason", () => {
@@ -452,6 +518,7 @@ it("targets the review the confirmation showed when a refresh replaces it", asyn
       number,
       view: {
         state: "OPEN",
+        content: {},
         pending_review: { id, drafts: [] },
         own: false,
         unsent_submit: null,

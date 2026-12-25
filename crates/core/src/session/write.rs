@@ -15,7 +15,7 @@ use crate::facts::pull_request_content::{
     AcceptedReviewWrite, NewThreadTarget, ReviewRef, Submission, SubmittedReview, ThreadAction,
     ThreadId, ThreadState, Viewed, ViewedAction,
 };
-use crate::facts::pull_requests::{NodeId, PrState, SubmitEvent};
+use crate::facts::pull_requests::{NodeId, PrState, SubmitEvent, SubmitTarget};
 use crate::facts::unsent::{CloseAction, DraftId, UnsentPlace, UnsentRevision};
 use crate::fetching::Item;
 use crate::github::close::{Close, CloseAnswer, CloseFacts};
@@ -181,6 +181,7 @@ fn reject_closed(
         | ToItem::MarkFileAsViewed { .. }
         | ToItem::UnmarkFileAsViewed { .. }
         | ToItem::SubmitReview { .. }
+        | ToItem::SubmitNewReview { .. }
         | ToItem::DeleteReview { .. }
         | ToItem::DeleteReviewComment { .. }
         | ToItem::UpdateReviewComment { .. } => return Ok(()),
@@ -464,12 +465,13 @@ pub(super) fn pending_review_id(reader: &StoreReader, item: &Item) -> Result<Nod
         })
 }
 
-/// Sends a Submit of Pending review `review` on `item` as `event` with an optional summary `body`, and
-/// gives GitHub's submitted Review and the PR's facts once it accepts (#402). `before_send` runs after
-/// local checks pass and before transport accepts the mutation.
+/// Sends a Submit on `item` as `event` with an optional summary `body`, and gives GitHub's submitted
+/// Review and the PR's facts once it accepts. `target` names the Pending review to submit (#402), or a
+/// new Review submitted in one write (#1308). `before_send` runs after local checks pass and before
+/// transport accepts the mutation.
 pub(super) fn submit_review(
     env: &mut WriteEnv<'_>,
-    (item, review, event, body): (&Item, &NodeId, SubmitEvent, Option<&str>),
+    (item, target, event, body): (&Item, &SubmitTarget, SubmitEvent, Option<&str>),
     before_send: impl FnOnce(&NodeId, OffsetDateTime) -> Result<(), Error>,
     mut on_refused: impl FnMut(&mut StatusBoard, &Error),
 ) -> Result<SubmittedReview, SendFailure> {
@@ -482,10 +484,16 @@ pub(super) fn submit_review(
     let item_write = ItemWrite {
         repository: item.repository.clone(),
         number: item.number,
-        write: ToItem::SubmitReview {
-            review: review.clone(),
-            event,
-            body: body.map(str::to_owned),
+        write: match target {
+            SubmitTarget::Pending { review } => ToItem::SubmitReview {
+                review: review.clone(),
+                event,
+                body: body.map(str::to_owned),
+            },
+            SubmitTarget::New => ToItem::SubmitNewReview {
+                event,
+                body: body.map(str::to_owned),
+            },
         },
         selection,
     };
@@ -497,20 +505,27 @@ pub(super) fn submit_review(
         send_with::<SubmittedReviewAnswer>(env, item_write, before_send, &mut on_refused)
     })?;
     // An answer that doesn't confirm the Submit is unconfirmed, not a refusal (#402): GitHub may
-    // already have published the review, so the caller reads the exact review back instead.
+    // already have published the review, so the caller reads the review back instead.
     let unconfirmed = SendFailure::Unconfirmed {
         subject: sent.subject,
         began: sent.began,
     };
-    sent.answer
-        .submitted((review, event, &item.repository, item.number))
-        .map_err(|problem| {
-            log::warn!(
-                "GitHub's Submit answer confirmed nothing: {}",
-                problem.message
-            );
-            unconfirmed
-        })
+    let confirmed = match target {
+        SubmitTarget::Pending { review } => {
+            sent.answer
+                .submitted((review, event, &item.repository, item.number))
+        }
+        SubmitTarget::New => sent
+            .answer
+            .submitted_new((event, &item.repository, item.number)),
+    };
+    confirmed.map_err(|problem| {
+        log::warn!(
+            "GitHub's Submit answer confirmed nothing: {}",
+            problem.message
+        );
+        unconfirmed
+    })
 }
 
 /// The Pending review that holds draft comment `draft`, and checks that the cached draft is still Pending
@@ -1365,7 +1380,7 @@ pub fn record_fixture_submit(
         };
         let submitted = submit_review(
             &mut env,
-            (&item, &review, event, body),
+            (&item, &SubmitTarget::Pending { review }, event, body),
             |_, _| Ok(()),
             |_, _| {},
         )

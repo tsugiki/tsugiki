@@ -13,7 +13,6 @@ export const SUBMIT_CHOICES: readonly { choice: SubmitChoice; label: string }[] 
 
 export const OWN_PR_REASON = "GitHub doesn't let you approve or request changes on your own PR.";
 export const OFFLINE_REASON = "Offline · send it once the connection is back";
-export const NO_PENDING_REASON = "Start a Pending review before submitting this PR.";
 export const UNREAD_PENDING_REASON =
   "Tsugiki hasn't read this PR's Pending review from GitHub yet. Open the PR again, and submit once it has.";
 export const READ_ONLY_FORM_REPLACEMENT = "Change the token on the Account page";
@@ -27,8 +26,9 @@ export function choiceBlockedByOwn(own: boolean, choice: SubmitChoice): boolean 
  * Submit can name. */
 export type SubmitPending = "none" | "unread" | "ready";
 
-/** The reason Submit stays off, or undefined when it may go (#415). The form still locks and blocks an
- * oversized summary of its own. */
+/** The reason Submit stays off, or undefined when it may go (#415, #1308). The form still locks and
+ * blocks an oversized summary of its own. With no Pending review, Comment and Request changes need a
+ * summary, as there is no draft to send instead. */
 export function submitBlocker(given: {
   choice: SubmitChoice;
   own: boolean;
@@ -40,9 +40,11 @@ export function submitBlocker(given: {
   const { choice, own, offline, pending, hasSummary, hasDrafts } = given;
   if (offline) return OFFLINE_REASON;
   if (choiceBlockedByOwn(own, choice)) return OWN_PR_REASON;
-  if (pending === "none") return NO_PENDING_REASON;
   if (pending === "unread") return UNREAD_PENDING_REASON;
-  if (hasSummary || hasDrafts || choice === "approve") return undefined;
+  if (hasSummary || choice === "approve") return undefined;
+  if (pending === "none")
+    return choice === "request_changes" ? "Request changes needs a summary." : "A Comment needs a summary.";
+  if (hasDrafts) return undefined;
   return choice === "request_changes"
     ? "Request changes needs a summary or a draft."
     : "A Comment needs a summary or a draft.";

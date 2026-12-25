@@ -129,14 +129,26 @@ fn each_recorded_request_passes_the_token_crates_check_for_its_operation() {
             ADDED_REVIEW_REPLY,
         ),
         (
-            Write::AddPullRequestReview {
+            Write::StartPendingPullRequestReview {
                 pull_request: pull_request.clone(),
                 commit_oid: Some("0123456789abcdef0123456789abcdef01234567".to_owned()),
             },
             STARTED_REVIEW,
         ),
         (
-            Write::SubmitPullRequestReview {
+            Write::AddAndSubmitPullRequestReview {
+                pull_request: pull_request.clone(),
+                event: SubmitReviewEvent::Approve,
+                body: Some(body.clone()),
+            },
+            Selection {
+                payload: "{ pullRequestReview { id fullDatabaseId state submittedAt pullRequest { \
+                          __typename ...SubmittedPr } } }",
+                fragments: &submitted_pr_fragment(),
+            },
+        ),
+        (
+            Write::SubmitPendingPullRequestReview {
                 pull_request: pull_request.clone(),
                 review: TokenNodeId::new("PRR_1".to_owned()),
                 event: SubmitReviewEvent::Comment,
@@ -149,7 +161,7 @@ fn each_recorded_request_passes_the_token_crates_check_for_its_operation() {
             },
         ),
         (
-            Write::DeletePullRequestReview {
+            Write::DeletePendingPullRequestReview {
                 review: TokenNodeId::new("PRR_1".to_owned()),
             },
             DELETED_REVIEW,
@@ -174,15 +186,25 @@ fn each_recorded_request_passes_the_token_crates_check_for_its_operation() {
             write.query(selection).unwrap(),
         )
     });
+    let mut recorded: Vec<String> = Vec::new();
     for path in recordings_in(&crate::testing::recordings()) {
         let recording: Value =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let query = recording["query"].as_str().unwrap();
-        if let Some((_, expected)) = writes
+        // One operation can record two writes, as `addPullRequestReview` starts a Pending review and
+        // submits a new one (#1308): a recording matches when any write of its operation asks it.
+        let same_operation: Vec<_> = writes
             .iter()
-            .find(|(name, _)| path.file_name().is_some_and(|file| file == name.as_str()))
-        {
-            assert_eq!(query, expected);
+            .filter(|(name, _)| path.file_name().is_some_and(|file| file == name.as_str()))
+            .collect();
+        if !same_operation.is_empty() {
+            assert!(
+                same_operation
+                    .iter()
+                    .any(|(_, expected)| query == *expected),
+                "{path:?} was recorded from a query none of its writes asks now"
+            );
+            recorded.push(query.to_owned());
         } else {
             let request = Request {
                 operation: "Recorded",
@@ -194,6 +216,14 @@ fn each_recorded_request_passes_the_token_crates_check_for_its_operation() {
         checked += 1;
     }
     assert!(checked > 0);
+    // Sharing an operation must not let either write's query drift unseen: the corpus holds a
+    // recording of each write listed here.
+    for (name, expected) in &writes {
+        assert!(
+            recorded.iter().any(|query| query == expected),
+            "no recording matches the {name} write listed here"
+        );
+    }
 }
 
 #[test]

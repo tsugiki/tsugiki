@@ -19,7 +19,7 @@ const drawn = (
 ) => {
   const pr = {
     number: 11,
-    view: { state, pending_review, own: false, unsent_submit: null },
+    view: { state, content: {}, pending_review, own: false, unsent_submit: null },
     submitUnsent: undefined,
     noteSubmitUnsent: vi.fn(),
     openThread: vi.fn(),

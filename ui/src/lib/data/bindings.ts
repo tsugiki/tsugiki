@@ -4989,7 +4989,10 @@ start: NewThreadStart | null };
  */
 export type Submission = "submitted" | "pending";
 
-/**  The three choices a Submit sends the user's **Pending review** as (#402). */
+/**
+ *  The three choices a Submit sends a Review as (#402): a Pending review's, or a new Review's at
+ *  once (#1308).
+ */
 export type SubmitEvent = 
 /**  Approve the PR. */
 { kind: "approve" } | 
@@ -5003,8 +5006,11 @@ export type SubmitReviewInput = SubmitReviewInput_Serialize | SubmitReviewInput_
 export type SubmitReviewInput_Deserialize = {
 	repository: RepositoryName,
 	number: number,
-	/**  The node ID of the Pending review the form showed, which the Submit names (#402). */
-	review: string,
+	/**
+	 *  What the Submit acts on: the Pending review the form showed, by its node ID (#402), or a new
+	 *  Review when the form showed none (#1308).
+	 */
+	target: SubmitTarget,
 	event: SubmitEvent,
 	body?: string | null,
 	revision?: UnsentRevision | null,
@@ -5013,12 +5019,25 @@ export type SubmitReviewInput_Deserialize = {
 export type SubmitReviewInput_Serialize = {
 	repository: RepositoryName,
 	number: number,
-	/**  The node ID of the Pending review the form showed, which the Submit names (#402). */
-	review: string,
+	/**
+	 *  What the Submit acts on: the Pending review the form showed, by its node ID (#402), or a new
+	 *  Review when the form showed none (#1308).
+	 */
+	target: SubmitTarget,
 	event: SubmitEvent,
 	body: string | null,
 	revision: UnsentRevision | null,
 };
+
+/**
+ *  What a Submit from the rail's form acts on (#1308): a Pending review it names, or a new Review
+ *  submitted in one write when GitHub reports none open.
+ */
+export type SubmitTarget = 
+/**  The Pending review the form showed, by the node ID Tsugiki read for it (#402). */
+{ kind: "pending"; review: string } | 
+/**  A new Review, created and submitted in one write (#1308). */
+{ kind: "new" };
 
 /**  The local moment the app accepted a write action, carried across the Comment and close steps (#395). */
 export type SubmittedAt = SubmittedAt_Serialize | SubmittedAt_Deserialize;

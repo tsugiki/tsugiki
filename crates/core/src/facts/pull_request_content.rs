@@ -232,7 +232,7 @@ pub enum Side {
 
 /// GitHub's number for a Review, which a link names after `#pullrequestreview-`. The window gets it as a
 /// number, as it gets a comment's.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
 #[serde(transparent)]
 pub struct ReviewId(#[specta(type = specta_typescript::Number)] u64);
 

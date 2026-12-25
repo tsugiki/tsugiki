@@ -649,7 +649,7 @@ fn review_thread_mutations_use_githubs_schema() {
             }),
         ),
         (
-            Write::AddPullRequestReview {
+            Write::StartPendingPullRequestReview {
                 pull_request: pull_request.clone(),
                 commit_oid: None,
             },
@@ -660,7 +660,7 @@ fn review_thread_mutations_use_githubs_schema() {
             serde_json::json!({ "pullRequestId": pull_request }),
         ),
         (
-            Write::AddPullRequestReview {
+            Write::StartPendingPullRequestReview {
                 pull_request: pull_request.clone(),
                 commit_oid: Some("0123456789abcdef0123456789abcdef01234567".to_owned()),
             },
@@ -729,7 +729,7 @@ fn review_thread_mutations_use_githubs_schema() {
 fn delete_review_mutation_uses_githubs_schema() {
     let schema: Value = serde_json::from_str(include_str!("tests/close-schema.json")).unwrap();
     let review = NodeId::new("PRR_1".to_owned());
-    let write = Write::DeletePullRequestReview {
+    let write = Write::DeletePendingPullRequestReview {
         review: review.clone(),
     };
     assert_eq!(write.operation(), "DeletePullRequestReview");
@@ -839,7 +839,7 @@ fn submit_review_mutation_uses_githubs_schema() {
         (SubmitReviewEvent::Approve, "APPROVE"),
         (SubmitReviewEvent::RequestChanges, "REQUEST_CHANGES"),
     ] {
-        let write = Write::SubmitPullRequestReview {
+        let write = Write::SubmitPendingPullRequestReview {
             pull_request: pull_request.clone(),
             review: review.clone(),
             event,
@@ -881,7 +881,7 @@ fn submit_review_mutation_uses_githubs_schema() {
              { pullRequestReview { id state } } }"
         );
     }
-    let bare = Write::SubmitPullRequestReview {
+    let bare = Write::SubmitPendingPullRequestReview {
         pull_request: pull_request.clone(),
         review: review.clone(),
         event: SubmitReviewEvent::Approve,
@@ -911,7 +911,7 @@ fn a_direct_review_mutation_uses_githubs_schema() {
         (SubmitReviewEvent::Approve, "APPROVE"),
         (SubmitReviewEvent::RequestChanges, "REQUEST_CHANGES"),
     ] {
-        let write = Write::AddSubmittedPullRequestReview {
+        let write = Write::AddAndSubmitPullRequestReview {
             pull_request: pull_request.clone(),
             event,
             body: Some("Looks good".to_owned()),
@@ -950,7 +950,7 @@ fn a_direct_review_mutation_uses_githubs_schema() {
              { pullRequestReview { id state } } }"
         );
     }
-    let bare = Write::AddSubmittedPullRequestReview {
+    let bare = Write::AddAndSubmitPullRequestReview {
         pull_request: pull_request.clone(),
         event: SubmitReviewEvent::Approve,
         body: None,

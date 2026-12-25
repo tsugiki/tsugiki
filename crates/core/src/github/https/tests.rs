@@ -129,14 +129,14 @@ fn each_recorded_request_passes_the_token_crates_check_for_its_operation() {
             ADDED_REVIEW_REPLY,
         ),
         (
-            Write::AddPullRequestReview {
+            Write::StartPendingPullRequestReview {
                 pull_request: pull_request.clone(),
                 commit_oid: Some("0123456789abcdef0123456789abcdef01234567".to_owned()),
             },
             STARTED_REVIEW,
         ),
         (
-            Write::AddSubmittedPullRequestReview {
+            Write::AddAndSubmitPullRequestReview {
                 pull_request: pull_request.clone(),
                 event: SubmitReviewEvent::Approve,
                 body: Some(body.clone()),
@@ -148,7 +148,7 @@ fn each_recorded_request_passes_the_token_crates_check_for_its_operation() {
             },
         ),
         (
-            Write::SubmitPullRequestReview {
+            Write::SubmitPendingPullRequestReview {
                 pull_request: pull_request.clone(),
                 review: TokenNodeId::new("PRR_1".to_owned()),
                 event: SubmitReviewEvent::Comment,
@@ -161,7 +161,7 @@ fn each_recorded_request_passes_the_token_crates_check_for_its_operation() {
             },
         ),
         (
-            Write::DeletePullRequestReview {
+            Write::DeletePendingPullRequestReview {
                 review: TokenNodeId::new("PRR_1".to_owned()),
             },
             DELETED_REVIEW,

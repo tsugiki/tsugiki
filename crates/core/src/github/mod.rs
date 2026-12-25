@@ -135,7 +135,7 @@ impl ToItem {
                 pull_request: subject,
                 path,
             },
-            Self::StartReview { commit_oid } => Write::AddPullRequestReview {
+            Self::StartReview { commit_oid } => Write::StartPendingPullRequestReview {
                 pull_request: subject,
                 commit_oid: commit_oid.map(|sha| sha.as_str().to_owned()),
             },
@@ -157,18 +157,18 @@ impl ToItem {
                 review,
                 event,
                 body,
-            } => Write::SubmitPullRequestReview {
+            } => Write::SubmitPendingPullRequestReview {
                 pull_request: subject,
                 review,
                 event: submit_event(event),
                 body,
             },
-            Self::SubmitNewReview { event, body } => Write::AddSubmittedPullRequestReview {
+            Self::SubmitNewReview { event, body } => Write::AddAndSubmitPullRequestReview {
                 pull_request: subject,
                 event: submit_event(event),
                 body,
             },
-            Self::DeleteReview { review } => Write::DeletePullRequestReview { review },
+            Self::DeleteReview { review } => Write::DeletePendingPullRequestReview { review },
             Self::DeleteReviewComment { comment } => {
                 Write::DeletePullRequestReviewComment { comment }
             }

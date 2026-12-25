@@ -1481,8 +1481,9 @@ pub fn record_fixture_discard(github: &GitHub, path: &std::path::Path) -> Result
 ///
 /// # Errors
 ///
-/// Returns an error when the fixture PR has no draft comment in its Pending review (`NotFound`) or no
-/// known Pending review (`Conflict`), or when GitHub or the store fails while editing and saving it.
+/// Returns an error when the fixture PR has no draft comment in its Pending review (`NotFound`), when
+/// the store knows no Pending review for it yet (`Conflict`), or when GitHub or the store fails while
+/// editing and saving it.
 #[cfg(any(test, feature = "testing"))]
 pub fn record_fixture_edit_draft(github: &GitHub, path: &std::path::Path) -> Result<(), Error> {
     const FIXTURE_PR: u32 = 1173;

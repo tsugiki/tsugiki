@@ -966,21 +966,21 @@ export type Check = Check_Serialize | Check_Deserialize;
 
 /**  One check's outcome as GitHub reported it: where it stands and, once finished, how it ended. */
 export type CheckOutcome = 
-/**  A `CheckRun` waiting for a runner. */
+/**  A CheckRun waiting for a runner. */
 "queued" | 
-/**  A `CheckRun` that is running. */
+/**  A CheckRun that is running. */
 "running" | 
-/**  A `CheckRun` waiting on a deployment or another check. */
+/**  A CheckRun waiting on a deployment or another check. */
 "waiting" | 
-/**  A check that GitHub reports as pending, such as a `StatusContext` still being updated. */
+/**  A check that GitHub reports as pending, such as a StatusContext still being updated. */
 "pending" | 
-/**  A `CheckRun` requested from GitHub but not yet queued. */
+/**  A CheckRun requested from GitHub but not yet queued. */
 "requested" | 
-/**  A `StatusContext` GitHub expects but hasn't reported yet. */
+/**  A StatusContext GitHub expects but hasn't reported yet. */
 "expected" | "passed" | "skipped" | "neutral" | "failed" | "timed_out" | "cancelled" | "action_required" | "startup_failure" | 
-/**  A `CheckRun` GitHub marked stale. */
+/**  A CheckRun GitHub marked stale. */
 "stale" | 
-/**  A `StatusContext` GitHub reports as an error. */
+/**  A StatusContext GitHub reports as an error. */
 "error";
 
 /**  One check GitHub reported on a PR's head. */
@@ -990,9 +990,9 @@ export type Check_Deserialize = {
 	outcome: CheckOutcome,
 	/**  The page on GitHub that shows the check's log, when it has one. */
 	details_url?: WebAddress | null,
-	/**  The time a `CheckRun` started, or a `StatusContext` was created. */
+	/**  The time a CheckRun started, or a StatusContext was created. */
 	started_at: string | null,
-	/**  The time a `CheckRun` completed, if it has. */
+	/**  The time a CheckRun completed, if it has. */
 	completed_at: string | null,
 };
 
@@ -1003,9 +1003,9 @@ export type Check_Serialize = {
 	outcome: CheckOutcome,
 	/**  The page on GitHub that shows the check's log, when it has one. */
 	details_url: WebAddress | null,
-	/**  The time a `CheckRun` started, or a `StatusContext` was created. */
+	/**  The time a CheckRun started, or a StatusContext was created. */
 	started_at: string | null,
-	/**  The time a `CheckRun` completed, if it has. */
+	/**  The time a CheckRun completed, if it has. */
 	completed_at: string | null,
 };
 

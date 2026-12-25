@@ -113,7 +113,8 @@ enum AddOutcome {
 ///
 /// Returns an error when the fixture PR can't be read or already has a Pending review (`Conflict`), when
 /// GitHub refuses or loses the write, or when the draft can't be confirmed or cleaned up. A failure
-/// names any draft left behind.
+/// names the draft the check left behind, except the lost-response failures: those name the fixture PR
+/// and what the read-back found, because no draft was recovered.
 pub fn check_write(github: &GitHub) -> Result<(), Error> {
     let repository = RepositoryName::parse(FIXTURE_REPOSITORY)?;
     let before = github.pending_review(&repository, FIXTURE_PR)?;

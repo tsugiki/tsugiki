@@ -48,12 +48,20 @@ fn config() -> [String; 6] {
 /// runs the tests can leave these set, and then `reset --hard` would act on the developer's checkout.
 const ELSEWHERE: [&str; 3] = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"];
 
-/// Runs git in `dir` and gives what it printed. A git that fails ends the test with what it said.
+/// Runs git in `dir` and gives what it printed.
+///
+/// # Panics
+///
+/// Panics if git can't be started or waited on or exits with failure, with what git said.
 pub fn git(dir: &Path, args: &[&str]) -> String {
     git_reading(dir, args, &[])
 }
 
 /// Runs git in `dir` for what it does, as [`git`] does, and leaves what it printed.
+///
+/// # Panics
+///
+/// Panics if git can't be started or waited on or exits with failure, with what git said.
 pub fn run_git(dir: &Path, args: &[&str]) {
     assert_succeeded(args, &ran(dir, args, &[]));
 }
@@ -63,8 +71,8 @@ pub fn run_git(dir: &Path, args: &[&str]) {
 ///
 /// # Panics
 ///
-/// Panics if git can't be started or waited on, exits with failure, doesn't read all of `input`, or
-/// prints output that isn't UTF-8.
+/// Panics if git can't be started or waited on, exits with failure (with what git said), doesn't read
+/// all of `input`, or prints output that isn't UTF-8.
 pub fn git_reading(dir: &Path, args: &[&str], input: &[u8]) -> String {
     let ran = ran(dir, args, input);
     assert_succeeded(args, &ran);

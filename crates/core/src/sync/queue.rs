@@ -732,7 +732,8 @@ impl Syncs {
     ///
     /// Returns a [`StepFailure`] when the current turn's work fails. An opened Issue's tree and a state fill
     /// report only failures that speak for all of GitHub; a saved Filter's search and a queued sync report
-    /// any failure, including one from saving a sync's results.
+    /// any failure, including one from saving a sync's results. One exception: a saved Filter's search's
+    /// save of the pin trees it read is logged and dropped, because the queue drops the search.
     pub fn step(
         &mut self,
         github: &GitHub,

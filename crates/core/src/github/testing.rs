@@ -384,6 +384,10 @@ pub fn issue_node(number: u32) -> Value {
 
 /// A PR's Conversation as `FetchPullRequestContent` answers with it, a body and nothing else, with `changes`
 /// on top.
+///
+/// # Panics
+///
+/// Panics if `changes` isn't a JSON object.
 pub fn pr_content(changes: &Value) -> Value {
     let pull_request = json!({
         "id": "PR_1",

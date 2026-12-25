@@ -193,8 +193,8 @@ pub fn initialized(settings: Value) -> (Server, Receiver<Event>, Fake) {
 ///
 /// # Panics
 ///
-/// Panics if the pipes fail, the initializing thread panics or fails, the client doesn't send `initialize`
-/// then `initialized`, or the server info isn't `None`.
+/// Panics if the pipes fail, the initializing thread panics or fails, the client doesn't send and answer
+/// `initialize` then send `initialized` as the fake expects, connect fails, or the server info isn't `None`.
 pub fn initialized_with(
     settings: Value,
     fallback: Option<Fallback>,

@@ -124,7 +124,8 @@ pub fn moment(text: &str) -> OffsetDateTime {
 ///
 /// # Panics
 ///
-/// Panics if `hours` is too large to form a duration or to subtract from the current time.
+/// Panics if `hours` is too large to form a duration or to subtract from the current time, or if the
+/// result has no whole-second representation.
 pub fn hours_ago(hours: i64) -> OffsetDateTime {
     let at = OffsetDateTime::now_utc() - Duration::hours(hours);
     at.replace_nanosecond(0).unwrap()

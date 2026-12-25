@@ -288,7 +288,7 @@
 </script>
 
 <!-- One row, so the sync words take the room they need and the status gets the rest. -->
-<div class="bar" class:empty={barEmpty} bind:clientHeight={drawn}>
+<div class="bar" class:empty={barEmpty} bind:offsetHeight={drawn}>
   <!-- Always in the page, because screen readers only announce changes in a live region that already
        exists. -->
   <footer role="status" class:offline class:empty={barEmpty}>
@@ -394,6 +394,11 @@
     display: flex;
     flex: none;
     border-top: 1px solid var(--border);
+  }
+
+  /* Explicit, not left to the `.empty` below winning by order alone. */
+  .bar.empty {
+    border-top: none;
   }
 
   footer {

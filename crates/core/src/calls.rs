@@ -204,6 +204,10 @@ impl Calls {
 
     /// The rows of a view of `repository`'s Workbench, with what its Sidebar shows, in the order
     /// `machine.toml` keeps for the list (#592).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store can't read `repository`'s work facts.
     pub fn workbench(
         &self,
         repository: RepositoryName,
@@ -224,6 +228,10 @@ impl Calls {
 
     /// Page `page` of `repository`'s Inbox, as of now, narrowed by the forms the cache reads in `search`
     /// (#464).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store can't read `repository`'s Inbox.
     pub fn inbox(
         &self,
         repository: RepositoryName,
@@ -243,6 +251,10 @@ impl Calls {
     }
 
     /// Page `page` of `repository`'s Action history, newest first (#1172).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store can't read `repository`'s action history.
     pub fn action_history(
         &self,
         repository: &RepositoryName,
@@ -254,6 +266,11 @@ impl Calls {
     /// Sends the Inbox's search box text `text` to GitHub, which answers which results it finds and how many,
     /// ahead of the sync's next step (#465). The `changed` event follows the answer, and the Inbox then reads
     /// the rows it listed. Returns why a search failed (#1109). A blank text sends nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when Tsugiki isn't connected or has no token, when GitHub can't answer the
+    /// search or refuses it, or when the store can't save the answer.
     pub fn search_inbox(&self, repository: RepositoryName, text: &str) -> Result<(), Error> {
         let text = text.trim();
         if text.is_empty() {
@@ -268,6 +285,10 @@ impl Calls {
     /// the placeholders' places. Answers the numbers the core handled, so the window asks again for the rest.
     /// A number the core handled is asked for once, and one it couldn't handle comes back for a later ask.
     /// Placeholders the user never scrolled to cost no request.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when Tsugiki isn't connected (`Offline`).
     pub fn fill_inbox_placeholders(
         &self,
         repository: RepositoryName,
@@ -284,6 +305,13 @@ impl Calls {
     /// Workbench, and starts its first whole search at once, ahead of the sync's next step (#471). A name the
     /// Repository's Filters already use is refused. The dialog opens `query` with Tsugiki's additions spelled
     /// out, and what the user confirms there is what's saved.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the settings owner has stopped or started without folders, when either
+    /// file can't be read or parsed, when `machine.toml`'s `settings_path` starts with `~`, when
+    /// `settings.toml` doesn't hold `repository` or names it twice, when two of its Filters search
+    /// alike, when `name` or `query` is already used there, or when saving `settings.toml` fails.
     pub fn save_filter(
         &self,
         repository: RepositoryName,
@@ -305,6 +333,10 @@ impl Calls {
     }
 
     /// The Issue view of Issue `number`, or nothing if Tsugiki doesn't hold it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store can't read the Issue or its tree.
     pub fn issue(
         &self,
         repository: RepositoryName,
@@ -323,6 +355,10 @@ impl Calls {
     }
 
     /// The PR view of PR `number`, or nothing if Tsugiki doesn't hold it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store can't read the PR or its tree.
     pub fn pull_request(
         &self,
         repository: RepositoryName,
@@ -334,6 +370,10 @@ impl Calls {
     /// The state of `repository`, open or not, which each write control reads: why Tsugiki can't write
     /// there, if it can't, and whether GitHub can be reached (#398). It can't when the user chose Read-only
     /// for it in the settings, or the store marks it as one the token can't write to (#914).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store can't read whether the token can write to `repository`.
     pub fn repository_state(&self, repository: &RepositoryName) -> Result<RepositoryState, Error> {
         let reasons = read_only_reasons(&self.repository(repository.clone()), &self.reader)?;
         let connection = if self.shown.read(|shown| shown.account.is_offline()) {
@@ -346,11 +386,19 @@ impl Calls {
 
     /// The last sync of `repository`, open or not, and its open Issues and PRs as GitHub last counted them,
     /// which its page in Settings shows (#534).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store can't read `repository`'s last sync.
     pub fn repository_sync(&self, repository: &RepositoryName) -> Result<RepositorySync, Error> {
         self.reader.repository_sync(repository)
     }
 
     /// The Issues and PRs of `repository` that quick open finds for what the user `typed`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store can't read `repository`'s titled items.
     pub fn quick_open(
         &self,
         repository: &RepositoryName,
@@ -388,6 +436,10 @@ impl Calls {
     /// minute while the user can see it, and the Mirror worker fetches its head first if it lacks it. It
     /// waits for one git, which says whether the mirror holds the head. The Conversation is read even when
     /// the mirrors' folder can't be found. Its Last seen stays.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when Tsugiki's folders can't be found or when the store can't read the PR.
     pub fn open_pull_request(&self, repository: &RepositoryName, number: u32) -> Result<(), Error> {
         self.pull_request_work()
             .open_pull_request(repository, number)
@@ -395,6 +447,13 @@ impl Calls {
 
     /// What PR `number`'s Files tab shows, or nothing if Tsugiki doesn't hold it, once the job that brings
     /// what the read found missing is queued. A diff that isn't on show waits on git, and never on GitHub.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when Tsugiki's folders can't be found, when the store can't read the PR, its
+    /// Viewed state, its Unsent text or its Pending review, when the Repository isn't listed in the
+    /// settings or the mirror lacks the PR's target branch (`NotFound`), when GitHub named no head
+    /// (`NotFound`), or when the diff can't be read from the mirror.
     pub fn pr_files(
         &self,
         repository: &RepositoryName,
@@ -411,11 +470,21 @@ impl Calls {
     }
 
     /// Rows `rows` of the diff `of` names.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when Tsugiki's folders can't be found, when the store can't read the PR,
+    /// when Tsugiki doesn't hold the PR (`NotFound`), or when the diff can't be read from the mirror.
     pub fn pr_rows(&self, of: &DiffOf, rows: Range<u32>) -> Result<Vec<DiffRow>, Error> {
         self.sources()?.rows(of, rows)
     }
 
     /// The spans of rows `rows` of the diff `of` names, but those of the files `collapsed` names.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when Tsugiki's folders can't be found, when the store can't read the PR,
+    /// when Tsugiki doesn't hold the PR (`NotFound`), or when the diff can't be read from the mirror.
     pub fn pr_spans(
         &self,
         of: &DiffOf,
@@ -426,11 +495,21 @@ impl Calls {
     }
 
     /// Where the code of the diff `of` names holds `query`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when Tsugiki's folders can't be found, when the store can't read the PR,
+    /// when Tsugiki doesn't hold the PR (`NotFound`), or when the diff can't be read from the mirror.
     pub fn pr_find(&self, of: &DiffOf, query: &str) -> Result<Found, Error> {
         self.sources()?.find(of, query)
     }
 
     /// Lines `lines` of file `file` of the diff `of` names, at its head.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when Tsugiki's folders can't be found, when the store can't read the PR,
+    /// when Tsugiki doesn't hold the PR (`NotFound`), or when the diff can't be read from the mirror.
     pub fn pr_lines(
         &self,
         of: &DiffOf,
@@ -441,12 +520,24 @@ impl Calls {
     }
 
     /// The row of the diff `of` names that shows `line`, or else the line at the head.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when Tsugiki's folders can't be found, when the store can't read the PR,
+    /// when Tsugiki doesn't hold the PR (`NotFound`), or when the diff can't be read from the mirror.
     pub fn pr_row(&self, of: &DiffOf, line: &FileLine) -> Result<Option<LineInDiff>, Error> {
         self.sources()?.row(of, line)
     }
 
     /// Where `lookup`'s word is defined. `hearing` holds the listeners to what the lookup waits for, and to
     /// how the index of a server that answers while it builds it goes.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the language servers' thread has stopped, when the Lookup checkout isn't at
+    /// the lookup's commits or can't be turned into a URI, or when the server can't start or exits without
+    /// a recorded problem. A server that is stopped or has another problem answers [`Answer::Problem`]
+    /// instead.
     pub fn look_up(
         &self,
         lookup: Lookup,
@@ -472,6 +563,11 @@ impl Calls {
     }
 
     /// The lines `wanted` names of a hit's file, from `repository`'s Mirror.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when Tsugiki's folders can't be found, when `wanted` names an outside file no
+    /// server named, or when the file can't be read from the Mirror at the hit's commit or from disk.
     pub fn definition_code(
         &self,
         repository: &RepositoryName,
@@ -481,6 +577,12 @@ impl Calls {
     }
 
     /// The spans of the lines [`Calls::definition_code`] reads.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when Tsugiki's folders can't be found, when `wanted` names an outside file no
+    /// server named, or when the file can't be read from the Mirror at the hit's commit or from
+    /// disk, as [`Calls::definition_code`] does.
     pub fn definition_spans(
         &self,
         repository: &RepositoryName,
@@ -501,6 +603,11 @@ impl Calls {
 
     /// The log that language server `server` writes for `repository`, which lives beside its Lookup
     /// checkout, once the server has written one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when Tsugiki's folders can't be found, or when `server` has written no log for
+    /// `repository` yet (`NotFound`).
     pub fn server_log(
         &self,
         repository: &RepositoryName,
@@ -518,11 +625,24 @@ impl Calls {
     }
 
     /// Reads both settings files again, and answers with the settings in force.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the settings owner has stopped or started without folders.
     pub fn reread_settings(&self) -> Result<LoadedSettings, Error> {
         self.in_force(self.settings.reread())
     }
 
     /// Saves what Settings' Apply changed, and answers with the settings in force after.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the settings owner has stopped or started without folders, when a
+    /// change needs a file that can't be read or parsed, when a Theme pick names `system`, `light`
+    /// or `dark`, when saving `settings.toml` finds `settings_path` starting with `~`, when a save
+    /// that merges general settings finds an `[appearance]` or `[diff]` value Tsugiki can't read,
+    /// when a Repository edit names one not held or conflicts with the file, or when saving a file
+    /// fails.
     pub fn apply_settings(&self, changes: SettingsChanges) -> Result<LoadedSettings, Error> {
         self.in_force(self.settings.apply(changes))
     }
@@ -536,6 +656,11 @@ impl Calls {
 
     /// Saves or clears a composer's Unsent text straight on the Store thread, bypassing the session thread
     /// (#394).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `revision` isn't positive (`QueryRefused`), or when the store has
+    /// stopped or can't save the text.
     pub fn save_unsent_text(
         &self,
         key: UnsentKey,
@@ -553,6 +678,14 @@ impl Calls {
 
     /// Posts a Conversation comment (with optional follow-up close for Comment and close) and waits until
     /// the Store has kept GitHub's answer.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the body is empty or over GitHub's 262,144-byte limit, when `revision`
+    /// isn't positive (`QueryRefused`), when a follow-up close is refused (`Conflict`,
+    /// `QueryRefused`), when Tsugiki isn't connected or has no token, when the Repository is
+    /// Read-only or the item hasn't been read, when GitHub refuses the write or its outcome is
+    /// unknown, or when the store can't save the comment or its check.
     pub fn post_comment(
         &self,
         item: (RepositoryName, u32),
@@ -571,6 +704,14 @@ impl Calls {
     }
 
     /// Sends a new review thread at `target` and waits until the Store has kept GitHub's answer (#400).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the body is empty or over GitHub's 262,144-byte limit, when `revision`
+    /// isn't positive (`QueryRefused`), when `target` can't anchor a thread (`QueryRefused`), when
+    /// its line moved or can't be checked (`Conflict`), when Tsugiki isn't connected or has no
+    /// token, when the Repository is Read-only or the PR hasn't been read, when GitHub refuses the
+    /// write or its outcome is unknown, or when the store can't save it.
     pub fn post_review_thread(
         &self,
         item: (RepositoryName, u32),
@@ -593,6 +734,14 @@ impl Calls {
     }
 
     /// Replies in review thread `thread` and waits until the Store has kept GitHub's answer (#400).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the body is empty or over GitHub's 262,144-byte limit, when `revision`
+    /// isn't positive (`QueryRefused`), when the store doesn't hold `thread` (`Conflict`), when a
+    /// Pending review can't be found, started or confirmed, when Tsugiki isn't connected or has no
+    /// token, when the Repository is Read-only or the PR hasn't been read, when GitHub refuses the
+    /// write or its outcome is unknown, or when the store can't read or save it.
     pub fn reply_to_review_thread(
         &self,
         item: (RepositoryName, u32),
@@ -609,6 +758,16 @@ impl Calls {
     /// kept GitHub's answer: the Pending review `target` names (#402), or a new Review when GitHub
     /// reports none open (#1308). `revision` is the summary's Unsent revision, or nothing when no
     /// summary was sent.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when a summary is over GitHub's 262,144-byte limit, when `target` is new
+    /// and an event other than Approve has no summary or a blank one, when `revision` isn't positive
+    /// (`QueryRefused`), when the store's Pending review differs from `target` or a new Review can't
+    /// be based on the stored read (`Conflict`), when Tsugiki isn't connected or has no token, when
+    /// the Repository is Read-only or the PR hasn't been read, when GitHub refuses the write, when
+    /// its outcome is unknown or it no longer holds the review (`NotFound`), or when the store
+    /// can't read or save it.
     pub fn submit_review(
         &self,
         item: (RepositoryName, u32),
@@ -649,6 +808,13 @@ impl Calls {
 
     /// Discards the Pending review `review` the user saw on PR `item`, and waits until the Store has kept
     /// GitHub's answer (#416).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when Tsugiki isn't connected or has no token, when the Repository is
+    /// Read-only or the PR hasn't been read, when the store's Pending review differs from `review`
+    /// (`Conflict`), when GitHub refuses the delete or its outcome is unknown, or when the store
+    /// can't read or save it.
     pub fn discard_review(
         &self,
         item: (RepositoryName, u32),
@@ -660,6 +826,11 @@ impl Calls {
     }
 
     /// Keeps the deleted draft's body before Undo checks its placement or sends the replacement.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or can't write the text, or when the original
+    /// place already holds Unsent text or an uncertain check (`Conflict`).
     pub fn restore_draft_text(
         &self,
         key: UnsentKey,
@@ -669,6 +840,13 @@ impl Calls {
     }
 
     /// Deletes the displayed draft and returns once its absence is confirmed and saved.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when Tsugiki isn't connected or has no token, when the Repository is
+    /// Read-only or the PR hasn't been read, when the store doesn't hold the draft or its body
+    /// changed (`Conflict`), when GitHub refuses the read or delete or its outcome is unknown, or
+    /// when the store can't read or save it.
     pub fn delete_review_comment(
         &self,
         item: (RepositoryName, u32),
@@ -684,6 +862,14 @@ impl Calls {
 
     /// Edits draft comment `draft` from `original_body` to `body`, and waits until the Store has kept
     /// GitHub's answer (#417).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the body is empty or over GitHub's 262,144-byte limit, when `revision`
+    /// isn't positive (`QueryRefused`), when the store doesn't hold the pending draft or it changed
+    /// (`Conflict`), when GitHub no longer holds it (`NotFound`), when Tsugiki isn't connected or
+    /// has no token, when the Repository is Read-only or the PR hasn't been read, when GitHub
+    /// refuses the write or its outcome is unknown, or when the store can't read or save it.
     pub fn update_review_comment(
         &self,
         item: (RepositoryName, u32),
@@ -706,6 +892,13 @@ impl Calls {
     }
 
     /// Closes an Issue or PR and waits until the Store has kept GitHub's answer.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when Tsugiki isn't connected or has no token, when the Repository is
+    /// Read-only or the item hasn't been read, when the item is already closed or its duplicate
+    /// target is invalid (`Conflict`, `QueryRefused`), when GitHub refuses the close or its
+    /// outcome is unknown, or when the store can't read or save it.
     pub fn close_on_github(
         &self,
         item: (RepositoryName, u32),
@@ -724,6 +917,13 @@ impl Calls {
 
     /// Resolves or unresolves review thread `thread` of PR `number`, and waits until the Store has kept
     /// GitHub's answer (#399).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when Tsugiki isn't connected or has no token, when the Repository is
+    /// Read-only or the PR hasn't been read, when the store doesn't hold the thread (`Conflict`),
+    /// when GitHub refuses the change or its outcome is unknown, or when the store can't read or
+    /// save it.
     pub fn set_thread_resolution(
         &self,
         item: (RepositoryName, u32),
@@ -736,6 +936,13 @@ impl Calls {
 
     /// Marks file `path` of PR `number` Viewed, or takes the mark off, and waits until the Store has kept
     /// GitHub's answer (#583).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when Tsugiki isn't connected or has no token, when the Repository is
+    /// Read-only or the PR hasn't been read, when the store holds no Viewed snapshot for the file
+    /// or head, or no longer keeps it (`Conflict`), when GitHub refuses the change or its outcome
+    /// is unknown, or when the store can't read or save it.
     pub fn set_file_viewed(
         &self,
         item: (RepositoryName, u32),
@@ -859,6 +1066,11 @@ impl Calls {
     }
 
     /// Turns "Show muted" on the Inbox of `repository` to `show` (#825), once the store has kept it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when Tsugiki isn't connected (`Offline`), or when the store has stopped or
+    /// can't save the choice.
     pub fn switch_show_muted(
         &self,
         repository: RepositoryName,
@@ -868,6 +1080,11 @@ impl Calls {
     }
 
     /// Undoes the last successful Archive or Mute in `repository`, if one is held (#1071).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when Tsugiki isn't connected (`Offline`), or when the store has stopped or
+    /// can't undo the held entry.
     pub fn undo(
         &self,
         repository: RepositoryName,
@@ -878,12 +1095,22 @@ impl Calls {
 
     /// Says the Repository the user typed is one Tsugiki has, or else asks GitHub what adding it would load,
     /// and waits for its answer.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the session isn't connected or has no token, or when GitHub's check of
+    /// `typed` fails (`NotFound` when GitHub has no such Repository or the token can't see it).
     pub fn check_repository(&self, typed: RepositoryName) -> Result<NameCheck, Error> {
         (self.settings).check_name(typed, &mut |name| self.fetching.check(name))
     }
 
     /// Asks GitHub what the Mirror of `repository` takes, with the check Add repository makes, and waits for
     /// its answer.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the session isn't connected or has no token, or when GitHub's check of
+    /// `repository` fails (`NotFound` when GitHub has no such Repository or the token can't see it).
     pub fn mirror_cost(&self, repository: RepositoryName) -> Result<MirrorCost, Error> {
         Ok(self.fetching.check(repository)?.mirror)
     }
@@ -891,6 +1118,12 @@ impl Calls {
     /// Adds `repository` with its settings, its choice of Read-only among them (#915), starts its first sync
     /// (ADR 0015) and its Mirror's clone with its objects from `source`, and says what the window opens on
     /// now.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the settings owner has stopped or started without folders, when either
+    /// file can't be read or parsed, when `machine.toml`'s `settings_path` starts with `~`, or when
+    /// saving either file fails.
     pub fn add_repository(
         &self,
         repository: RepositorySettings,
@@ -905,6 +1138,12 @@ impl Calls {
     /// Makes `repository` the open one, and hands it to the session and the Mirror worker. It hands the
     /// worker no answer of where its objects come from: it has each one saved at launch, and each the user
     /// gave since, which `machine.toml` may have failed to keep.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the settings owner has stopped or started without folders, when the
+    /// settings don't hold `repository`, when `machine.toml` can't be read or parsed, or when saving
+    /// it fails.
     pub fn open_repository(&self, repository: RepositoryName) -> Result<Home, Error> {
         let view = self.settings.open_repository(repository)?;
         self.fetching.clear_undo();
@@ -923,6 +1162,11 @@ impl Calls {
     /// Starts `repository`'s clone ahead of the others, with its objects from `source`, and saves the answer
     /// in `machine.toml`. The clone goes ahead even if `machine.toml` can't keep it: the next launch asks
     /// again.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the settings owner has stopped or started without folders, when
+    /// `machine.toml` can't be read or parsed, or when saving it fails.
     pub fn choose_mirror_source(
         &self,
         repository: RepositoryName,
@@ -941,6 +1185,10 @@ impl Calls {
 
     /// What each Repository the settings list has on this machine, in their order, for Settings ›
     /// Repositories (#533). It measures each Mirror on the disk, so the window asks off its own thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when Tsugiki can't find its folders.
     pub fn on_this_machine(&self) -> Result<Vec<OnThisMachine>, Error> {
         Ok(on_this_machine(&self.settings.view(), self.folders()?))
     }

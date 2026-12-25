@@ -82,6 +82,11 @@ impl WritableRepository {
     /// `clippy.toml` refuses a call to this outside `session::write`, which works out the reasons from the
     /// settings in force and the store on each write, so a mark that changed since a control showed Send
     /// counts. A test of what a write does once it may go calls it too, and says so.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Unwritable::ReadOnly`] with the first reason in [`RepositoryState`]'s order when any reason
+    /// holds the Repository Read-only, or [`Unwritable::Unread`] when no reason does and `subject` is `None`.
     pub fn new(
         repository: RepositoryName,
         subject: Option<NodeId>,

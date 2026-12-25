@@ -253,6 +253,10 @@ impl TextSearch {
     /// Searches `repository`'s open PR, whose diff runs between the ends `at`, for `query`, in place of the
     /// query running, and gives the number the state answers it with. A query that can't run returns why,
     /// and the one running goes on.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BadQuery`] when `query` has no text or its regex doesn't parse.
     pub fn search(
         &self,
         repository: RepositoryName,
@@ -430,6 +434,11 @@ impl Owner {
 /// Searches `checkout` for `query` at once, on the threads a query runs on, and gives the files that hold a
 /// match by path, and how the search ended. The window's queries go through a [`TextSearch`]; this serves
 /// a benchmark.
+///
+/// # Errors
+///
+/// Returns an internal error when `query` can't run, or when the search can't list or read the checkout's
+/// files.
 pub fn search_checkout(
     checkout: &LookupCheckout,
     query: &Query,

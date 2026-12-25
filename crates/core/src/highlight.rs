@@ -323,6 +323,10 @@ impl Parsed {
 
     /// Parses as `parse` does, unless `stop` says to stop. It asks every hundred or so steps of the
     /// parse, and before each piece of code inside the file.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Stopped`] when `stop` returns `true` before parsing finishes.
     pub fn parse_unless(
         language: Language,
         source: String,

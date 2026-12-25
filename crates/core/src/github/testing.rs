@@ -138,6 +138,10 @@ pub struct WrittenThread<'a> {
 }
 
 /// A review thread as a write's selections return it, with `subject`'s fields merged in.
+///
+/// # Panics
+///
+/// Panics if `subject` isn't a JSON object.
 pub fn written_thread(thread: WrittenThread<'_>) -> Value {
     let WrittenThread {
         id,
@@ -198,6 +202,10 @@ pub const COMMENT_ID: Selection<'static> = Selection {
 };
 
 /// GitHub's reply with `status` and `body`, and no time or reset.
+///
+/// # Errors
+///
+/// Returns `Ok`.
 pub fn replied(status: u16, body: &str) -> Result<Reply, Unreachable> {
     Ok(Reply {
         status,
@@ -208,18 +216,31 @@ pub fn replied(status: u16, body: &str) -> Result<Reply, Unreachable> {
     })
 }
 
+/// GitHub's successful reply with `body`.
+///
+/// # Errors
+///
+/// Returns `Ok`.
 pub fn reply_ok(body: &str) -> Result<Reply, Unreachable> {
     replied(200, body)
 }
 
 /// GitHub's answer whose data holds the fields of `data`, a JSON object, and `rate`, a points field such as
 /// [`RATE_LIMIT`].
+///
+/// # Errors
+///
+/// Returns `Ok`.
 pub fn answer(data: Value, rate: &str) -> Result<Reply, Unreachable> {
     reply_ok(&with_points(data, rate).to_string())
 }
 
 /// GitHub's answer to one page of a PR's review threads as review read-back asks for it, with `previous`
 /// as the cursor for earlier pages when there is one.
+///
+/// # Errors
+///
+/// Returns `Ok`.
 pub fn read_back_threads_page(
     nodes: &[Value],
     previous: Option<&str>,
@@ -243,12 +264,20 @@ pub fn read_back_threads_page(
 
 /// GitHub's answer whose data holds the fields of `data` and [`RATE_LIMIT`], and that says the thing at
 /// `path` in it doesn't exist, as GitHub says of a number that names nothing.
+///
+/// # Errors
+///
+/// Returns `Ok`.
 pub fn not_found(data: Value, path: Value) -> Result<Reply, Unreachable> {
     erring(data, ("NOT_FOUND", "gone"), path)
 }
 
 /// GitHub's answer whose data holds the fields of `data` and [`RATE_LIMIT`], with an error of `kind` and
 /// `message` for the thing at `path` in it.
+///
+/// # Errors
+///
+/// Returns `Ok`.
 pub fn erring(
     data: Value,
     (kind, message): (&str, &str),
@@ -270,6 +299,10 @@ pub fn page_info(next: Option<&str>) -> Value {
 }
 
 /// A page of the search for the user's work, which found the PRs `ids`.
+///
+/// # Errors
+///
+/// Returns `Ok`.
 pub fn search_page(ids: &[&str], next: Option<&str>, rate: &str) -> Result<Reply, Unreachable> {
     let nodes: Vec<Value> = ids.iter().map(|id| json!({ "id": id })).collect();
     answer(
@@ -279,6 +312,10 @@ pub fn search_page(ids: &[&str], next: Option<&str>, rate: &str) -> Result<Reply
 }
 
 /// A page of a Filter's search, which found `nodes` of `total` items.
+///
+/// # Errors
+///
+/// Returns `Ok`.
 pub fn filter_page(
     total: usize,
     nodes: &[Value],
@@ -290,6 +327,10 @@ pub fn filter_page(
 }
 
 /// GitHub's answer to a fetch of `nodes` by their ids.
+///
+/// # Errors
+///
+/// Returns `Ok`.
 pub fn fetched_nodes(nodes: &[Value], rate: &str) -> Result<Reply, Unreachable> {
     answer(json!({ "nodes": nodes }), rate)
 }
@@ -343,6 +384,10 @@ pub fn issue_node(number: u32) -> Value {
 
 /// A PR's Conversation as `FetchPullRequestContent` answers with it, a body and nothing else, with `changes`
 /// on top.
+///
+/// # Panics
+///
+/// Panics if `changes` isn't a JSON object.
 pub fn pr_content(changes: &Value) -> Value {
     let pull_request = json!({
         "id": "PR_1",
@@ -358,6 +403,10 @@ pub fn pr_content(changes: &Value) -> Value {
 }
 
 /// A Viewed snapshot at `head` with `files`, each a path and its state (#582).
+///
+/// # Panics
+///
+/// Panics if `head` isn't a commit SHA of 7 to 40 hex digits.
 pub fn viewed_snapshot(head: &str, files: &[(&str, Viewed)]) -> ViewedSnapshot {
     ViewedSnapshot {
         head: CommitSha::parse(head).unwrap(),
@@ -370,6 +419,10 @@ pub fn viewed_snapshot(head: &str, files: &[(&str, Viewed)]) -> ViewedSnapshot {
 
 /// GitHub's answer to a read of PR `number`'s files at `head`, with `nodes` and the cursor `next` of the
 /// page after it (#582).
+///
+/// # Errors
+///
+/// Returns `Ok`.
 pub fn files_page(
     head: &str,
     nodes: Value,
@@ -387,6 +440,10 @@ pub fn files_page(
 
 /// GitHub's answer to `FetchPullRequestContent` for a PR at `head` whose first files page holds `files`,
 /// each a path and its `viewerViewedState`, and whose next files page has the cursor `next` (#582).
+///
+/// # Errors
+///
+/// Returns `Ok`.
 pub fn viewed_conversation(
     head: &str,
     files: &[(&str, &str)],
@@ -406,6 +463,10 @@ pub fn viewed_conversation(
 }
 
 /// GitHub's answer to a files read when the PR is missing.
+///
+/// # Errors
+///
+/// Returns `Ok`.
 pub fn pull_request_missing() -> Result<Reply, Unreachable> {
     not_found(
         json!({ "repository": { "pullRequest": Value::Null } }),
@@ -415,6 +476,10 @@ pub fn pull_request_missing() -> Result<Reply, Unreachable> {
 
 /// GitHub's answer to a question about one PR, such as `FetchPullRequestContent`, with the PR
 /// `pull_request`.
+///
+/// # Errors
+///
+/// Returns `Ok`.
 pub fn pull_request_answer(pull_request: Value, rate: &str) -> Result<Reply, Unreachable> {
     answer(
         json!({ "repository": { "pullRequest": pull_request } }),
@@ -424,18 +489,30 @@ pub fn pull_request_answer(pull_request: Value, rate: &str) -> Result<Reply, Unr
 
 /// GitHub's answer to `FetchItem`, which found `item` under the number asked, Issue or PR, in the Repository
 /// that GitHub now names `asked`.
+///
+/// # Errors
+///
+/// Returns `Ok`.
 pub fn item_answer(asked: &RepositoryName, item: Value) -> Result<Reply, Unreachable> {
     answer(item_data(asked, item), RATE_LIMIT)
 }
 
 /// GitHub's answer to `FetchItems`, which found `items` under each number and names the Repository `asked`
 /// (#466). A `Value::Null` names a number GitHub has nothing under.
+///
+/// # Errors
+///
+/// Returns `Ok`.
 pub fn items_answer(asked: &RepositoryName, items: &[(u32, Value)]) -> Result<Reply, Unreachable> {
     answer(items_data(asked, items), RATE_LIMIT)
 }
 
 /// GitHub's answer to `FetchItems` that refuses number `number` alone (#466), and finds nothing under the
 /// others.
+///
+/// # Errors
+///
+/// Returns `Ok`.
 pub fn items_refused(asked: &RepositoryName, number: u32) -> Result<Reply, Unreachable> {
     erring(
         items_data(asked, &[(number, Value::Null)]),
@@ -476,6 +553,10 @@ pub fn pr_item(number: u32) -> Value {
 }
 
 /// GitHub's answer to `FetchItem` for a number that names nothing.
+///
+/// # Errors
+///
+/// Returns `Ok`.
 pub fn item_missing() -> Result<Reply, Unreachable> {
     not_found(
         item_data(&crate::testing::cpython(), Value::Null),
@@ -485,6 +566,10 @@ pub fn item_missing() -> Result<Reply, Unreachable> {
 
 /// GitHub's answer to `FetchItem` when it refuses the item alone, as for a token that may see the
 /// Repository and not the item.
+///
+/// # Errors
+///
+/// Returns `Ok`.
 pub fn item_refused() -> Result<Reply, Unreachable> {
     erring(
         item_data(&crate::testing::cpython(), Value::Null),
@@ -505,6 +590,10 @@ fn changed(mut node: Value, changes: &Value) -> Value {
 }
 
 /// `reply`, which GitHub dated `date`.
+///
+/// # Errors
+///
+/// Returns `Err` when `reply` is `Err`, with its error unchanged.
 pub fn dated(
     reply: Result<Reply, Unreachable>,
     date: OffsetDateTime,
@@ -516,6 +605,10 @@ pub fn dated(
 }
 
 /// GitHub's answer that `login` is signed in.
+///
+/// # Errors
+///
+/// Returns `Ok`.
 pub fn signed_in_as(login: &str) -> Result<Reply, Unreachable> {
     reply_ok(&format!(r#"{{"data":{{"viewer":{{"login":"{login}"}}}}}}"#))
 }
@@ -536,10 +629,20 @@ pub const SIGNED_IN: TokenFrom = gh_alone(signed_in_gh);
 /// A machine with no `GH_TOKEN` and a fine-grained token.
 pub const FINE_GRAINED: TokenFrom = gh_alone(fine_grained_gh);
 
+/// A signed-in token read from the canned [`SIGNED_IN`] fixture.
+///
+/// # Panics
+///
+/// Panics if the canned token can't be read.
 pub fn token() -> Token {
     crate::token::read_token(SIGNED_IN).unwrap()
 }
 
+/// A fine-grained token read from the canned [`FINE_GRAINED`] fixture.
+///
+/// # Panics
+///
+/// Panics if the canned token can't be read.
 pub fn fine_grained_token() -> Token {
     crate::token::read_token(FINE_GRAINED).unwrap()
 }

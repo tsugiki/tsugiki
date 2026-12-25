@@ -1019,6 +1019,11 @@ fn refused(why: Unwritable, repository: &RepositoryName, number: u32) -> Error {
 }
 
 /// Records a comment through the live write path on the repository's dedicated fixture PR.
+///
+/// # Errors
+///
+/// Returns an error when GitHub or the store fails while the comment is read, posted or saved on the
+/// fixture PR.
 #[cfg(any(test, feature = "testing"))]
 pub fn record_fixture_comment(github: &GitHub, path: &std::path::Path) -> Result<(), Error> {
     const FIXTURE_PR: u32 = 1173;
@@ -1068,6 +1073,11 @@ pub fn record_fixture_comment(github: &GitHub, path: &std::path::Path) -> Result
 
 /// Records both review thread mutations through the live write path on the repository's dedicated fixture
 /// PR, one after the other, and returns the thread to its starting resolution once both succeed.
+///
+/// # Errors
+///
+/// Returns an error when the fixture PR has no review thread the user may change (`Conflict`), or when
+/// GitHub or the store fails while resolving or unresolving it and saving the result.
 #[cfg(any(test, feature = "testing"))]
 pub fn record_fixture_thread_resolution(
     github: &GitHub,
@@ -1130,6 +1140,11 @@ pub fn record_fixture_thread_resolution(
 }
 
 /// Records a new review thread through the live write path on the repository's dedicated fixture PR.
+///
+/// # Errors
+///
+/// Returns an error when GitHub or the store fails while reading, creating or saving the thread on the
+/// fixture PR, or when GitHub refuses the write.
 #[cfg(any(test, feature = "testing"))]
 pub fn record_fixture_review_thread(
     github: &GitHub,
@@ -1184,6 +1199,11 @@ pub fn record_fixture_review_thread(
 }
 
 /// Records a reply to the fixture PR's first review thread through the live write path.
+///
+/// # Errors
+///
+/// Returns an error when the fixture PR has no review thread (`Conflict`), when no pending review exists
+/// and one can't be started or saved, or when GitHub or the store fails while replying and saving.
 #[cfg(any(test, feature = "testing"))]
 pub fn record_fixture_review_reply(
     github: &GitHub,
@@ -1267,6 +1287,11 @@ pub fn record_fixture_review_reply(
 
 /// Records both file Viewed mutations through the live write path on the repository's dedicated fixture PR,
 /// one after the other, leaving the fixture file's Viewed state as it started.
+///
+/// # Errors
+///
+/// Returns an error when the fixture PR has no complete Viewed snapshot or no file whose Viewed mark
+/// can be restored (`Conflict`), or when GitHub or the store fails while toggling it and saving.
 #[cfg(any(test, feature = "testing"))]
 pub fn record_fixture_file_viewed(github: &GitHub, path: &std::path::Path) -> Result<(), Error> {
     const FIXTURE_PR: u32 = 1173;
@@ -1344,6 +1369,11 @@ pub fn record_fixture_file_viewed(github: &GitHub, path: &std::path::Path) -> Re
 /// three choices one after the other needs a fresh Pending review for each, so the maintainer
 /// discards the submitted review's drafts on github.com between runs, or starts a new one with a
 /// thread write.
+///
+/// # Errors
+///
+/// Returns an error when the fixture PR has no known Pending review to submit (`Conflict`), or when
+/// GitHub or the store fails while submitting it or saving the result.
 #[cfg(any(test, feature = "testing"))]
 pub fn record_fixture_submit(
     github: &GitHub,
@@ -1403,6 +1433,11 @@ pub fn record_fixture_submit(
 
 /// Records a Discard of the fixture PR's Pending review through the live write path (#416). The
 /// maintainer starts a Pending review on github.com first, as `record-submit-review` needs.
+///
+/// # Errors
+///
+/// Returns an error when the fixture PR has no known Pending review to discard (`Conflict`), or when
+/// GitHub or the store fails while discarding it or saving the result.
 #[cfg(any(test, feature = "testing"))]
 pub fn record_fixture_discard(github: &GitHub, path: &std::path::Path) -> Result<(), Error> {
     const FIXTURE_PR: u32 = 1173;
@@ -1443,6 +1478,12 @@ pub fn record_fixture_discard(github: &GitHub, path: &std::path::Path) -> Result
 
 /// Records an edit of a draft in the fixture PR's Pending review through the live write path (#417). The
 /// maintainer starts a Pending review with a draft on github.com first, as `record-discard-review` needs.
+///
+/// # Errors
+///
+/// Returns an error when the fixture PR has no draft comment in its Pending review (`NotFound`), when
+/// the store knows no Pending review for it yet (`Conflict`), or when GitHub or the store fails while
+/// editing and saving it.
 #[cfg(any(test, feature = "testing"))]
 pub fn record_fixture_edit_draft(github: &GitHub, path: &std::path::Path) -> Result<(), Error> {
     const FIXTURE_PR: u32 = 1173;

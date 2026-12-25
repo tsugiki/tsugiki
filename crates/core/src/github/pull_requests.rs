@@ -478,6 +478,14 @@ impl From<PullRequestWire> for (PullRequestFacts, ItemActivity) {
 
 impl GitHub {
     /// One page of `search` in `repository`, or half that page after a 502 or no answer.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ErrorKind::Offline` when GitHub can't be reached, `ErrorKind::CertificateDates` when its
+    /// certificate dates don't fit this computer's clock, `ErrorKind::Unauthorized` when it refuses the
+    /// token, `ErrorKind::RateLimited` when the rate limit holds or refuses the request,
+    /// `ErrorKind::QueryRefused` when GitHub refuses the query, and `ErrorKind::Internal` when GitHub
+    /// sends an answer Tsugiki can't read or parse.
     pub fn search_pull_requests(
         &self,
         search: &PrSearch,
@@ -522,6 +530,14 @@ impl GitHub {
 
     /// The first `size` of `ids`, or half that after a 502 or no answer. The answer leaves out an ID GitHub
     /// no longer knows.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ErrorKind::Offline` when GitHub can't be reached, `ErrorKind::CertificateDates` when its
+    /// certificate dates don't fit this computer's clock, `ErrorKind::Unauthorized` when it refuses the
+    /// token, `ErrorKind::RateLimited` when the rate limit holds or refuses the request,
+    /// `ErrorKind::QueryRefused` when GitHub refuses the query, and `ErrorKind::Internal` when GitHub
+    /// sends an answer Tsugiki can't read or parse.
     pub fn fetch_pull_requests(
         &self,
         why: PrFetch,
@@ -554,6 +570,17 @@ impl GitHub {
 
     /// The PR with this `number`, if `repository` has one: a Backport's Origin PR can be any number, so one
     /// request asks for one PR (ADR 0011).
+    ///
+    /// # Errors
+    ///
+    /// Returns `ErrorKind::Offline` when GitHub can't be reached, `ErrorKind::CertificateDates` when its
+    /// certificate dates don't fit this computer's clock, `ErrorKind::Unauthorized` when it refuses the
+    /// token, `ErrorKind::RateLimited` when the rate limit holds or refuses the request,
+    /// `ErrorKind::QueryRefused` when GitHub refuses the query, and `ErrorKind::Internal` when GitHub
+    /// sends an answer Tsugiki can't read or parse.
+    ///
+    /// Returns `ErrorKind::NotFound` when `repository` doesn't exist or the token can't see it; a missing
+    /// PR comes back as `pull_request: None`, not an error.
     pub fn fetch_origin_pull_request(
         &self,
         repository: &RepositoryName,

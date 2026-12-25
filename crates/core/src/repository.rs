@@ -24,6 +24,11 @@ pub struct RepositoryName {
 
 impl RepositoryName {
     /// Reads what a user typed or pasted: `owner/name`, or the Repository's address on GitHub.
+    ///
+    /// # Errors
+    ///
+    /// Returns a `NotFound` error when `text` isn't `owner/name`, or a GitHub address for one, with an owner
+    /// and name GitHub allows.
     pub fn parse(text: &str) -> Result<Self, Error> {
         let bad = || Error::new(ErrorKind::NotFound, BAD_NAME);
         let text = text.trim().trim_end_matches('/');

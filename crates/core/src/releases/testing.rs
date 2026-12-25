@@ -4,6 +4,10 @@
 use tsugiki_token::{Reply, Unreachable};
 
 /// GitHub Releases' answer that `tag` is the latest release.
+///
+/// # Errors
+///
+/// Returns `Ok`.
 pub fn release(tag: &str) -> Result<Reply, Unreachable> {
     answered(
         200,
@@ -12,6 +16,10 @@ pub fn release(tag: &str) -> Result<Reply, Unreachable> {
 }
 
 /// GitHub Releases' answer with `status` and `body`.
+///
+/// # Errors
+///
+/// Returns `Ok`.
 pub fn answered(status: u16, body: &str) -> Result<Reply, Unreachable> {
     Ok(Reply {
         status,
@@ -25,6 +33,10 @@ pub fn answered(status: u16, body: &str) -> Result<Reply, Unreachable> {
 }
 
 /// What asking GitHub Releases gives with no network.
+///
+/// # Errors
+///
+/// Returns `Err(Unreachable::Offline)` with `"no network"`.
 pub fn offline() -> Result<Reply, Unreachable> {
     Err(Unreachable::Offline("no network".to_owned()))
 }

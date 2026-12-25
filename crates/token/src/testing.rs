@@ -12,6 +12,10 @@ pub fn refusal(body: &str) -> Option<String> {
 }
 
 /// What a gh that worked and printed `stdout` gives.
+///
+/// # Errors
+///
+/// Returns `Ok`.
 pub fn gh_prints(stdout: &str) -> io::Result<GhOutput> {
     Ok(GhOutput {
         success: true,

@@ -422,6 +422,10 @@ impl Highlighter {
     /// and the file view show it (#455). The tree comes from the shelf, or else from the thread, which
     /// parses `text()` ahead of the rest, so only a file the thread doesn't keep is read. A file Tsugiki
     /// doesn't highlight has no spans, and isn't read. One that can't be read says why.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error `text` gives when the file isn't in the shelf and has to be read.
     pub fn whole_spans(
         &self,
         mirror: &Path,

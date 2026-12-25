@@ -120,6 +120,17 @@ pub struct FetchedItems {
 impl GitHub {
     /// Issue or PR `number` of `repository`, whichever it is. A Repository the token can't see fails with
     /// `ErrorKind::NotFound`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ErrorKind::Offline` when GitHub can't be reached, `ErrorKind::CertificateDates` when its
+    /// certificate dates don't fit this computer's clock, `ErrorKind::Unauthorized` when it refuses the
+    /// token, `ErrorKind::RateLimited` when the rate limit holds or refuses the request,
+    /// `ErrorKind::QueryRefused` when GitHub refuses the query, and `ErrorKind::Internal` when GitHub
+    /// sends an answer Tsugiki can't read or parse.
+    ///
+    /// Returns `ErrorKind::NotFound` when `repository` doesn't exist or the token can't see it. A refusal
+    /// of the item field alone returns `Numbered::Hidden` instead of an error.
     pub fn fetch_item(
         &self,
         repository: &RepositoryName,
@@ -176,6 +187,16 @@ impl GitHub {
     /// The first `size` of `numbers`, or half that after a 502 or no answer, as `fetch_item` does one: the
     /// item facts of the placeholders an Inbox search left, without their Conversations (#466). A number
     /// GitHub refuses alone answers `Numbered::Hidden`, and the rest of the batch stands.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ErrorKind::Offline` when GitHub can't be reached, `ErrorKind::CertificateDates` when its
+    /// certificate dates don't fit this computer's clock, `ErrorKind::Unauthorized` when it refuses the
+    /// token, `ErrorKind::RateLimited` when the rate limit holds or refuses the request,
+    /// `ErrorKind::QueryRefused` when GitHub refuses the query, and `ErrorKind::Internal` when GitHub
+    /// sends an answer Tsugiki can't read or parse.
+    ///
+    /// Returns `ErrorKind::NotFound` when `repository` doesn't exist or the token can't see it.
     pub fn fetch_items(
         &self,
         repository: &RepositoryName,

@@ -84,6 +84,9 @@ unused_results = "deny" # A drop can hide a failure: change the code, or say why
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 } # Clippy's default set, which CI turns into errors.
+doc_markdown = "warn" # Public docs name types and items in code spans, so rustdoc links them.
+missing_errors_doc = "warn" # A public fallible call states the failures its caller can act on.
+missing_panics_doc = "warn" # A public call that panics names the precondition that causes it.
 
 # Failures are returned, so the status bar can say what went wrong and the app stays up.
 expect_used = "deny" # Panics. A failure the user can meet gets an error instead.

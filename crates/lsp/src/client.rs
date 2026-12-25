@@ -252,6 +252,12 @@ pub struct Starting(Server);
 impl Starting {
     /// Asks the server to start, waits up to `patience` for its answer, and sends `initialized`. The server
     /// can then be asked anything. The answer names the server, if it says.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RequestError::Server`] when the server answers with an error,
+    /// [`RequestError::Unparsable`] when its answer doesn't parse, [`RequestError::Exited`] when it ends
+    /// or stops reading first, and [`RequestError::TimedOut`] when it doesn't answer within `patience`.
     pub fn initialize(
         self,
         init: Init,
@@ -494,6 +500,13 @@ pub struct Pending<T> {
 
 impl<T> Pending<T> {
     /// Waits for the answer.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RequestError::Server`] when the server answers with an error,
+    /// [`RequestError::Unparsable`] when its answer doesn't parse, [`RequestError::Cancelled`] when a
+    /// [`Canceller`] cancels the request first, and [`RequestError::Exited`] when the server ends or
+    /// stops reading before it answers.
     pub fn wait(self) -> Result<T, RequestError> {
         self.outcome.recv().unwrap_or(Err(RequestError::Exited))
     }

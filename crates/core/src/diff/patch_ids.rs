@@ -17,6 +17,12 @@ use crate::github::live;
 /// and one with whitespace ignored. Both have to be in `mirror`. The diff
 /// names each file's blobs in full, so a binary file's patch-id follows its content, as git's abbreviations
 /// grow with the mirror.
+///
+/// # Errors
+///
+/// Returns an error when `commit` is already on `target`, when git can't read the merge base, diff,
+/// patch-ids or Target branch's attributes, when the diff's sections don't match its file list, or when
+/// a file has no matching patch-id.
 pub fn read_patch_ids(
     mirror: &Path,
     target: &str,

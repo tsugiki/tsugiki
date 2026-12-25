@@ -223,7 +223,7 @@ enum Key {
 }
 
 impl Key {
-    /// The key `text` names, in any case: "P", "PageDown", "←".
+    /// The key `text` names, in any case: "P", `PageDown`, "←".
     fn parse(text: &str) -> Option<Self> {
         let lower = text.to_lowercase();
         if let Some(named) = Named::parse(&lower) {

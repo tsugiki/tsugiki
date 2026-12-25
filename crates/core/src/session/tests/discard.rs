@@ -207,7 +207,7 @@ fn an_unknown_discard_still_pending_on_read_back_stays_visible_and_is_not_confir
     session.stop(PLENTY);
 }
 
-/// The operations `asked` hears through the queued FetchPullRequestContent after the read-back.
+/// The operations `asked` hears through the queued `FetchPullRequestContent` after the read-back.
 fn operations_through_fetch(asked: &Receiver<(String, Value)>) -> Vec<String> {
     let until = Instant::now() + WAIT;
     let mut operations = Vec::new();

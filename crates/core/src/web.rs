@@ -36,6 +36,11 @@ impl<'de> Deserialize<'de> for WebAddress {
 impl WebAddress {
     /// Reads a link, and refuses anything but an `http` or `https` address with a host. An address that names
     /// a user or a password can pass for another site, so that's refused too.
+    ///
+    /// # Errors
+    ///
+    /// Returns an internal error when `text` isn't a URL, isn't `http` or `https`, has no host, or names a
+    /// user or password.
     pub fn parse(text: &str) -> Result<Self, Error> {
         let refused = || {
             Error::new(

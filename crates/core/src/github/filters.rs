@@ -220,6 +220,14 @@ impl SearchWire {
 
 impl GitHub {
     /// One page of a Filter's search in `repository`, or half that page after a 502 or no answer.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ErrorKind::Offline` when GitHub can't be reached, `ErrorKind::CertificateDates` when its
+    /// certificate dates don't fit this computer's clock, `ErrorKind::Unauthorized` when it refuses the
+    /// token, `ErrorKind::RateLimited` when the rate limit holds or refuses the request,
+    /// `ErrorKind::QueryRefused` when GitHub refuses the query, and `ErrorKind::Internal` when GitHub
+    /// sends an answer Tsugiki can't read or parse.
     pub fn search_filter(
         &self,
         repository: &RepositoryName,
@@ -244,6 +252,14 @@ impl GitHub {
 
     /// Every result the query `text` typed in the Inbox finds in `repository`, in GitHub's order, and how
     /// many it reaches (#465). Reads ten light pages of a hundred at most, GitHub's 1,000 results.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ErrorKind::Offline` when GitHub can't be reached, `ErrorKind::CertificateDates` when its
+    /// certificate dates don't fit this computer's clock, `ErrorKind::Unauthorized` when it refuses the
+    /// token, `ErrorKind::RateLimited` when the rate limit holds or refuses the request,
+    /// `ErrorKind::QueryRefused` when GitHub refuses the query, and `ErrorKind::Internal` when GitHub
+    /// sends an answer Tsugiki can't read or parse.
     pub fn search_inbox(
         &self,
         repository: &RepositoryName,

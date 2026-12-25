@@ -59,6 +59,12 @@ impl Https {
     /// Sends `body`, a GraphQL request as JSON, with `token`, if it can only read. GitHub gets the request as
     /// [`checked_read`] wrote it again: the shadowing leaves the text it was handed out of reach. A body that
     /// isn't a read reaches no network.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Unreachable::Refused`] when `body` isn't JSON of `query` and `variables`, or its query
+    /// holds `mutation`. Returns [`Unreachable::CertificateDates`] when GitHub's certificate is outside
+    /// the computer's clock, or [`Unreachable::Offline`] when the request or its answer fails otherwise.
     pub fn post_graphql(&self, token: &Token, body: &str) -> Result<Reply, Unreachable> {
         let body = checked_read(body)?;
         let response = self
@@ -69,6 +75,13 @@ impl Https {
 
     /// Sends `write`, its payload asked for `selection`, with `token`. The crate writes the mutation, and a
     /// selection that could add to it reaches no network.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Unreachable::Refused`] when `selection` could add to the mutation,
+    /// [`Unreachable::Offline`] or [`Unreachable::CertificateDates`] when connecting fails before the
+    /// write is sent, and [`Unreachable::WriteOutcomeUnknown`] when a failure after sending leaves the
+    /// outcome unknown.
     pub fn post_write(
         &self,
         token: &Token,
@@ -95,6 +108,11 @@ impl Https {
 
     /// Asks for `path` with `token`. With `etag`, GitHub answers 304 if nothing changed since that answer.
     /// Only the status and headers come back: a refresh reads nothing else, so the body isn't downloaded.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Unreachable::Offline`] when `path` isn't on `api.github.com` or the request fails, or
+    /// [`Unreachable::CertificateDates`] when GitHub's certificate is outside the computer's clock.
     pub fn get_rest(
         &self,
         token: &Token,
@@ -113,6 +131,12 @@ impl Https {
 
     /// Asks for `path` with no token, for what GitHub shows anyone, such as Tsugiki's latest release. It
     /// takes no [`Token`], so it has no way to send one. The body comes back with the status and headers.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Unreachable::Offline`] when `path` isn't on `api.github.com`, or the request or reading
+    /// its answer fails, or [`Unreachable::CertificateDates`] when GitHub's certificate is outside the
+    /// computer's clock.
     pub fn get_public(&self, path: &RestPath) -> Result<Reply, Unreachable> {
         let response = self
             .public_request(path)?

@@ -10,6 +10,11 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 use windows_core::Interface;
 
 /// Print, Reload, Find, zoom and DevTools stop reaching the engine, whatever the page does.
+///
+/// # Errors
+///
+/// Returns an error when any WebView2 call fails: getting the controller's `CoreWebView2` or settings,
+/// querying `ICoreWebView2Settings3`, or turning off browser accelerator keys.
 pub fn turn_off(controller: &ICoreWebView2Controller) -> windows_core::Result<()> {
     #[expect(
         unsafe_code,

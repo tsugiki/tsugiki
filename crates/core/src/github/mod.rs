@@ -302,10 +302,23 @@ impl From<Unreachable> for Error {
 
 /// How a request reaches GitHub: the network in the app, recorded answers in tests.
 pub trait Transport: Send {
+    /// Sends the GraphQL read `request` with `token`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Unreachable::Offline` when GitHub can't be reached, `Unreachable::CertificateDates` when
+    /// its certificate dates don't fit this computer's clock, and `Unreachable::Refused` when
+    /// `tsugiki-token` refuses to send the read.
     fn post(&self, token: &Token, request: &Request<'_>) -> Result<Reply, Unreachable>;
 
     /// Recordings hold GraphQL answers only (ADR 0009). A transport with no REST counts as unreachable here,
     /// and a refresh then asks by GraphQL.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Unreachable::Offline` when GitHub can't be reached, and
+    /// `Unreachable::CertificateDates` when its certificate dates don't fit this computer's clock. The
+    /// default implementation returns `Unreachable::Offline`.
     fn get(
         &self,
         _token: &Token,
@@ -317,6 +330,14 @@ pub trait Transport: Send {
     /// Sends `write`, its payload asked for `selection` (ADR 0025), to `writable`, which only a Repository
     /// that isn't Read-only gives (#914). A transport that doesn't write, as the tests' that only read,
     /// counts as unreachable here.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Unreachable::Offline` when GitHub can't be reached, `Unreachable::CertificateDates` when
+    /// its certificate dates don't fit this computer's clock, `Unreachable::WriteOutcomeUnknown` when the
+    /// write may have reached GitHub and its outcome is unknown, and `Unreachable::Refused` when
+    /// `tsugiki-token` refuses to send the write or its selection. The default implementation returns
+    /// `Unreachable::Offline`.
     fn write(
         &self,
         _token: &Token,
@@ -675,6 +696,16 @@ impl GitHub {
 
     /// Whether `repository` is public or private. GitHub says a private one a token can't see doesn't
     /// exist, as it says of one that doesn't.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ErrorKind::Offline` when GitHub can't be reached, `ErrorKind::CertificateDates` when its
+    /// certificate dates don't fit this computer's clock, `ErrorKind::Unauthorized` when it refuses the
+    /// token, `ErrorKind::RateLimited` when the rate limit holds or refuses the request,
+    /// `ErrorKind::QueryRefused` when GitHub refuses the query, and `ErrorKind::Internal` when GitHub
+    /// sends an answer Tsugiki can't read or parse.
+    ///
+    /// Returns `ErrorKind::NotFound` when `repository` doesn't exist or the token can't see it.
     pub fn repository_visibility(&self, repository: &RepositoryName) -> Result<Visibility, Error> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
@@ -712,6 +743,16 @@ impl GitHub {
 
     /// The size of `repository` on GitHub in bytes, about what a clone of it takes. GitHub gives kilobytes,
     /// or nothing for a repository with no commits.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ErrorKind::Offline` when GitHub can't be reached, `ErrorKind::CertificateDates` when its
+    /// certificate dates don't fit this computer's clock, `ErrorKind::Unauthorized` when it refuses the
+    /// token, `ErrorKind::RateLimited` when the rate limit holds or refuses the request,
+    /// `ErrorKind::QueryRefused` when GitHub refuses the query, and `ErrorKind::Internal` when GitHub
+    /// sends an answer Tsugiki can't read or parse.
+    ///
+    /// Returns `ErrorKind::NotFound` when `repository` doesn't exist or the token can't see it.
     pub fn repository_size(&self, repository: &RepositoryName) -> Result<u64, Error> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
@@ -731,6 +772,14 @@ impl GitHub {
     }
 
     /// Asks GitHub who the token belongs to.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ErrorKind::Offline` when GitHub can't be reached, `ErrorKind::CertificateDates` when its
+    /// certificate dates don't fit this computer's clock, `ErrorKind::Unauthorized` when it refuses the
+    /// token, `ErrorKind::RateLimited` when the rate limit holds or refuses the request,
+    /// `ErrorKind::QueryRefused` when GitHub refuses the query, and `ErrorKind::Internal` when GitHub
+    /// sends an answer Tsugiki can't read or parse.
     pub fn viewer(&self) -> Result<Viewer, Error> {
         #[derive(Deserialize)]
         struct Data {
@@ -745,6 +794,17 @@ impl GitHub {
     ///
     /// A search doesn't follow a rename, and counts nothing under the old name, so that case takes a second
     /// query with the new one.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ErrorKind::Offline` when GitHub can't be reached, `ErrorKind::CertificateDates` when its
+    /// certificate dates don't fit this computer's clock, `ErrorKind::Unauthorized` when it refuses the
+    /// token, `ErrorKind::RateLimited` when the rate limit holds or refuses the request,
+    /// `ErrorKind::QueryRefused` when GitHub refuses the query, and `ErrorKind::Internal` when GitHub
+    /// sends an answer Tsugiki can't read or parse.
+    ///
+    /// Returns `ErrorKind::NotFound` when GitHub has no Repository named `name`, or the token can't see
+    /// it. A renamed Repository's second query can fail the same ways.
     pub fn check_repository(
         &self,
         name: &RepositoryName,

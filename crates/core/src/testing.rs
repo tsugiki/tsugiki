@@ -49,11 +49,19 @@ pub(crate) fn add_config(git_folder: &Path, text: &str) {
 }
 
 /// The Repository a test works in.
+///
+/// # Panics
+///
+/// Panics if the fixture name `python/cpython` isn't a Repository name.
 pub fn cpython() -> RepositoryName {
     RepositoryName::parse("python/cpython").unwrap()
 }
 
 /// A second Repository, for a test that tells two apart.
+///
+/// # Panics
+///
+/// Panics if the fixture name `some-maintainer/gcmon` isn't a Repository name.
 pub fn gcmon() -> RepositoryName {
     RepositoryName::parse("some-maintainer/gcmon").unwrap()
 }
@@ -90,6 +98,10 @@ pub fn me() -> Login {
 }
 
 /// The commit `text` names in 40 hex digits, with any white space around them dropped.
+///
+/// # Panics
+///
+/// Panics if `text`, trimmed, isn't 7 to 40 hex digits.
 pub fn sha(text: &str) -> CommitSha {
     CommitSha::parse(text.trim()).unwrap()
 }
@@ -100,11 +112,20 @@ pub fn sha_of(digit: char) -> CommitSha {
 }
 
 /// The moment `text` names in RFC 3339, as GitHub writes one.
+///
+/// # Panics
+///
+/// Panics if `text` isn't an RFC 3339 timestamp.
 pub fn moment(text: &str) -> OffsetDateTime {
     OffsetDateTime::parse(text, &Rfc3339).unwrap()
 }
 
 /// `hours` before now, to the second, as GitHub and the store keep a moment.
+///
+/// # Panics
+///
+/// Panics if `hours` is too large to form a duration or to subtract from the current time, or if the
+/// result has no whole-second representation.
 pub fn hours_ago(hours: i64) -> OffsetDateTime {
     let at = OffsetDateTime::now_utc() - Duration::hours(hours);
     at.replace_nanosecond(0).unwrap()

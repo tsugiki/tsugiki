@@ -48,18 +48,31 @@ fn config() -> [String; 6] {
 /// runs the tests can leave these set, and then `reset --hard` would act on the developer's checkout.
 const ELSEWHERE: [&str; 3] = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"];
 
-/// Runs git in `dir` and gives what it printed. A git that fails ends the test with what it said.
+/// Runs git in `dir` and gives what it printed.
+///
+/// # Panics
+///
+/// Panics if git can't be started or waited on or exits with failure, with what git said.
 pub fn git(dir: &Path, args: &[&str]) -> String {
     git_reading(dir, args, &[])
 }
 
 /// Runs git in `dir` for what it does, as [`git`] does, and leaves what it printed.
+///
+/// # Panics
+///
+/// Panics if git can't be started or waited on or exits with failure, with what git said.
 pub fn run_git(dir: &Path, args: &[&str]) {
     assert_succeeded(args, &ran(dir, args, &[]));
 }
 
 /// [`git`], with `input` on git's stdin, as `git fast-import` reads a whole history from one stream. git
 /// reads all of it before it says much, so this writes it all before it reads what git printed.
+///
+/// # Panics
+///
+/// Panics if git can't be started or waited on, exits with failure (with what git said), doesn't read
+/// all of `input`, or prints output that isn't UTF-8.
 pub fn git_reading(dir: &Path, args: &[&str], input: &[u8]) -> String {
     let ran = ran(dir, args, input);
     assert_succeeded(args, &ran);
@@ -112,6 +125,11 @@ fn assert_succeeded(args: &[&str], ran: &Ran) {
 /// `owner/name.git`. It has one commit on `main` and the tag `v3.15.0a0`, and no remote of its own. The
 /// working copy it came from stays at `work/owner/name`, for a test to commit in and push from. A process
 /// builds the remote of each `name` once, and later calls copy it.
+///
+/// # Panics
+///
+/// Panics if building or copying the remote fails: a file or folder can't be made, read, written or
+/// removed, a git fails, or a lock is poisoned.
 pub fn remote(remotes: &Path, name: &str) {
     /// The working copy and the bare repository of each `name` built so far.
     static BUILT: Mutex<BTreeMap<String, Arc<(Snapshot, Snapshot)>>> = Mutex::new(BTreeMap::new());
@@ -180,6 +198,11 @@ fn commit_all(dir: &Path, message: &str) {
 /// is empty. Gives the commit at the end of `pr`. The repository it clones from is built at `work` and gone
 /// by the time this returns, and the mirror has no remote. A process builds the mirror of the same files
 /// once, and later calls copy it.
+///
+/// # Panics
+///
+/// Panics if `mirror` has no parent folder, a file or folder can't be made, read, written or removed, a
+/// git fails, or a lock is poisoned.
 pub fn mirror_with_branch(
     work: &Path,
     mirror: &Path,
@@ -287,6 +310,10 @@ pub fn repo_root() -> PathBuf {
 }
 
 /// The `.rs` files under `dir`, at any depth.
+///
+/// # Panics
+///
+/// Panics if `dir` or a folder under it can't be read, or one of its entries can't be read.
 pub fn rust_sources(dir: &Path) -> Vec<PathBuf> {
     let mut sources = Vec::new();
     for entry in fs::read_dir(dir).unwrap() {
@@ -341,6 +368,11 @@ pub fn compare_or_update(file: &GeneratedFile<'_>, fresh: &str) {
 
 /// Writes `fresh` to `file`, or fails unless `file` already says the same. Line ends don't count, since git
 /// can check a file out with CRLF. A failure says to run [`GeneratedFile::fix`] and commit the result.
+///
+/// # Panics
+///
+/// Panics if updating the file fails to write it, or the file doesn't match `fresh` (including when it
+/// can't be read).
 pub fn check_generated(file: &GeneratedFile<'_>, fresh: &str, generated: Generated) {
     let path = repo_root().join(file.path);
     if generated == Generated::Update {
@@ -392,6 +424,10 @@ pub fn wait_until(patience: Duration, mut check: impl FnMut() -> bool) {
 
 /// Waits up to `patience` for the next message `messages` brings, for a test that needs only to know it came,
 /// and fails if none does.
+///
+/// # Panics
+///
+/// Panics if no message arrives within `patience` or all senders have dropped.
 pub fn wait_for_message<T>(messages: &Receiver<T>, patience: Duration) {
     #[expect(
         unused_results,
@@ -418,6 +454,10 @@ pub fn url(remotes: &Path) -> String {
 }
 
 /// The names of what `folder` holds, in name order. The order `read_dir` gives depends on the file system.
+///
+/// # Panics
+///
+/// Panics if `folder` can't be read or one of its entries can't be read.
 pub fn files_in(folder: &Path) -> Vec<OsString> {
     let mut names: Vec<OsString> = fs::read_dir(folder)
         .unwrap()
@@ -437,6 +477,10 @@ pub const SHARE_WRITE: u32 = 0x2;
 /// `file` opened to read, as another program that shares it only as `share` says holds it: without
 /// `FILE_SHARE_DELETE`, nothing can rename over it, and without [`SHARE_WRITE`] nothing can open it to write.
 /// It lets go once dropped.
+///
+/// # Panics
+///
+/// Panics if `file` can't be opened with `share`.
 #[cfg(windows)]
 pub fn held_open(file: &Path, share: u32) -> fs::File {
     use std::os::windows::fs::OpenOptionsExt as _;
@@ -451,6 +495,10 @@ pub fn held_open(file: &Path, share: u32) -> fs::File {
 /// A path for this test run under the repo's ignored `.temp` folder: `.temp/<name>-<pid>`. `.temp` exists
 /// by the time this returns; the path itself doesn't. Windows reuses process IDs, so a later run can get
 /// the path a failed run left: this removes what it finds there.
+///
+/// # Panics
+///
+/// Panics if `.temp` can't be created or an old path under it can't be removed.
 pub fn temp_path(name: &str) -> TempPath {
     let temp = repo_root().join(".temp");
     fs::create_dir_all(&temp).unwrap();
@@ -570,6 +618,10 @@ enum Entry {
 
 impl Snapshot {
     /// Reads what `folder` holds.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `folder` or a folder or file under it can't be read, or an entry's type can't be read.
     pub fn of(folder: &Path) -> Self {
         let mut entries = Vec::new();
         let mut folders = vec![PathBuf::new()];
@@ -589,6 +641,10 @@ impl Snapshot {
     }
 
     /// Writes what the folder held into `folder`, which this makes.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `folder` or a folder under it can't be created, or a file can't be written.
     pub fn write(&self, folder: &Path) {
         fs::create_dir_all(folder).unwrap();
         for (path, entry) in &self.entries {

@@ -842,7 +842,7 @@ describe("StatusBar's request in flight", () => {
 
 describe("its drawn height", () => {
   it("tells the window the height it draws at, so the action panel sits above it (#1072)", () => {
-    measureHeight(24);
+    measureHeight(24, { dimension: "client" });
     const onheight = vi.fn();
     render(StatusBar, { status: OCTOCAT_ONLINE, onheight });
 
@@ -1313,8 +1313,7 @@ describe("StatusBar's automatic refresh countdown", () => {
 describe("StatusBar's divider (#1309)", () => {
   const online = OCTOCAT_ONLINE;
   const repository = "python/cpython";
-  const barRow = () => bar().parentElement;
-  const expectDivider = () => expect(barRow()?.classList.contains("empty")).toBe(false);
+  const container = () => bar().parentElement;
 
   afterEach(() => {
     vi.useRealTimers();
@@ -1333,7 +1332,7 @@ describe("StatusBar's divider (#1309)", () => {
       },
     });
     expect(document.querySelector(".refresh-ring")).not.toBeNull();
-    expectDivider();
+    expect(container()?.classList.contains("empty")).toBe(false);
 
     await rerender({
       status: online,
@@ -1344,15 +1343,15 @@ describe("StatusBar's divider (#1309)", () => {
       },
     });
     expect(screen.getByRole("button").textContent).toBe("Refreshing · 0 s elapsed");
-    expectDivider();
+    expect(container()?.classList.contains("empty")).toBe(false);
 
     await rerender({ status: online, lastSync, refreshSchedule: null });
     expect(screen.getByRole("button", { name: "Refresh" }).textContent).toBe("Refresh");
-    expectDivider();
+    expect(container()?.classList.contains("empty")).toBe(false);
   });
 
   it("takes no room and draws no divider when the hidden bar has nothing to say", () => {
     render(StatusBar, { status: online, visible: false });
-    expect(barRow()?.classList.contains("empty")).toBe(true);
+    expect(container()?.classList.contains("empty")).toBe(true);
   });
 });

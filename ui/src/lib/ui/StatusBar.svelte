@@ -288,7 +288,7 @@
 </script>
 
 <!-- One row, so the sync words take the room they need and the status gets the rest. -->
-<div class="bar" class:empty={barEmpty} bind:offsetHeight={drawn}>
+<div class="bar" class:empty={barEmpty} bind:clientHeight={drawn}>
   <!-- Always in the page, because screen readers only announce changes in a live region that already
        exists. -->
   <footer role="status" class:offline class:empty={barEmpty}>
@@ -396,11 +396,6 @@
     border-top: 1px solid var(--border);
   }
 
-  /* Explicit, not left to the `.empty` below winning by order alone. */
-  .bar.empty {
-    border-top: none;
-  }
-
   footer {
     flex: 1;
     min-width: 0;
@@ -410,15 +405,12 @@
     color: var(--fg-chrome);
   }
 
-  /* Each part fills the row's height and centers what it holds in it, so the ring sits at the row's
-     middle beside the text of the other parts. */
   button,
   .in-flight,
   .points,
   kbd {
-    display: flex;
-    align-items: center;
     flex: none;
+    align-self: flex-end;
     white-space: nowrap;
     padding: 2px 8px;
     border: none;
@@ -430,6 +422,7 @@
   /* One width whatever it asks, so the bar doesn't jump as the subject changes, and in a narrow window no
      more of the bar than leaves the status room. */
   .in-flight {
+    display: flex;
     width: 30em;
     max-width: 30%;
   }
@@ -450,9 +443,11 @@
     border-radius: 0;
   }
 
+  /* Full row height instead of the parts' bottom alignment, so the ring centers in the row (#1309). */
   .sync-status {
     display: inline-flex;
     align-items: center;
+    align-self: stretch;
     gap: 6px;
   }
 
@@ -473,10 +468,8 @@
     stroke-width: 1.5;
   }
 
-  /* A line of the status, which reads as a link to the question. Inline again, where the parts above
-     are rows of their own. */
+  /* A line of the status, which reads as a link to the question. */
   .question {
-    display: inline;
     padding: 0;
     border: none;
     white-space: normal;

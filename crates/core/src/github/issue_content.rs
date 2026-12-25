@@ -674,6 +674,17 @@ impl GitHub {
     }
 
     /// The description and recent comments of Issue `number`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ErrorKind::Offline` when GitHub can't be reached, `ErrorKind::CertificateDates` when its
+    /// certificate dates don't fit this computer's clock, `ErrorKind::Unauthorized` when it refuses the
+    /// token, `ErrorKind::RateLimited` when the rate limit holds or refuses the request,
+    /// `ErrorKind::QueryRefused` when GitHub refuses the query, and `ErrorKind::Internal` when GitHub
+    /// sends an answer Tsugiki can't read or parse.
+    ///
+    /// Returns `ErrorKind::NotFound` when `repository` doesn't exist or the token can't see it, or when
+    /// `repository` has no Issue `#number` that the token can see.
     pub fn issue_content(
         &self,
         repository: &RepositoryName,

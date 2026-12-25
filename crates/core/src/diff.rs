@@ -166,6 +166,11 @@ impl Diff {
 
     /// Reads `git diff --numstat -z` and the `git diff` of the same commits. The first names each file
     /// exactly, where the patch quotes odd names, and the two list the files in the same order.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `numstat` or `patch` isn't what Tsugiki expects: a file entry, count or hunk
+    /// header that doesn't parse, or a patch whose file count differs from `numstat`'s.
     pub fn parse(numstat: &str, patch: &str) -> Result<Self, Error> {
         let mut files = parse_numstat(numstat)?;
         let mut rows = Vec::new();
@@ -484,6 +489,11 @@ pub enum Start {
 /// `target` marks generated, and the NEWS entries at `head`. The head and the branch have to be in
 /// `mirror`, as `held` says. A merge base with a commit the mirror doesn't hold yet is taken with the
 /// branch instead: the mirror's copy of the branch doesn't hold the merge either, so its diff is the same.
+///
+/// # Errors
+///
+/// Returns an error when git can't find the merge base or read the diff from `mirror`, or when the diff
+/// doesn't parse as [`Diff::parse`] says.
 pub fn read(
     mirror: &Path,
     target: &str,
@@ -824,6 +834,10 @@ impl Diffs {
     /// The diff of `pr` that `against` asks for: the one on show, or else what `read` gives, which takes
     /// its place unless a read that started later got there first. That one is of the PR the user opened
     /// since.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error `read` gives when no matching diff is on show and `read` fails.
     pub fn get_or_read(
         &self,
         pr: &PrAt,

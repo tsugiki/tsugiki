@@ -45,6 +45,11 @@ impl Server {
     /// Starts the server `launch` names, with no window of its own on Windows, and copies its error output
     /// to `log` if there is one. The processes it starts in turn end with it, and on Windows the server and
     /// those processes end with Tsugiki's process.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the program can't be spawned, such as when it isn't installed or
+    /// `launch.folder` doesn't exist, or when its streams weren't piped.
     pub fn start(
         launch: &Launch,
         log: Option<Box<dyn Write + Send>>,
@@ -103,6 +108,12 @@ const LET_GO_WITHIN: Duration = Duration::from_secs(1);
 /// is killed, with the processes it started, and fails. A process it started that still holds its output
 /// [`LET_GO_WITHIN`] after it exited is killed, and the run gives what was printed by then. One that
 /// survives that fails too.
+///
+/// # Errors
+///
+/// Returns an error when the program can't be started or waited on, when it is still running after
+/// `patience`, or when it or a process it started still holds its output after it exited
+/// ([`io::ErrorKind::TimedOut`] for the last two).
 pub fn version_of(program: &Path, patience: Duration) -> io::Result<String> {
     let mut command = set_up(program, |command| {
         command

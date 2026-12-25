@@ -42,7 +42,7 @@ pub(super) fn detailed_fields() -> String {
     )
 }
 
-/// A CheckRun's conclusion, as far as a rollup goes.
+/// A `CheckRun`'s conclusion, as far as a rollup goes.
 #[derive(Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 enum ConclusionWire {
@@ -72,7 +72,7 @@ enum StatusStateWire {
     Unknown,
 }
 
-/// A CheckRun's status, as GitHub reports it.
+/// A `CheckRun`'s status, as GitHub reports it.
 #[derive(Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 enum CheckStatusWire {
@@ -130,7 +130,7 @@ enum ContextWire {
     },
 }
 
-/// The name people know a CheckRun by: "Tests / Ubuntu" for a job of a workflow.
+/// The name people know a `CheckRun` by: "Tests / Ubuntu" for a job of a workflow.
 fn check_run_name(name: String, check_suite: Option<CheckSuiteWire>) -> String {
     let run = check_suite.and_then(|suite| suite.workflow_run);
     match run {
@@ -419,6 +419,16 @@ fn checks_page_query() -> String {
 impl GitHub {
     /// The failed checks of the first `size` of `numbers`, or half that after a 502 or no answer. `numbers`
     /// holds at least one.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ErrorKind::Offline` when GitHub can't be reached, `ErrorKind::CertificateDates` when its
+    /// certificate dates don't fit this computer's clock, `ErrorKind::Unauthorized` when it refuses the
+    /// token, `ErrorKind::RateLimited` when the rate limit holds or refuses the request,
+    /// `ErrorKind::QueryRefused` when GitHub refuses the query, and `ErrorKind::Internal` when GitHub
+    /// sends an answer Tsugiki can't read or parse.
+    ///
+    /// Returns `ErrorKind::NotFound` when `repository` doesn't exist or the token can't see it.
     pub fn failed_checks(
         &self,
         repository: &RepositoryName,

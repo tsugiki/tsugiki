@@ -293,6 +293,11 @@ impl GitHub {
     /// Asks whether anything in `repository` moved since `tag`. A 304 costs nothing. After a failure of any
     /// kind the refresh asks by GraphQL, which reports what went wrong. Only the rate limit's gate fails the
     /// check, which then sends nothing, so the refresh keeps its tag and checks again after the reset.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ErrorKind::RateLimited` when the rate limit's gate holds the request; any other failure
+    /// comes back as `ListCheck::Moved(None)`.
     pub fn check_list(
         &self,
         repository: &RepositoryName,
@@ -332,6 +337,16 @@ impl GitHub {
 
     /// One request of a poll. `asked.size` halves after a 502 or no answer, and the cursors carry on from
     /// there. A PR older than `asked.since` ends its list, which runs newest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ErrorKind::Offline` when GitHub can't be reached, `ErrorKind::CertificateDates` when its
+    /// certificate dates don't fit this computer's clock, `ErrorKind::Unauthorized` when it refuses the
+    /// token, `ErrorKind::RateLimited` when the rate limit holds or refuses the request,
+    /// `ErrorKind::QueryRefused` when GitHub refuses the query, and `ErrorKind::Internal` when GitHub
+    /// sends an answer Tsugiki can't read or parse.
+    ///
+    /// Returns `ErrorKind::NotFound` when `repository` doesn't exist or the token can't see it.
     pub fn poll_repository(
         &self,
         repository: &RepositoryName,
@@ -408,6 +423,17 @@ impl GitHub {
     }
 
     /// The first `size` of `numbers`, or half that after a 502 or no answer. `numbers` holds at least one.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ErrorKind::Offline` when GitHub can't be reached, `ErrorKind::CertificateDates` when its
+    /// certificate dates don't fit this computer's clock, `ErrorKind::Unauthorized` when it refuses the
+    /// token, `ErrorKind::RateLimited` when the rate limit holds or refuses the request,
+    /// `ErrorKind::QueryRefused` when GitHub refuses the query, and `ErrorKind::Internal` when GitHub
+    /// sends an answer Tsugiki can't read or parse.
+    ///
+    /// Returns `ErrorKind::NotFound` when `repository` doesn't exist or the token can't see it. A PR GitHub
+    /// no longer has is left out of `probes`, and the batch continues.
     pub fn probe_pull_requests(
         &self,
         repository: &RepositoryName,

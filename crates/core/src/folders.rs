@@ -107,6 +107,11 @@ impl Folders {
     }
 
     /// The folders for this program, from its real path and environment.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the program's path can't be read, or when the folder variables it needs are
+    /// unset or not full paths.
     pub fn current() -> Result<Self, Error> {
         Self::from_exe(std::env::current_exe(), &|variable| {
             std::env::var_os(variable)
@@ -131,6 +136,11 @@ impl Folders {
     }
 
     /// Finds the portable folder next to the program if there is one, and the installed folders if not.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the environment variable for the data or settings folder (`LOCALAPPDATA` or
+    /// `APPDATA` on Windows, `HOME` on macOS) is unset or not a full path.
     pub fn find(
         os: Os,
         build: Build,

@@ -198,6 +198,16 @@ fn fetch_cross_references_query() -> String {
 impl GitHub {
     /// One page of the cross-references of Issue `number`, or half that page after a 502 or no answer. An
     /// Issue GitHub no longer has here, as after a transfer, has none.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ErrorKind::Offline` when GitHub can't be reached, `ErrorKind::CertificateDates` when its
+    /// certificate dates don't fit this computer's clock, `ErrorKind::Unauthorized` when it refuses the
+    /// token, `ErrorKind::RateLimited` when the rate limit holds or refuses the request,
+    /// `ErrorKind::QueryRefused` when GitHub refuses the query, and `ErrorKind::Internal` when GitHub
+    /// sends an answer Tsugiki can't read or parse.
+    ///
+    /// Returns `ErrorKind::NotFound` when `repository` doesn't exist or the token can't see it.
     pub fn fetch_cross_references(
         &self,
         repository: &RepositoryName,
@@ -246,6 +256,17 @@ impl GitHub {
     }
 
     /// The first `size` of `numbers`, or half that after a 502 or no answer. `numbers` holds at least one.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ErrorKind::Offline` when GitHub can't be reached, `ErrorKind::CertificateDates` when its
+    /// certificate dates don't fit this computer's clock, `ErrorKind::Unauthorized` when it refuses the
+    /// token, `ErrorKind::RateLimited` when the rate limit holds or refuses the request,
+    /// `ErrorKind::QueryRefused` when GitHub refuses the query, and `ErrorKind::Internal` when GitHub
+    /// sends an answer Tsugiki can't read or parse.
+    ///
+    /// Returns `ErrorKind::NotFound` when `repository` doesn't exist or the token can't see it. A number
+    /// GitHub refuses alone is returned in `refused` instead of failing the batch.
     pub fn fetch_issues(
         &self,
         repository: &RepositoryName,

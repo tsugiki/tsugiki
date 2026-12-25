@@ -26,6 +26,10 @@ pub struct Reads {
 
 impl Reads {
     /// Opens the database at `path` read-only, once `Store::open` has made it current.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the database at `path` can't be opened read-only.
     pub fn open(path: &Path) -> Result<Self, Error> {
         let (to_open, reader) = store::reader();
         let open = to_open.open(path)?;
@@ -33,10 +37,19 @@ impl Reads {
     }
 
     /// The facts behind the Workbench of `repository`.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the facts can't be read from the store or the reader thread has stopped.
     pub fn work_facts(&self, repository: &RepositoryName) -> Result<WorkFacts, Error> {
         self.reader.work_facts(repository)
     }
 
+    /// Reads `view` of `repository`'s Workbench, its items in `order`.
+    ///
+    /// # Errors
+    ///
+    /// Fails if its facts can't be read from the store or the reader thread has stopped.
     pub fn workbench(
         &self,
         settings: &RepositorySettings,
@@ -46,6 +59,11 @@ impl Reads {
         Workbench::read(&self.reader, settings, view, order)
     }
 
+    /// Reads `ask` of `repository`'s Inbox at `now`.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the store read fails or the reader thread has stopped.
     pub fn inbox(
         &self,
         settings: &RepositorySettings,
@@ -55,6 +73,11 @@ impl Reads {
         Inbox::read(&self.reader, settings, ask, now)
     }
 
+    /// Reads Issue `number` of `repository`, if Tsugiki holds it.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the store read fails or the reader thread has stopped.
     pub fn issue_view(
         &self,
         settings: &RepositorySettings,
@@ -63,6 +86,11 @@ impl Reads {
         IssueView::read(&self.reader, settings, number)
     }
 
+    /// Reads PR `number` of `repository`, if Tsugiki holds it.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the store read fails or the reader thread has stopped.
     pub fn pr_view(
         &self,
         settings: &RepositorySettings,
@@ -71,6 +99,11 @@ impl Reads {
         PrView::read(&self.reader, settings, number)
     }
 
+    /// Finds the cached Issues and PRs of `repository` that `typed` names, best first.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the store read fails or the reader thread has stopped.
     pub fn quick_open(
         &self,
         repository: &RepositoryName,

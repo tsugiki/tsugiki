@@ -435,6 +435,12 @@ impl MirrorRequests {
 
     /// Says whether the clone in `folder` can lend its objects to `repository`'s mirror. It runs git commands
     /// that only read the clone, and waits for them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CloneRefusal::NotAFolder`] when `folder` isn't a folder, [`CloneRefusal::NotAClone`] when
+    /// git can't read a clone there, [`CloneRefusal::NoRemote`] when none of its remotes names `repository`,
+    /// or [`CloneRefusal::Shallow`] when it is shallow or grafted.
     pub fn check_clone(
         &self,
         folder: &Path,

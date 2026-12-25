@@ -18,6 +18,11 @@ const GH_TOKEN_INSTEAD: &str = "To skip `gh`, set `GH_TOKEN` to a token and rest
 
 /// Takes the token from `GH_TOKEN` or asks `gh` for it, as [`TokenReads::read`] says, for a caller that
 /// reads it once.
+///
+/// # Errors
+///
+/// Returns a `NoToken` error when `GH_TOKEN` is unset and `gh` is missing, times out, fails, or prints no
+/// token.
 pub fn read_token(from: TokenFrom) -> Result<Token, Error> {
     TokenReads::default().read(from)
 }
@@ -61,6 +66,11 @@ impl TokenReads {
     /// one, the log says why, unless the last read failed the same way, and the user reads what happened,
     /// what Tsugiki does next and what they can do, in an error of its own kind, which the status bar offers
     /// Try again beside.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error of kind `NoToken` when `GH_TOKEN` is unset and `gh` is missing, times out, fails, or
+    /// prints no token.
     pub fn read(&mut self, from: TokenFrom) -> Result<Token, Error> {
         #[expect(
             clippy::disallowed_methods,

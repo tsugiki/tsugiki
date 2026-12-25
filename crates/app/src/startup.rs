@@ -31,6 +31,11 @@ const REFRESH: Duration = Duration::from_secs(60);
 const QUIT_PATIENCE: Duration = Duration::from_secs(1);
 
 /// Starts Tsugiki's window.
+///
+/// # Panics
+///
+/// Panics when Tauri can't build the app, including when setup can't open the window, or when
+/// `Started` is already managed.
 #[expect(
     clippy::expect_used,
     reason = "without a window the user has nowhere to read an error, so a failure ends the program"

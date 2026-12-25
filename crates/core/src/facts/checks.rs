@@ -13,17 +13,17 @@ use crate::web::WebAddress;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum CheckOutcome {
-    /// A CheckRun waiting for a runner.
+    /// A `CheckRun` waiting for a runner.
     Queued,
-    /// A CheckRun that is running.
+    /// A `CheckRun` that is running.
     Running,
-    /// A CheckRun waiting on a deployment or another check.
+    /// A `CheckRun` waiting on a deployment or another check.
     Waiting,
-    /// A check that GitHub reports as pending, such as a StatusContext still being updated.
+    /// A check that GitHub reports as pending, such as a `StatusContext` still being updated.
     Pending,
-    /// A CheckRun requested from GitHub but not yet queued.
+    /// A `CheckRun` requested from GitHub but not yet queued.
     Requested,
-    /// A StatusContext GitHub expects but hasn't reported yet.
+    /// A `StatusContext` GitHub expects but hasn't reported yet.
     Expected,
     Passed,
     Skipped,
@@ -33,9 +33,9 @@ pub enum CheckOutcome {
     Cancelled,
     ActionRequired,
     StartupFailure,
-    /// A CheckRun GitHub marked stale.
+    /// A `CheckRun` GitHub marked stale.
     Stale,
-    /// A StatusContext GitHub reports as an error.
+    /// A `StatusContext` GitHub reports as an error.
     Error,
 }
 
@@ -47,11 +47,11 @@ pub struct Check {
     pub outcome: CheckOutcome,
     /// The page on GitHub that shows the check's log, when it has one.
     pub details_url: Option<WebAddress>,
-    /// The time a CheckRun started, or a StatusContext was created.
+    /// The time a `CheckRun` started, or a `StatusContext` was created.
     #[serde(with = "time::serde::rfc3339::option")]
     #[specta(type = Option<String>)]
     pub started_at: Option<OffsetDateTime>,
-    /// The time a CheckRun completed, if it has.
+    /// The time a `CheckRun` completed, if it has.
     #[serde(with = "time::serde::rfc3339::option")]
     #[specta(type = Option<String>)]
     pub completed_at: Option<OffsetDateTime>,

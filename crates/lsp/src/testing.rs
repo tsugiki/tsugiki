@@ -38,6 +38,10 @@ pub struct Ends {
 
 /// A client talking over in-memory pipes to a server that hasn't been initialized, which copies the
 /// server's error output to `log`, and the server's ends of the pipes.
+///
+/// # Panics
+///
+/// Panics if an in-memory pipe or a thread for the fake can't be created.
 pub fn pipes(log: Option<Box<dyn Write + Send>>) -> (Starting, Receiver<Event>, Ends) {
     let (client_reads, server_writes) = pipe().unwrap();
     let (server_reads, client_writes) = pipe().unwrap();
@@ -66,6 +70,11 @@ pub fn pipes(log: Option<Box<dyn Write + Send>>) -> (Starting, Receiver<Event>, 
 
 /// The next message on `input`, or `None` once it has ended between messages. A message cut off, framed
 /// wrong or not JSON fails.
+///
+/// # Errors
+///
+/// Fails if reading fails, the stream ends inside a message, its header has no readable `Content-Length`
+/// or one over 64 MiB, or the body isn't JSON.
 pub fn read_message(input: &mut impl BufRead) -> io::Result<Option<Value>> {
     let body = framing::read(input)?;
     body.map(|body| serde_json::from_slice(&body).map_err(io::Error::other))
@@ -73,6 +82,10 @@ pub fn read_message(input: &mut impl BufRead) -> io::Result<Option<Value>> {
 }
 
 /// Writes `message` to `output`, framed.
+///
+/// # Errors
+///
+/// Fails if writing the message or flushing `output` fails.
 pub fn write_message(output: &mut impl Write, message: &Value) -> io::Result<()> {
     framing::write(output, message.to_string().as_bytes())
 }
@@ -177,6 +190,11 @@ pub fn initialized(settings: Value) -> (Server, Receiver<Event>, Fake) {
 
 /// A client that has initialized a fake server with `settings`, and `fallback` if it refuses them. The
 /// server answers `initialize` with `capabilities`.
+///
+/// # Panics
+///
+/// Panics if the pipes fail, the initializing thread panics or fails, the client doesn't send `initialize`
+/// then `initialized`, or the server info isn't `None`.
 pub fn initialized_with(
     settings: Value,
     fallback: Option<Fallback>,
@@ -199,6 +217,11 @@ pub fn initialized_with(
     (server, events, fake)
 }
 
+/// Parses `text` as a URI.
+///
+/// # Panics
+///
+/// Panics if `text` isn't a valid URI.
 pub fn uri(text: &str) -> Uri {
     Uri::try_from(text.to_owned()).unwrap()
 }
@@ -224,6 +247,11 @@ pub fn range(line: u32, from: u32, to: u32) -> Range {
 
 impl Fake {
     /// The next message the client wrote.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the server has stopped reading, reading the client's message fails, or the client has
+    /// closed its output.
     #[expect(
         clippy::should_implement_trait,
         reason = "the messages never end, so the fake is no iterator"
@@ -233,6 +261,10 @@ impl Fake {
     }
 
     /// Whether the client has closed the server's input with nothing more written to it.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the server has stopped reading or the client's next message can't be read.
     pub fn ended(&mut self) -> bool {
         read_message(self.reads.as_mut().unwrap())
             .unwrap()
@@ -251,11 +283,20 @@ impl Fake {
         assert_method(&self.next(), method);
     }
 
+    /// Sends `message` to the client, framed.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the server's output has ended or writing to the client fails.
     pub fn send(&mut self, message: &Value) {
         write_message(self.writes.as_mut().unwrap(), message).unwrap();
     }
 
     /// Writes bytes as they are, framing and all.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the server's output has ended or writing to the client fails.
     pub fn send_raw(&mut self, bytes: &[u8]) {
         self.writes.as_mut().unwrap().write_all(bytes).unwrap();
     }
@@ -264,6 +305,11 @@ impl Fake {
         self.send(&json!({"jsonrpc": "2.0", "id": request["id"], "result": result}));
     }
 
+    /// Writes `text` to the server's error output.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the server's error output has ended or writing to it fails.
     pub fn write_errors(&mut self, text: &str) {
         self.errors
             .as_mut()
@@ -278,6 +324,10 @@ impl Fake {
     }
 
     /// Lets a wait for the process end with `code`, leaving the pipes as they are.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the client has dropped its process.
     pub fn reap(&self, code: Option<i32>) {
         self.exit.send(code).unwrap();
     }

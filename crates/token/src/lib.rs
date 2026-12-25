@@ -95,6 +95,13 @@ pub enum NoToken {
 impl Token {
     /// The token in `GH_TOKEN` when it holds one, and otherwise gh's token for github.com. `gh auth token`
     /// gives `GH_TOKEN` first too, so the token is the same either way, but taking it here runs no `gh`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`NoToken`] error when `GH_TOKEN` is unset or blank: [`NoToken::GhMissing`] if `gh`
+    /// can't be run, [`NoToken::GhTimedOut`] if it doesn't answer within [`GH_TIMEOUT`],
+    /// [`NoToken::GhFailed`] if it runs and fails, and [`NoToken::GhPrintedNothing`] if it prints no
+    /// token.
     pub fn find(from: TokenFrom) -> Result<Self, NoToken> {
         match (from.env)() {
             Some(set) if !set.trim().is_empty() => Ok(Self(set.trim().to_owned())),
@@ -755,6 +762,11 @@ impl Write {
     /// The GraphQL document this write sends with `selection`, if [`checked_selection`] lets the selection
     /// through. Only [`Https::post_write`] sends it: [`Https::post_graphql`] refuses it, as it holds
     /// `mutation`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BadSelection`] when the selection holds `mutation`, `"` or `#`, its payload isn't one
+    /// selection set, or its fragments' braces don't pair.
     pub fn query(&self, selection: Selection<'_>) -> Result<String, BadSelection> {
         checked_selection(selection)?;
         Ok(mutation_query(self.mutation(), selection))

@@ -160,16 +160,31 @@ pub struct Store {
 
 impl Store {
     /// Opens the database at `path`, creating it or moving it to the current schema as needed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the database, its directory or its lock can't be opened, another
+    /// Tsugiki holds it, the file is damaged or isn't a database or a newer Tsugiki wrote it, or the
+    /// migration or checkpoint fails.
     pub fn open(path: &Path) -> Result<Self, Error> {
         open_with(path, MIGRATIONS)
     }
 
     /// The user signed in when Tsugiki last reached GitHub, if it ever has.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped, or the read fails or stored data is malformed.
     pub fn last_login(&self) -> Result<Option<Login>, Error> {
         let found = self.call(|connection| read_last_login(connection))?;
         found.map_err(saying(CANT_READ))
     }
 
+    /// Keeps `login` as the user signed in when Tsugiki last reached GitHub.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn remember_login(&self, login: &Login) -> Result<(), Error> {
         let login = login.clone();
         let written = self.call(move |connection| write_last_login(connection, &login))?;
@@ -177,6 +192,10 @@ impl Store {
     }
 
     /// Stores `pull_requests` of `repository` in one transaction (ADR 0010).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn save_pull_requests(
         &self,
         repository: &RepositoryName,
@@ -188,6 +207,10 @@ impl Store {
 
     /// Stores `pull_requests` and what GitHub says happened on them in one transaction, so a crash can't
     /// keep a PR's new `updatedAt` and lose the activity that a later sync then has no reason to ask for.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn save_fetched_pull_requests(
         &self,
         repository: &RepositoryName,
@@ -206,6 +229,10 @@ impl Store {
     /// the last sync of `repository` started, is one that refresh would find changed, so it may have opened
     /// since, as the refresh would judge it (#823). An older one, or one in a Repository that has finished
     /// no sync, was loaded from before.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn save_unstored_pull_request(
         &self,
         repository: &RepositoryName,
@@ -220,6 +247,10 @@ impl Store {
     /// a read of the Conversation of each of `changed`. A refresh that stops after this has saved them can't
     /// tell they changed, so the next one reads them ahead from here (#205). A PR the store doesn't hold yet
     /// may have opened since the last refresh (#823).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn save_changed_pull_requests(
         &self,
         repository: &RepositoryName,
@@ -240,6 +271,10 @@ impl Store {
     /// Applies probed PR updates and activity in one transaction, owing a Conversation read-ahead only for
     /// PRs whose CI, reviews, or review requests changed, and returns each PR number whose stored facts
     /// changed (#1213).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn save_probed_pull_requests(
         &self,
         repository: &RepositoryName,
@@ -259,6 +294,10 @@ impl Store {
 
     /// Owes a read of the Conversation of each of `numbers`, PRs of `repository`, until a read of it saves or
     /// a refresh finishes.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn owe_read_ahead(
         &self,
         repository: &RepositoryName,
@@ -273,6 +312,10 @@ impl Store {
 
     /// The PRs of `repository` whose Conversations the store owes a read. Saving a PR's Conversation pays
     /// its debt, and saving a finished refresh pays them all.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped, or the read fails or stored data is malformed.
     pub fn read_ahead_owed(&self, repository: &RepositoryName) -> Result<BTreeSet<u32>, Error> {
         let repository = repository.clone();
         let read =
@@ -281,6 +324,10 @@ impl Store {
     }
 
     /// The head each of `repository`'s held Conversations was read at, of those read with one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped, or the read fails or stored data is malformed.
     pub fn conversation_heads(
         &self,
         repository: &RepositoryName,
@@ -292,6 +339,10 @@ impl Store {
     }
 
     /// Each PR Tsugiki has of `repository`, for a sync to see what it's missing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped, or the read fails or stored data is malformed.
     pub fn pull_requests(
         &self,
         repository: &RepositoryName,
@@ -302,6 +353,10 @@ impl Store {
     }
 
     /// The Issues of `repository` saved before Tsugiki kept states, which a sync fetches once (#231).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped, or the read fails or stored data is malformed.
     pub fn issues_without_state(&self, repository: &RepositoryName) -> Result<Vec<u32>, Error> {
         let repository = repository.clone();
         let read =
@@ -311,6 +366,10 @@ impl Store {
 
     /// The merged and closed PRs of `repository`, which only a refresh that sees one move fetches again
     /// (ADR 0011).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped, or the read fails or stored data is malformed.
     pub fn frozen_pull_requests(
         &self,
         repository: &RepositoryName,
@@ -321,6 +380,10 @@ impl Store {
     }
 
     /// Each Issue Tsugiki has of `repository`, for a sync to see what it's missing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped, or the read fails or stored data is malformed.
     pub fn issues(&self, repository: &RepositoryName) -> Result<Vec<IssueFacts>, Error> {
         let repository = repository.clone();
         let read = self.call(move |connection| issues::read_all(connection, &repository))?;
@@ -328,6 +391,10 @@ impl Store {
     }
 
     /// Replaces what the search `query` found in `repository`, in one transaction (ADR 0010).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn save_filter_results(
         &self,
         repository: &RepositoryName,
@@ -343,6 +410,10 @@ impl Store {
 
     /// Applies a narrowed search to what `query` found in `repository`, in one transaction (ADR 0010).
     /// Answers with the numbers that joined or left the Filter.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn merge_filter_results(
         &self,
         repository: &RepositoryName,
@@ -360,6 +431,10 @@ impl Store {
 
     /// Keeps `search` as `repository`'s answer to the Inbox search `query`, dropping the answer to every
     /// other query, in one transaction (#465).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn save_inbox_search(
         &self,
         repository: &RepositoryName,
@@ -374,6 +449,10 @@ impl Store {
     }
 
     /// Each search of `repository` that has run, with its results, for a refresh to see how to ask again.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped, or the read fails or stored data is malformed.
     pub fn filter_results(
         &self,
         repository: &RepositoryName,
@@ -384,6 +463,10 @@ impl Store {
     }
 
     /// The searches of `repository` that are due for one whole search (#1264).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped, or the read fails or stored data is malformed.
     pub fn filter_rebuilds(
         &self,
         repository: &RepositoryName,
@@ -394,6 +477,10 @@ impl Store {
     }
 
     /// The facts behind the Workbench of `repository`, as this writer last saved them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped, or the read fails or stored data is malformed.
     pub fn work_facts(&self, repository: &RepositoryName) -> Result<WorkFacts, Error> {
         let repository = repository.clone();
         let read = self.call(move |connection| read_work_facts(connection, &repository))?;
@@ -401,6 +488,10 @@ impl Store {
     }
 
     /// The last sync of `repository` that finished, if one has.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped, or the read fails or stored data is malformed.
     pub fn sync_state(&self, repository: &RepositoryName) -> Result<Option<SyncState>, Error> {
         let repository = repository.clone();
         let read = self.call(move |connection| sync_state::read(connection, &repository))?;
@@ -409,6 +500,10 @@ impl Store {
 
     /// Saves where `repository`'s syncs stand: a refresh under way, or a first sync that finished. Neither
     /// has read ahead, so the reads the store owes stay owed for the next refresh (#900).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn save_sync_state(
         &self,
         repository: &RepositoryName,
@@ -425,6 +520,10 @@ impl Store {
 
     /// Saves that a refresh of `repository` finished, as `save_sync_state` does, and in the same transaction
     /// forgets every read ahead the store owed: the refresh read each PR it owed, or found it out of Reach.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn save_finished_refresh(
         &self,
         repository: &RepositoryName,
@@ -442,6 +541,10 @@ impl Store {
 
     /// Keeps `open` as what GitHub last counted open in `repository` (#534), and gives whether it differs
     /// from what the store held. A count that matches writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn save_open_items(
         &self,
         repository: &RepositoryName,
@@ -453,6 +556,10 @@ impl Store {
     }
 
     /// The place this Repository's first sync got to, if one stopped partway.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped, or the read fails or stored data is malformed.
     pub fn first_sync_place(
         &self,
         repository: &RepositoryName,
@@ -462,6 +569,11 @@ impl Store {
         read.map_err(saying(CANT_READ))
     }
 
+    /// Keeps the place `repository`'s first sync got to.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn save_first_sync_place(
         &self,
         repository: &RepositoryName,
@@ -481,6 +593,10 @@ impl Store {
     }
 
     /// Says what stopped the search `query`, and leaves what it last found.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn save_filter_problem(
         &self,
         repository: &RepositoryName,
@@ -498,6 +614,10 @@ impl Store {
     }
 
     /// Removes the results of each search of `repository` outside `keep`, which the user has edited away.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn keep_only_filters(
         &self,
         repository: &RepositoryName,
@@ -510,6 +630,10 @@ impl Store {
     }
 
     /// Stores `issues` of `repository` in one transaction (ADR 0010).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn save_issues(
         &self,
         repository: &RepositoryName,
@@ -520,6 +644,10 @@ impl Store {
 
     /// Stores `issues` and what GitHub says happened on them in one transaction, as
     /// `save_fetched_pull_requests` does.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn save_fetched_issues(
         &self,
         repository: &RepositoryName,
@@ -535,6 +663,10 @@ impl Store {
     /// Stores the Issues and PRs a fill of the Inbox's placeholders fetched, in one transaction, as
     /// `save_fetched_issues` and `save_unstored_pull_request` do each alone (#466). A PR updated since the
     /// next refresh's poll starts may have opened since, as `save_unstored_pull_request` says.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn save_fetched_items(
         &self,
         repository: &RepositoryName,
@@ -565,6 +697,10 @@ impl Store {
 
     /// Which of `numbers` the store doesn't hold as an Issue or a PR of `repository`, so a fill of the
     /// Inbox's placeholders asks GitHub only for those (#466).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped, or the read fails or stored data is malformed.
     pub fn numbers_lacking(
         &self,
         repository: &RepositoryName,
@@ -584,6 +720,10 @@ impl Store {
     /// Stores `issues` of `repository` and what GitHub says happened on them, and keeps each of `issueless`
     /// as a number that will never name an Issue, which `named_issues_lacking` leaves out from then on
     /// (#980). One transaction holds it all.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn save_issues_and_issueless(
         &self,
         repository: &RepositoryName,
@@ -600,6 +740,10 @@ impl Store {
 
     /// The numbers the PRs of `repository` name as fixed under `conventions`, that Tsugiki holds as neither
     /// an Issue nor a PR, and that can still name an Issue (#980).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped, or the read fails or stored data is malformed.
     pub fn named_issues_lacking(
         &self,
         repository: &RepositoryName,
@@ -614,6 +758,10 @@ impl Store {
     }
 
     /// The numbers of `viewer`'s open PRs whose CI failed after Tsugiki last asked which checks failed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped, or the read fails or stored data is malformed.
     pub fn pull_requests_with_unread_checks(
         &self,
         repository: &RepositoryName,
@@ -627,6 +775,10 @@ impl Store {
     }
 
     /// Replaces what the store knows about each PR's failed checks.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn save_failed_checks(
         &self,
         repository: &RepositoryName,
@@ -639,6 +791,10 @@ impl Store {
     }
 
     /// Replaces the detailed checks kept for PR `number` with `checks` (#1256).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn save_pull_request_checks(
         &self,
         repository: &RepositoryName,
@@ -652,6 +808,10 @@ impl Store {
     }
 
     /// Forgets the detailed checks kept for PR `number` when a read couldn't get them (#1256).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn forget_pull_request_checks(
         &self,
         repository: &RepositoryName,
@@ -924,6 +1084,10 @@ impl Store {
     }
 
     /// Saves or clears a composer's Unsent text at `revision` (#394).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn save_unsent_text(
         &self,
         key: UnsentKey,
@@ -1003,6 +1167,10 @@ impl Store {
     }
 
     /// Replaces what's kept of what Issue `number` says.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn save_issue_content(
         &self,
         repository: &RepositoryName,
@@ -1020,6 +1188,10 @@ impl Store {
     /// content with GitHub's `updatedAt` for the PR at the read. A refresh no longer owes a read of it. The
     /// PR's facts keep the head the content names when that `updatedAt` is later than at the read whose head
     /// they keep.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn save_pull_request_content(
         &self,
         repository: &RepositoryName,
@@ -1036,6 +1208,10 @@ impl Store {
 
     /// Keeps what PR `number` says as `save_pull_request_content` does, and says what that did to the head
     /// in the PR's facts and to the commit the user's latest Review covered.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn save_read_of_pull_request(
         &self,
         repository: &RepositoryName,
@@ -1050,6 +1226,10 @@ impl Store {
     }
 
     /// Keeps what PR `number` says together with its `(head, base)` and `mergeable` observation (#1213).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn save_pull_request_read(
         &self,
         repository: &RepositoryName,
@@ -1069,6 +1249,10 @@ impl Store {
     }
 
     /// Replaces PR `number`'s Viewed snapshot with `snapshot` in one transaction (#582).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn save_pull_request_viewed(
         &self,
         repository: &RepositoryName,
@@ -1085,6 +1269,10 @@ impl Store {
 
     /// The commit each of the user's Reviews in `repository` covered, for its mirror to keep. None before
     /// Tsugiki knows who the user is.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped, or the read fails or stored data is malformed.
     pub fn reviewed_commits(
         &self,
         repository: &RepositoryName,
@@ -1098,6 +1286,10 @@ impl Store {
     }
 
     /// Keeps the per-file patch-ids of each commit in `patches`, which the Stale review check compares.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn save_patch_ids(
         &self,
         repository: &RepositoryName,
@@ -1111,6 +1303,10 @@ impl Store {
 
     /// Keeps `unchecked` as the commits of `repository` whose patch-ids the Mirror worker can't read now, in
     /// place of those kept before.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn save_unchecked(
         &self,
         repository: &RepositoryName,
@@ -1124,6 +1320,10 @@ impl Store {
     }
 
     /// Forgets why the Mirror worker couldn't read patch-ids in a run that ended, as a new run starts.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn forget_unchecked(&self) -> Result<(), Error> {
         let forgot = self.call(|connection| patch_ids::forget_unchecked(connection))?;
         forgot.map_err(saying(CANT_WRITE))
@@ -1131,6 +1331,10 @@ impl Store {
 
     /// The Repositories whose kept links rules other than `LinkRule::SET` worked out, which the session
     /// refills, or nothing while the set worked them out (#950).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped, or the read fails or stored data is malformed.
     pub fn stale_links(&self) -> Result<Option<Vec<RepositoryName>>, Error> {
         let found = self.call(|connection| pr_links::stale(connection))?;
         found.map_err(saying(CANT_READ))
@@ -1139,6 +1343,10 @@ impl Store {
     /// Works out the links of the first `most` PRs of `repository` from number `from` up again, under
     /// `LinkRule::SET`, in place of those kept. Answers with the number the next batch starts from, or
     /// nothing once the Repository has no PR left. A batch that fails keeps the links it would replace.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn refill_links(
         &self,
         repository: &RepositoryName,
@@ -1154,12 +1362,20 @@ impl Store {
     /// Saves the names of `LinkRule::SET` as the rules that worked out the kept links, once the session has
     /// refilled those of each Repository `stale_links` named. The links of a Repository whose stored name no
     /// longer parses go with it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn keep_link_rules(&self) -> Result<(), Error> {
         let kept = self.call(pr_links::refilled)?;
         kept.map_err(saying(CANT_WRITE))
     }
 
     /// Keeps each of `checks` as its PR's last check, whose verdict stands while a newer check waits.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn save_last_checks(
         &self,
         repository: &RepositoryName,
@@ -1173,6 +1389,10 @@ impl Store {
     }
 
     /// Keeps `findings` of when checks first found Reviews stale, each found one dated `now`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn save_findings(
         &self,
         repository: &RepositoryName,
@@ -1188,6 +1408,10 @@ impl Store {
 
     /// Mark Seen on `seeing`'s items: clears their Marked unseen, moves their Last seen on to its `up_to`, if
     /// it's given, and acknowledges its findings, the Stale reviews the window drew on them (#908).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn mark_seen(&self, repository: &RepositoryName, seeing: Seeing) -> Result<(), Error> {
         let repository = repository.clone();
         let now = OffsetDateTime::now_utc();
@@ -1197,6 +1421,10 @@ impl Store {
     }
 
     /// Flags `flagging`'s Issue or PR Marked unseen from `at`, and unarchives what it names.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn mark_unseen(
         &self,
         repository: &RepositoryName,
@@ -1211,6 +1439,10 @@ impl Store {
 
     /// Archive on `archiving`'s item: Mark Seen on its numbers, and the item kept as archived from their
     /// `up_to`, or from `now` without one, as `activity::archive` says.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn archive(
         &self,
         repository: &RepositoryName,
@@ -1222,6 +1454,10 @@ impl Store {
 
     /// Archive on `archiving`'s item, returning the local state captured in the same transaction for Undo
     /// (#1071).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn archive_with_undo(
         &self,
         repository: &RepositoryName,
@@ -1236,6 +1472,10 @@ impl Store {
 
     /// The Issues and PRs of `repository` a save found closed that the store held open, whose closing the
     /// sync hasn't judged yet (#820), but for a Pinned issue's, which waits for its unpin (#488).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped, or the read fails or stored data is malformed.
     pub fn closings(&self, repository: &RepositoryName) -> Result<BTreeSet<u32>, Error> {
         let repository = repository.clone();
         let read = self.call(move |connection| activity::closings(connection, &repository))?;
@@ -1244,6 +1484,10 @@ impl Store {
 
     /// Archives the items whose closing `judged` says archives them, put away `now`, and forgets the
     /// closings it judged, as `activity::archive_closed` says.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn archive_closed(
         &self,
         repository: &RepositoryName,
@@ -1260,6 +1504,10 @@ impl Store {
 
     /// The PRs of `repository` a save stored for the first time that name an Archived Issue, whose opening
     /// the sync hasn't judged yet (#823).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped, or the read fails or stored data is malformed.
     pub fn openings(&self, repository: &RepositoryName) -> Result<BTreeSet<u32>, Error> {
         let repository = repository.clone();
         let read = self.call(move |connection| activity::openings(connection, &repository))?;
@@ -1268,6 +1516,10 @@ impl Store {
 
     /// Brings back to the Inbox the Issues a PR opened on, as `opened` judges them, and forgets the openings
     /// it judged, as `activity::bring_back` says.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn bring_back(&self, repository: &RepositoryName, opened: Opened) -> Result<(), Error> {
         let repository = repository.clone();
         let bring = move |connection: &mut Connection| {
@@ -1278,6 +1530,10 @@ impl Store {
     }
 
     /// Unarchives the item `key` names.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn unarchive(&self, repository: &RepositoryName, key: ItemKey) -> Result<(), Error> {
         let repository = repository.clone();
         let now = OffsetDateTime::now_utc();
@@ -1288,6 +1544,10 @@ impl Store {
 
     /// Mute on `muting`'s item: Mark Seen on its numbers, and the item kept as muted, as `activity::mute`
     /// says.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn mute(
         &self,
         repository: &RepositoryName,
@@ -1298,6 +1558,10 @@ impl Store {
     }
 
     /// Mute on `muting`'s item, returning the local state captured in the same transaction for Undo (#1071).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn mute_with_undo(
         &self,
         repository: &RepositoryName,
@@ -1311,6 +1575,11 @@ impl Store {
     }
 
     /// Verifies and restores a captured Archive or Mute in one transaction (#1071).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails. A conflict with later
+    /// changes is the inner `Err`.
     pub fn undo_hide(&self, undo: HideUndo) -> Result<Result<(), UndoConflict>, Error> {
         let now = OffsetDateTime::now_utc();
         let restored = self.call(move |connection| activity::undo_hide(connection, &undo, now))?;
@@ -1318,6 +1587,10 @@ impl Store {
     }
 
     /// Unmutes the item `key` names.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn unmute(&self, repository: &RepositoryName, key: ItemKey) -> Result<(), Error> {
         let repository = repository.clone();
         let now = OffsetDateTime::now_utc();
@@ -1328,6 +1601,10 @@ impl Store {
 
     /// Mute author on `muting`'s author: Mark Seen on the items it names, and the author kept as muted, as
     /// `activity::mute_author` says.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn mute_author(
         &self,
         repository: &RepositoryName,
@@ -1341,6 +1618,10 @@ impl Store {
     }
 
     /// Unmutes `author`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn unmute_author(&self, repository: &RepositoryName, author: &Login) -> Result<(), Error> {
         let (repository, author) = (repository.clone(), author.clone());
         let now = OffsetDateTime::now_utc();
@@ -1352,6 +1633,10 @@ impl Store {
     }
 
     /// Pins Issue `number` (#488), as `activity::pin` says.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn pin(&self, repository: &RepositoryName, number: u32) -> Result<(), Error> {
         let repository = repository.clone();
         let now = OffsetDateTime::now_utc();
@@ -1362,6 +1647,10 @@ impl Store {
 
     /// Unpins Issue `number` (#488), and archives it, put away `now`, where its pin held back its closing,
     /// as `activity::unpin` says.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn unpin(
         &self,
         repository: &RepositoryName,
@@ -1377,6 +1666,10 @@ impl Store {
     }
 
     /// Drops the pins of `numbers`, which a fetch found name no Issue of `repository` (#488).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn drop_pins(&self, repository: &RepositoryName, numbers: Vec<u32>) -> Result<(), Error> {
         let repository = repository.clone();
         let saved =
@@ -1385,6 +1678,10 @@ impl Store {
     }
 
     /// The Pinned issues of `repository` (#488), each with whether a sync has read its tree since the pin.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped, or the read fails or stored data is malformed.
     pub fn pins(&self, repository: &RepositoryName) -> Result<BTreeMap<u32, PinTree>, Error> {
         let repository = repository.clone();
         let read = self.call(move |connection| activity::pins(connection, &repository))?;
@@ -1393,6 +1690,10 @@ impl Store {
 
     /// Keeps that a sync read the trees of the Issues `read` pins (#488), as `activity::read_pin_trees`
     /// says.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn read_pin_trees(
         &self,
         repository: &RepositoryName,
@@ -1406,6 +1707,10 @@ impl Store {
 
     /// Forgets the Read-only marks of each token of another kind than `kind`, which Tsugiki knows before
     /// GitHub first answers, and gives the Repositories they were on (#398).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn forget_read_only_of_other_kinds(
         &self,
         kind: TokenKind,
@@ -1416,6 +1721,10 @@ impl Store {
 
     /// Forgets the Read-only marks of each token but `token`, and gives the Repositories they were on
     /// (#398).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn forget_read_only_of_other_tokens(
         &self,
         token: TokenSeen,
@@ -1427,6 +1736,10 @@ impl Store {
 
     /// Marks `repository` Read-only, as `token` can't write to it, and gives whether it wasn't before
     /// (#398).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn mark_read_only(
         &self,
         token: TokenSeen,
@@ -1439,6 +1752,10 @@ impl Store {
 
     /// Forgets the Read-only marks of each Repository not in `listed`, and gives the Repositories they
     /// were on (#398).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn forget_read_only_of_unlisted(
         &self,
         listed: Vec<RepositoryName>,
@@ -1448,6 +1765,10 @@ impl Store {
     }
 
     /// Clears `repository`'s Read-only mark, and gives whether it had one (#398).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn clear_read_only(&self, repository: &RepositoryName) -> Result<bool, Error> {
         let repository = repository.clone();
         let saved = self.call(move |connection| read_only::clear(connection, &repository))?;
@@ -1455,6 +1776,10 @@ impl Store {
     }
 
     /// Turns `repository`'s "Show muted" to `show` (#825).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
     pub fn switch_show_muted(
         &self,
         repository: &RepositoryName,
@@ -1467,6 +1792,10 @@ impl Store {
     }
 
     /// The events kept for item `number`, oldest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped, or the read fails or stored data is malformed.
     #[cfg(test)]
     pub fn activity(
         &self,
@@ -1479,6 +1808,10 @@ impl Store {
     }
 
     /// A page of `repository`'s Action history, newest first (#1172).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped, or the read fails or stored data is malformed.
     #[cfg(test)]
     pub fn action_history(
         &self,
@@ -1696,31 +2029,55 @@ pub struct Snapshot<'a> {
 
 impl Snapshot<'_> {
     /// The user signed in when Tsugiki last reached GitHub, if it ever has.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the read fails or stored data is malformed.
     pub fn viewer(&self) -> Result<Option<Login>, Error> {
         read_last_login(&self.transaction).map_err(saying(CANT_READ))
     }
 
     /// Every Issue and PR of the Repository, as a search of the Inbox reads the whole cache (#464).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the read fails or stored data is malformed.
     pub fn work_facts(&self) -> Result<WorkFacts, Error> {
         work_facts_in(&self.transaction, &self.repository).map_err(saying(CANT_READ))
     }
 
     /// The Issues a PR that opened on them brought back to the Inbox (#823), closed or not.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the read fails or stored data is malformed.
     pub fn brought_back(&self) -> Result<BTreeSet<u32>, Error> {
         activity::brought_back(&self.transaction, &self.repository).map_err(saying(CANT_READ))
     }
 
     /// The Repository's answer to the Inbox search `query`, if GitHub has answered it (#465).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the read fails or stored data is malformed.
     pub fn inbox_search(&self, query: &str) -> Result<Option<InboxSearch>, Error> {
         inbox_search::read(&self.transaction, &self.repository, query).map_err(saying(CANT_READ))
     }
 
     /// The Repository's "Show muted" (#825).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the read fails or stored data is malformed.
     pub fn show_muted(&self) -> Result<ShowMuted, Error> {
         activity::show_muted(&self.transaction, &self.repository).map_err(saying(CANT_READ))
     }
 
     /// The links of each PR with these numbers that the store holds, under `conventions`, in number order.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the read fails or stored data is malformed.
     pub fn pr_links(
         &self,
         numbers: &BTreeSet<u32>,
@@ -1732,6 +2089,10 @@ impl Snapshot<'_> {
     }
 
     /// The PRs that fix one of `issues` under `conventions`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the read fails or stored data is malformed.
     pub fn prs_fixing(
         &self,
         issues: &BTreeSet<u32>,
@@ -1744,6 +2105,10 @@ impl Snapshot<'_> {
 
     /// The PRs that name one of `origins` as their Origin PR under `conventions`, and some that name it
     /// below another their links put first.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the read fails or stored data is malformed.
     pub fn prs_naming_origins(
         &self,
         origins: &BTreeSet<u32>,
@@ -1756,6 +2121,10 @@ impl Snapshot<'_> {
     }
 
     /// Each PR whose last update `updates` takes, whatever its state, with that update, the latest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the read fails or stored data is malformed.
     pub fn pull_requests_updated(
         &self,
         updates: Updates,
@@ -1764,6 +2133,10 @@ impl Snapshot<'_> {
     }
 
     /// The PRs with these numbers that the store holds, the latest update first.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the read fails or stored data is malformed.
     pub fn pull_requests_numbered(
         &self,
         numbers: &BTreeSet<u32>,
@@ -1778,6 +2151,10 @@ impl Snapshot<'_> {
     }
 
     /// The Issues with these numbers that the store holds, whatever their state, in number order.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the read fails or stored data is malformed.
     pub fn issues_numbered(&self, numbers: &BTreeSet<u32>) -> Result<Vec<IssueFacts>, Error> {
         let numbers = Numbers::of(numbers.iter().copied());
         issues::read(
@@ -1789,6 +2166,10 @@ impl Snapshot<'_> {
     }
 
     /// Where each Issue with these numbers that the store holds stands, whatever its state, in number order.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the read fails or stored data is malformed.
     pub fn issue_places_numbered(&self, numbers: &BTreeSet<u32>) -> Result<Vec<IssuePlace>, Error> {
         let numbers = Numbers::of(numbers.iter().copied());
         self.issue_places(issues::PlaceScope::Numbered(&numbers))
@@ -1796,6 +2177,10 @@ impl Snapshot<'_> {
 
     /// Where each open Issue whose last update `updates` takes stands, the latest update first and then the
     /// highest number first.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the read fails or stored data is malformed.
     pub fn open_issue_places(&self, updates: Updates) -> Result<Vec<IssuePlace>, Error> {
         self.issue_places(issues::PlaceScope::Open(updates))
     }
@@ -1805,6 +2190,10 @@ impl Snapshot<'_> {
     }
 
     /// The activity of the Issues and PRs `numbers`, as `viewer` reads it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the read fails or stored data is malformed.
     pub fn activity_of(
         &self,
         viewer: Option<&Login>,
@@ -1817,56 +2206,96 @@ impl Snapshot<'_> {
     }
 
     /// What the Stale review check of `pull_requests` reads.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the read fails or stored data is malformed.
     pub fn reviews_of(&self, pull_requests: &[PullRequestFacts]) -> Result<ReviewFacts, Error> {
         patch_ids::read_facts(&self.transaction, &self.repository, pull_requests)
             .map_err(saying(CANT_READ))
     }
 
     /// Each search of the Repository, with its last results.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the read fails or stored data is malformed.
     pub fn filter_results(&self) -> Result<BTreeMap<FilterQuery, FilterResults>, Error> {
         filters::read_all(&self.transaction, &self.repository).map_err(saying(CANT_READ))
     }
 
     /// What Issue `number` says, once Tsugiki has read it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the read fails or stored data is malformed.
     pub fn issue_content(&self, number: u32) -> Result<Option<IssueContent>, Error> {
         issue_content::read(&self.transaction, &self.repository, number).map_err(saying(CANT_READ))
     }
 
     /// PR `number`'s Conversation, once Tsugiki has read it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the read fails or stored data is malformed.
     pub fn pull_request_content(&self, number: u32) -> Result<Option<PullRequestContent>, Error> {
         let (transaction, repository) = (&self.transaction, &self.repository);
         pull_request_content::read(transaction, repository, number).map_err(saying(CANT_READ))
     }
 
     /// PR `number`'s detailed checks, once Tsugiki has read them for its current head.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the read fails or stored data is malformed.
     pub fn pull_request_checks(&self, number: u32) -> Result<Option<PrChecks>, Error> {
         let (transaction, repository) = (&self.transaction, &self.repository);
         checks::read(transaction, repository, number).map_err(saying(CANT_READ))
     }
 
     /// Saved Unsent text or active uncertain check for `place` in this Repository (#394).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the read fails or stored data is malformed.
     pub fn unsent_text(&self, place: &UnsentPlace) -> Result<Option<SavedUnsent>, Error> {
         unsent::read(&self.transaction, &self.repository, place).map_err(saying(CANT_READ))
     }
 
     /// Persisted follow-up close state from Comment and close for `number` in this Repository (#397).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the read fails or stored data is malformed.
     pub fn pending_comment_close(&self, number: u32) -> Result<Option<SavedCommentClose>, Error> {
         unsent::read_comment_close(&self.transaction, &self.repository, number)
             .map_err(saying(CANT_READ))
     }
 
     /// Saved Unsent text or active uncertain check for each new review thread target of PR `number` (#404).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the read fails or stored data is malformed.
     pub fn new_thread_unsent(&self, number: u32) -> Result<Vec<SavedThreadUnsent>, Error> {
         unsent::read_new_threads(&self.transaction, &self.repository, number)
             .map_err(saying(CANT_READ))
     }
 
     /// Saved Unsent text or active uncertain check for each reply composer of PR `number` (#409).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the read fails or stored data is malformed.
     pub fn reply_unsent(&self, number: u32) -> Result<Vec<SavedReplyUnsent>, Error> {
         unsent::read_replies(&self.transaction, &self.repository, number).map_err(saying(CANT_READ))
     }
 
     /// Saved Unsent text or active uncertain check for each draft edit of PR `number` (#417).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the read fails or stored data is malformed.
     pub fn draft_edit_unsent(&self, number: u32) -> Result<Vec<SavedDraftUnsent>, Error> {
         unsent::read_edits(&self.transaction, &self.repository, number).map_err(saying(CANT_READ))
     }

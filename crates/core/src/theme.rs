@@ -86,6 +86,10 @@ impl ThemeChoice {
 
     /// The choice that shows the Theme `name`. It refuses `system`, `light` and `dark`, which no Theme may
     /// take: written to the file, they would read back as following the system or as a mode (#757).
+    ///
+    /// # Errors
+    ///
+    /// Returns a `NotFound` error when `name` is `system`, `light` or `dark`.
     pub fn named(name: ThemeName) -> Result<Self, Error> {
         if Self::reserves(name.as_str()) {
             return Err(no_theme_named(&name));
@@ -546,6 +550,11 @@ pub struct Theme {
 
 impl Theme {
     /// Reads a theme file's text.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ThemeError::NotToml`] when `text` isn't TOML, [`ThemeError::NoName`] when it has no `name`
+    /// text, or [`ThemeError::NoKind`] when its `kind` is missing or not `"light"` or `"dark"`.
     pub fn parse(text: &str) -> Result<Self, ThemeError> {
         let document = Document::parse(text).map_err(|cause| ThemeError::NotToml {
             line: cause.span().map(|span| line_at(text, span.start)),
@@ -825,6 +834,11 @@ impl FailedTheme {
 
 impl ThemeLibrary {
     /// The built-in themes and the files of `folder`. A folder that isn't there holds no theme.
+    ///
+    /// # Errors
+    ///
+    /// Returns an internal error when a compiled-in theme fails to parse or has a token missing.
+    /// Unreadable files in `folder` go in the library's problems instead.
     pub fn read(folder: &Path) -> Result<Self, Error> {
         let built_in: Vec<Theme> = LightTheme::ALL
             .map(LightTheme::file)
@@ -857,6 +871,10 @@ impl ThemeLibrary {
 
     /// The choice the theme picker's `pick` saves to `[appearance] theme`, once the Theme it names is one
     /// that can be used. A name is unique across both sides, so the name alone finds it.
+    ///
+    /// # Errors
+    ///
+    /// Returns a `NotFound` error when no usable theme has the picked name.
     pub fn choice(&self, pick: ThemePick) -> Result<ThemeChoice, Error> {
         let name = match pick {
             ThemePick::System => return Ok(ThemeChoice::System),
@@ -1121,6 +1139,11 @@ impl<'a> Resolver<'a> {
 impl Themes {
     /// The `bg` of the built-in theme of side `kind`, which the window takes before it first shows, so a
     /// dark theme doesn't flash white while the page loads (#516).
+    ///
+    /// # Panics
+    ///
+    /// Panics if the built-in theme for `kind` fails to parse or doesn't set [`Token::Bg`], which the
+    /// compiled-in files do.
     #[expect(
         clippy::expect_used,
         reason = "the built-in files are compiled in, and a test reads the `bg` of each"

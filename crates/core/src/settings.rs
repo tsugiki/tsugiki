@@ -94,6 +94,10 @@ impl Settings {
     ///
     /// `ask_github` isn't generic, so the app and the tests run one copy of this, and the coverage gate sees
     /// each line run.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error `ask_github` gives when it fails.
     pub fn check_name(
         &self,
         name: RepositoryName,
@@ -604,6 +608,11 @@ impl SettingsView {
     /// The themes for the window, from the built-in themes and the `themes` folder read now, showing what
     /// `appearance` asks for: the file's `[appearance]`, or what Settings › General shows before Apply saves
     /// it (#757). Both go by the same rules, so the dialog's preview is what Apply shows.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when a built-in theme can't be read. Problems with the `themes` folder are listed
+    /// in the returned themes.
     pub fn themes(&self, appearance: &AppearanceSettings) -> Result<Themes, Error> {
         let library = ThemeLibrary::read(&self.themes_folder)?;
         let given = GivenTheme {
@@ -1109,6 +1118,12 @@ impl SettingsFiles {
     /// either file can't be used: a broken `machine.toml` might point somewhere else, and a broken
     /// `settings.toml` might hold work the user hasn't finished. So does an `[appearance]` or `[diff]` value
     /// Tsugiki can't read.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when either file can't be read or parsed, when `machine.toml`'s `settings_path`
+    /// starts with `~`, when `settings.toml` holds an `[appearance]` or `[diff]` value Tsugiki can't read,
+    /// or when saving `settings.toml` fails.
     pub fn write(&mut self, settings: &Settings) -> Result<(), Error> {
         self.save_settings(Some(settings), RepositoryEdits::default())
     }
@@ -1162,6 +1177,14 @@ impl SettingsFiles {
     /// Each file is saved only if the changes touch it. `machine.toml` is read and edited before
     /// `settings.toml` is written, so one that doesn't parse refuses the whole Apply with nothing saved,
     /// and the dialog's Cancel still matches the files.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when a change needs a file that can't be read or parsed, when a Theme pick names
+    /// `system`, `light` or `dark`, when saving `settings.toml` finds `settings_path` starting with `~`,
+    /// when a save that merges general settings finds an `[appearance]` or `[diff]` value Tsugiki can't
+    /// read, when a Repository edit names one not held or conflicts with the file, or when saving a file
+    /// fails.
     pub fn apply(&mut self, changes: SettingsChanges) -> Result<(), Error> {
         self.reload();
         let machine = self.folders.machine_file();
@@ -1260,6 +1283,11 @@ impl SettingsFiles {
     /// Like `write`, it works from what the files say now and refuses while either can't be used. It saves
     /// `machine.toml` first: if that fails, nothing has changed. If `settings.toml` then fails, the name
     /// there holds nothing, and `home` passes over it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when either file can't be read or parsed, when `machine.toml`'s `settings_path`
+    /// starts with `~`, or when saving either fails.
     pub fn add_repository(
         &mut self,
         repository: &RepositorySettings,
@@ -1289,6 +1317,11 @@ impl SettingsFiles {
     ///
     /// Like `add_repository`, it works from what the files say now. It refuses a name the settings don't
     /// hold, and refuses while `machine.toml` can't be used.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the settings don't hold `name`, when `machine.toml` can't be read or parsed,
+    /// or when saving it fails.
     pub fn open_repository(
         &mut self,
         name: &RepositoryName,
@@ -1306,6 +1339,10 @@ impl SettingsFiles {
 
     /// Saves the panes' layout in `machine.toml`, keeping everything else in it, and reads the files again.
     /// It refuses while `machine.toml` can't be used.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `machine.toml` can't be read or parsed, or when saving it fails.
     pub fn save_panes(&mut self, panes: PaneLayout) -> Result<(), Error> {
         let path = self.folders.machine_file();
         let mut edit = TomlEdit::open_machine(&path)?;
@@ -1361,6 +1398,10 @@ impl SettingsFiles {
     /// moment to read the files again (ADR 0014), and `settings.toml` may sit on a slow drive. Until a good
     /// `machine.toml` has been read, only the answer holds the list, and `recent_commands` waits for the next
     /// read.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `machine.toml` can't be read or parsed, or when saving it fails.
     pub fn remember_command(&mut self, command: &CommandId) -> Result<Vec<CommandId>, Error> {
         let path = self.folders.machine_file();
         let mut edit = TomlEdit::open_machine(&path)?;
@@ -1377,6 +1418,11 @@ impl SettingsFiles {
     /// while either can't be used. `light_theme` and `dark_theme` stay: only Settings and a hand edit change
     /// them. A mode from before (#755) gives way to the choice. Following the system is the default, so it
     /// leaves the file, unless the user wrote a comment on the key.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when either file can't be read or parsed, when `machine.toml`'s `settings_path`
+    /// starts with `~`, or when saving `settings.toml` fails.
     pub fn save_theme(&mut self, choice: &ThemeChoice) -> Result<(), Error> {
         let machine = self.machine_to_edit()?;
         let path = settings_file(&self.folders, &machine);
@@ -1400,6 +1446,12 @@ impl SettingsFiles {
     /// without `filters` gets the Filters it reads as written out first. Like `write`, it works from what the
     /// files say now and refuses while either can't be used. It refuses a Repository or a search the file
     /// doesn't hold.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when either file can't be read or parsed, when `machine.toml`'s `settings_path`
+    /// starts with `~`, when the file doesn't hold `name` or a Filter of it that searches `query`, or when
+    /// saving `settings.toml` fails.
     pub fn put_on_workbench(
         &mut self,
         name: &RepositoryName,
@@ -1424,6 +1476,12 @@ impl SettingsFiles {
     /// comments it holds, and reads the files again (#471). It refuses a name the Repository's Filters
     /// already use, and a Repository the file doesn't hold. Like `write`, it works from what the file says
     /// now and refuses while either can't be used.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when either file can't be read or parsed, when `machine.toml`'s `settings_path`
+    /// starts with `~`, when the file doesn't hold `name` or names it twice, when two of its Filters search
+    /// alike, when `filter` reuses a name or search, or when saving `settings.toml` fails.
     pub fn append_filter(&mut self, name: &RepositoryName, filter: &Filter) -> Result<(), Error> {
         let machine = self.machine_to_edit()?;
         let path = settings_file(&self.folders, &machine);
@@ -1436,6 +1494,10 @@ impl SettingsFiles {
 
     /// Saves where `name`'s mirror gets its objects in `machine.toml`, keeping everything else in it, and
     /// reads the files again.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `machine.toml` can't be read or parsed, or when saving it fails.
     pub fn save_mirror_source(
         &mut self,
         name: &RepositoryName,
@@ -1769,6 +1831,11 @@ impl SettingsOwner {
 
     /// Adds `repository` to the settings with what it holds, unless they hold its name already, and answers
     /// with what they say now.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the owner has stopped or started without folders, when either file can't be
+    /// read or parsed, when `machine.toml`'s `settings_path` starts with `~`, or when saving either fails.
     pub fn add_repository(
         &self,
         repository: RepositorySettings,
@@ -1787,6 +1854,12 @@ impl SettingsOwner {
 
     /// Puts `name`'s Filter that searches `query` on the Workbench, or takes it off, in `settings.toml`
     /// (`SettingsFiles::put_on_workbench`), and answers with what the settings say now.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the owner has stopped or started without folders, when either file can't be
+    /// read or parsed, when `machine.toml`'s `settings_path` starts with `~`, when the file doesn't hold
+    /// `name` or a Filter of it that searches `query`, or when saving `settings.toml` fails.
     pub fn put_on_workbench(
         &self,
         name: RepositoryName,
@@ -1807,6 +1880,13 @@ impl SettingsOwner {
 
     /// Adds `filter` at the end of `name`'s Filters in `settings.toml` (`SettingsFiles::append_filter`), and
     /// answers with what the settings say now (#471).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the owner has stopped or started without folders, when either file can't be
+    /// read or parsed, when `machine.toml`'s `settings_path` starts with `~`, when the file doesn't hold
+    /// `name` or names it twice, when two of its Filters search alike, when `filter` reuses a name or
+    /// search, or when saving `settings.toml` fails.
     pub fn append_filter(
         &self,
         name: RepositoryName,
@@ -1825,6 +1905,11 @@ impl SettingsOwner {
 
     /// Saves where `name`'s mirror gets its objects in `machine.toml`, and answers with what the settings say
     /// now.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the owner has stopped or started without folders, when `machine.toml` can't
+    /// be read or parsed, or when saving it fails.
     pub fn save_mirror_source(
         &self,
         name: RepositoryName,
@@ -1842,6 +1927,11 @@ impl SettingsOwner {
     }
 
     /// Saves the panes' layout in `machine.toml`, and answers with what the settings say now.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the owner has stopped or started without folders, when `machine.toml` can't
+    /// be read or parsed, or when saving it fails.
     pub fn save_panes(&self, layout: PaneLayout) -> Result<SettingsView, Error> {
         let (reply, answer) = mpsc::channel();
         self.ask(Change::Panes { layout, reply }, &answer)
@@ -1849,6 +1939,11 @@ impl SettingsOwner {
 
     /// Puts `command` at the head of the palette's recent commands in `machine.toml`, and answers with the
     /// list saved, most recently run first.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the owner has stopped or started without folders, when `machine.toml` can't
+    /// be read or parsed, or when saving it fails.
     pub fn remember_command(&self, command: CommandId) -> Result<Vec<CommandId>, Error> {
         let (reply, answer) = mpsc::channel();
         self.ask(Request::Command { command, reply }, &answer)
@@ -1856,6 +1951,12 @@ impl SettingsOwner {
 
     /// Saves the theme picker's choice to `[appearance] theme` in `settings.toml`, and answers with what the
     /// settings say now.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the owner has stopped or started without folders, when either file can't be
+    /// read or parsed, when `machine.toml`'s `settings_path` starts with `~`, or when saving
+    /// `settings.toml` fails.
     pub fn save_theme(&self, choice: ThemeChoice) -> Result<SettingsView, Error> {
         let (reply, answer) = mpsc::channel();
         self.ask(Change::Theme { choice, reply }, &answer)
@@ -1863,6 +1964,10 @@ impl SettingsOwner {
 
     /// Reads both files again, as the Settings dialog opens, so a hand edit made since shows in it and takes
     /// effect, and answers with what they say now (ADR 0014).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the owner has stopped or started without folders.
     pub fn reread(&self) -> Result<SettingsView, Error> {
         let (reply, answer) = mpsc::channel();
         self.ask(Change::Reread { reply }, &answer)
@@ -1870,6 +1975,14 @@ impl SettingsOwner {
 
     /// Saves what the Settings dialog's Apply changed (`SettingsFiles::apply`), and answers with what the
     /// settings say now.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the owner has stopped or started without folders, when a change needs a file
+    /// that can't be read or parsed, when a Theme pick names `system`, `light` or `dark`, when saving
+    /// `settings.toml` finds `settings_path` starting with `~`, when a save that merges general settings
+    /// finds an `[appearance]` or `[diff]` value Tsugiki can't read, when a Repository edit names one not
+    /// held or conflicts with the file, or when saving a file fails.
     pub fn apply(&self, changes: SettingsChanges) -> Result<SettingsView, Error> {
         let (reply, answer) = mpsc::channel();
         let changes = Box::new(changes);
@@ -1877,6 +1990,11 @@ impl SettingsOwner {
     }
 
     /// Makes `name` the open Repository, and answers with what the settings say now.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the owner has stopped or started without folders, when the settings don't hold
+    /// `name`, when `machine.toml` can't be read or parsed, or when saving it fails.
     pub fn open_repository(&self, name: RepositoryName) -> Result<SettingsView, Error> {
         let (reply, answer) = mpsc::channel();
         self.ask(Change::Open { name, reply }, &answer)
@@ -1885,6 +2003,10 @@ impl SettingsOwner {
     /// What Add repository says about `name` (`Settings::check_name`), from what the files say now: a
     /// Repository the user took out of `settings.toml` by hand is no longer held. Without files to read it
     /// goes by the view. GitHub is asked on this thread, so the owner never waits for it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error `ask_github` gives when it fails.
     pub fn check_name(
         &self,
         name: RepositoryName,

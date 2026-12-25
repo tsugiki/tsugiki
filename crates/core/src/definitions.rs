@@ -336,12 +336,22 @@ impl Definitions {
     /// The lines of the file a hit is in that `wanted` names, which the Definition peek shows: of a file of
     /// the Repository whose Mirror is at `mirror`, at the hit's commit, or of one outside it that a server
     /// named in a hit. It reads on the caller's thread, so it never waits for a lookup.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `wanted` names an outside file no server named, or when the file can't be read
+    /// from the Mirror at the hit's commit or from disk.
     pub fn code(&self, mirror: &Path, wanted: &HitLines) -> Result<Code, Error> {
         self.files.read(mirror, wanted)
     }
 
     /// The spans of the lines [`Definitions::code`] reads, which `highlighter` reads from the file's whole
     /// tree (#455). It waits for the parse of a file `highlighter` doesn't keep, but never for a lookup.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `wanted` names an outside file no server named, or when the file can't be read
+    /// from the Mirror at the hit's commit or from disk, as [`Definitions::code`] does.
     pub fn spans(
         &self,
         highlighter: &Highlighter,
@@ -377,6 +387,11 @@ impl Definitions {
     /// a second. Once the index is built, the core asks the server again, and `index` hears the places it
     /// names then as [`Index::Built`], or [`Index::Stopped`] if the server stops first. A newer lookup, or a
     /// cancel that names `ticket`, ends that.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the servers' thread has stopped, when the Lookup checkout isn't at the
+    /// lookup's commits or can't be turned into a URI, or when the server exits or fails to answer.
     pub fn look_up(
         &self,
         lookup: Lookup,

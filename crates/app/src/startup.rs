@@ -203,7 +203,7 @@ fn turn_off_browser_keys(app: &AppHandle) {
     }
 }
 
-/// WKWebView has no browser shortcuts to turn off (ADR 0013).
+/// `WKWebView` has no browser shortcuts to turn off (ADR 0013).
 #[cfg(not(windows))]
 fn turn_off_browser_keys(_: &AppHandle) {}
 

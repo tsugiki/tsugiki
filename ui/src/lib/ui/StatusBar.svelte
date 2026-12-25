@@ -206,6 +206,9 @@
   );
   /** Whether anything shows before the question's line, which then needs a " · " before it. */
   const beforeQuestion = $derived(showStatus || Boolean(listed));
+  // Nothing showing takes no room and draws no divider, which the bar itself draws once (#1309). Every
+  // part on the right shows only beside the status or the listed problems, so this covers them too.
+  const barEmpty = $derived(!showStatus && !listed && mirrorQuestion === null);
   // A sync of the Repository open before the window switched says nothing about the one open now.
   const syncing = $derived(
     syncActivity?.open?.repository === lastSync?.repository ? syncingWords(syncActivity) : null,
@@ -285,10 +288,10 @@
 </script>
 
 <!-- One row, so the sync words take the room they need and the status gets the rest. -->
-<div class="bar" bind:clientHeight={drawn}>
+<div class="bar" class:empty={barEmpty} bind:clientHeight={drawn}>
   <!-- Always in the page, because screen readers only announce changes in a live region that already
        exists. -->
-  <footer role="status" class:offline class:empty={!showStatus && !listed && mirrorQuestion === null}>
+  <footer role="status" class:offline class:empty={barEmpty}>
     {#if error}
       Tsugiki can't read its status: {error}
     {:else}
@@ -385,10 +388,12 @@
 </div>
 
 <style>
-  /* The last row of the window, under the screen. */
+  /* The last row of the window, under the screen. The divider is drawn once here, not on each part, so
+     a part shorter than the row (the refresh ring alone) cannot dip it (#1309). */
   .bar {
     display: flex;
     flex: none;
+    border-top: 1px solid var(--border);
   }
 
   footer {
@@ -398,28 +403,28 @@
     font-size: 12px;
     background: var(--bg-chrome);
     color: var(--fg-chrome);
-    border-top: 1px solid var(--border);
   }
 
+  /* Each part fills the row's height and centers what it holds in it, so the ring sits at the row's
+     middle beside the text of the other parts. */
   button,
   .in-flight,
   .points,
   kbd {
+    display: flex;
+    align-items: center;
     flex: none;
-    align-self: flex-end;
     white-space: nowrap;
     padding: 2px 8px;
     border: none;
     font-size: 12px;
     background: var(--bg-chrome);
     color: var(--fg-chrome);
-    border-top: 1px solid var(--border);
   }
 
   /* One width whatever it asks, so the bar doesn't jump as the subject changes, and in a narrow window no
      more of the bar than leaves the status room. */
   .in-flight {
-    display: flex;
     width: 30em;
     max-width: 30%;
   }
@@ -463,8 +468,10 @@
     stroke-width: 1.5;
   }
 
-  /* A line of the status, which reads as a link to the question. */
+  /* A line of the status, which reads as a link to the question. Inline again, where the parts above
+     are rows of their own. */
   .question {
+    display: inline;
     padding: 0;
     border: none;
     white-space: normal;

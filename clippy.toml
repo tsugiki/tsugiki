@@ -11,10 +11,12 @@ allow-print-in-tests = true # Test output is for whoever runs it.
 allow-unwrap-in-tests = true # A failed setup step ends the test.
 
 # Code stays small enough to read.
-cognitive-complexity-threshold = 12 # About where a function needs splitting, from easy-peasy-rust.
+cognitive-complexity-threshold = 12 # A branch-count cap for functions that skips closure bodies; about where a function needs splitting.
+excessive-nesting-threshold = 5 # Nesting past five hides the path a value takes, so a branch gets its own function.
 max-fn-params-bools = 0 # No keyword arguments in Rust, so a bool at the call says nothing.
 max-struct-bools = 1 # Two bools make four states, and a struct rarely has four valid ones.
 too-many-arguments-threshold = 4 # More usually means a missing struct, and methods count `self`.
+too-many-lines-threshold = 60 # Past sixty lines a reader stops holding the whole function, so a phase gets its own function.
 
 # Product names in prose that Clippy would otherwise mistake for identifiers. `..` keeps Clippy's defaults.
 doc-valid-idents = ["..", "CheckRun", "CodSpeed", "CPython", "DevTools", "SemVer", "StatusContext", "WebView2"] # Names in prose

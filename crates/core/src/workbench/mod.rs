@@ -436,6 +436,66 @@ impl Workbench {
                 .into_iter()
                 .map(|item| ListedItem::of(&causes, item).unpin_judged(&unpinned, &held_closings))
                 .collect();
+        let parts = Selection::of(&listed, &causes, &own_right, selected);
+        let lines = filters.lines(&parts.on_workbench, &parts.unhidden);
+        let count = count_of(
+            parts
+                .on_workbench
+                .iter()
+                .filter(|listed| listed.attention.is_some()),
+        );
+        let pinned = count_of(
+            (parts.on_workbench.iter())
+                .filter(|listed| listed.item.is_pinned() && listed.attention.is_some()),
+        );
+        let review_requests = count_of(
+            listed
+                .iter()
+                .filter(|listed| listed.item.is_reached_by(&causes.review_requests)),
+        );
+        let stale_reviews = prs_of(&parts.unhidden, &causes.stale_reviews);
+        let shown_of = |from: &[&ListedItem]| parts.shown_of(from);
+        let (items, muted) = match view {
+            WorkbenchView::Filter { .. } => (shown_of(&parts.in_place), shown_of(&parts.folded)),
+            WorkbenchView::ReviewRequests => (shown_of(&parts.in_review_requests), Vec::new()),
+            WorkbenchView::Whole => (shown_of(&parts.on_workbench), Vec::new()),
+            WorkbenchView::StaleReviews => (shown_of(&parts.unhidden), Vec::new()),
+            WorkbenchView::Archived => (last_archived_first(&listed, &causes), Vec::new()),
+            WorkbenchView::Pinned => (shown_of(&parts.in_pinned), Vec::new()),
+            WorkbenchView::Counts => (Vec::new(), Vec::new()),
+        };
+        Self {
+            items,
+            muted,
+            count,
+            review_requests,
+            stale_reviews,
+            pinned,
+            filters: lines,
+        }
+    }
+}
+
+/// The parts of `listed` each view shows from, as `Selection::shown_of` keeps them.
+struct Selection<'a> {
+    unhidden: Vec<&'a ListedItem>,
+    in_review_requests: Vec<&'a ListedItem>,
+    folded: Vec<&'a ListedItem>,
+    in_place: Vec<&'a ListedItem>,
+    on_workbench: Vec<&'a ListedItem>,
+    in_pinned: Vec<&'a ListedItem>,
+    selected: Option<&'a BTreeSet<u32>>,
+    own_right: &'a BTreeSet<u32>,
+}
+
+impl<'a> Selection<'a> {
+    /// The parts of `listed` each view shows from, as `causes` judge them.
+    fn of(
+        listed: &'a [ListedItem],
+        causes: &Causes,
+        own_right: &'a BTreeSet<u32>,
+        selected: Option<&'a BTreeSet<u32>>,
+    ) -> Self {
         let requested = |listed: &ListedItem| listed.item.is_reached_by(&causes.review_requests);
         let asked = causes.asked();
         let unhidden: Vec<&ListedItem> = (listed.iter())
@@ -475,47 +535,27 @@ impl Workbench {
                 Some(Hidden::Muted | Hidden::MutedAuthor) => listed.attention.is_some(),
             })
             .collect();
-        // A Filter's count leaves out what it found that the user put away (#824). One switched on counts
-        // what Needs attention as the Workbench does, a Muted item asked about after the mute included.
-        let lines = filters.lines(&on_workbench, &unhidden);
-        let count = count_of(
-            on_workbench
-                .iter()
-                .filter(|listed| listed.attention.is_some()),
-        );
-        let pinned = count_of(
-            (on_workbench.iter())
-                .filter(|listed| listed.item.is_pinned() && listed.attention.is_some()),
-        );
-        let review_requests = count_of(listed.iter().filter(|listed| requested(listed)));
-        let stale_reviews = prs_of(&unhidden, &causes.stale_reviews);
-        let shown_of = |from: &[&ListedItem]| {
-            let shown = from.iter().filter(|listed| match selected {
-                Some(numbers) => listed.item.is_reached_by(numbers),
-                // The item is on the Workbench when anything in its tree is, in its own right, or when it
-                // is a Muted item `on_workbench` holds.
-                None => listed.hidden.is_some() || listed.item.is_reached_by(&own_right),
-            });
-            by_attention(shown.map(|listed| (*listed).clone()).collect())
-        };
-        let (items, muted) = match view {
-            WorkbenchView::Filter { .. } => (shown_of(&in_place), shown_of(&folded)),
-            WorkbenchView::ReviewRequests => (shown_of(&in_review_requests), Vec::new()),
-            WorkbenchView::Whole => (shown_of(&on_workbench), Vec::new()),
-            WorkbenchView::StaleReviews => (shown_of(&unhidden), Vec::new()),
-            WorkbenchView::Archived => (last_archived_first(&listed, &causes), Vec::new()),
-            WorkbenchView::Pinned => (shown_of(&in_pinned), Vec::new()),
-            WorkbenchView::Counts => (Vec::new(), Vec::new()),
-        };
         Self {
-            items,
-            muted,
-            count,
-            review_requests,
-            stale_reviews,
-            pinned,
-            filters: lines,
+            unhidden,
+            in_review_requests,
+            folded,
+            in_place,
+            on_workbench,
+            in_pinned,
+            selected,
+            own_right,
         }
+    }
+
+    /// The items of `from` the view under `selected` shows, in attention order.
+    fn shown_of(&self, from: &[&ListedItem]) -> Vec<ListedItem> {
+        let shown = from.iter().filter(|listed| match self.selected {
+            Some(numbers) => listed.item.is_reached_by(numbers),
+            // The item is on the Workbench when anything in its tree is, in its own right, or when it
+            // is a Muted item `on_workbench` holds.
+            None => listed.hidden.is_some() || listed.item.is_reached_by(self.own_right),
+        });
+        by_attention(shown.map(|listed| (*listed).clone()).collect())
     }
 }
 

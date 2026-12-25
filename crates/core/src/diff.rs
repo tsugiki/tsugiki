@@ -280,6 +280,10 @@ fn sections(patch: &str) -> Vec<Vec<&str>> {
 
 /// The rows of one file's section: notes from its header, then its hunks. It gives the lines the hunks leave
 /// out above each, and where the lines after the last start, if the file goes on there.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the header notes and the hunks share one running old/new position, so the rows stay in one pass"
+)]
 fn parse_section(
     section: Vec<&str>,
     rows: &mut Vec<DiffRow>,

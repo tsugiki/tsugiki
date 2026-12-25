@@ -3735,6 +3735,10 @@ fn a_refresh_brings_back_an_archived_merged_pr_when_the_bot_says_its_backport_fa
     harness.finish();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_refresh_leaves_a_muted_pr_hidden_on_new_activity_and_shows_it_on_a_review_request() {
     const LATER: &str = "2026-11-04T11:00:00Z";
@@ -3912,6 +3916,10 @@ fn an_issue_a_pr_brought_back_stays_out_of_archived_on_mark_seen_and_leaves_the_
     harness.finish();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_displayed_untracked_pr_is_probed_on_refresh_when_target_moves_with_fixed_updated_at() {
     use crate::facts::pull_requests::{Mergeability, Mergeable};
@@ -4046,6 +4054,10 @@ fn fetched_unknown_mergeability_on_same_commit_pair_keeps_confirmed_without_mark
     assert!(pr_facts_moved(&kept, &incoming_title));
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn tracked_displayed_prs_do_not_consume_untracked_budget_and_overflow_rotates_across_refreshes() {
     use crate::testing::pr_facts;

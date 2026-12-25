@@ -137,6 +137,10 @@ impl Measurement {
     }
 
     /// The summary line, with this build's version.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "each measurement's clause is one short phrase, and the summary reads them together in one list"
+    )]
     pub fn summary(&self, version: &Version) -> String {
         let frames = self.frames.map_or_else(
             || "no frames".to_owned(),

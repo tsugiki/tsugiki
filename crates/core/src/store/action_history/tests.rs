@@ -11,6 +11,10 @@ use crate::store::testing::{at_second, migrated, temp_database};
 use crate::store::{Store, reader};
 use crate::testing::{cpython, gcmon, issue_facts, pr_facts};
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn records_all_local_triage_actions_newest_first_with_titles_and_authors() {
     let mut connection = migrated();
@@ -435,6 +439,10 @@ fn paginates_latest_and_older_with_a_limit() {
     assert_eq!(third.older, None);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn reads_bounded_updates_for_newer_and_affected_entries() {
     let mut connection = migrated();

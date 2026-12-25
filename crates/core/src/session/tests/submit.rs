@@ -158,6 +158,10 @@ fn store_facts(session: &Session) -> crate::facts::pull_requests::PullRequestFac
         .0
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn accepting_a_submit_saves_the_review_and_its_state_and_queues_one_read() {
     let (folders, _folder) = seeded_submit("submit-approve");
@@ -488,6 +492,10 @@ pub(super) fn gone_review_answer() -> Result<Reply, Unreachable> {
     answer(json!({ "node": Value::Null }), RATE_LIMIT)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn an_unknown_submit_is_read_back_by_the_reviews_state_and_never_sent_twice() {
     // Confirmed: the review reads back in the requested state.
@@ -597,6 +605,10 @@ fn an_unknown_submit_is_read_back_by_the_reviews_state_and_never_sent_twice() {
 #[expect(
     clippy::cognitive_complexity,
     reason = "a restart test checks the saved record, locked state and resumed recovery in one flow"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
 )]
 fn a_stalled_submit_check_restores_locked_and_resumes_without_sending_again() {
     let (folders, _folder) = seeded_submit("submit-stall");
@@ -849,6 +861,10 @@ fn a_re_request_after_a_submit_is_a_review_request_again() {
     store.close();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn replays_the_submit_recordings_and_the_not_found_fixture() {
     for (scenario, event, state) in [
@@ -966,6 +982,10 @@ fn replays_the_submit_recordings_and_the_not_found_fixture() {
     session.stop(PLENTY);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn an_answer_that_does_not_confirm_the_submit_reads_the_review_back() {
     // A review in a different state than the one asked for confirms nothing. GitHub may still have
@@ -1503,6 +1523,10 @@ fn a_confirmed_read_back_keeps_a_newer_latest_review_of_the_senders() {
     session.stop(PLENTY);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_confirmed_read_back_credits_the_sending_account_not_another_lagging_review() {
     // A lagging read may not show the just-submitted review yet, and holds another author's earlier
@@ -1742,6 +1766,10 @@ fn a_restored_check_with_no_sending_account_credits_the_reads_own_latest_review(
     store.close();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_confirmed_read_back_the_store_cannot_read_stays_locked_for_the_next_try() {
     // The review reads back submitted, but the store can't read the PR's facts to save through:
@@ -1940,6 +1968,10 @@ fn request_octocat_facts(folders: &Folders) {
     store.close();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn accepting_a_direct_submit_saves_the_review_and_its_state_and_queues_one_read() {
     let (folders, _folder) = seeded_direct("direct-approve", vec![]);
@@ -2153,6 +2185,10 @@ fn a_refused_direct_submit_keeps_the_summary_and_sends_nothing_more() {
     store.close();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn an_unknown_direct_submit_is_read_back_after_its_baseline_and_never_sent_twice() {
     // Confirmed: a new matching Review after the baseline confirms the write.
@@ -2416,6 +2452,10 @@ fn replays_the_direct_submit_recording() {
 #[expect(
     clippy::cognitive_complexity,
     reason = "a restart test checks the saved record, locked state and resumed recovery in one flow"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
 )]
 fn a_stalled_direct_check_restores_locked_and_resumes_without_sending_again() {
     let (folders, _folder) = seeded_direct("direct-stall", vec![prior_direct_review()]);

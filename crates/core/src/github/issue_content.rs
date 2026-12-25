@@ -390,6 +390,10 @@ enum EventWire {
 }
 
 impl EventWire {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "each wire variant maps to its event kind in one table, so a new variant's mapping is reviewed in one place"
+    )]
     fn event(self) -> Option<IssueEvent> {
         let (created_at, actor, kind) = match self {
             Self::CrossReferencedEvent {
@@ -594,6 +598,10 @@ pub(crate) struct CommentMatch<'a> {
 
 impl GitHub {
     /// Looks for a comment matching `expected` on `subject` (#396, #397).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the paging loop reads its own wire types and cursor in one scenario; splitting it would hide the page order"
+    )]
     pub(crate) fn find_posted_comment(
         &self,
         subject: &NodeId,

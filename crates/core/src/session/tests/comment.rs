@@ -490,6 +490,10 @@ fn replays_the_comment_selected_by_the_live_recording() {
     session.stop(PLENTY);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn direct_accept_and_read_back_clear_matching_revision_and_keep_refused_and_newer_edits() {
     let (folders, _folder) = seeded_for_writes("comment-unsent-revisions");
@@ -641,6 +645,10 @@ fn accepted_comment_moves_last_seen_to_submission_time_only_on_the_written_item(
     session.stop(PLENTY);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn restart_while_uncertain_comment_waits_offline_resumes_check_and_sends_no_second_mutation() {
     let (folders, _folder) = seeded_for_writes("comment-restart-offline");
@@ -764,6 +772,10 @@ fn restart_while_uncertain_comment_waits_offline_resumes_check_and_sends_no_seco
     session2.stop(PLENTY);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn restart_while_uncertain_comment_waits_on_rate_limit_marks_not_sent_when_unmatched() {
     let (folders, _folder) = seeded_for_writes("comment-restart-rate-limit");
@@ -1150,6 +1162,10 @@ fn assert_failed_close_state(session: &Session, expected_message: &str) {
     assert!(session.reader().token_cant_write(&gcmon()).unwrap());
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn fine_grained_close_refusal_after_posted_comment_marks_read_only_without_restoring_text() {
     let expires = OffsetDateTime::from_unix_timestamp(2_100_000_000).ok();

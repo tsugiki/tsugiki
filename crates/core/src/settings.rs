@@ -28,7 +28,7 @@ use crate::error::{Error, ErrorKind};
 use crate::filters::{Filter, FilterName, FilterQuery, OnWorkbench};
 use crate::folders::Folders;
 use crate::keys::{Action, Remaps, Unread};
-use crate::latest::{self, LatestReader};
+use crate::latest::{self, LatestReader, LatestWriter};
 use crate::mirror_source::{MirrorSource, MirrorSources};
 use crate::repository::RepositoryName;
 use crate::repository_settings::{
@@ -1616,167 +1616,237 @@ enum Change {
     },
 }
 
+/// The state the settings owner's thread owns: the files, the readers' copies of the view and the recent
+/// commands, and the session told of each save.
+struct Owner {
+    files: Result<SettingsFiles, Error>,
+    writer: LatestWriter<SettingsView>,
+    commands_writer: LatestWriter<Vec<CommandId>>,
+    /// The recent commands readers were last told, which `commands_writer` holds.
+    published: Vec<CommandId>,
+    session: Option<ToldSession>,
+}
+
+impl Owner {
+    /// Sends readers the palette's recent commands, unless they hold this list already.
+    fn publish_if_changed(&mut self, commands: &[CommandId]) {
+        if commands != self.published {
+            self.commands_writer.set(&commands.to_vec());
+            self.published = commands.to_vec();
+        }
+    }
+
+    /// Takes one request, and answers it if it carries a change or a command. A `Stop` ends the loop, as
+    /// does the last sender going. Returns whether the thread goes on.
+    fn handle(&mut self, request: Request) -> bool {
+        match request {
+            Request::Change(change) => {
+                self.changed(change);
+                true
+            }
+            Request::Session(sink) => {
+                self.session(sink);
+                true
+            }
+            Request::Command { command, reply } => {
+                self.command(command, &reply);
+                true
+            }
+            Request::Stop {
+                finishing: _finishing,
+            } => false,
+        }
+    }
+
+    /// Notes `sink` as the session told of each save, with what it has already been told.
+    fn session(&mut self, sink: SettingsSink) {
+        let told = (self.files.as_ref().ok())
+            .map(|files| files.view().loaded.settings.repositories)
+            .unwrap_or_default();
+        // A new sink goes on counting, as the view's count goes on, and the session reading it counts the
+        // saves it followed since launch.
+        let saves = (self.session.as_ref()).map_or(0, |session| session.saves);
+        self.session = Some(ToldSession { sink, told, saves });
+    }
+
+    /// Remembers that the palette ran `command`, tells readers the list it makes, and answers `reply`.
+    fn command(&mut self, command: CommandId, reply: &Sender<Result<Vec<CommandId>, Error>>) {
+        let saved = match &mut self.files {
+            Ok(files) => files.remember_command(&command),
+            Err(problem) => Err(problem.clone()),
+        };
+        if let Ok(saved) = &saved {
+            self.publish_if_changed(saved);
+        }
+        answer(reply, saved);
+    }
+
+    /// Applies `change` to the settings files, publishes what it saves, and answers whoever asked.
+    fn changed(&mut self, change: Change) {
+        // Only the Sidebar's switch and the Save as Filter dialog save a Repository's settings from a
+        // window that asks again by itself. Every other change reloads the files, and so takes in a hand
+        // edit to them. The Filters an Apply saves (#535) reach the Sidebar as a hand edit's do, as
+        // Settings doesn't ask the Workbench again.
+        let by = match &change {
+            Change::OnWorkbench { .. } | Change::AppendFilter { .. } => SavedBy::Window,
+            Change::Add { .. }
+            | Change::MirrorSource { .. }
+            | Change::Panes { .. }
+            | Change::Theme { .. }
+            | Change::Open { .. }
+            | Change::Reread { .. }
+            | Change::Apply { .. } => SavedBy::HandEdit,
+        };
+        let (mut saved, reply) = apply(&mut self.files, change);
+        self.publish_saved(&mut saved, by);
+        answer(&reply, saved);
+    }
+
+    /// Publishes `saved` and, before the answer goes out, hands its saves to the session. Changes come
+    /// through here one at a time, so an older one can't replace a newer one.
+    fn publish_saved(&mut self, saved: &mut Result<SettingsView, Error>, by: SavedBy) {
+        let Ok(files) = &self.files else {
+            return;
+        };
+        let Ok(saved) = saved else {
+            return;
+        };
+        let saves = (self.session.as_mut()).map(|told| told.saves(saved, by));
+        let session = &mut self.session;
+        // The saves go to the session before the answer too, so it hears of the change before whatever the
+        // one who asked sends it next, and from this thread alone, in the order the changes saved. They go
+        // in one step with the view, so a session that finds a save counted in the view finds it in its
+        // queue.
+        self.writer.set_then(saved, || {
+            if let (Some(told), Some(saves)) = (session, saves) {
+                told.hand_over(saves);
+            }
+        });
+        // Each change reads `machine.toml` again, which may hold a hand edit to the list.
+        self.publish_if_changed(&files.recent_commands());
+    }
+}
+
+/// Applies `change` to `files`, and gives what the settings say after with where to answer. A failed read
+/// answers each change with that problem.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one match table holds every Change variant's save and answer together, so a new variant \
+              is checked against the whole dispatch at once"
+)]
+fn apply(
+    files: &mut Result<SettingsFiles, Error>,
+    change: Change,
+) -> (
+    Result<SettingsView, Error>,
+    Sender<Result<SettingsView, Error>>,
+) {
+    match (files, change) {
+        (
+            Ok(files),
+            Change::Add {
+                repository,
+                source,
+                reply,
+            },
+        ) => {
+            let saved = files.add_repository(&repository, &source, OffsetDateTime::now_utc());
+            (saved.map(|_| files.view()), reply)
+        }
+        (
+            Ok(files),
+            Change::OnWorkbench {
+                name,
+                query,
+                on,
+                reply,
+            },
+        ) => {
+            let saved = files.put_on_workbench(&name, &query, on);
+            (saved.map(|()| files.view()), reply)
+        }
+        (
+            Ok(files),
+            Change::AppendFilter {
+                name,
+                filter,
+                reply,
+            },
+        ) => {
+            let saved = files.append_filter(&name, &filter);
+            (saved.map(|()| files.view()), reply)
+        }
+        (
+            Ok(files),
+            Change::MirrorSource {
+                name,
+                source,
+                reply,
+            },
+        ) => {
+            let saved = files.save_mirror_source(&name, &source);
+            (saved.map(|()| files.view()), reply)
+        }
+        (Ok(files), Change::Panes { layout, reply }) => {
+            (files.save_panes(layout).map(|()| files.view()), reply)
+        }
+        (Ok(files), Change::Theme { choice, reply }) => {
+            (files.save_theme(&choice).map(|()| files.view()), reply)
+        }
+        (Ok(files), Change::Open { name, reply }) => {
+            let opened = files.open_repository(&name, OffsetDateTime::now_utc());
+            (opened.map(|_| files.view()), reply)
+        }
+        (Ok(files), Change::Reread { reply }) => {
+            files.reload();
+            (Ok(files.view()), reply)
+        }
+        (Ok(files), Change::Apply { changes, reply }) => {
+            (files.apply(*changes).map(|()| files.view()), reply)
+        }
+        (
+            Err(problem),
+            Change::Add { reply, .. }
+            | Change::OnWorkbench { reply, .. }
+            | Change::AppendFilter { reply, .. }
+            | Change::MirrorSource { reply, .. }
+            | Change::Panes { reply, .. }
+            | Change::Theme { reply, .. }
+            | Change::Open { reply, .. }
+            | Change::Reread { reply }
+            | Change::Apply { reply, .. },
+        ) => (Err(problem.clone()), reply),
+    }
+}
+
 impl SettingsOwner {
     /// From here on only this thread can read `files`, and `view` answers from its copy.
-    pub fn start(mut files: Result<SettingsFiles, Error>) -> Self {
+    pub fn start(files: Result<SettingsFiles, Error>) -> Self {
         let first = files.as_ref().map(SettingsFiles::view).unwrap_or_default();
-        let (mut writer, view) = latest::channel(first);
-        let mut published = files
+        let (writer, view) = latest::channel(first);
+        let published = files
             .as_ref()
             .map(SettingsFiles::recent_commands)
             .unwrap_or_default();
-        let (mut commands_writer, commands) = latest::channel(published.clone());
+        let (commands_writer, commands) = latest::channel(published.clone());
         let (requests, incoming) = mpsc::channel::<Request>();
+        let mut owner = Owner {
+            files,
+            writer,
+            commands_writer,
+            published,
+            session: None,
+        };
         #[expect(
             unused_results,
             reason = "it ends when `begin_stopping` asks or once the last sender goes, and `wait_for_end` \
                       waits for it with a patience a join can't take"
         )]
         thread::spawn(move || {
-            // Sends readers the palette's recent commands, unless they hold this list already.
-            let mut publish_if_changed = |commands: &Vec<CommandId>| {
-                if *commands != published {
-                    commands_writer.set(commands);
-                    published.clone_from(commands);
-                }
-            };
-            let mut session: Option<ToldSession> = None;
             for request in incoming {
-                let change = match request {
-                    Request::Change(change) => change,
-                    Request::Session(sink) => {
-                        let told = (files.as_ref().ok())
-                            .map(|files| files.view().loaded.settings.repositories)
-                            .unwrap_or_default();
-                        // A new sink goes on counting, as the view's count goes on, and the session reading
-                        // it counts the saves it followed since launch.
-                        let saves = session.as_ref().map_or(0, |session| session.saves);
-                        session = Some(ToldSession { sink, told, saves });
-                        continue;
-                    }
-                    Request::Command { command, reply } => {
-                        let saved = match &mut files {
-                            Ok(files) => files.remember_command(&command),
-                            Err(problem) => Err(problem.clone()),
-                        };
-                        if let Ok(saved) = &saved {
-                            publish_if_changed(saved);
-                        }
-                        answer(&reply, saved);
-                        continue;
-                    }
-                    Request::Stop {
-                        finishing: _finishing,
-                    } => break,
-                };
-                // Only the Sidebar's switch and the Save as Filter dialog save a Repository's settings from a
-                // window that asks again by itself. Every other change reloads the files, and so takes in a
-                // hand edit to them. The Filters an Apply saves (#535) reach the Sidebar as a hand edit's do,
-                // as Settings doesn't ask the Workbench again.
-                let by = match change {
-                    Change::OnWorkbench { .. } | Change::AppendFilter { .. } => SavedBy::Window,
-                    Change::Add { .. }
-                    | Change::MirrorSource { .. }
-                    | Change::Panes { .. }
-                    | Change::Theme { .. }
-                    | Change::Open { .. }
-                    | Change::Reread { .. }
-                    | Change::Apply { .. } => SavedBy::HandEdit,
-                };
-                let (mut saved, reply) = match (&mut files, change) {
-                    (
-                        Ok(files),
-                        Change::Add {
-                            repository,
-                            source,
-                            reply,
-                        },
-                    ) => {
-                        let saved =
-                            files.add_repository(&repository, &source, OffsetDateTime::now_utc());
-                        (saved.map(|_| files.view()), reply)
-                    }
-                    (
-                        Ok(files),
-                        Change::OnWorkbench {
-                            name,
-                            query,
-                            on,
-                            reply,
-                        },
-                    ) => {
-                        let saved = files.put_on_workbench(&name, &query, on);
-                        (saved.map(|()| files.view()), reply)
-                    }
-                    (
-                        Ok(files),
-                        Change::AppendFilter {
-                            name,
-                            filter,
-                            reply,
-                        },
-                    ) => {
-                        let saved = files.append_filter(&name, &filter);
-                        (saved.map(|()| files.view()), reply)
-                    }
-                    (
-                        Ok(files),
-                        Change::MirrorSource {
-                            name,
-                            source,
-                            reply,
-                        },
-                    ) => {
-                        let saved = files.save_mirror_source(&name, &source);
-                        (saved.map(|()| files.view()), reply)
-                    }
-                    (Ok(files), Change::Panes { layout, reply }) => {
-                        (files.save_panes(layout).map(|()| files.view()), reply)
-                    }
-                    (Ok(files), Change::Theme { choice, reply }) => {
-                        (files.save_theme(&choice).map(|()| files.view()), reply)
-                    }
-                    (Ok(files), Change::Open { name, reply }) => {
-                        let opened = files.open_repository(&name, OffsetDateTime::now_utc());
-                        (opened.map(|_| files.view()), reply)
-                    }
-                    (Ok(files), Change::Reread { reply }) => {
-                        files.reload();
-                        (Ok(files.view()), reply)
-                    }
-                    (Ok(files), Change::Apply { changes, reply }) => {
-                        (files.apply(*changes).map(|()| files.view()), reply)
-                    }
-                    (
-                        Err(problem),
-                        Change::Add { reply, .. }
-                        | Change::OnWorkbench { reply, .. }
-                        | Change::AppendFilter { reply, .. }
-                        | Change::MirrorSource { reply, .. }
-                        | Change::Panes { reply, .. }
-                        | Change::Theme { reply, .. }
-                        | Change::Open { reply, .. }
-                        | Change::Reread { reply }
-                        | Change::Apply { reply, .. },
-                    ) => (Err(problem.clone()), reply),
-                };
-                // Before the answer, so whoever asked finds the change in `view`. Changes come through here
-                // one at a time, so an older one can't replace a newer one.
-                if let (Ok(saved), Ok(files)) = (&mut saved, &files) {
-                    let saves = (session.as_mut()).map(|told| told.saves(saved, by));
-                    // The saves go to the session before the answer too, so it hears of the change before
-                    // whatever the one who asked sends it next, and from this thread alone, in the order the
-                    // changes saved. They go in one step with the view, so a session that finds a save
-                    // counted in the view finds it in its queue.
-                    writer.set_then(saved, || {
-                        if let (Some(told), Some(saves)) = (&mut session, saves) {
-                            told.hand_over(saves);
-                        }
-                    });
-                    // Each change reads `machine.toml` again, which may hold a hand edit to the list.
-                    publish_if_changed(&files.recent_commands());
+                if !owner.handle(request) {
+                    break;
                 }
-                answer(&reply, saved);
             }
         });
         Self {

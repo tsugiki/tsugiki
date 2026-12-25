@@ -330,6 +330,10 @@ impl LanguageServer {
     /// `checkout`, and opens each of the files at `changed` the head holds with its text there.
     /// [`LanguageServer::start`] spawns the server, and tests talk to a fake one over in-memory pipes. A
     /// server that ends before it is ready says how it stopped, if the client hears within moments.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "initializing, opening the changed files, and starting to watch its index are one ordered start-up sequence"
+    )]
     pub(super) fn initialize(
         (setup, (starting, events)): (Setup, (Starting, Receiver<Event>)),
         (checkout, changed): (LookupCheckout, &[String]),

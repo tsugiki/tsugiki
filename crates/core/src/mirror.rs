@@ -7,7 +7,7 @@ use std::fs;
 use std::io::{self, BufReader, Read};
 use std::mem;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, RecvError, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -1110,68 +1110,13 @@ impl Worker {
                 Some(at) => {
                     match incoming.recv_timeout(at.saturating_duration_since(Instant::now())) {
                         Err(RecvTimeoutError::Timeout) => continue,
-                        other => other.map_err(drop),
+                        other => other.map_err(|_disconnected| RecvError),
                     }
                 }
-                None => incoming.recv().map_err(drop),
+                None => incoming.recv(),
             };
-            match message {
-                Ok(Message::Clone(repository, turn, source)) => self.wait(repository, turn, source),
-                Ok(Message::Heads(repository, heads)) => {
-                    self.wake();
-                    self.hand_over(&repository, heads);
-                }
-                Ok(Message::Reviewed(repository, reviewed)) => {
-                    self.wake();
-                    self.hand_over_reviewed(&repository, reviewed);
-                }
-                Ok(Message::Patches(repository, wanted)) => {
-                    self.hand_over_patches(&repository, wanted);
-                }
-                Ok(Message::PatchesTo(announce)) => self.patched = Some(announce),
-                Ok(Message::SizesFrom(size_of)) => self.remotes.size_of.take(size_of),
-                Ok(Message::First(repository, head)) => {
-                    self.wake();
-                    self.put_first(&repository, head);
-                }
-                Ok(Message::Ensure(repository, head, reply)) => {
-                    self.ensure(&repository, head, reply);
-                }
-                Ok(Message::Opened(repository, number)) => {
-                    self.change_heads(&repository, |known| known.prs.opened(number));
-                }
-                Ok(Message::Awaited(repository, number)) => {
-                    self.change_heads(&repository, |known| known.prs.await_head(number));
-                }
-                Ok(Message::Unawaited(repository, number)) => {
-                    self.change_heads(&repository, |known| known.prs.no_head(number));
-                }
-                Ok(Message::Saved(repository, heads)) => self.saved(&repository, heads),
-                Ok(Message::LookUp(repository, at)) => self.look_up(&repository, at),
-                Ok(Message::Checkout(repository, reply)) => {
-                    self.lookup_checkout(&repository, reply)
-                }
-                Ok(Message::Hold(held)) => {
-                    self.heard_news();
-                    if held != (self.pace == Pace::Held) {
-                        (self.announce.held)(held);
-                    }
-                    if held {
-                        self.fail_waiters();
-                    }
-                    self.pace = if held { Pace::Held } else { Pace::Going };
-                }
-                Ok(Message::CheckAgain) => self.check_again(),
-                Ok(Message::Progress(progress)) => self.moved_on(progress),
-                // Each git's end comes while its job is the one under way.
-                Ok(Message::Ended { last_words }) => {
-                    if let Some(job) = self.job.take() {
-                        self.finish_job(job, &last_words);
-                    }
-                }
-                #[cfg(test)]
-                Ok(Message::Idle(reply)) => self.awaiting_idle.push(reply),
-                Ok(Message::Stop) | Err(_) => break,
+            if !self.handle(message) {
+                break;
             }
         }
         let Some(job) = self.job.take() else {
@@ -1197,6 +1142,68 @@ impl Worker {
             mark_cloned(&repository, &partial);
         }
         wait_for_helpers(incoming);
+    }
+
+    /// Handles one `message` the worker took. False, once the thread ends: on `Stop`, or when the last
+    /// sender has gone.
+    fn handle(&mut self, message: Result<Message, RecvError>) -> bool {
+        match message {
+            Ok(Message::Clone(repository, turn, source)) => self.wait(repository, turn, source),
+            Ok(Message::Heads(repository, heads)) => {
+                self.wake();
+                self.hand_over(&repository, heads);
+            }
+            Ok(Message::Reviewed(repository, reviewed)) => {
+                self.wake();
+                self.hand_over_reviewed(&repository, reviewed);
+            }
+            Ok(Message::Patches(repository, wanted)) => {
+                self.hand_over_patches(&repository, wanted);
+            }
+            Ok(Message::PatchesTo(announce)) => self.patched = Some(announce),
+            Ok(Message::SizesFrom(size_of)) => self.remotes.size_of.take(size_of),
+            Ok(Message::First(repository, head)) => {
+                self.wake();
+                self.put_first(&repository, head);
+            }
+            Ok(Message::Ensure(repository, head, reply)) => {
+                self.ensure(&repository, head, reply);
+            }
+            Ok(Message::Opened(repository, number)) => {
+                self.change_heads(&repository, |known| known.prs.opened(number));
+            }
+            Ok(Message::Awaited(repository, number)) => {
+                self.change_heads(&repository, |known| known.prs.await_head(number));
+            }
+            Ok(Message::Unawaited(repository, number)) => {
+                self.change_heads(&repository, |known| known.prs.no_head(number));
+            }
+            Ok(Message::Saved(repository, heads)) => self.saved(&repository, heads),
+            Ok(Message::LookUp(repository, at)) => self.look_up(&repository, at),
+            Ok(Message::Checkout(repository, reply)) => self.lookup_checkout(&repository, reply),
+            Ok(Message::Hold(held)) => {
+                self.heard_news();
+                if held != (self.pace == Pace::Held) {
+                    (self.announce.held)(held);
+                }
+                if held {
+                    self.fail_waiters();
+                }
+                self.pace = if held { Pace::Held } else { Pace::Going };
+            }
+            Ok(Message::CheckAgain) => self.check_again(),
+            Ok(Message::Progress(progress)) => self.moved_on(progress),
+            // Each git's end comes while its job is the one under way.
+            Ok(Message::Ended { last_words }) => {
+                if let Some(job) = self.job.take() {
+                    self.finish_job(job, &last_words);
+                }
+            }
+            #[cfg(test)]
+            Ok(Message::Idle(reply)) => self.awaiting_idle.push(reply),
+            Ok(Message::Stop) | Err(RecvError) => return false,
+        }
+        true
     }
 
     fn wait(&mut self, repository: RepositoryName, turn: Turn, source: Option<MirrorSource>) {
@@ -1521,26 +1528,9 @@ impl Worker {
             return;
         }
         let root = folders.data.clone();
-        match self.room_for(&repository, &root, &mirror) {
-            Ok(None) => self.set_problem(None),
-            Ok(Some(short)) => {
-                self.waiting.push_front(repository);
-                self.set_problem(Some(short));
-                return;
-            }
-            Err(Unmeasured::PointsOut { back, words }) => {
-                log::warn!(
-                    "Tsugiki holds back the clone of {repository} until GitHub's points come back: {words}"
-                );
-                self.wait_clone(repository, words, back);
-                return;
-            }
-            Err(Unmeasured::Other(cause)) => {
-                log::warn!("Tsugiki can't say if {repository}'s mirror has room: {cause}");
-                self.fail_clone(repository, cause);
-                return;
-            }
-        }
+        let Some(source) = self.check_room(&repository, (&root, &mirror), source) else {
+            return;
+        };
         let reference = self.reference(&repository, &source);
         match self.start_clone(repository, folder, reference.as_deref()) {
             Ok(clone) => {
@@ -1550,6 +1540,40 @@ impl Worker {
             Err((repository, cause)) => {
                 log::warn!("Tsugiki can't start cloning {repository}'s mirror: {cause}");
                 self.fail_clone(repository, cause.to_string());
+            }
+        }
+    }
+
+    /// Says whether a clone of `repository` may start on the disk that holds `root`: when it may, gives
+    /// `source` back; when the disk is short or unmeasured, puts `repository` back in line or a failed
+    /// clone, and gives nothing.
+    fn check_room(
+        &mut self,
+        repository: &RepositoryName,
+        (root, mirror): (&Path, &Path),
+        source: MirrorSource,
+    ) -> Option<MirrorSource> {
+        match self.room_for(repository, root, mirror) {
+            Ok(None) => {
+                self.set_problem(None);
+                Some(source)
+            }
+            Ok(Some(short)) => {
+                self.waiting.push_front(repository.clone());
+                self.set_problem(Some(short));
+                None
+            }
+            Err(Unmeasured::PointsOut { back, words }) => {
+                log::warn!(
+                    "Tsugiki holds back the clone of {repository} until GitHub's points come back: {words}"
+                );
+                self.wait_clone(repository.clone(), words, back);
+                None
+            }
+            Err(Unmeasured::Other(cause)) => {
+                log::warn!("Tsugiki can't say if {repository}'s mirror has room: {cause}");
+                self.fail_clone(repository.clone(), cause);
+                None
             }
         }
     }

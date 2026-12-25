@@ -65,6 +65,10 @@ impl WriteJudge {
     /// each of `listed`, the Repositories the settings list, not yet judged for that token and scope. The
     /// marks of another token go first, whether or not GitHub can answer now. Each Repository whose mark
     /// changed hears a change that names no item, so its screens read its state again.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "forgetting the last token's marks, forgetting the unlisted, and judging each Repository are one ordered turn"
+    )]
     pub(super) fn follow(&mut self, parts: ThreadParts<'_>, listed: &[RepositoryName]) {
         let ThreadParts {
             board,

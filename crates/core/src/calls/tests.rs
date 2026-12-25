@@ -968,6 +968,10 @@ fn action_history_reads_recorded_entries_from_the_store_reader() {
     );
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn saving_unsent_text_goes_straight_to_the_store_without_using_the_session_thread() {
     use crate::facts::unsent::{SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision, UnsentState};
@@ -1046,6 +1050,10 @@ fn saving_unsent_text_goes_straight_to_the_store_without_using_the_session_threa
     );
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn post_comment_enforces_the_utf8_byte_limit_while_unsent_text_keeps_oversized_drafts() {
     use crate::facts::unsent::{
@@ -1141,6 +1149,10 @@ fn post_comment_enforces_the_utf8_byte_limit_while_unsent_text_keeps_oversized_d
     db.close();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn workbench_inbox_and_issue_reads_report_displayed_open_prs() {
     use crate::facts::pull_requests::PrState;
@@ -1220,6 +1232,10 @@ fn workbench_inbox_and_issue_reads_report_displayed_open_prs() {
     assert_eq!(reported[2], (DisplayedSurface::Issue(10), vec![11]));
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn applying_maintained_recomputes_workbench_offline_and_keeps_read_only_for_writes() {
     use crate::facts::issues::IssueFacts;

@@ -580,6 +580,10 @@ impl Write {
     }
 
     /// The write's variables, its one `input` built from the typed inputs.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one table from each write to its input, so a reader checks a write against its neighbours"
+    )]
     pub fn variables(&self) -> Value {
         match self {
             Self::AddComment { subject, body } => {

@@ -284,6 +284,10 @@ pub(super) fn save(
 }
 
 /// Replaces PR `number`'s Reviews, threads and pending threads with `content`'s in `transaction`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "deleting the old Reviews, saving each new one in position, and saving the Pending review's threads are one replacement"
+)]
 fn save_reviews_in(
     transaction: &Transaction<'_>,
     repository: &RepositoryName,
@@ -668,6 +672,10 @@ pub(super) fn save_discarded(
 /// Commits GitHub's accepted review thread write, clears the matching Unsent text revision and advances Last
 /// seen to `seen_at` in one transaction (#400). A thread or comment already kept under its GitHub identity
 /// is replaced, not added twice.
+#[expect(
+    clippy::too_many_lines,
+    reason = "each accepted write kind folds into the kept content, then the head, pending ID and seen time settle in one transaction"
+)]
 pub(super) fn save_accepted_review(
     connection: &mut Connection,
     (repository, number): (&RepositoryName, u32),
@@ -954,6 +962,10 @@ fn save_threads(
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the thread row and its comment rows are one save, column list and parameters side by side"
+)]
 fn save_thread(
     transaction: &Transaction<'_>,
     (repository, checks): (&RepositoryName, &mut BTreeMap<String, DraftLineCheck>),

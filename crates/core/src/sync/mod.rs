@@ -698,6 +698,11 @@ impl UserWorkSync {
     /// Makes one request, or moves on to the next phase. A failure leaves the place it had, so the same step
     /// can run again. `More` says the phase moved on to another whose work runs in the same turn; each phase
     /// is measured once before following that transition.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one dispatch table holds every Phase variant's work together, so a new phase is \
+                  checked against the whole dispatch at once"
+    )]
     fn advance_phase<F: FnMut() -> Instant>(
         &mut self,
         deps: &mut StepDeps<'_, F>,

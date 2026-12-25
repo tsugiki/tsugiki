@@ -81,6 +81,10 @@ enum Tag {
 }
 
 /// Maps a line target from the head `heads.0` to `heads.1`, given both PR diffs.
+#[expect(
+    clippy::too_many_lines,
+    reason = "finding the target in the old diff, mapping its lines through both maps, and finding them in the new diff are one ordered mapping"
+)]
 fn map_target(
     mirror: &Path,
     (old, new): (&MirrorDiff, &MirrorDiff),

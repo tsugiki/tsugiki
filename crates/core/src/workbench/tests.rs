@@ -130,6 +130,10 @@ fn an_unpin_leaves_a_muted_pin_muted_though_it_closed_and_nothing_else_keeps_it(
     assert_eq!(judged, [Unpin::Stays]);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn the_pinned_view_lists_the_pins_in_the_workbench_order_and_counts_those_that_need_attention() {
     let world = ViewWorld::new("workbench-pinned-view");

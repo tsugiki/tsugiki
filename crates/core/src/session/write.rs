@@ -1204,6 +1204,11 @@ pub fn record_fixture_review_thread(
 ///
 /// Returns an error when the fixture PR has no review thread (`Conflict`), when no pending review exists
 /// and one can't be started or saved, or when GitHub or the store fails while replying and saving.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the recording is one end-to-end scenario: read the fixture PR, open the store, reply \
+              through the live path and save, kept together so the order reads in one place"
+)]
 #[cfg(any(test, feature = "testing"))]
 pub fn record_fixture_review_reply(
     github: &GitHub,
@@ -1292,6 +1297,11 @@ pub fn record_fixture_review_reply(
 ///
 /// Returns an error when the fixture PR has no complete Viewed snapshot or no file whose Viewed mark
 /// can be restored (`Conflict`), or when GitHub or the store fails while toggling it and saving.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the recording toggles the mark and restores it in one end-to-end scenario, kept together \
+              so the toggle-and-restore order reads in one place"
+)]
 #[cfg(any(test, feature = "testing"))]
 pub fn record_fixture_file_viewed(github: &GitHub, path: &std::path::Path) -> Result<(), Error> {
     const FIXTURE_PR: u32 = 1173;
@@ -1484,6 +1494,11 @@ pub fn record_fixture_discard(github: &GitHub, path: &std::path::Path) -> Result
 /// Returns an error when the fixture PR has no draft comment in its Pending review (`NotFound`), when
 /// the store knows no Pending review for it yet (`Conflict`), or when GitHub or the store fails while
 /// editing and saving it.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the recording is one end-to-end scenario: find the draft, open the store, edit through \
+              the live path and save, kept together so the order reads in one place"
+)]
 #[cfg(any(test, feature = "testing"))]
 pub fn record_fixture_edit_draft(github: &GitHub, path: &std::path::Path) -> Result<(), Error> {
     const FIXTURE_PR: u32 = 1173;

@@ -347,6 +347,10 @@ impl GitHub {
     /// sends an answer Tsugiki can't read or parse.
     ///
     /// Returns `ErrorKind::NotFound` when `repository` doesn't exist or the token can't see it.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the poll's wire types and the places after this page are settled in one scenario"
+    )]
     pub fn poll_repository(
         &self,
         repository: &RepositoryName,

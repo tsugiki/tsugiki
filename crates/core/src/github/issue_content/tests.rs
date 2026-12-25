@@ -14,6 +14,10 @@ fn answering(issue: &Value) -> (GitHub, Receiver<(String, Value)>) {
     (github(script), asked)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn an_issue_reads_as_its_rendering_with_the_comments_oldest_first() {
     let (github, asked) = answering(&json!({
@@ -160,6 +164,10 @@ fn a_reference_whose_commit_is_gone_shows_nothing_and_an_unknown_close_reason_is
     assert_eq!(content.earlier_events, 0);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn an_issue_reads_the_events_the_view_shows_with_what_they_name() {
     let (github, _asked) = answering(&json!({

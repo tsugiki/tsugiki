@@ -92,6 +92,10 @@ fn saves_and_announces_an_issue_close_with_the_requested_reason() {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn closing_a_pr_saves_its_closed_state_and_applies_the_archive_rule() {
     for can_archive in [true, false] {
@@ -318,6 +322,10 @@ fn a_permission_refusal_does_not_change_the_issue_or_read_back() {
     session.stop(PLENTY);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn close_updates_last_seen_only_when_confirmed_and_comment_and_close_handles_retry() {
     let (folders, _folder) = seeded_for_writes("close-last-seen-and-retry");

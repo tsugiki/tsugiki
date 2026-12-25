@@ -594,6 +594,10 @@ struct PreviousPage {
 impl GitHub {
     /// Looks for a new review thread matching `expected` in the sending user's open Pending review on PR
     /// `pull_request` (#732).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the paging loop reads its own wire types and cursor in one scenario; splitting it would hide the page order"
+    )]
     pub(crate) fn find_posted_review_thread(
         &self,
         pull_request: &NodeId,
@@ -690,6 +694,10 @@ impl GitHub {
 
     /// Looks for a reply matching `expected` in review thread `thread` (#732), whether it is a draft in the
     /// viewer's Pending review or a submitted reply, in the exact review the write named (#409).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the paging loop reads its own wire types and cursor in one scenario; splitting it would hide the page order"
+    )]
     pub(crate) fn find_posted_review_reply(
         &self,
         thread: &ThreadId,
@@ -847,6 +855,10 @@ fn comment_from_wire(comment: ThreadCommentWire, pending: Option<&ReviewNodeId>)
 impl ThreadWire {
     /// The id of the Review that started it, and the thread. Nothing, for a thread with no first comment.
     /// A comment of the user's Pending review, `pending`, is a draft, which the replies don't count.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one wire thread becomes one line moving through its fields in order; splitting it would scatter which fields came from the wire"
+    )]
     fn into_line(self, pending: Option<&ReviewNodeId>) -> Option<ParsedThread> {
         let ThreadWire {
             state,
@@ -1137,6 +1149,10 @@ impl GitHub {
     /// names the PR it belongs to with the PR's current review requests and latest reviews, as
     /// `submitted_from_read` needs them: a request made since the lost response must survive the
     /// recovery (#402).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the read-back reads its own wire types and the PR's request state in one scenario"
+    )]
     pub(crate) fn read_back_review(
         &self,
         review: &NodeId,
@@ -1224,6 +1240,10 @@ impl GitHub {
     /// submitted Review when the write went out. Gives nothing when no Review after the baseline
     /// matches, so an older matching Review can't confirm the send. The answer names the PR's
     /// current review requests and latest reviews with it, as `submitted_from_read` needs them.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the read-back reads its own wire types and matches the newest review against the baseline in one scenario"
+    )]
     pub(crate) fn read_back_new_review(
         &self,
         repository: &RepositoryName,
@@ -1359,6 +1379,10 @@ pub(crate) enum DraftDeletion {
 }
 
 impl GitHub {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the three nodes read together decide one deletion; splitting the reads would hide which answers confirm it"
+    )]
     pub(crate) fn draft_deletion(
         &self,
         subject: &NodeId,
@@ -1889,6 +1913,10 @@ impl GitHub {
 
     /// The fixture PR's ID, head and pending reviews, which only their author sees.
     #[cfg(any(test, feature = "testing"))]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the fixture read maps the answer's reviews and comments in one scenario for the tests that use it"
+    )]
     pub(crate) fn pending_review(
         &self,
         repository: &RepositoryName,

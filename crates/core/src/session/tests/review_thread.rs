@@ -509,6 +509,10 @@ fn assert_only_operation(asked: &Receiver<(String, Value)>, operation: &str) -> 
     clippy::cognitive_complexity,
     reason = "a test checks one accepted write's store, text and GitHub request together"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 fn a_single_line_thread_starts_a_pending_review_and_shows_it_before_refresh() {
     let (folders, _folder) = seeded_pr("review-thread-single", vec![], vec![]);
     let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
@@ -577,6 +581,10 @@ fn a_single_line_thread_starts_a_pending_review_and_shows_it_before_refresh() {
     session.stop(PLENTY);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_range_thread_joins_a_pending_review_started_on_github() {
     let (folders, _folder) = seeded_pr(
@@ -1068,6 +1076,10 @@ fn a_review_write_the_store_cannot_save_reports_unknown_and_keeps_its_text() {
     clippy::cognitive_complexity,
     reason = "a test checks both refused write kinds and their retained text and marks"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 fn a_null_new_thread_or_reply_refuses_and_keeps_the_text_and_last_seen() {
     let (folders, _folder) = seeded_pr("review-null-thread", vec![], vec![]);
     let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
@@ -1478,6 +1490,10 @@ fn read_back_matches_a_normalized_body() {
     session.stop(PLENTY);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn read_back_rejects_another_author_older_comment_or_wrong_anchor() {
     let single = single_target();
@@ -1594,6 +1610,10 @@ fn read_back_rejects_another_author_older_comment_or_wrong_anchor() {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn read_back_rejects_another_author_older_comment_or_another_thread() {
     let after_send = after_send();
@@ -1676,6 +1696,10 @@ fn read_back_rejects_another_author_older_comment_or_another_thread() {
 #[expect(
     clippy::cognitive_complexity,
     reason = "a restart test checks the saved record, locked state and resumed recovery in one flow"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
 )]
 fn a_stalled_new_thread_check_restores_locked_and_resumes_without_sending_again() {
     let (folders, _folder) = seeded_pr("review-stall-new-thread", vec![], vec![]);
@@ -1772,6 +1796,10 @@ fn a_stalled_new_thread_check_restores_locked_and_resumes_without_sending_again(
 #[expect(
     clippy::cognitive_complexity,
     reason = "a restart test checks the saved record, locked state, conflicts and no-match verdict together"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
 )]
 fn a_rate_limited_reply_check_stays_locked_until_it_finds_no_match() {
     let (folders, _folder) = seeded_pr_named(
@@ -1952,6 +1980,10 @@ fn failed_sending_commit_for_review_writes_keeps_both_texts_and_sends_no_mutatio
     session.stop(PLENTY);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_write_queued_behind_another_is_refused_when_the_repository_turns_read_only() {
     let (folders, _folder) = seeded_pr("review-queued-read-only", vec![], vec![]);
@@ -2042,6 +2074,10 @@ fn a_write_queued_behind_another_is_refused_when_the_repository_turns_read_only(
     session.stop(PLENTY);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_reply_without_a_pending_review_starts_one_and_replies_in_it() {
     let (folders, _folder) = seeded_pr(
@@ -2243,6 +2279,10 @@ fn a_reply_checks_for_a_pending_review_before_starting_again() {
     session.stop(PLENTY);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_retry_checks_for_the_pending_review_of_an_unresolved_start_before_starting_again() {
     let (folders, _folder) = seeded_pr(
@@ -2329,6 +2369,10 @@ fn a_retry_checks_for_the_pending_review_of_an_unresolved_start_before_starting_
     session.stop(PLENTY);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_retry_starts_a_review_after_checking_an_unresolved_start_finds_none() {
     let (folders, _folder) = seeded_pr(
@@ -2408,6 +2452,10 @@ fn a_retry_starts_a_review_after_checking_an_unresolved_start_finds_none() {
     session.stop(PLENTY);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_reply_keeps_the_started_review_and_unsent_text_when_the_reply_fails() {
     let (folders, _folder) = seeded_pr(
@@ -2487,6 +2535,10 @@ fn a_reply_keeps_the_started_review_and_unsent_text_when_the_reply_fails() {
     session.stop(PLENTY);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_reply_stays_unsent_when_github_closes_the_review_between_the_writes() {
     let (folders, _folder) = seeded_pr_named(
@@ -2870,6 +2922,10 @@ fn a_reply_joins_the_pending_review_github_names_when_starting_one_is_refused() 
     session.stop(PLENTY);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_reply_whose_review_is_no_longer_pending_reconciles_with_github() {
     for (found, expected) in [(Some("PRR_other"), Some("PRR_other")), (None, None)] {
@@ -3189,6 +3245,10 @@ fn success_preserves_text_newer_than_the_submitted_revision() {
     session.stop(PLENTY);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn replays_the_scripted_review_thread_fixtures() {
     for (scenario, target, subject) in [
@@ -3270,6 +3330,10 @@ fn replays_the_scripted_review_thread_fixtures() {
 #[expect(
     clippy::cognitive_complexity,
     reason = "a test replays the reply scenarios and both null-payload fixtures"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
 )]
 fn replays_the_scripted_review_reply_and_null_fixtures() {
     for (scenario, cached, replies) in [("reply-start", false, 0), ("reply-pending", true, 0)] {
@@ -3464,6 +3528,10 @@ fn a_mixed_side_range_may_have_a_larger_start_line_number() {
 #[expect(
     clippy::cognitive_complexity,
     reason = "a test checks each invalid target and the thread of another PR before transport"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
 )]
 fn an_invalid_target_or_a_thread_of_another_pr_is_refused_before_transport() {
     let (folders, _folder) = seeded_pr("review-invalid-target", vec![], vec![]);

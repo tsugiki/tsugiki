@@ -197,6 +197,10 @@ impl GitHub {
     /// sends an answer Tsugiki can't read or parse.
     ///
     /// Returns `ErrorKind::NotFound` when `repository` doesn't exist or the token can't see it.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the batch scenario asks, then settles each number against the refused list in asked order"
+    )]
     pub fn fetch_items(
         &self,
         repository: &RepositoryName,

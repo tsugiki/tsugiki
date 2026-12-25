@@ -457,6 +457,10 @@ fn a_refill_that_fails_keeps_the_links_it_found_and_their_rules() {
     store.close();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 /// The PRs that try `rule`, in the batches the store saves them in, and the rows `rule` alone keeps for
 /// them, one line for each. A released rule keeps these rows: a change to them is a new rule (`LinkRule`).
 fn released(rule: LinkRule) -> (Vec<Vec<PullRequestFacts>>, Vec<&'static str>) {

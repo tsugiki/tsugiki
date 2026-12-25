@@ -161,6 +161,10 @@ fn an_answer_to_a_search_typed_past_changes_nothing() {
     assert!(answer.is_none(), "the newer query's answer alone counts");
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn waiting_writes_go_ahead_of_refresh_and_conversation_reads_in_order() {
     let db = OpenStore::new("github-thread-comment-priority");
@@ -327,6 +331,10 @@ fn a_saved_filter_s_search_waits_with_the_syncs_for_a_token() {
     db.close();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn pending_comment_checks_skip_other_places_and_report_store_errors() {
     use serde_json::json;
@@ -465,19 +473,19 @@ fn pending_comment_checks_skip_other_places_and_report_store_errors() {
         },
     };
     let checked = pending
-        .check(
-            ThreadParts {
+        .check(super::ActiveWrite {
+            parts: ThreadParts {
                 board: &mut board,
                 store: &stopped,
                 github: &github,
             },
-            &WriteContext {
+            context: &WriteContext {
                 refreshes: &refreshes,
                 syncs: &mut syncs,
                 status_due: Instant::now(),
             },
-            &db.reader,
-        )
+            reader: &db.reader,
+        })
         .unwrap();
     let super::CheckOutcome::Done { result, .. } = checked else {
         panic!("the comment check should finish");
@@ -545,6 +553,10 @@ fn loading_draft_edit_checks_skips_one_without_its_pr_node_or_a_readable_store()
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn resolved_close_round_trips_and_local_close_validation_checks_targets() {
     use crate::facts::pull_requests::PrState;
@@ -651,6 +663,10 @@ fn make_refreshes(rx: mpsc::Receiver<GitHubMessage>) -> Refreshes {
     refreshes
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn pending_stop_and_offline_write_guard_work() {
     use crate::fetching::CheckingWrite;
@@ -790,6 +806,10 @@ fn pending_stop_and_offline_write_guard_work() {
     db.close();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn follow_up_close_queue_handles_unknown_offline_and_store_errors() {
     use crate::github::Unreachable;
@@ -887,7 +907,12 @@ fn follow_up_close_queue_handles_unknown_offline_and_store_errors() {
             status_due: Instant::now(),
         },
         &db.reader,
-        (&item, CloseAction::Completed, now, true),
+        (
+            &item,
+            CloseAction::Completed,
+            now,
+            super::CloseTracked::Tracked,
+        ),
     )
     .err()
     .unwrap();
@@ -913,7 +938,7 @@ fn follow_up_close_queue_handles_unknown_offline_and_store_errors() {
                 number: 7,
             },
             now,
-            true,
+            super::CloseTracked::Tracked,
         ),
     )
     .err()
@@ -922,6 +947,10 @@ fn follow_up_close_queue_handles_unknown_offline_and_store_errors() {
     db.close();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn online_write_drains_pending_read_backs_first() {
     use crate::fetching::CheckingWrite;
@@ -1000,6 +1029,10 @@ fn online_write_drains_pending_read_backs_first() {
     db.close();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_prs_later_viewed_pages_run_as_turns_and_save_only_the_complete_snapshot() {
     let db = OpenStore::new("github-thread-viewed");
@@ -1105,6 +1138,10 @@ fn a_prs_later_viewed_pages_run_as_turns_and_save_only_the_complete_snapshot() {
     db.close();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_later_viewed_page_that_fails_leaves_the_last_complete_snapshot_readable() {
     let db = OpenStore::new("github-thread-viewed-fails");

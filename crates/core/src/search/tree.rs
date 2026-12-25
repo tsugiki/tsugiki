@@ -59,19 +59,7 @@ pub(super) fn search(
             let send = send.clone();
             let (run, disk, next) = (&run, &disk, &next);
             #[expect(unused_results, reason = "the scope joins each thread as it ends")]
-            scope.spawn(move || {
-                let mut hand = Hand::new(send);
-                let next_file = || disk.get(next.fetch_add(1, Ordering::Relaxed));
-                while let Some(file) = next_file().filter(|_| !run.over()) {
-                    match std::fs::read(folder.join(&file.path)) {
-                        Ok(bytes) => run.search(&mut hand, &file.path, &bytes),
-                        Err(cause) => {
-                            let path = &file.path;
-                            log::warn!("Tsugiki's text search can't read {path}: {cause}");
-                        }
-                    }
-                }
-            });
+            scope.spawn(move || search_on_disk(run, (disk, next, folder), send));
         }
         // The disk's threads search while git reads the PR's files.
         let ids: Vec<&str> = (changed.iter())
@@ -113,6 +101,31 @@ pub(super) fn search(
     } else {
         Outcome::Done
     })
+}
+
+/// One disk thread of a search over the tree: takes the next file `next` names until the run is over,
+/// searching each file it can read and logging one it can't.
+fn search_on_disk(
+    run: &Run<'_>,
+    (disk, next, folder): (&[TreeFile], &AtomicUsize, &Path),
+    send: mpsc::Sender<FileHits>,
+) {
+    let mut hand = Hand::new(send);
+    loop {
+        let Some(file) = disk
+            .get(next.fetch_add(1, Ordering::Relaxed))
+            .filter(|_| !run.over())
+        else {
+            return;
+        };
+        match std::fs::read(folder.join(&file.path)) {
+            Ok(bytes) => run.search(&mut hand, &file.path, &bytes),
+            Err(cause) => {
+                let path = &file.path;
+                log::warn!("Tsugiki's text search can't read {path}: {cause}");
+            }
+        }
+    }
 }
 
 /// What the threads of one search share.

@@ -49,6 +49,10 @@ fn a_first_sync_keeps_what_happened_on_the_prs_it_fetched_and_on_their_origin_pr
     harness.finish();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_first_sync_recovers_from_a_failure_at_each_point() {
     let posts = vec![

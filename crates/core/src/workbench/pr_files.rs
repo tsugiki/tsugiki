@@ -17,7 +17,7 @@ use crate::diff::{
 use crate::error::{Error, ErrorKind};
 use crate::facts::CommitSha;
 pub use crate::facts::pull_request_content::CodeRow;
-use crate::facts::pull_request_content::{Side, Viewed};
+use crate::facts::pull_request_content::{PullRequestContent, Side, Viewed, ViewedSnapshot};
 use crate::facts::pull_requests::{HeadInMirror, PrHead, PrState, PullRequestFacts};
 use crate::folders::Folders;
 use crate::highlight::Span;
@@ -139,56 +139,23 @@ impl DiffSources<'_> {
         let start = start(&pr);
         let target = Against::Branch(&pr.target_branch, &start);
         let viewed = self.reader.pull_request_viewed(repository, number)?;
-        let held = |open: &OpenDiff| {
-            let threads: Vec<DiffThread> = (content.as_ref())
-                .filter(|content| content.head.as_ref() == Some(&open.pr.head))
-                .map(|content| threads::place(&open.diff, content.threads()))
-                .unwrap_or_default();
-            let viewed = viewed
-                .as_ref()
-                .filter(|snapshot| snapshot.head == open.pr.head)
-                .map(|snapshot| {
-                    open.diff
-                        .files()
-                        .iter()
-                        .map(|file| {
-                            snapshot
-                                .files
-                                .get(&file.path)
-                                .copied()
-                                .unwrap_or(Viewed::Unviewed)
-                        })
-                        .collect()
-                });
-            FilesRead::Held {
-                diff: shown(open, &threads::notes(open.diff.files(), &threads)),
-                threads,
-                viewed,
-            }
-        };
         // The diff on show is in the mirror, so asking git again would only cost a moment.
         if let Some(open) = self.diffs.shown(&at, target) {
-            return Ok(Some(held(&open)));
+            return Ok(Some(held(&open, &content, &viewed)));
         }
         match diff::held(&mirror, &pr.target_branch, &head) {
             Held::NoHead => {
-                let older = diff::last_head(&mirror, number).filter(|older| {
-                    matches!(diff::held(&mirror, &pr.target_branch, older), Held::Both)
-                });
-                let older = older.map(|older| {
-                    let read = || diff::read(&mirror, &pr.target_branch, &start, &older);
-                    let at = PrAt {
-                        head: older.clone(),
-                        ..at
-                    };
-                    let open = self.diffs.get_or_read(&at, target, read)?;
-                    let count = (content.as_ref()).map_or(0, |content| content.threads().count());
-                    Ok::<_, Error>(OlderDiff {
-                        diff: shown(&open, &[]),
-                        threads: u32::try_from(count).unwrap_or(u32::MAX),
-                    })
-                });
-                let older = older.transpose()?;
+                let older = older_diff(
+                    self,
+                    &mirror,
+                    number,
+                    &at,
+                    &pr.target_branch,
+                    target,
+                    &start,
+                    &content,
+                );
+                let older = older?;
                 let head = PrHead {
                     number,
                     commit: head,
@@ -206,7 +173,7 @@ impl DiffSources<'_> {
             Held::Both => {
                 let read = || diff::read(&mirror, &pr.target_branch, &start, &head);
                 let open = self.diffs.get_or_read(&at, target, read)?;
-                Ok(Some(held(&open)))
+                Ok(Some(held(&open, &content, &viewed)))
             }
         }
     }
@@ -322,6 +289,74 @@ impl DiffSources<'_> {
             )
         })
     }
+}
+
+/// The diff `open` as the Files tab shows it, with the threads of `content` at its head placed in it, and
+/// the Viewed mark of each file from `viewed` when that snapshot is for it.
+fn held(
+    open: &OpenDiff,
+    content: &Option<PullRequestContent>,
+    viewed: &Option<ViewedSnapshot>,
+) -> FilesRead {
+    let threads: Vec<DiffThread> = (content.as_ref())
+        .filter(|content| content.head.as_ref() == Some(&open.pr.head))
+        .map(|content| threads::place(&open.diff, content.threads()))
+        .unwrap_or_default();
+    let viewed = viewed
+        .as_ref()
+        .filter(|snapshot| snapshot.head == open.pr.head)
+        .map(|snapshot| {
+            open.diff
+                .files()
+                .iter()
+                .map(|file| {
+                    snapshot
+                        .files
+                        .get(&file.path)
+                        .copied()
+                        .unwrap_or(Viewed::Unviewed)
+                })
+                .collect()
+        });
+    FilesRead::Held {
+        diff: shown(open, &threads::notes(open.diff.files(), &threads)),
+        threads,
+        viewed,
+    }
+}
+
+/// The diff at the last head of PR `number` the mirror holds, which shows while it lacks the newer one,
+/// against `target_branch`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the mirror, number, and at name where the older diff comes from; the target, start, and content name what it is read against"
+)]
+fn older_diff(
+    sources: &DiffSources<'_>,
+    mirror: &std::path::Path,
+    number: u32,
+    at: &PrAt,
+    target_branch: &str,
+    target: Against<'_>,
+    start: &Start,
+    content: &Option<PullRequestContent>,
+) -> Result<Option<OlderDiff>, Error> {
+    let older = diff::last_head(mirror, number)
+        .filter(|older| matches!(diff::held(mirror, target_branch, older), Held::Both));
+    let older = older.map(|older| {
+        let read = || diff::read(mirror, target_branch, start, &older);
+        let at = PrAt {
+            head: older.clone(),
+            ..at.clone()
+        };
+        let open = sources.diffs.get_or_read(&at, target, read)?;
+        let count = (content.as_ref()).map_or(0, |content| content.threads().count());
+        Ok::<_, Error>(OlderDiff {
+            diff: shown(&open, &[]),
+            threads: u32::try_from(count).unwrap_or(u32::MAX),
+        })
+    });
+    older.transpose()
 }
 
 /// The diff `open` as the Files tab shows it, with what each file holds of the threads in `notes`, by its

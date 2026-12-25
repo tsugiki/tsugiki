@@ -1808,6 +1808,10 @@ fn post_accepted_comments(
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn an_accepted_write_clears_earlier_news_keeps_later_news_and_preserves_standing_causes() {
     let world = World::new("attention-accepted-write");

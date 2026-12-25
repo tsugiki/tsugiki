@@ -196,6 +196,10 @@ impl Worker {
     }
 
     /// Starts the git of `step`. A PR that adds nothing has no Add step, so its move ends there.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one step's git reads its config, args and start in one place, so a step's command stays visible together"
+    )]
     fn start_move_step(&mut self, mut trip: Trip, step: Step) {
         let input = match step {
             Step::Add => self.added(&trip),

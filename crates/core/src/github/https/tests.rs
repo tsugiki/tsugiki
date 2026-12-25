@@ -67,6 +67,10 @@ fn recordings_in(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     files
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn each_recorded_request_passes_the_token_crates_check_for_its_operation() {
     let mut checked = 0;

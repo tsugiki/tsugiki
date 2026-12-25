@@ -836,6 +836,10 @@ fn draft_of(db: &OpenStore, key: &UnsentKey) -> Option<UnsentState> {
         .map(|saved| saved.state)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn an_accepted_new_thread_clears_its_revision_and_advances_last_seen() {
     let db = OpenStore::new("accepted-new-thread");
@@ -1108,6 +1112,10 @@ fn a_pending_reply_adds_a_draft_without_counting_a_reply() {
     db.close();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_submitted_reply_moves_a_cached_pending_thread_into_its_submitted_review() {
     let db = OpenStore::new("accepted-reply-submits-pending-thread");
@@ -1329,6 +1337,10 @@ fn accepted_submitted_new_thread(id: &str, state: ReviewState) -> AcceptedReview
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn an_accepted_submitted_new_thread_replaces_a_reread_copy_or_adds_its_thread() {
     let db = OpenStore::new("accepted-submitted-new-thread");
@@ -1613,6 +1625,10 @@ fn a_pending_line_check_is_replaced_once() {
     db.close();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_submitted_review_save_moves_pending_threads_clears_the_summary_and_advances_last_seen() {
     use crate::facts::activity::ItemActivity;
@@ -1741,6 +1757,10 @@ fn a_content_before_the_pending_review_id_migration_has_none_until_the_next_read
     db.close();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn an_unresolved_review_start_lasts_until_a_review_is_saved_or_cleared() {
     let db = OpenStore::new("pending-review-start-unknown");
@@ -1869,6 +1889,10 @@ fn a_submitted_save_without_the_conversation_refuses() {
     db.close();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_submitted_save_older_than_the_held_facts_commits_nothing() {
     use crate::facts::activity::ItemActivity;
@@ -2006,6 +2030,10 @@ fn a_submitted_save_with_pending_threads_and_no_head_places_them_without_a_commi
     db.close();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_submitted_save_with_no_pending_threads_and_no_head_keeps_none() {
     use crate::facts::activity::ItemActivity;
@@ -2108,6 +2136,10 @@ fn a_submitted_save_with_no_pending_threads_and_no_head_keeps_none() {
     db.close();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_submitted_save_with_no_pending_threads_places_the_submitted_review() {
     use crate::facts::activity::ItemActivity;
@@ -2256,6 +2288,10 @@ fn a_submitted_save_marks_pending_replies_on_existing_threads_submitted() {
     db.close();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_submitted_save_for_a_review_the_store_no_longer_holds_keeps_the_replacements_drafts() {
     use crate::facts::activity::ItemActivity;
@@ -2347,6 +2383,10 @@ fn a_submitted_save_for_a_review_the_store_no_longer_holds_keeps_the_replacement
     db.close();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_discarded_save_clears_its_drafts_and_advances_last_seen() {
     let db = OpenStore::new("discarded-save");
@@ -2576,6 +2616,10 @@ fn accepted_edit(draft: &str, body: &str) -> AcceptedReviewWrite {
 #[expect(
     clippy::cognitive_complexity,
     reason = "one test checks both the pending draft and the pending reply an edit replaces"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
 )]
 fn a_draft_edit_replaces_the_kept_comment_and_clears_only_its_revision() {
     let db = OpenStore::new("accepted-edit-draft");

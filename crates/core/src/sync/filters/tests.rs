@@ -280,6 +280,10 @@ fn saving_what_a_filter_found_tells_the_window() {
     harness.finish();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_second_sync_fetches_only_what_changed_and_still_reads_each_tree() {
     const SAVED: &str = "2026-11-04T10:00:00Z";

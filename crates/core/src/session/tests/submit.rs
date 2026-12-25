@@ -2071,6 +2071,44 @@ fn a_direct_submit_is_refused_when_a_refresh_revealed_a_pending_review() {
 }
 
 #[test]
+fn a_direct_submit_is_refused_when_a_kept_pending_draft_has_no_review_id() {
+    let (folders, _folder) = seeded_pr_named(
+        "direct-kept-draft",
+        vec![],
+        vec![thread_line("PRRT_draft", Submission::Pending)],
+        None,
+    );
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    draft_summary(&folders, SUMMARY, 1);
+    let (session, _changes, asked) = write_session(folders, vec![signed_in()]);
+
+    let problem = send_submit_new(
+        &session,
+        SubmitEvent::Approve,
+        (Some(SUMMARY), Some(1)),
+        sent_at,
+    )
+    .unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::Conflict);
+    assert_eq!(
+        problem.message,
+        "Tsugiki hasn't read this PR's Pending review from GitHub yet. Open the PR again, and \
+         submit once it has."
+    );
+    assert_eq!(asked_operations(&asked), ["Viewer"]);
+    let saved = saved_text(&session, &summary_place()).unwrap();
+    assert_eq!(
+        saved.state,
+        UnsentState::Draft {
+            body: SUMMARY.to_owned(),
+            not_sent: false,
+        }
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
 fn a_refused_direct_submit_keeps_the_summary_and_sends_nothing_more() {
     let (folders, _folder) = seeded_direct("direct-refused", vec![]);
     let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
@@ -2220,7 +2258,7 @@ fn accepting_a_direct_comment_submits_one_review_and_leaves_no_pending() {
     let (folders, _folder) = seeded_direct("direct-comment", vec![]);
     let (_, _, sent_at) = mark_for_write_tests(&folders);
     draft_summary(&folders, SUMMARY, 1);
-    let (session, _changes, asked) = write_session(
+    let (session, changes, asked) = write_session(
         folders,
         vec![
             signed_in(),
@@ -2237,6 +2275,8 @@ fn accepting_a_direct_comment_submits_one_review_and_leaves_no_pending() {
     )
     .unwrap();
 
+    expect_written_change(&changes);
+    assert_eq!(changes.recv_timeout(WAIT).unwrap().items, vec![8]);
     let read = session
         .reader()
         .pull_request_content(&gcmon(), 8)

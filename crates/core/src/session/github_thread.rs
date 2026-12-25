@@ -1456,9 +1456,9 @@ impl PendingWrite {
                 body,
             } => {
                 let matching = (*baseline, *event, account.as_ref(), body.as_str());
-                let found = github.asking(submit_request(item), || {
-                    github.read_back_new_review(&item.repository, item.number, matching)
-                })?;
+                let read_it =
+                    || github.read_back_new_review(&item.repository, item.number, matching);
+                let found = github.asking(submit_request(item), read_it)?;
                 let verdict = found.map(|back| {
                     (
                         back.review,

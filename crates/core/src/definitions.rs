@@ -391,7 +391,9 @@ impl Definitions {
     /// # Errors
     ///
     /// Returns an error when the servers' thread has stopped, when the Lookup checkout isn't at the
-    /// lookup's commits or can't be turned into a URI, or when the server exits or fails to answer.
+    /// lookup's commits or can't be turned into a URI, or when the server can't start or exits without a
+    /// recorded problem. A server that is stopped or has another problem answers [`Answer::Problem`]
+    /// instead, and an unset server answers [`Answer::NotSetUp`].
     pub fn look_up(
         &self,
         lookup: Lookup,

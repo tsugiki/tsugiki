@@ -451,9 +451,9 @@ impl Calls {
     /// # Errors
     ///
     /// Returns an error when Tsugiki's folders can't be found, when the store can't read the PR, its
-    /// Viewed state or its Unsent text, when the Repository isn't listed in the settings or the mirror
-    /// lacks the PR's target branch (`NotFound`), when GitHub named no head (`NotFound`), or when the
-    /// diff can't be read from the mirror.
+    /// Viewed state, its Unsent text or its Pending review, when the Repository isn't listed in the
+    /// settings or the mirror lacks the PR's target branch (`NotFound`), when GitHub named no head
+    /// (`NotFound`), or when the diff can't be read from the mirror.
     pub fn pr_files(
         &self,
         repository: &RepositoryName,
@@ -535,7 +535,9 @@ impl Calls {
     /// # Errors
     ///
     /// Returns an error when the language servers' thread has stopped, when the Lookup checkout isn't at
-    /// the lookup's commits or can't be turned into a URI, or when the server exits or fails to answer.
+    /// the lookup's commits or can't be turned into a URI, or when the server can't start or exits without
+    /// a recorded problem. A server that is stopped or has another problem answers [`Answer::Problem`]
+    /// instead.
     pub fn look_up(
         &self,
         lookup: Lookup,
@@ -682,7 +684,7 @@ impl Calls {
     /// Returns an error when the body is empty or over GitHub's 262,144-byte limit, when `revision`
     /// isn't positive (`QueryRefused`), when a follow-up close is refused (`Conflict`,
     /// `QueryRefused`), when Tsugiki isn't connected or has no token, when the Repository is
-    /// Read-only or the PR hasn't been read, when GitHub refuses the write or its outcome is
+    /// Read-only or the item hasn't been read, when GitHub refuses the write or its outcome is
     /// unknown, or when the store can't save the comment or its check.
     pub fn post_comment(
         &self,
@@ -760,7 +762,7 @@ impl Calls {
     /// # Errors
     ///
     /// Returns an error when a summary is over GitHub's 262,144-byte limit, when `target` is new
-    /// and an event other than Approve has no summary, when `revision` isn't positive
+    /// and an event other than Approve has no summary or a blank one, when `revision` isn't positive
     /// (`QueryRefused`), when the store's Pending review differs from `target` or a new Review can't
     /// be based on the stored read (`Conflict`), when Tsugiki isn't connected or has no token, when
     /// the Repository is Read-only or the PR hasn't been read, when GitHub refuses the write, when
@@ -894,7 +896,7 @@ impl Calls {
     /// # Errors
     ///
     /// Returns an error when Tsugiki isn't connected or has no token, when the Repository is
-    /// Read-only or the PR hasn't been read, when the item is already closed or its duplicate
+    /// Read-only or the item hasn't been read, when the item is already closed or its duplicate
     /// target is invalid (`Conflict`, `QueryRefused`), when GitHub refuses the close or its
     /// outcome is unknown, or when the store can't read or save it.
     pub fn close_on_github(

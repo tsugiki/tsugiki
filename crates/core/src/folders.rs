@@ -139,8 +139,9 @@ impl Folders {
     ///
     /// # Errors
     ///
-    /// Returns an error when the environment variable for the data or settings folder (`LOCALAPPDATA` or
-    /// `APPDATA` on Windows, `HOME` on macOS) is unset or not a full path.
+    /// Returns an error when there is no portable folder and the environment variable for the data or
+    /// settings folder (`LOCALAPPDATA` or `APPDATA` on Windows, `HOME` on macOS) is unset or not a full
+    /// path.
     pub fn find(
         os: Os,
         build: Build,

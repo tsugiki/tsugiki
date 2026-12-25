@@ -629,7 +629,7 @@ pub const FINE_GRAINED: TokenFrom = gh_alone(fine_grained_gh);
 ///
 /// # Panics
 ///
-/// Panics if reading the canned token fails, which it shouldn't.
+/// Panics if the canned token can't be read.
 pub fn token() -> Token {
     crate::token::read_token(SIGNED_IN).unwrap()
 }
@@ -638,7 +638,7 @@ pub fn token() -> Token {
 ///
 /// # Panics
 ///
-/// Panics if reading the canned token fails, which it shouldn't.
+/// Panics if the canned token can't be read.
 pub fn fine_grained_token() -> Token {
     crate::token::read_token(FINE_GRAINED).unwrap()
 }

@@ -307,9 +307,8 @@ pub trait Transport: Send {
     /// # Errors
     ///
     /// Returns `Unreachable::Offline` when GitHub can't be reached, `Unreachable::CertificateDates` when
-    /// its certificate dates don't fit this computer's clock, `Unreachable::WriteOutcomeUnknown` when
-    /// the request's outcome is unknown, and `Unreachable::Refused` when `tsugiki-token` refuses to send
-    /// the read.
+    /// its certificate dates don't fit this computer's clock, and `Unreachable::Refused` when
+    /// `tsugiki-token` refuses to send the read.
     fn post(&self, token: &Token, request: &Request<'_>) -> Result<Reply, Unreachable>;
 
     /// Recordings hold GraphQL answers only (ADR 0009). A transport with no REST counts as unreachable here,
@@ -317,10 +316,9 @@ pub trait Transport: Send {
     ///
     /// # Errors
     ///
-    /// Returns `Unreachable::Offline` when GitHub can't be reached, `Unreachable::CertificateDates` when
-    /// its certificate dates don't fit this computer's clock, `Unreachable::WriteOutcomeUnknown` when
-    /// the request's outcome is unknown, and `Unreachable::Refused` when `tsugiki-token` refuses to send
-    /// it. The default implementation returns `Unreachable::Offline`.
+    /// Returns `Unreachable::Offline` when GitHub can't be reached, and
+    /// `Unreachable::CertificateDates` when its certificate dates don't fit this computer's clock. The
+    /// default implementation returns `Unreachable::Offline`.
     fn get(
         &self,
         _token: &Token,

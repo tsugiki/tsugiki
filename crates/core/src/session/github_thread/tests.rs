@@ -28,6 +28,26 @@ use crate::token::Token;
 const AN_HOUR: Duration = Duration::from_secs(3600);
 
 #[test]
+fn a_direct_baseline_without_an_account_is_unknown() {
+    let content = PullRequestContent {
+        conversation: crate::testing::empty_conversation(),
+        reviews: vec![],
+        earlier_reviews: 0,
+        head: None,
+        pending: vec![],
+        pending_review_id: None,
+    };
+    assert!(matches!(
+        direct_baseline(&content, None),
+        DirectBaseline::Unknown
+    ));
+    assert!(matches!(
+        direct_baseline(&content, Some(&Login::new("octocat"))),
+        DirectBaseline::Known(None)
+    ));
+}
+
+#[test]
 fn closing_rejects_an_answer_for_another_repository_or_a_failed_save() {
     let fetching = Fetching::new(
         mpsc::channel().0,

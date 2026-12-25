@@ -608,6 +608,10 @@ fn a_submit_goes_to_the_session_and_back_with_its_error() {
         "submit_review",
         json!({ "input": {"repository": CPYTHON, "number": 12, "target": {"kind": "new"}, "event": {"kind": "comment"}}, "checking": "__CHANNEL__:12" }),
     );
+    let direct_blank_changes = wired.ask(
+        "submit_review",
+        json!({ "input": {"repository": CPYTHON, "number": 12, "target": {"kind": "new"}, "event": {"kind": "request_changes"}, "body": "  ", "revision": 1}, "checking": "__CHANNEL__:13" }),
+    );
     drop(wired.stop());
 
     assert_eq!(approve.unwrap_err()["kind"], "conflict");
@@ -616,6 +620,12 @@ fn a_submit_goes_to_the_session_and_back_with_its_error() {
     let direct_blank = direct_blank.unwrap_err();
     assert_eq!(direct_blank["kind"], "query_refused");
     assert_eq!(direct_blank["message"], "A Comment needs a summary.");
+    let direct_blank_changes = direct_blank_changes.unwrap_err();
+    assert_eq!(direct_blank_changes["kind"], "query_refused");
+    assert_eq!(
+        direct_blank_changes["message"],
+        "Request changes needs a summary."
+    );
     let oversized = oversized.unwrap_err();
     assert_eq!(oversized["kind"], "query_refused");
     assert_eq!(

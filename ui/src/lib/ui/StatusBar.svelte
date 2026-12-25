@@ -206,6 +206,9 @@
   );
   /** Whether anything shows before the question's line, which then needs a " · " before it. */
   const beforeQuestion = $derived(showStatus || Boolean(listed));
+  // Nothing showing takes no room and draws no divider, which the bar itself draws once (#1309). Every
+  // part on the right shows only beside the status or the listed problems, so this covers them too.
+  const barEmpty = $derived(!showStatus && !listed && mirrorQuestion === null);
   // A sync of the Repository open before the window switched says nothing about the one open now.
   const syncing = $derived(
     syncActivity?.open?.repository === lastSync?.repository ? syncingWords(syncActivity) : null,
@@ -285,10 +288,10 @@
 </script>
 
 <!-- One row, so the sync words take the room they need and the status gets the rest. -->
-<div class="bar" bind:clientHeight={drawn}>
+<div class="bar" class:empty={barEmpty} bind:clientHeight={drawn}>
   <!-- Always in the page, because screen readers only announce changes in a live region that already
        exists. -->
-  <footer role="status" class:offline class:empty={!showStatus && !listed && mirrorQuestion === null}>
+  <footer role="status" class:offline class:empty={barEmpty}>
     {#if error}
       Tsugiki can't read its status: {error}
     {:else}
@@ -385,10 +388,12 @@
 </div>
 
 <style>
-  /* The last row of the window, under the screen. */
+  /* The last row of the window, under the screen. The divider is drawn once here, not on each part, so
+     a part shorter than the row (the refresh ring alone) cannot dip it (#1309). */
   .bar {
     display: flex;
     flex: none;
+    border-top: 1px solid var(--border);
   }
 
   footer {
@@ -398,7 +403,6 @@
     font-size: 12px;
     background: var(--bg-chrome);
     color: var(--fg-chrome);
-    border-top: 1px solid var(--border);
   }
 
   button,
@@ -413,7 +417,6 @@
     font-size: 12px;
     background: var(--bg-chrome);
     color: var(--fg-chrome);
-    border-top: 1px solid var(--border);
   }
 
   /* One width whatever it asks, so the bar doesn't jump as the subject changes, and in a narrow window no
@@ -440,9 +443,11 @@
     border-radius: 0;
   }
 
+  /* Full row height instead of the parts' bottom alignment, so the ring centers in the row (#1309). */
   .sync-status {
     display: inline-flex;
     align-items: center;
+    align-self: stretch;
     gap: 6px;
   }
 

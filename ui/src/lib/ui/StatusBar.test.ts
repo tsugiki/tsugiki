@@ -1309,3 +1309,49 @@ describe("StatusBar's automatic refresh countdown", () => {
     expect(button().getAttribute("title")).toBeNull();
   });
 });
+
+describe("StatusBar's divider (#1309)", () => {
+  const online = OCTOCAT_ONLINE;
+  const repository = "python/cpython";
+  const container = () => bar().parentElement;
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("draws on the bar over a ring-only Refresh, a progress text and the fallback label", async () => {
+    vi.useFakeTimers({ now: new Date("2026-11-05T12:00:00Z") });
+    const startedAt = performance.now();
+    const lastSync = { repository, at: "2026-11-05T12:00:00Z" };
+    const { rerender } = render(StatusBar, {
+      status: online,
+      lastSync,
+      refreshSchedule: {
+        repository,
+        state: { kind: "scheduled", startedAt, dueAt: startedAt + 180_000 },
+      },
+    });
+    expect(document.querySelector(".refresh-ring")).not.toBeNull();
+    expect(container()?.classList.contains("empty")).toBe(false);
+
+    await rerender({
+      status: online,
+      lastSync,
+      refreshSchedule: {
+        repository,
+        state: { kind: "running", elapsed: { priorMs: 0, sinceAt: startedAt } },
+      },
+    });
+    expect(screen.getByRole("button").textContent).toBe("Refreshing · 0 s elapsed");
+    expect(container()?.classList.contains("empty")).toBe(false);
+
+    await rerender({ status: online, lastSync, refreshSchedule: null });
+    expect(screen.getByRole("button", { name: "Refresh" }).textContent).toBe("Refresh");
+    expect(container()?.classList.contains("empty")).toBe(false);
+  });
+
+  it("takes no room and draws no divider when the hidden bar has nothing to say", () => {
+    render(StatusBar, { status: online, visible: false });
+    expect(container()?.classList.contains("empty")).toBe(true);
+  });
+});

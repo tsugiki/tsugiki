@@ -17,6 +17,7 @@ test("the window keeps the status bar at its foot under Tauri's CSP, which the p
   const bar = page.getByRole("status");
   await expect(bar).toHaveText("octocat");
   expect(await cspViolations(page)).toEqual([]);
-  const box = await bar.boundingBox();
+  // The bar, whose padding the status line sits inside, is the part at the foot (#1317).
+  const box = await page.locator(".bar").boundingBox();
   expect((box?.y ?? 0) + (box?.height ?? 0)).toBe(600);
 });

@@ -4989,7 +4989,10 @@ start: NewThreadStart | null };
  */
 export type Submission = "submitted" | "pending";
 
-/**  The three choices a Submit sends the user's **Pending review** as (#402). */
+/**
+ *  The three choices a Submit sends a Review as (#402): a Pending review's, or a new Review's at
+ *  once (#1308).
+ */
 export type SubmitEvent = 
 /**  Approve the PR. */
 { kind: "approve" } | 

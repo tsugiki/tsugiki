@@ -10,6 +10,7 @@ import StatusBar from "./StatusBar.svelte";
 vi.mock("$lib/state/browser", () => ({ openLink: vi.fn() }));
 
 const bar = () => screen.getByRole("status");
+const barRow = () => bar().parentElement;
 
 describe("StatusBar's last sync", () => {
   const online = OCTOCAT_ONLINE;
@@ -78,7 +79,8 @@ describe("StatusBar's last sync", () => {
 
   it("stays beside Offline, tinted like the bar", () => {
     render(StatusBar, { status: statusOf({ state: "offline" }), lastSync: { repository, at: null } });
-    expect(screen.getByRole("button").classList.contains("offline")).toBe(true);
+    expect(screen.getByRole("button")).toBeTruthy();
+    expect(barRow()?.classList.contains("offline")).toBe(true);
   });
 });
 
@@ -86,19 +88,19 @@ describe("StatusBar", () => {
   it("shows who is signed in", () => {
     render(StatusBar, { status: OCTOCAT_ONLINE });
     expect(bar().textContent).toContain("octocat");
-    expect(bar().classList.contains("offline")).toBe(false);
+    expect(barRow()?.classList.contains("offline")).toBe(false);
   });
 
   it("says offline and tints the bar", () => {
     render(StatusBar, { status: statusOf({ state: "offline" }) });
     expect(bar().textContent?.trim()).toBe("Offline");
-    expect(bar().classList.contains("offline")).toBe(true);
+    expect(barRow()?.classList.contains("offline")).toBe(true);
   });
 
   it("says the open Repository is Read-only after who is signed in", () => {
     render(StatusBar, { status: OCTOCAT_ONLINE, readOnly: true });
     expect(bar().textContent?.trim()).toBe("octocat · Read-only");
-    expect(bar().classList.contains("offline")).toBe(false);
+    expect(barRow()?.classList.contains("offline")).toBe(false);
   });
 
   it("says Read-only apart from Offline", () => {
@@ -136,19 +138,19 @@ describe("StatusBar", () => {
     render(StatusBar, { status: statusOf({ state: "stopped" }, problem), readOnly: true });
     expect(bar().textContent?.trim()).toBe("Tsugiki stopped checking GitHub.");
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-    expect(bar().classList.contains("offline")).toBe(false);
+    expect(barRow()?.classList.contains("offline")).toBe(false);
   });
 
   it("shows who it was last time while it connects", () => {
     render(StatusBar, { status: statusOf({ state: "connecting_as", last_login: "octocat" }) });
     expect(bar().textContent?.trim()).toBe("octocat · Connecting…");
-    expect(bar().classList.contains("offline")).toBe(false);
+    expect(barRow()?.classList.contains("offline")).toBe(false);
   });
 
   it("shows who it was last time while offline, and tints the bar", () => {
     render(StatusBar, { status: statusOf({ state: "offline_as", last_login: "octocat" }) });
     expect(bar().textContent?.trim()).toBe("octocat · Offline");
-    expect(bar().classList.contains("offline")).toBe(true);
+    expect(barRow()?.classList.contains("offline")).toBe(true);
   });
 
   it("shows a refused token in the core's words, in place of who is signed in", () => {
@@ -229,7 +231,7 @@ describe("StatusBar", () => {
         visible: false,
       });
       expect(bar().textContent?.trim()).toBe("octocat · Connecting…");
-      expect(bar().classList.contains("offline")).toBe(false);
+      expect(barRow()?.classList.contains("offline")).toBe(false);
     });
 
     it("comes back for a problem alone, as who is signed in tells nothing new", () => {
@@ -842,7 +844,7 @@ describe("StatusBar's request in flight", () => {
 
 describe("its drawn height", () => {
   it("tells the window the height it draws at, so the action panel sits above it (#1072)", () => {
-    measureHeight(24, { dimension: "client" });
+    measureHeight(24);
     const onheight = vi.fn();
     render(StatusBar, { status: OCTOCAT_ONLINE, onheight });
 
@@ -1313,7 +1315,6 @@ describe("StatusBar's automatic refresh countdown", () => {
 describe("StatusBar's divider (#1309)", () => {
   const online = OCTOCAT_ONLINE;
   const repository = "python/cpython";
-  const container = () => bar().parentElement;
 
   afterEach(() => {
     vi.useRealTimers();
@@ -1332,7 +1333,7 @@ describe("StatusBar's divider (#1309)", () => {
       },
     });
     expect(document.querySelector(".refresh-ring")).not.toBeNull();
-    expect(container()?.classList.contains("empty")).toBe(false);
+    expect(barRow()?.classList.contains("empty")).toBe(false);
 
     await rerender({
       status: online,
@@ -1343,15 +1344,15 @@ describe("StatusBar's divider (#1309)", () => {
       },
     });
     expect(screen.getByRole("button").textContent).toBe("Refreshing · 0 s elapsed");
-    expect(container()?.classList.contains("empty")).toBe(false);
+    expect(barRow()?.classList.contains("empty")).toBe(false);
 
     await rerender({ status: online, lastSync, refreshSchedule: null });
     expect(screen.getByRole("button", { name: "Refresh" }).textContent).toBe("Refresh");
-    expect(container()?.classList.contains("empty")).toBe(false);
+    expect(barRow()?.classList.contains("empty")).toBe(false);
   });
 
   it("takes no room and draws no divider when the hidden bar has nothing to say", () => {
     render(StatusBar, { status: online, visible: false });
-    expect(container()?.classList.contains("empty")).toBe(true);
+    expect(barRow()?.classList.contains("empty")).toBe(true);
   });
 });

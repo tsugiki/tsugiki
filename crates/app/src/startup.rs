@@ -40,6 +40,10 @@ const QUIT_PATIENCE: Duration = Duration::from_secs(1);
     clippy::expect_used,
     reason = "without a window the user has nowhere to read an error, so a failure ends the program"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "starting the log, building the window, and running it are one start in order"
+)]
 pub fn run() {
     let started = Started::now();
     let setup_started = started.clone();

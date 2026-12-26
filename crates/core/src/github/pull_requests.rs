@@ -402,6 +402,10 @@ pub(super) fn ci_of(last_commit: Nodes<LastCommitNode>) -> Option<CiState> {
 }
 
 impl From<PullRequestWire> for (PullRequestFacts, ItemActivity) {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one wire PR becomes its facts in one builder, so each field's source stays visible together"
+    )]
     fn from(wire: PullRequestWire) -> Self {
         let conventions = Conventions::for_repository(&wire.repository.name_with_owner);
         let activity = pull_request_activity(wire.number, wire.timeline_items, conventions);

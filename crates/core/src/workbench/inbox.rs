@@ -300,33 +300,7 @@ impl Inbox {
             Some((rank, place, ListedItem { hidden, ..judged }))
         })
         .collect();
-        for (position, hit) in answer.hits.iter().enumerate() {
-            let held = rows.issues.contains_key(&hit.number)
-                || rows.pull_requests.contains_key(&hit.number);
-            if held {
-                continue;
-            }
-            let place = InboxCursor {
-                updated_at: hit.updated_at,
-                number: hit.number,
-            };
-            let item = WorkbenchItem::Placeholder(Placeholder {
-                number: hit.number,
-                item_kind: hit.kind,
-                updated_at: hit.updated_at,
-            });
-            items.push((
-                position,
-                place,
-                ListedItem {
-                    key: item.key(),
-                    item,
-                    attention: None,
-                    hidden: None,
-                    unpin: Unpin::Stays,
-                },
-            ));
-        }
+        items.extend(placeholders(answer, &rows));
         items.sort_by_key(|(rank, place, _)| (*rank, Reverse(*place)));
         let items = (items.into_iter()).map(|(_, _, listed)| listed).collect();
         let truncated = answer.cut_off.then_some(Truncated {
@@ -366,6 +340,40 @@ impl Inbox {
             filter_query: None,
         }
     }
+}
+
+/// A placeholder entry for each of `answer`'s hits the cache in `rows` lacks, at its place in GitHub's
+/// order.
+fn placeholders(answer: &InboxSearch, rows: &Index) -> Vec<(usize, InboxCursor, ListedItem)> {
+    let mut placeholders = Vec::new();
+    for (position, hit) in answer.hits.iter().enumerate() {
+        let held =
+            rows.issues.contains_key(&hit.number) || rows.pull_requests.contains_key(&hit.number);
+        if held {
+            continue;
+        }
+        let place = InboxCursor {
+            updated_at: hit.updated_at,
+            number: hit.number,
+        };
+        let item = WorkbenchItem::Placeholder(Placeholder {
+            number: hit.number,
+            item_kind: hit.kind,
+            updated_at: hit.updated_at,
+        });
+        placeholders.push((
+            position,
+            place,
+            ListedItem {
+                key: item.key(),
+                item,
+                attention: None,
+                hidden: None,
+                unpin: Unpin::Stays,
+            },
+        ));
+    }
+    placeholders
 }
 
 /// `item` with what `show` and `causes` judge of the rows a search leaves, or nothing once no row is left.

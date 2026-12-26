@@ -718,6 +718,10 @@ fn a_pr_from_before_the_mergeability_migration_starts_unknown() {
     assert!(!kept[0].has_merge_conflicts());
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn mergeability_caches_confirmed_results_across_offline_reopen_and_ignores_missing_and_pending() {
     use crate::facts::pull_requests::{MergeObservation, Mergeability, Mergeable, MergeableState};
@@ -908,6 +912,10 @@ fn merge_probe(
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn fixed_updated_at_target_move_clears_conflicts_and_updates_warning() {
     use crate::facts::pull_requests::{Mergeability, Mergeable, MergeableState};
@@ -995,6 +1003,10 @@ fn fixed_updated_at_target_move_clears_conflicts_and_updates_warning() {
     db.close();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn fixed_updated_at_head_move_clears_conflicts_and_allows_reset() {
     use crate::facts::pull_requests::{Mergeability, Mergeable, MergeableState};
@@ -1074,6 +1086,10 @@ fn fixed_updated_at_head_move_clears_conflicts_and_allows_reset() {
     db.close();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn save_probed_pull_requests_handles_empty_missing_lagging_and_read_ahead_rules() {
     use crate::facts::pull_requests::{MergeObservation, MergeableState};
@@ -1202,6 +1218,10 @@ fn save_probed_pull_requests_handles_empty_missing_lagging_and_read_ahead_rules(
     db.close();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn partial_response_leaves_confirmed_conflicts_and_current_pair_untouched() {
     use crate::facts::pull_requests::{MergeObservation, Mergeability, Mergeable, MergeableState};
@@ -1453,6 +1473,10 @@ fn newer_partial_read_confirming_head_advances_freshness_against_delayed_complet
     db.close();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn newer_partial_read_moving_head_or_base_invalidates_cached_warning_without_caching_partial() {
     use crate::facts::pull_requests::{MergeObservation, MergeableState};

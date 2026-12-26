@@ -33,6 +33,10 @@ fn comment(id: u64, html: &str) -> IssueComment {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn all_composer_places_and_repositories_stay_separate_across_restarts() {
     let (path, _folder) = temp_database("unsent-places");
@@ -167,6 +171,10 @@ fn all_composer_places_and_repositories_stay_separate_across_restarts() {
     reopened.close();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn new_thread_unsent_lists_each_target_of_one_pr_with_its_state() {
     let db = OpenStore::new("unsent-new-threads");
@@ -297,6 +305,10 @@ fn new_thread_unsent_lists_each_target_of_one_pr_with_its_state() {
     db.close();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn draft_edits_list_each_edited_draft_of_one_pr_with_its_state() {
     use crate::facts::issue_content::IssueContent;
@@ -543,6 +555,10 @@ fn delayed_saves_cannot_overwrite_newer_edits_or_restore_cleared_text() {
     db.close();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn accepted_comment_clears_matching_revision_and_keeps_newer_edit_intact() {
     let db = OpenStore::new("unsent-accepted");
@@ -615,6 +631,10 @@ fn accepted_comment_clears_matching_revision_and_keeps_newer_edit_intact() {
     db.close();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn pending_checks_persist_and_unmatched_marks_not_sent() {
     let (path, _folder) = temp_database("unsent-pending");
@@ -846,6 +866,10 @@ fn sending_record_clears_on_refusal_and_keeps_unsent_text() {
     db.close();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn pending_comment_closes_round_trip_all_phases_and_migration_50_keeps_legacy_checks() {
     use crate::facts::unsent::{

@@ -156,46 +156,9 @@ impl Causes {
             stale_reviews: &stale_reviews,
             stale_found: &stale_found,
         };
-        let on_pull_requests = facts.pull_requests.iter().map(|pr| {
-            let news = judge.news.on_pull_request(pr);
-            (
-                pr.number,
-                judge.on_pull_request(pr, &news),
-                !news.is_empty(),
-            )
-        });
-        let on_issues = facts.issues.iter().map(|issue| {
-            let news = judge.news.on_issue(issue.number);
-            let causes = judge.on_issue(issue, &news);
-            let has_news =
-                !news.is_empty() || causes.iter().any(|cause| cause.why == Why::NewIssue);
-            (issue.number, causes, has_news)
-        });
-        let mut with_news = BTreeSet::new();
-        let mut by_number = BTreeMap::new();
-        for (number, causes, has_news) in on_pull_requests.chain(on_issues) {
-            with_news.extend(has_news.then_some(number));
-            if !causes.is_empty() {
-                by_number.extend([(number, causes)]);
-            }
-        }
-        let requested: BTreeSet<u32> = (facts.pull_requests.iter())
-            .filter(|pr| reasons(pr, viewer).contains(&WorkReason::ReviewRequest))
-            .map(|pr| pr.number)
-            .collect();
-        // GitHub keeps a closed Issue's assignees, but a closed Issue asks nothing of them.
-        let assigned = (facts.issues.iter())
-            .filter(|issue| matches!(issue.state, Some(IssueState::Open) | None))
-            .filter(|issue| issue.assignees.contains(viewer))
-            .map(|issue| (issue.number, Why::Assigned));
-        let asks: BTreeMap<u32, Ask> = (requested.iter())
-            .map(|number| (*number, Why::ReviewRequested))
-            .chain(assigned)
-            .map(|(number, why)| {
-                let started = judge.asked_at(number);
-                (number, Ask { why, started })
-            })
-            .collect();
+        let (by_number, with_news) = judged_causes(facts, &judge);
+        let requested = review_requests(facts, viewer);
+        let asks = asks_of(facts, viewer, &requested, &judge);
         Self {
             by_number,
             asks,
@@ -495,6 +458,66 @@ fn by_muted_authors(facts: &WorkFacts) -> BTreeMap<ItemKey, OffsetDateTime> {
 pub(crate) fn muted_items(facts: &WorkFacts) -> BTreeSet<ItemKey> {
     let own = facts.activity.muted.keys().copied();
     own.chain(by_muted_authors(facts).into_keys()).collect()
+}
+
+/// The causes `judge` finds on each Issue and PR, by number, and the numbers with New activity.
+fn judged_causes(
+    facts: &WorkFacts,
+    judge: &Judge<'_>,
+) -> (BTreeMap<u32, Vec<Cause>>, BTreeSet<u32>) {
+    let on_pull_requests = facts.pull_requests.iter().map(|pr| {
+        let news = judge.news.on_pull_request(pr);
+        (
+            pr.number,
+            judge.on_pull_request(pr, &news),
+            !news.is_empty(),
+        )
+    });
+    let on_issues = facts.issues.iter().map(|issue| {
+        let news = judge.news.on_issue(issue.number);
+        let causes = judge.on_issue(issue, &news);
+        let has_news = !news.is_empty() || causes.iter().any(|cause| cause.why == Why::NewIssue);
+        (issue.number, causes, has_news)
+    });
+    let mut with_news = BTreeSet::new();
+    let mut by_number = BTreeMap::new();
+    for (number, causes, has_news) in on_pull_requests.chain(on_issues) {
+        with_news.extend(has_news.then_some(number));
+        if !causes.is_empty() {
+            by_number.extend([(number, causes)]);
+        }
+    }
+    (by_number, with_news)
+}
+
+/// The PRs that carry a Review request for `viewer`.
+fn review_requests(facts: &WorkFacts, viewer: &Login) -> BTreeSet<u32> {
+    (facts.pull_requests.iter())
+        .filter(|pr| reasons(pr, viewer).contains(&WorkReason::ReviewRequest))
+        .map(|pr| pr.number)
+        .collect()
+}
+
+/// The Review requests and assignments to `viewer` that stand, and when each started.
+fn asks_of(
+    facts: &WorkFacts,
+    viewer: &Login,
+    requested: &BTreeSet<u32>,
+    judge: &Judge<'_>,
+) -> BTreeMap<u32, Ask> {
+    // GitHub keeps a closed Issue's assignees, but a closed Issue asks nothing of them.
+    let assigned = (facts.issues.iter())
+        .filter(|issue| matches!(issue.state, Some(IssueState::Open) | None))
+        .filter(|issue| issue.assignees.contains(viewer))
+        .map(|issue| (issue.number, Why::Assigned));
+    (requested.iter())
+        .map(|number| (*number, Why::ReviewRequested))
+        .chain(assigned)
+        .map(|(number, why)| {
+            let started = judge.asked_at(number);
+            (number, Ask { why, started })
+        })
+        .collect()
 }
 
 /// Judges what on each Issue and PR waits on the user.

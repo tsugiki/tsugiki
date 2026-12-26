@@ -114,31 +114,74 @@ impl IssueView {
                 | WorkbenchItem::StandaloneBackport(_)
                 | WorkbenchItem::Placeholder(_) => None,
             });
-        Ok(found.map(|mut issue| {
-            let key = ItemKey::Issue { number };
-            let hidden = Hidden::of(&causes, key, &issue.numbers());
-            let prs: Vec<u32> = issue.rows().into_iter().map(|row| row.number).collect();
-            let needs_attention = causes.needing_attention_in(key, &prs);
-            let stays = |pr: u32| matched.contains(&pr) || needs_attention.contains(&pr);
-            let (open, merged) = fold(std::mem::take(&mut issue.pull_requests), stays);
-            let merged_count: usize = merged.iter().map(|entry| entry.rows().len()).sum();
-            Self {
-                issue: IssueItem {
-                    pull_requests: open,
-                    ..issue
+        Ok(found.map(|issue| {
+            viewed(
+                issue,
+                &IssueSeen {
+                    number,
+                    causes: &causes,
+                    matched: &matched,
+                    unsent,
+                    pending_close,
                 },
-                merged,
-                merged_count: u32::try_from(merged_count).unwrap_or(u32::MAX),
-                author,
-                assignees,
-                labels,
-                content,
-                needs_attention,
-                hidden,
-                unsent,
-                pending_close,
-            }
+                (author, assignees, labels, content),
+            )
         }))
+    }
+}
+
+/// The number, row causes, matched filters, and carried `SavedUnsent` and `SavedCommentClose` an Issue
+/// view reads with (ADR 0008).
+struct IssueSeen<'a> {
+    number: u32,
+    causes: &'a Causes,
+    matched: &'a BTreeSet<u32>,
+    unsent: Option<SavedUnsent>,
+    pending_close: Option<SavedCommentClose>,
+}
+
+/// The view of Issue `number` as `issue` holds it, with its merged PRs folded and what it Needs attention
+/// for, beside its author, assignees and labels.
+fn viewed(
+    mut issue: IssueItem,
+    seen: &IssueSeen<'_>,
+    (author, assignees, labels, content): (
+        Option<Login>,
+        Vec<Login>,
+        Vec<Label>,
+        Option<IssueContent>,
+    ),
+) -> IssueView {
+    let IssueSeen {
+        number,
+        causes,
+        matched,
+        unsent,
+        pending_close,
+    } = seen;
+    let number = *number;
+    let key = ItemKey::Issue { number };
+    let hidden = Hidden::of(causes, key, &issue.numbers());
+    let prs: Vec<u32> = issue.rows().into_iter().map(|row| row.number).collect();
+    let needs_attention = causes.needing_attention_in(key, &prs);
+    let stays = |pr: u32| matched.contains(&pr) || needs_attention.contains(&pr);
+    let (open, merged) = fold(std::mem::take(&mut issue.pull_requests), stays);
+    let merged_count: usize = merged.iter().map(|entry| entry.rows().len()).sum();
+    IssueView {
+        issue: IssueItem {
+            pull_requests: open,
+            ..issue
+        },
+        merged,
+        merged_count: u32::try_from(merged_count).unwrap_or(u32::MAX),
+        author,
+        assignees,
+        labels,
+        content,
+        needs_attention,
+        hidden,
+        unsent: unsent.clone(),
+        pending_close: pending_close.clone(),
     }
 }
 

@@ -1327,6 +1327,10 @@ impl PullRequestWork<'_> {
 
     /// What the Files tab of PR `number` shows of `read`. Each answer that waits for data queues the job
     /// that brings it. A Repository the settings don't list has no mirror to wait for.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "each FilesRead state's answer sits in one match, so the queueing and the ready shape stay together"
+    )]
     fn answer(
         &self,
         repository: &RepositoryName,

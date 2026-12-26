@@ -489,6 +489,10 @@ fn an_archived_kind_from_a_later_version_is_left_alone() {
     assert_eq!(read, BTreeMap::new());
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_muted_item_survives_a_restart_and_mute_marks_its_tree_seen() {
     let (path, _folder) = temp_database("activity-muted");
@@ -1133,6 +1137,10 @@ fn a_pin_unarchives_its_issue_and_takes_it_out_of_the_inbox_a_pr_brought_it_back
     assert_eq!(archived, BTreeMap::new());
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn undo_archive_restores_visibility_marks_brought_back_and_findings_preserving_new_activity() {
     use crate::facts::CommitSha;
@@ -1340,6 +1348,10 @@ fn undo_mute_restores_unmuted_and_prior_muted_state() {
     store.close();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn undo_refuses_on_conflicting_local_change_and_leaves_newer_state_intact() {
     let (path, _folder) = temp_database("activity-undo-conflict");
@@ -1414,6 +1426,10 @@ fn undo_refuses_on_conflicting_local_change_and_leaves_newer_state_intact() {
     store.close();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn undo_restores_prior_archive_and_refuses_findings_conflict() {
     use crate::facts::CommitSha;

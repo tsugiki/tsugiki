@@ -152,63 +152,102 @@ pub struct Intervals {
     pub on_screen: Duration,
 }
 
+/// The channels, fetching and refresh handles, and keeper `Session::start` wires before its thread runs.
+struct Started {
+    shown: LatestReader<Shown>,
+    fetching: Fetching,
+    reader: StoreReader,
+    unsent_writer: UnsentWriter,
+    database: Database,
+    keeper: Keeper,
+    threads: Threads,
+}
+
+/// Wires what `Session::start` needs, leaving the thread spawn to the caller.
+fn wire_start(
+    mut board: StatusBoard,
+    folders: Result<Folders, Error>,
+    connections: Connections,
+    intervals: Intervals,
+) -> Started {
+    let Connections {
+        github: access,
+        mirrors,
+        settings,
+        acted,
+        undo,
+        database_ready,
+    } = connections;
+    let (to_github, github_queue) = mpsc::channel();
+    let shown = board.shown();
+    mirrors.size_through(sizes_through(to_github.clone(), shown.clone()));
+    let (messages, incoming) = mpsc::channel();
+    let (to_open, reader) = store::reader();
+    let mirror_folders = folders.as_ref().ok().cloned();
+    let fetching = Fetching::new(messages, mirrors, Headless::default())
+        .with_review_lines(mirror_folders, reader.clone());
+    fetching.hand_patch_ids_to_session();
+    let (writer_to_open, unsent_writer) = store::writer();
+    let database = Database {
+        folders,
+        to_open,
+        writer_to_open,
+        ready: database_ready,
+    };
+    let (refreshes, refreshes_done) =
+        Refreshes::new(intervals, github_queue, fetching.clone(), settings.clone());
+    let reads = Reads {
+        settings,
+        reader: reader.clone(),
+    };
+    let keeper = Keeper::new(
+        incoming,
+        fetching.clone(),
+        reads,
+        Telling {
+            changes: board.changes(),
+            acted,
+            undo: RefCell::new(undo),
+            github: to_github,
+            shown: shown.clone(),
+            refreshes_done,
+        },
+    );
+    let threads = Threads {
+        board,
+        access,
+        refreshes,
+    };
+    Started {
+        shown,
+        fetching,
+        reader,
+        unsent_writer,
+        database,
+        keeper,
+        threads,
+    }
+}
+
 impl Session {
     /// Opens the database and asks GitHub who is signed in, then keeps asking at `intervals`.
     pub fn start(
-        mut board: StatusBoard,
+        board: StatusBoard,
         folders: Result<Folders, Error>,
         connections: Connections,
         intervals: Intervals,
     ) -> Self {
-        let Connections {
-            github: access,
-            mirrors,
-            settings,
-            acted,
-            undo,
-            database_ready,
-        } = connections;
-        let (to_github, github_queue) = mpsc::channel();
-        let shown = board.shown();
-        mirrors.size_through(sizes_through(to_github.clone(), shown.clone()));
-        let (messages, incoming) = mpsc::channel();
-        let (to_open, reader) = store::reader();
-        let mirror_folders = folders.as_ref().ok().cloned();
-        let fetching = Fetching::new(messages, mirrors, Headless::default())
-            .with_review_lines(mirror_folders, reader.clone());
-        fetching.hand_patch_ids_to_session();
+        let started = wire_start(board, folders, connections, intervals);
+        let Started {
+            shown,
+            fetching,
+            reader,
+            unsent_writer,
+            database,
+            keeper,
+            threads,
+        } = started;
         let (finishing, finished) = mpsc::channel::<()>();
-        let (writer_to_open, unsent_writer) = store::writer();
-        let database = Database {
-            folders,
-            to_open,
-            writer_to_open,
-            ready: database_ready,
-        };
-        let (refreshes, refreshes_done) =
-            Refreshes::new(intervals, github_queue, fetching.clone(), settings.clone());
-        let reads = Reads {
-            settings,
-            reader: reader.clone(),
-        };
-        let keeper = Keeper::new(
-            incoming,
-            fetching.clone(),
-            reads,
-            Telling {
-                changes: board.changes(),
-                acted,
-                undo: RefCell::new(undo),
-                github: to_github,
-                shown: shown.clone(),
-                refreshes_done,
-            },
-        );
-        let threads = Threads {
-            board,
-            access,
-            refreshes,
-        };
         #[expect(
             unused_results,
             reason = "`stop` waits for `finishing` to go, with a patience a join can't take"
@@ -433,6 +472,11 @@ impl Keeper {
     }
 
     /// Does what `message` asks, or passes it to the GitHub thread. Breaks on a stop.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one dispatch table holds every SessionMessage variant's handling together, so a new \
+                  variant is checked against the whole dispatch at once"
+    )]
     fn take(&self, store: &Store, message: SessionMessage) -> ControlFlow<()> {
         let telling = &self.telling;
         match message {
@@ -1092,6 +1136,11 @@ fn tell_marked(telling: &Telling, saved: Result<(), Error>, change: &Change) {
 
 /// Keeps what the user marked, with the change to tell the window of. Mute author and Unmute author find
 /// the author's items under the Repository's `settings`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one match table holds every Marked variant's save together, so a new variant is checked \
+              against the whole dispatch at once"
+)]
 pub(crate) fn keep_mark(
     store: &Store,
     settings: &RepositorySettings,

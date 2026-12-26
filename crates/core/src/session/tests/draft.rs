@@ -267,6 +267,10 @@ fn a_confirmed_edit_updates_a_pending_reply_in_its_submitted_thread() {
     clippy::cognitive_complexity,
     reason = "one test checks every cached-draft condition that refuses an edit before transport"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 fn an_edit_refuses_before_transport_when_the_cached_draft_is_not_editable() {
     let (folders, _folder) = temp_folders("draft-no-content");
     let (session, _changes, asked) = write_session(folders, vec![signed_in()]);
@@ -430,6 +434,10 @@ fn an_edit_answer_that_confirms_nothing_reads_the_draft_back_and_sends_no_second
     session.stop(PLENTY);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn an_edit_read_back_that_finds_another_text_or_no_draft_keeps_the_unsent_edit() {
     for (name, verdict, message) in [

@@ -407,6 +407,10 @@ fn a_fetch_of_an_item_the_database_lacks_goes_to_the_session_and_back() {
     assert_eq!(nonsense.unwrap_err()["kind"], "not_found");
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_conversation_write_goes_to_the_session_and_back_with_its_error() {
     let (folders, _root) = temp_folders("wired-post-comment");
@@ -482,6 +486,10 @@ fn a_conversation_write_goes_to_the_session_and_back_with_its_error() {
     assert_eq!(close_with_time.unwrap_err()["kind"], "conflict");
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_review_write_goes_to_the_session_and_back_with_its_error() {
     let (folders, _root) = temp_folders("wired-review-writes");
@@ -800,6 +808,10 @@ fn a_file_viewed_change_goes_to_the_session_and_back_with_its_error() {
     assert_eq!(unmark.unwrap_err()["kind"], "conflict");
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn unsent_text_restores_per_conversation_and_repository_across_restart() {
     let (folders, _root) = temp_folders("wired-unsent-restart");
@@ -1879,6 +1891,10 @@ fn heard_until_null(events: &Receiver<Value>) -> Vec<Value> {
         .collect()
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn started_with_no_network_on_a_synced_database_tsugiki_shows_what_it_holds_and_marks_seen() {
     let (folders, _root) = temp_folders("wired-offline-start");
@@ -2133,6 +2149,10 @@ fn inbox_pages(wired: &Wired) -> Vec<Value> {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn the_inbox_reads_the_synced_open_items_a_page_at_a_time_latest_first() {
     let (folders, _root) = temp_folders("wired-inbox");
@@ -2814,6 +2834,10 @@ fn the_files_tab_of_a_pr_in_a_repository_the_settings_dont_list_says_it_has_no_m
     assert_eq!(problem["kind"], json!("not_found"), "{problem}");
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn opening_a_pr_fetches_its_head_first_and_its_files_tab_then_reads_its_diff_in_chunks() {
     let (folders, root) = temp_folders("wiring-files");
@@ -3022,6 +3046,10 @@ fn cpython_mirror(
     mirror_with_branch(&root.join("work"), &mirror, base, head)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn offline_a_lookup_asks_ty_in_the_lookup_checkout_at_a_commit_the_mirror_holds() {
     let (_root, wired, base, head) =
@@ -3193,6 +3221,10 @@ fn open_logs(
     )
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 /// Settings › Advanced sets ty's path, which Apply keeps in `machine.toml` and checks, and the lookup that
 /// asked for it before finds the definition after. Open log opens the log ty wrote for the Repository (#683).
 #[test]
@@ -3317,6 +3349,10 @@ fn offline_go_to_definition_into_an_unchanged_file_reads_it_from_the_mirror_at_t
     );
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 /// What PR #1 says as GitHub had it at `head`: a Review with a thread on line 15, which the diff shows, one
 /// on line 25, which it doesn't, and an Outdated one.
 fn conversation_of_pr_1(head: &str) -> PullRequestContent {

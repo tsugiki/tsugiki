@@ -88,6 +88,10 @@ fn a_pr_stored_with_no_head_takes_the_one_its_conversation_names() {
     world.finish();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_viewed_snapshot_matches_files_by_their_path_at_the_head_only_for_that_head() {
     let world = World::new("viewed");
@@ -402,6 +406,10 @@ fn a_head_in_the_mirror_shows_its_files_and_each_chunk_of_rows() {
     world.finish();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_thread_tsugiki_read_in_the_conversation_sits_under_its_line() {
     let world = World::new("threads");

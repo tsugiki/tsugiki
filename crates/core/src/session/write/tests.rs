@@ -828,6 +828,10 @@ fn viewed_permission_refusal(
     })
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_fine_grained_permission_refusal_of_a_viewed_mark_marks_read_only_and_names_the_reason() {
     let db = has_read_both("write-viewed-refused");

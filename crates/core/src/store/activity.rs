@@ -751,6 +751,10 @@ fn finish_seen_snapshots(
 /// from `now` when the window drew no sync, or from a later moment one of its numbers was acknowledged at.
 /// Archiving it again never moves that moment back. The item is put away `now`, or, as `put_away` says, when
 /// it last was, if it was. Returns the captured local state for Undo (#1071).
+#[expect(
+    clippy::too_many_lines,
+    reason = "capturing the state for Undo, hiding, and recording the archive are one transaction whose undo snapshot must precede the hide"
+)]
 pub(super) fn archive(
     connection: &mut Connection,
     repository: &RepositoryName,

@@ -63,6 +63,10 @@ fn record(
     });
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn estimate_waits_for_three_completed_units_and_keeps_going_across_interleaved_steps() {
     let mut pace = SyncPace::default();

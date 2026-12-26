@@ -108,6 +108,10 @@ fn read(comments: Value, reviews: (u32, Value), threads: Value) -> PullRequestCo
         .content
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn reviews_read_oldest_first_each_with_the_threads_it_started() {
     let content = read(
@@ -988,6 +992,10 @@ fn a_pr_content_read_carries_base_head_and_mergeable() {
     );
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn added_review_thread_answers_read_their_threads_places_and_heads() {
     let head = "0123abcdef0123abcdef0123abcdef0123abcdef";
@@ -1761,6 +1769,10 @@ fn read_back_reply_page(
     )
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn read_back_finds_a_pending_thread_across_pages_and_normalizes_its_body() {
     let target = NewThreadTarget::Line {
@@ -1838,6 +1850,10 @@ fn read_back_finds_a_pending_thread_across_pages_and_normalizes_its_body() {
     );
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn read_back_thread_requires_a_complete_pending_review_candidate() {
     let target = NewThreadTarget::Line {
@@ -1916,6 +1932,10 @@ fn read_back_thread_requires_a_complete_pending_review_candidate() {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn read_back_finds_a_reply_in_the_thread_and_pages_backwards() {
     let thread = ThreadId::new("PRRT_1");
@@ -2161,6 +2181,10 @@ fn edited_comment(id: &str, review: &str, review_state: &str, body: &str) -> Val
     comment
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn an_updated_review_comment_answer_confirms_only_the_edited_draft() {
     let draft = DraftId::new("PRRC_1");
@@ -2230,6 +2254,10 @@ fn an_updated_review_comment_answer_confirms_only_the_edited_draft() {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn reading_back_a_comment_asks_by_draft_id_and_checks_its_identity() {
     let draft = DraftId::new("PRRC_1");

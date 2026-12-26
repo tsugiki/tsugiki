@@ -301,6 +301,10 @@ fn the_hour_points_reach_the_ui_from_the_first_answer_until_the_reset_and_only_w
     );
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn the_refresh_schedule_reaches_the_ui_only_when_it_changes_and_clears_when_stopped() {
     let (passed, seen) = std::sync::mpsc::channel();

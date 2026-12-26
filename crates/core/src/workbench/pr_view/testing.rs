@@ -9,10 +9,9 @@ use crate::facts::pull_request_content::{
 use crate::facts::pull_requests::ReviewState;
 use crate::login::Login;
 
-/// A PR's Conversation with two Reviews, oldest first, one of them hidden and with two threads.
-pub(crate) fn reviewed() -> PullRequestContent {
-    // A thread on `line`, whose one comment GitHub numbers `number`.
-    let thread = |line: Option<u32>, number, opening| ThreadLine {
+/// A thread on `line`, whose one comment GitHub numbers `number`, as `reviewed` builds it.
+fn thread(line: Option<u32>, number: u64, opening: Opening) -> ThreadLine {
+    ThreadLine {
         id: ThreadId::new(&format!("T{line:?}")),
         path: "Lib/ast.py".to_owned(),
         opening,
@@ -46,7 +45,11 @@ pub(crate) fn reviewed() -> PullRequestContent {
         }],
         hunk: DiffHunk::parse("@@ -6,2 +6,2 @@\n x = 1\n-y = 2\n+y = 3"),
         line_check: None,
-    };
+    }
+}
+
+/// A PR's Conversation with two Reviews, oldest first, one of them hidden and with two threads.
+pub(crate) fn reviewed() -> PullRequestContent {
     PullRequestContent {
         conversation: IssueContent {
             id: None,

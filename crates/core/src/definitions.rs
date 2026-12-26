@@ -1170,6 +1170,10 @@ impl Owner {
 
     /// Sends the server `key` names the request for `lookup`, starting the server if it has to, and tells
     /// `asker` what it waits for.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "starting the server, telling the asker it waits, and asking it are one ordered phase; splitting would thread the borrowed server through new parameters"
+    )]
     fn send(&mut self, key: &Key, lookup: &Lookup, asker: &Asker) -> Result<Sent, Error> {
         let (repository, name) = key;
         let Some(program) = self.program(*name).cloned() else {
@@ -1262,6 +1266,10 @@ impl Owner {
 
     /// Hands the asker of the lookup numbered `id` the server's answer, unless it was cancelled since. An
     /// answer to a lookup asked again once the index was built goes to whoever hears how the index goes.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the exited, failed and answered cases settle one lookup together, in the order its answer is handed over"
+    )]
     fn answered(&mut self, id: u64, hits: Result<Vec<Hit>, RequestError>) {
         let Some(running) = self.running.take_if(|running| running.id == id) else {
             return;

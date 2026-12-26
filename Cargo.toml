@@ -87,6 +87,8 @@ all = { level = "warn", priority = -1 } # Clippy's default set, which CI turns i
 doc_markdown = "warn" # Public docs name types and items in code spans, so rustdoc links them.
 missing_errors_doc = "warn" # A public fallible call states the failures its caller can act on.
 missing_panics_doc = "warn" # A public call that panics names the precondition that causes it.
+too_many_lines = "warn" # A reader stops holding a function past the threshold in clippy.toml, so a phase gets its own function.
+undocumented_unsafe_blocks = "deny" # An unsafe block says why its pointers stay valid, so a reader need not trace the calls.
 
 # Failures are returned, so the status bar can say what went wrong and the app stays up.
 expect_used = "deny" # Panics. A failure the user can meet gets an error instead.
@@ -114,7 +116,7 @@ rc_mutex = "deny" # `Rc` is for one thread, where `Mutex` has no job.
 wildcard_enum_match_arm = "deny" # A new variant should break each match that has to handle it.
 
 # Code stays small enough to read.
-cognitive_complexity = "deny" # Hard-to-follow functions hide bugs. The threshold is in clippy.toml.
+cognitive_complexity = "deny" # A branch-count cap for functions that skips closure bodies. The threshold is in clippy.toml.
 fn_params_excessive_bools = "deny" # `f(true, false)` says nothing at the call, so use an enum.
 struct_excessive_bools = "deny" # Several bools allow invalid states, so use an enum.
 

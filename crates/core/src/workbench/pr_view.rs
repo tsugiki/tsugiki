@@ -92,6 +92,22 @@ pub struct PendingDraft {
     pub id: Option<DraftId>,
 }
 
+/// The Issues whose trees hold PR `number` among `items`, in number order.
+fn holding_issues(items: &[WorkbenchItem], number: u32) -> Vec<HoldingIssue> {
+    let holds = |item: &WorkbenchItem| item.rows().iter().any(|row| row.number == number);
+    (items.iter().filter(|item| holds(item)))
+        .filter_map(|item| match item {
+            WorkbenchItem::Issue(issue) => Some(HoldingIssue {
+                number: issue.number,
+                pinned: issue.pinned,
+            }),
+            WorkbenchItem::StandalonePr(_)
+            | WorkbenchItem::StandaloneBackport(_)
+            | WorkbenchItem::Placeholder(_) => None,
+        })
+        .collect()
+}
+
 /// The user's Pending review in `content`, with its drafts. Nothing when the PR has none; a Pending review
 /// GitHub holds open with no drafts is here with an empty list.
 fn pending_review(content: Option<&PullRequestContent>) -> Option<PendingReview> {
@@ -150,6 +166,10 @@ impl PrView {
     /// Reads PR `number`, or nothing if Tsugiki doesn't hold it or nobody has signed in yet. This waits on
     /// the database and never on GitHub, so the view opens on what was last read (ADR 0018). It reads the
     /// trees of the items that hold the PR alone, through the links the store keeps (#842).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the trees to read, the extra reads beside them, and the view they build are one read; splitting would thread the reader and snapshot through new parameters"
+    )]
     pub(crate) fn read(
         reader: &StoreReader,
         repository: &RepositorySettings,
@@ -197,18 +217,7 @@ impl PrView {
         let shares_review_of =
             SharedReviews::of(&facts.pull_requests, conventions).origin_of(number);
         let items = candidates((facts, &links), repository, &BTreeSet::new(), &causes);
-        let holds = |item: &WorkbenchItem| item.rows().iter().any(|row| row.number == number);
-        let issues = (items.iter().filter(|item| holds(item)))
-            .filter_map(|item| match item {
-                WorkbenchItem::Issue(issue) => Some(HoldingIssue {
-                    number: issue.number,
-                    pinned: issue.pinned,
-                }),
-                WorkbenchItem::StandalonePr(_)
-                | WorkbenchItem::StandaloneBackport(_)
-                | WorkbenchItem::Placeholder(_) => None,
-            })
-            .collect();
+        let issues = holding_issues(&items, number);
         let pending_review = pending_review(content.as_ref());
         let found = items.iter().find_map(|item| {
             let row = item.rows().into_iter().find(|row| row.number == number)?;

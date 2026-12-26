@@ -1391,6 +1391,10 @@ struct FailedHeads {
 struct HeadsFetchFailed(FailedHeads);
 
 /// Every command and event the webview can use. The TypeScript bindings are generated from it (ADR 0008).
+#[expect(
+    clippy::too_many_lines,
+    reason = "one list of every command and event, so a reader checks the webview's surface against its neighbours"
+)]
 pub fn specta_builder<R: tauri::Runtime>() -> Builder<R> {
     Builder::<R>::new()
         .commands(collect_commands![

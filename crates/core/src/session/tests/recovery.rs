@@ -134,6 +134,10 @@ impl Transport for InspectingTransport {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn transport_sees_sending_committed_before_mutation_and_refusal_clears_it() {
     let (folders, _folder) = seeded_for_writes("recovery-sending-before-transport");
@@ -516,6 +520,10 @@ fn read_back_matches_the_sending_account_across_restarts() {
     session2.stop(PLENTY);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn blocked_launch_check_stays_locked_and_survives_another_restart_and_quit_does_not_wait() {
     let (folders, _folder) = seeded_for_writes("recovery-blocked-and-quit");
@@ -687,6 +695,10 @@ fn crash_during_comment_and_close_duplicate_continues_close_after_comment_confir
     session2.stop(PLENTY);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn refused_or_unconfirmed_comment_and_close_leaves_item_open() {
     let (folders, _folder) = seeded_for_writes("recovery-comment-close-open");
@@ -849,6 +861,10 @@ fn crash_during_duplicate_close(folders: &Folders, comment_at: OffsetDateTime) {
     session1.stop(PLENTY);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn crash_during_close_reads_back_before_retry_and_retry_sends_no_comment() {
     let (folders, _folder) = seeded_for_writes("recovery-interrupted-close");
@@ -923,6 +939,10 @@ fn crash_during_close_reads_back_before_retry_and_retry_sends_no_comment() {
     session2.stop(PLENTY);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn crash_during_close_confirmed_by_read_back_sends_no_retry_or_comment() {
     let (folders, _folder) = seeded_for_writes("recovery-close-confirmed-readback");
@@ -998,6 +1018,10 @@ fn crash_during_close_confirmed_by_read_back_sends_no_retry_or_comment() {
     session2.stop(PLENTY);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn recovered_comment_and_close_respects_read_only_write_gate_and_offers_retry() {
     let (folders, _folder) = seeded_for_writes("recovery-close-read-only");
@@ -1074,6 +1098,10 @@ fn recovered_comment_and_close_respects_read_only_write_gate_and_offers_retry() 
     session2.stop(PLENTY);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn local_close_validation_and_failed_close_sending_commit_produce_zero_mutations() {
     let (folders, _folder) = seeded_for_writes("recovery-close-validation-and-commit");

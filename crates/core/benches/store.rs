@@ -355,6 +355,10 @@ fn sha(seed: u64) -> CommitSha {
 
 /// PR `number` and what happened on it. Two in five are open, as many merged, and one closed. Every sixth
 /// is a backport, and the user wrote, reviewed or was asked to review a few.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one fixture row, from its state to its reviews, so a reader checks the row against its neighbours"
+)]
 fn pull_request(number: u32) -> (PullRequestFacts, ItemActivity) {
     let state = if is_open(number) {
         PrState::Open

@@ -31,6 +31,10 @@ fn content(body_html: &str, comments: Vec<IssueComment>) -> IssueContent {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn an_accepted_comment_joins_the_conversation_once() {
     let db = OpenStore::new("accepted-comment");

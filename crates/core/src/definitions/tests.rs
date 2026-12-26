@@ -3234,6 +3234,10 @@ def outer():
     );
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn real_clangd_document_highlight_respects_scope_shadowing() {
     let source = "\
@@ -3318,6 +3322,10 @@ long shadow(void) {
     );
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn real_rust_analyzer_document_highlight_respects_scope_shadowing() {
     let cargo =

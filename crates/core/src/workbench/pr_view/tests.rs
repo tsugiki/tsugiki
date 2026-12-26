@@ -273,6 +273,10 @@ fn a_pr_shows_its_reviews_oldest_first_with_their_threads_as_last_read() {
     world.finish();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_pr_shows_its_pending_review_and_each_draft_in_its_threads() {
     let world = ViewWorld::new("pr-view-pending-review");
@@ -388,6 +392,10 @@ fn a_pr_shows_its_pending_review_and_each_draft_in_its_threads() {
     world.finish();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_draft_without_its_own_words_shows_its_threads_opening() {
     let world = ViewWorld::new("pr-view-pending-opening");

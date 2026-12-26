@@ -217,6 +217,10 @@ fn read_action_history_pages(
     );
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 /// Each statement the reads a screen waits on run, as SQLite traces them. One row in each table makes a
 /// query inside a loop over rows run too. A query behind a condition these rows don't meet stays unseen.
 fn view_statements(connection: &mut Connection) -> Vec<String> {

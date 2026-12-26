@@ -1702,6 +1702,10 @@ fn displayed_prs_prioritizes_open_issues_and_active_list_without_dropping_tail()
     assert!(syncs.displayed.numbers().is_empty());
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn begin_step_and_pause_all_track_active_refresh_elapsed_and_ignore_queued_work() {
     let (mut syncs, harness) = after_a_first_sync(
@@ -2021,6 +2025,10 @@ fn a_long_pause_does_not_make_a_short_refresh_qualify_and_a_first_sync_never_log
     );
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_slow_refresh_counts_both_filter_searches_once_each_and_keeps_same_turn_phases_apart() {
     use crate::facts::filters::FilterResults;

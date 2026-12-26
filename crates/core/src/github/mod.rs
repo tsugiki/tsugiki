@@ -818,6 +818,10 @@ impl GitHub {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the count read and its not-found rewording belong together, and its wire types are local to this query"
+    )]
     fn count_repository(
         &self,
         name: &RepositoryName,
@@ -939,6 +943,10 @@ struct Refused {
 
 /// Reads an answer as `read` does, but an error of any type whose path is `repository` and one field that
 /// `refusable` names leaves only that field out: GitHub answers it with null and the rest stays good.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the status, rate-limit and GraphQL error classifications read in one pass, so a new error kind is judged against the others"
+)]
 fn read_with_refused<D: DeserializeOwned>(
     reply: &Reply,
     count: impl FnOnce(RateLimit),

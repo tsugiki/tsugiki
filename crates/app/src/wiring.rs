@@ -167,6 +167,10 @@ fn status_board<R: Runtime>(app: &AppHandle<R>, following: MirrorRequests) -> St
 
 /// Reads the settings, starts the session and the mirrors, and gives the commands what they ask. Events need
 /// `mount_events` to have run on `app`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "reading the settings, starting the session and the mirrors, and handing the commands their state are one start in order"
+)]
 pub(crate) fn connect_core<R: Runtime>(
     app: &AppHandle<R>,
     folders: Result<Folders, Error>,

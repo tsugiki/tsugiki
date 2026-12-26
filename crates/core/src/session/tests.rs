@@ -3384,6 +3384,10 @@ fn bugs_saved(on: OnWorkbench, by: SavedBy) -> SettingsSave {
     SettingsSave::new(bugs_switched(on), &[bugs_switched(before)], by)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_filter_switched_on_hands_the_mirror_its_heads_and_owes_a_read_of_its_unread_prs() {
     let store = store_remembering("octocat");
@@ -5709,6 +5713,10 @@ fn a_session_refills_stale_links_the_open_repository_first_and_tells_the_window(
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn session_undo_reverts_archive_and_mute_and_invalidates_on_other_actions_or_clear() {
     use crate::facts::activity::UndoAction;
@@ -5828,6 +5836,10 @@ fn session_undo_reverts_archive_and_mute_and_invalidates_on_other_actions_or_cle
     assert!(issue_5_muted(&store));
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn session_undo_reverts_mute_with_reach_move_and_reports_conflict_or_store_error() {
     use crate::facts::activity::UndoAction;
@@ -5930,6 +5942,10 @@ fn session_undo_reverts_mute_with_reach_move_and_reports_conflict_or_store_error
     assert!(rx_err.recv().unwrap().is_err());
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn session_records_successful_triage_actions_marks_undo_and_skips_failed_actions() {
     use crate::facts::activity::{ActionHistoryPage, ItemAction, RecordedAction, UndoAction};
@@ -6173,6 +6189,10 @@ fn refresh_schedule_clears_while_offline_and_returns_on_reconnect() {
     session.stop(PLENTY);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_pr_content_read_updates_merge_conflicts_and_publishes_a_change() {
     use crate::fetching::DisplayedSurface;

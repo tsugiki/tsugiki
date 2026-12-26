@@ -208,6 +208,10 @@ pub(super) fn save_in(
 /// Replaces what the store knew about the PR of `facts`, and the links `keeper` keeps for it, unless the
 /// store holds a newer read of it. A replica of GitHub's that lags can serve an older read. `first` says
 /// what the PR is if the store doesn't hold it yet.
+#[expect(
+    clippy::too_many_lines,
+    reason = "forgetting each fact's old rows before saving the new ones, in that order, is one replacement of a PR"
+)]
 fn replace(
     connection: &Connection,
     (repository, keeper): (&RepositoryName, &mut pr_links::Keeper<'_>),
@@ -282,6 +286,10 @@ fn replace(
 /// Writes the facts of `facts` that `pull_requests` holds beside the head, unless the row holds a read with
 /// a later `updatedAt`. A read as old as the row replaces it, as a probe reads CI while `updatedAt` stays.
 /// Says whether the row took the read.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the upsert's column list and its update cases sit side by side, so a reader checks each column once"
+)]
 fn save_pull_request(
     connection: &Connection,
     repository: &RepositoryName,
@@ -608,6 +616,10 @@ pub(super) fn keep_mergeability(
 
 /// Applies probed PR updates and activity in one transaction, returning the numbers that changed and those
 /// that owe a Conversation read-ahead (#1213).
+#[expect(
+    clippy::too_many_lines,
+    reason = "each probe's core update, its review rows, and its mergeability settle together in the one transaction"
+)]
 pub(super) fn save_probed_in(
     transaction: &Connection,
     repository: &RepositoryName,
@@ -1084,6 +1096,10 @@ pub(super) fn read_all(
 }
 
 /// The PRs of `repository` that `items` names, the latest update first.
+#[expect(
+    clippy::too_many_lines,
+    reason = "gathering each PR's beside tables and reading its row are one read; the maps are consumed row by row together"
+)]
 pub(super) fn read(
     connection: &Connection,
     repository: &RepositoryName,

@@ -48,6 +48,10 @@ const ONLY_PAGE: PageRequest<'static> = PageRequest {
     after: None,
 };
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "each recording the example makes is chosen here, in the order a reader meets them"
+)]
 fn main() {
     let fixtures = tsugiki_core::testing::recordings();
     let token = read_token(TokenFrom::LIVE).expect("read the token");
@@ -127,6 +131,10 @@ fn main() {
 /// Records review thread writes on the fixture PR: a reply that starts a Pending review, then new threads
 /// on a line, a range and a file into it, and a reply that joins it. The Pending review and the new threads
 /// stay on GitHub until someone discards them there.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the reply, the threads it starts, and the reply that joins them are one recording in order"
+)]
 fn record_review_threads(fixtures: &Path, scout: &GitHub) {
     let repository = RepositoryName::parse("tsugiki/tsugiki").expect("a Repository's name");
     let head = scout

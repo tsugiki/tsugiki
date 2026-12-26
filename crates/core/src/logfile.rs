@@ -55,13 +55,16 @@ impl Logger {
             let mut last = String::new();
             for message in queue {
                 match message {
-                    // A repeat adds nothing, and a week offline would push older causes out of the file. A
-                    // line that couldn't be written is lost, as the module doc says, so its repeat isn't one.
                     Message::Line { when, text } => {
-                        let text = scrub(&text, &hidden);
-                        if text != last && append(&path, &format!("{when} {text}")).is_ok() {
-                            last = text;
-                        }
+                        note_line(
+                            &mut Noting {
+                                path: &path,
+                                hidden: &hidden,
+                                last: &mut last,
+                            },
+                            &when,
+                            &text,
+                        );
                     }
                     Message::Hide(token) => remember(&mut hidden, token),
                     Message::Flush(done) => drop(done),
@@ -110,6 +113,23 @@ impl Log for Logger {
             reason = "running out of patience only loses lines, as a crash would, and `done` going is the answer"
         )]
         let _ = written.recv_timeout(FLUSH_PATIENCE);
+    }
+}
+
+/// Where a log line goes, the tokens to hide in it, and the last line written.
+struct Noting<'a> {
+    path: &'a Path,
+    hidden: &'a [Token],
+    last: &'a mut String,
+}
+
+/// Scrubs one log line and appends it unless it repeats the last one written. A repeat adds nothing, and a
+/// week offline would push older causes out of the file. A line that couldn't be written is lost, as the
+/// module doc says, so its repeat isn't one.
+fn note_line(noting: &mut Noting<'_>, when: &str, text: &str) {
+    let text = scrub(text, noting.hidden);
+    if text != *noting.last && append(noting.path, &format!("{when} {text}")).is_ok() {
+        *noting.last = text;
     }
 }
 

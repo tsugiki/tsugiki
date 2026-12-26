@@ -25,7 +25,8 @@ pub fn column_of(line: &str, byte: usize) -> u32 {
         .sum()
 }
 
-/// One code unit, or two for a character outside the Basic Multilingual Plane.
+/// One code unit, or two for a character outside the Basic Multilingual Plane: `len_utf16` is 1 or 2 by
+/// the std contract.
 fn width(character: char) -> u32 {
-    u32::try_from(character.len_utf16()).unwrap_or(2)
+    u32::try_from(character.len_utf16()).expect("len_utf16 is 1 or 2")
 }

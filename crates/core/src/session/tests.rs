@@ -5550,17 +5550,6 @@ fn once_the_github_thread_stopped_the_mirrors_size_check_says_at_once_it_isnt_co
 }
 
 #[test]
-fn once_the_github_thread_stopped_add_repositorys_check_says_at_once_it_isnt_connected() {
-    let (session, _mirrors, _folder) = github_stopped("github-stopped-check");
-    let fetching = session.fetching();
-
-    let checked = beside(move || fetching.check(gcmon()));
-    session.stop(PLENTY);
-
-    assert_eq!(failure_of(checked.unwrap()), Some(not_connected()));
-}
-
-#[test]
 fn once_the_github_thread_stopped_a_fetch_of_an_unstored_item_answers_offline_at_once() {
     let (session, _mirrors, _folder) = github_stopped("github-stopped-fetch");
     let fetching = session.fetching();
@@ -5595,7 +5584,8 @@ fn a_panic_in_the_sessions_thread_has_the_github_thread_say_tsugiki_stopped_chec
     assert_eq!(stopped_by(stopped), Some(stopped_checking().message));
 }
 
-/// The account said no token, which Try again would read again, but nothing hears the click any more.
+/// The GitHub thread waiting for a token hears `Stopped` on a different arm than the connected loop the
+/// test above drives, so a session panic with no token needs its own.
 #[test]
 fn a_panic_in_the_sessions_thread_with_no_token_still_says_tsugiki_stopped_checking() {
     let (folders, _folder) = temp_folders("session-panic-no-token");

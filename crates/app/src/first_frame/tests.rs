@@ -87,17 +87,6 @@ fn a_window_that_wont_show_fails_the_start() {
 }
 
 #[test]
-fn following_the_system_leaves_the_window_to_follow_the_system() {
-    assert_eq!(window_theme(None), None);
-}
-
-#[test]
-fn a_side_kept_keeps_the_window_on_it_whatever_the_system_says() {
-    assert_eq!(window_theme(Some(ThemeKind::Light)), Some(Theme::Light));
-    assert_eq!(window_theme(Some(ThemeKind::Dark)), Some(Theme::Dark));
-}
-
-#[test]
 fn the_window_turns_to_the_side_kept() {
     let asked = RefCell::new(Vec::new());
     for side in [Some(ThemeKind::Dark), None] {

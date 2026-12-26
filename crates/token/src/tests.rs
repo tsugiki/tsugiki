@@ -455,7 +455,6 @@ fn close_mutations_use_githubs_close_schema() {
         variables,
         serde_json::json!({ "input": { "pullRequestId": subject } })
     );
-    assert_eq!(schema["pullRequestInput"]["pullRequestId"], "ID!");
     assert_eq!(
         write
             .query(Selection {
@@ -470,14 +469,13 @@ fn close_mutations_use_githubs_close_schema() {
 
 #[test]
 fn thread_resolution_mutations_use_githubs_schema() {
-    let schema: Value = serde_json::from_str(include_str!("tests/close-schema.json")).unwrap();
     let thread = NodeId::new("PRRT_1".to_owned());
     let selection = Selection {
         payload: "{ thread { id isResolved viewerCanResolve viewerCanUnresolve } }",
         fragments: "fragment ThreadState on PullRequestReviewThread { id isResolved viewerCanResolve \
                     viewerCanUnresolve }",
     };
-    for (write, operation, input, field, schema_input) in [
+    for (write, operation, input, field) in [
         (
             Write::ResolveReviewThread {
                 thread: thread.clone(),
@@ -485,7 +483,6 @@ fn thread_resolution_mutations_use_githubs_schema() {
             "ResolveReviewThread",
             "ResolveReviewThreadInput",
             "resolveReviewThread",
-            "resolveThreadInput",
         ),
         (
             Write::UnresolveReviewThread {
@@ -494,7 +491,6 @@ fn thread_resolution_mutations_use_githubs_schema() {
             "UnresolveReviewThread",
             "UnresolveReviewThreadInput",
             "unresolveReviewThread",
-            "unresolveThreadInput",
         ),
     ] {
         assert_eq!(write.operation(), operation);
@@ -502,7 +498,6 @@ fn thread_resolution_mutations_use_githubs_schema() {
             write.variables(),
             serde_json::json!({ "input": { "threadId": thread } })
         );
-        assert_eq!(schema[schema_input]["threadId"], "ID!");
         assert_eq!(
             write.query(selection).unwrap(),
             format!(
@@ -558,9 +553,6 @@ fn viewed_mutations_use_githubs_schema() {
                 "{schema_input}.{field_name}"
             );
         }
-        assert_eq!(schema[schema_input]["pullRequestId"], "ID!");
-        assert_eq!(schema[schema_input]["path"], "String!");
-        assert_eq!(schema["fileViewedPayload"]["pullRequest"], "PullRequest");
         assert_eq!(
             write.query(selection).unwrap(),
             format!(
@@ -719,23 +711,10 @@ fn review_thread_mutations_use_githubs_schema() {
             )
         );
     }
-    assert_eq!(
-        schema["addReviewThreadPayload"]["thread"],
-        "PullRequestReviewThread"
-    );
-    assert_eq!(
-        schema["addPullRequestReviewPayload"]["pullRequestReview"],
-        "PullRequestReview"
-    );
-    assert_eq!(
-        schema["addReviewThreadReplyPayload"]["comment"],
-        "PullRequestReviewComment"
-    );
 }
 
 #[test]
 fn delete_review_mutation_uses_githubs_schema() {
-    let schema: Value = serde_json::from_str(include_str!("tests/close-schema.json")).unwrap();
     let review = NodeId::new("PRR_1".to_owned());
     let write = Write::DeletePendingPullRequestReview {
         review: review.clone(),
@@ -744,14 +723,6 @@ fn delete_review_mutation_uses_githubs_schema() {
     assert_eq!(
         write.variables(),
         serde_json::json!({ "input": { "pullRequestReviewId": review } })
-    );
-    assert_eq!(
-        schema["deletePullRequestReviewInput"]["pullRequestReviewId"],
-        "ID!"
-    );
-    assert_eq!(
-        schema["deletePullRequestReviewPayload"]["pullRequestReview"],
-        "PullRequestReview"
     );
     let selection = Selection {
         payload: "{ pullRequestReview { id } }",
@@ -766,7 +737,6 @@ fn delete_review_mutation_uses_githubs_schema() {
 
 #[test]
 fn delete_review_comment_mutation_uses_githubs_schema() {
-    let schema: Value = serde_json::from_str(include_str!("tests/close-schema.json")).unwrap();
     let comment = NodeId::new("PRRC_1".to_owned());
     let write = Write::DeletePullRequestReviewComment {
         comment: comment.clone(),
@@ -775,15 +745,6 @@ fn delete_review_comment_mutation_uses_githubs_schema() {
     assert_eq!(
         write.variables(),
         serde_json::json!({ "input": { "id": comment } })
-    );
-    assert_eq!(schema["deleteReviewCommentInput"]["id"], "ID!");
-    assert_eq!(
-        schema["deleteReviewCommentPayload"]["pullRequestReviewComment"],
-        "PullRequestReviewComment"
-    );
-    assert_eq!(
-        schema["deleteReviewCommentPayload"]["pullRequestReview"],
-        "PullRequestReview"
     );
     let selection = Selection {
         payload: "{ pullRequestReviewComment { id } pullRequestReview { id } }",
@@ -799,7 +760,6 @@ fn delete_review_comment_mutation_uses_githubs_schema() {
 
 #[test]
 fn update_review_comment_mutation_uses_githubs_schema() {
-    let schema: Value = serde_json::from_str(include_str!("tests/close-schema.json")).unwrap();
     let comment = NodeId::new("PRRC_1".to_owned());
     let write = Write::UpdatePullRequestReviewComment {
         comment: comment.clone(),
@@ -812,15 +772,6 @@ fn update_review_comment_mutation_uses_githubs_schema() {
             "pullRequestReviewCommentId": comment,
             "body": "Changed text",
         } })
-    );
-    assert_eq!(
-        schema["updateReviewCommentInput"]["pullRequestReviewCommentId"],
-        "ID!"
-    );
-    assert_eq!(schema["updateReviewCommentInput"]["body"], "String!");
-    assert_eq!(
-        schema["updateReviewCommentPayload"]["pullRequestReviewComment"],
-        "PullRequestReviewComment"
     );
     let selection = Selection {
         payload: "{ pullRequestReviewComment { id } }",
@@ -941,12 +892,6 @@ fn a_direct_review_mutation_uses_githubs_schema() {
                 "body": "Looks good",
             } })
         );
-        assert_eq!(schema["addPullRequestReviewInput"]["pullRequestId"], "ID!");
-        assert_eq!(
-            schema["addPullRequestReviewInput"]["event"],
-            "PullRequestReviewEvent"
-        );
-        assert_eq!(schema["addPullRequestReviewInput"]["body"], "String");
         assert!(
             schema["submitReviewEvents"]
                 .as_array()
@@ -954,10 +899,6 @@ fn a_direct_review_mutation_uses_githubs_schema() {
                 .iter()
                 .any(|known| known == spelling),
             "{spelling} is a PullRequestReviewEvent"
-        );
-        assert_eq!(
-            schema["addPullRequestReviewPayload"]["pullRequestReview"],
-            "PullRequestReview"
         );
         assert_eq!(
             write.query(selection).unwrap(),

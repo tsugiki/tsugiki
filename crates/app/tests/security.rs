@@ -133,44 +133,14 @@ fn is_githubs(source: &str) -> bool {
             .is_some_and(|host| !host.contains(['*', '/']) && githubs(host))
 }
 
-/// The sources of each `img-src` in `csp`, whatever case its name takes.
-fn image_sources(csp: &str) -> Vec<&str> {
-    csp.split(';')
-        .map(str::split_whitespace)
-        .filter_map(|mut words| {
-            let name = words.next()?;
-            name.eq_ignore_ascii_case("img-src").then_some(words)
-        })
-        .flatten()
-        .collect()
-}
-
-#[test]
-fn images_come_only_from_hosts_github_owns() {
-    let config = json("crates/app/tauri.conf.json");
-    let sources = image_sources(config["app"]["security"]["csp"].as_str().unwrap());
-    assert!(
-        sources.contains(&"https://camo.githubusercontent.com"),
-        "{sources:?}"
-    );
-    for source in sources {
-        assert!(is_githubs(source), "{source}");
-    }
-    for stranger in [
-        "https:",
-        "*",
-        "https://*.githubusercontent.com",
-        "https://codspeed.io",
-        "https://github.com.example.org",
-        "http://github.com",
-    ] {
-        assert!(!is_githubs(stranger), "{stranger}");
-    }
-}
-
 #[test]
 fn the_webview_has_the_strict_csp() {
     let config = json("crates/app/tauri.conf.json");
+    // The exact string pins the list; the predicate pins the policy behind it (#761, ADR 0005), so a
+    // stranger host added to both copies does not pass.
+    for source in IMAGE_SOURCES {
+        assert!(is_githubs(source), "{source}");
+    }
     let images = IMAGE_SOURCES.join(" ");
     assert_eq!(
         config["app"]["security"]["csp"],

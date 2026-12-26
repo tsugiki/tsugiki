@@ -1012,7 +1012,7 @@ fn read_errors(
 ) {
     let mut buffer = [0; 4096];
     while let Ok(read @ 1..) = errors.read(&mut buffer) {
-        let piece = buffer.get(..read).unwrap_or_default().to_vec();
+        let piece = buffer[..read].to_vec();
         if let Some(file) = &mut copy
             && let Err(cause) = file.write_all(&piece).and_then(|()| file.flush())
         {

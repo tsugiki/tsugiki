@@ -655,7 +655,7 @@ pub struct LanguageServers {
 }
 
 /// The idle time, in minutes, unless `machine.toml` says otherwise.
-const IDLE_MINUTES: NonZeroU32 = NonZeroU32::new(30).unwrap();
+const IDLE_MINUTES: NonZeroU32 = NonZeroU32::new(30).expect("30 is nonzero");
 
 impl Default for LanguageServers {
     fn default() -> Self {

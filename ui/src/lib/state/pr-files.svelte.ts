@@ -514,7 +514,7 @@ export class PrFilesState {
   get stranded(): { target: NewThreadTarget; saved: SavedUnsent; file: number | undefined }[] {
     if (this.view?.state !== "ready") return [];
     const view = this.view;
-    const keys = new Set<string>();
+    const keys = new SvelteSet<string>();
     for (const entry of view.unsent) keys.add(newThreadKey(entry.target));
     for (const key of this.#lineSaved.keys()) keys.add(key);
     const found: { target: NewThreadTarget; saved: SavedUnsent; file: number | undefined }[] = [];
@@ -542,7 +542,7 @@ export class PrFilesState {
   placementProblem = $state<string>();
   /** The flush each open stranded composer's registered, by its target's key, so a click on a line
    * number can save that composer's latest edit before the Store moves its text (#420). */
-  #flushStranded = new Map<string, () => Promise<void>>();
+  #flushStranded = new SvelteMap<string, () => Promise<void>>();
 
   /** Registers `flush` as `target`'s stranded composer's way to save its latest edit, and returns its
    * unregister (#420). */

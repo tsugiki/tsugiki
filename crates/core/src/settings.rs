@@ -498,7 +498,9 @@ impl<'a> SettingsText<'a> {
         }
     }
 
-    /// The problems with the `[appearance]` and `[diff]` of the file, as `unread_problems` gives them.
+    /// The problems with the `[appearance]` and `[diff]` of the file, as `unread_problems` gives them. The
+    /// file parses as a whole here or its caller refused it already; a text that still won't parse names
+    /// itself as the problem, so no caller can read the failure as "nothing unread" (#1323).
     fn unread_problems(&self) -> Vec<String> {
         /// Only the tables of the file whose values fall back to their defaults.
         #[derive(Default, Deserialize)]
@@ -507,8 +509,10 @@ impl<'a> SettingsText<'a> {
             appearance: AppearanceRead,
             diff: DiffRead,
         }
-        // Each caller has read the whole file by now, so this read finds what that one did.
-        let file = toml_edit::de::from_str::<File>(self.text).unwrap_or_default();
+        let file = match toml_edit::de::from_str::<File>(self.text) {
+            Ok(file) => file,
+            Err(cause) => return vec![located(self.path, self.text, &cause)],
+        };
         [
             (APPEARANCE, file.appearance.settle().1),
             (DIFF, file.diff.settle().1),
@@ -2082,7 +2086,16 @@ impl SettingsOwner {
         name: RepositoryName,
         ask_github: &mut dyn FnMut(RepositoryName) -> Result<RepositoryCheck, Error>,
     ) -> Result<NameCheck, Error> {
-        let view = self.reread().unwrap_or_else(|_| self.view());
+        let view = match self.reread() {
+            Ok(view) => view,
+            Err(problem) => {
+                log::warn!(
+                    "Tsugiki couldn't reread the settings files given together with the Repository check answer: {}",
+                    problem.message
+                );
+                self.view()
+            }
+        };
         view.loaded.settings.check_name(name, ask_github)
     }
 

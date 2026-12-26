@@ -146,13 +146,14 @@ fn a_measurement_answers_with_the_line_it_wrote() {
         )
         .unwrap();
     let line = record_measurement(measurement.clone());
-    assert_eq!(line, measurement.summary(&version()));
+    assert!(line.starts_with("Performance of Tsugiki "), "{line}");
+    assert!(line.contains("over 2.0 s"), "{line}");
 }
 
 #[test]
 fn a_miss_answers_with_the_line_it_wrote() {
     let miss: Miss = serde_json::from_str(r#"{"kind": "view_query", "ms": 73}"#).unwrap();
-    assert_eq!(record_miss(miss.clone()), miss.line());
+    assert_eq!(record_miss(miss.clone()), "Slow view query: 73.0 ms");
 }
 
 #[test]

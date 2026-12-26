@@ -612,9 +612,17 @@ impl Keeper {
     /// and hands them again.
     fn hand_over_saved(&self, store: &Store, saved: &Change) {
         let repository = &saved.repository;
-        let shown = self
-            .shows(repository)
-            .then(|| store.work_facts(repository).ok());
+        let shown = self.shows(repository).then(|| {
+            store
+                .work_facts(repository)
+                .inspect_err(|problem| {
+                    log::warn!(
+                        "Tsugiki couldn't read the stored facts of {repository}: {}",
+                        problem.message
+                    );
+                })
+                .ok()
+        });
         let Some(facts) = shown.flatten() else {
             return;
         };
@@ -914,7 +922,15 @@ fn hand_over_wants(fetching: &Fetching, store: &Store, stated: Stated<'_>) {
         facts,
         work,
     } = stated;
-    let reviewed = store.reviewed_commits(repository).ok();
+    let reviewed = store
+        .reviewed_commits(repository)
+        .inspect_err(|problem| {
+            log::warn!(
+                "Tsugiki couldn't read the reviewed commits of {repository}: {}",
+                problem.message
+            );
+        })
+        .ok();
     // A head can move to a commit the store has read, which makes no new read to keep a check with. A store
     // that can't keep it says so in the log, and in the status bar at the next step that saves.
     if let Err(problem) = keep_checks(store, repository, facts, OffsetDateTime::now_utc()) {

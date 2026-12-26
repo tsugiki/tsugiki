@@ -189,11 +189,11 @@ impl DisplayedPrs {
     }
 
     fn set_issue(&mut self, issue: u32, numbers: Vec<u32>) {
-        let _ = self.issues.insert(issue, unique_numbers(numbers));
+        drop(self.issues.insert(issue, unique_numbers(numbers)));
     }
 
     fn closed_issue(&mut self, issue: u32) {
-        let _ = self.issues.remove(&issue);
+        drop(self.issues.remove(&issue));
     }
 
     /// Deduplicated open PR numbers across open Issue views first, then the active list.

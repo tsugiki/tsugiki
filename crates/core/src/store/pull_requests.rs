@@ -477,7 +477,7 @@ fn keep_same_pair(
             ":base": obs_base,
             ":at": next_at.unix_timestamp(),
         };
-        let _ = connection.execute(sql, asked)?;
+        connection.execute(sql, asked).map(drop)?;
     }
     Ok(facts_changed)
 }
@@ -510,7 +510,7 @@ fn handle_newer_partial(
                 ":number": number,
                 ":at": next_at.unix_timestamp(),
             };
-            let _ = connection.execute(sql, asked)?;
+            connection.execute(sql, asked).map(drop)?;
         }
         return Ok(false);
     }
@@ -525,7 +525,7 @@ fn handle_newer_partial(
         ":base": merge.base,
         ":at": next_at.unix_timestamp(),
     };
-    let _ = connection.execute(sql, asked)?;
+    connection.execute(sql, asked).map(drop)?;
     let base_changed = merge.base.is_some() && stored.base != merge.base;
     Ok(stored.state.is_some() || base_changed)
 }
@@ -608,7 +608,7 @@ pub(super) fn keep_mergeability(
         ":at": next_at.unix_timestamp(),
         ":obs_base": obs_base,
     };
-    let _ = connection.execute(sql, asked)?;
+    connection.execute(sql, asked).map(drop)?;
     let base_changed = stored.base.as_ref() != Some(obs_base);
     let merge_changed = stored.state.is_some() || confirmed.is_some();
     Ok(base_changed || merge_changed)
@@ -664,7 +664,7 @@ pub(super) fn save_probed_in(
                 ":ci": probe.ci,
                 ":now": now,
             };
-            let _ = transaction.execute(sql, asked)?;
+            transaction.execute(sql, asked).map(drop)?;
             forget_review_requests(transaction, repository, probe.number)?;
             forget_latest_reviews(transaction, repository, probe.number)?;
             for login in &probe.review_requests {

@@ -300,11 +300,8 @@ pub fn fake_server() -> PathBuf {
 /// The language server the environment variable `name` names. One that isn't there fails the test.
 fn test_server(name: &str) -> PathBuf {
     let path = PathBuf::from(env::var_os(name).unwrap_or_default());
-    assert!(
-        path.is_file(),
-        "{name}={}: see just test-servers",
-        path.display()
-    );
+    let shown = path.display();
+    assert!(path.is_file(), "{name}={shown}: see just test-servers");
     path
 }
 

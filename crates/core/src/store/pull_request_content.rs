@@ -387,6 +387,9 @@ pub(super) enum ReviewWriteSaved {
     NoThread,
     /// The store no longer holds the draft the edit changed (#417).
     NoDraft,
+    /// The store holds a newer read of the PR than the Comment now answer's facts (#419). Nothing
+    /// commits, so the Sending record stays for the read-back.
+    StaleFacts,
 }
 
 /// Places `thread` in the submitted Reviews of `content`: replacing a thread with its identity, or starting
@@ -676,6 +679,10 @@ pub(super) fn save_discarded(
     clippy::too_many_lines,
     reason = "each accepted write kind folds into the kept content, then the head, pending ID and seen time settle in one transaction"
 )]
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "the facts save, the fold-in per write kind, and the head, pending ID and seen-time settlement are one transaction"
+)]
 pub(super) fn save_accepted_review(
     connection: &mut Connection,
     (repository, number): (&RepositoryName, u32),
@@ -689,12 +696,36 @@ pub(super) fn save_accepted_review(
     let reviewed_before = reviewed_commit(&transaction, repository, number)?;
     let head = match accepted {
         AcceptedReviewWrite::NewThread { head, .. } | AcceptedReviewWrite::Reply { head, .. } => {
-            Some(head)
+            Some(head.clone())
         }
+        AcceptedReviewWrite::Commented { submitted, .. } => submitted.facts.head.clone(),
         AcceptedReviewWrite::Edit { .. } => None,
     };
-    if let Some(head) = head {
+    if let Some(head) = &head {
         content.head = Some(head.clone());
+    }
+    // A Comment now send carries its Review's PR facts (#419). Save them as a Submit's does, refusing
+    // the whole save when the store holds a newer read, so the facts and the thread settle together or
+    // not at all: the Sending record stays, and the next read settles it.
+    let commented = match accepted {
+        AcceptedReviewWrite::Commented { submitted, .. } => Some(submitted),
+        AcceptedReviewWrite::NewThread { .. }
+        | AcceptedReviewWrite::Reply { .. }
+        | AcceptedReviewWrite::Edit { .. } => None,
+    };
+    if let Some(submitted) = commented {
+        let asked = Numbers::of(std::iter::once(number));
+        let stored = pull_requests::read(&transaction, repository, Items::Numbered(&asked))?;
+        if stored
+            .first()
+            .is_some_and(|held| held.updated_at > submitted.facts.updated_at)
+        {
+            return Ok(ReviewWriteSaved::StaleFacts);
+        }
+        let facts: &[PullRequestFacts] = std::slice::from_ref(&submitted.facts);
+        let events = std::slice::from_ref(&submitted.activity);
+        let saving = (facts, pull_requests::FirstSave::Loaded);
+        pull_requests::save_in(&transaction, repository, saving, events)?;
     }
     let submitted_at = match accepted {
         AcceptedReviewWrite::NewThread { thread, .. } => thread
@@ -704,6 +735,7 @@ pub(super) fn save_accepted_review(
         AcceptedReviewWrite::Reply { comment, .. } | AcceptedReviewWrite::Edit { comment, .. } => {
             comment.comment.created_at
         }
+        AcceptedReviewWrite::Commented { submitted, .. } => submitted.submitted_at,
     };
     match accepted {
         AcceptedReviewWrite::NewThread {
@@ -804,18 +836,39 @@ pub(super) fn save_accepted_review(
                 return Ok(ReviewWriteSaved::NoDraft);
             }
         }
+        AcceptedReviewWrite::Commented { thread, submitted } => {
+            // The mutation's answer names no thread node, so a confirmed thread stands under its
+            // Review keyed by its comment until the queued read brings the thread's own ID; a
+            // read-back thread carries the real ID and dedupes by it (#419).
+            for kept in &mut content.reviews {
+                kept.threads.retain(|one| one.id != thread.id);
+            }
+            content.pending.retain(|one| one.id != thread.id);
+            let head = submitted
+                .facts
+                .head
+                .clone()
+                .or_else(|| content.head.clone());
+            place_submitted_review(&mut content, vec![thread.clone()], submitted, head.as_ref());
+            if content.pending_review_id.as_ref() == Some(&submitted.id) {
+                content.pending_review_id = None;
+            }
+        }
     }
     let review = match accepted {
         AcceptedReviewWrite::NewThread { review, .. }
         | AcceptedReviewWrite::Reply { review, .. }
-        | AcceptedReviewWrite::Edit { review, .. } => review,
+        | AcceptedReviewWrite::Edit { review, .. } => Some(review),
+        AcceptedReviewWrite::Commented { .. } => None,
     };
-    if review.state == ReviewState::Pending {
-        content.pending_review_id = Some(review.id.clone());
-    } else if content.pending_review_id.as_ref() == Some(&review.id) {
-        content.pending_review_id = None;
+    if let Some(review) = review {
+        if review.state == ReviewState::Pending {
+            content.pending_review_id = Some(review.id.clone());
+        } else if content.pending_review_id.as_ref() == Some(&review.id) {
+            content.pending_review_id = None;
+        }
     }
-    let kept = match head {
+    let kept = match &head {
         Some(head) => head_kept(&transaction, repository, number, (head, submitted_at))?,
         None => HeadKept::Unnamed,
     };

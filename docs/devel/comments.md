@@ -73,9 +73,10 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   checks and body limit as a Conversation comment. A new thread names a single line, a range in one hunk or
   the whole file; a reply names a thread of the selected PR. Tsugiki refuses an invalid target, an empty or
   oversized body, or a thread of another PR before sending. GitHub adds a new thread to an existing Pending
-  review, including one started on github.com, or starts a Pending review when none exists. A reply always
-  names the Pending review in its mutation. With one open, it joins; with none, Tsugiki starts a Pending
-  review and confirms its ID before queuing the reply, and the reply adds to it. When GitHub refuses the
+  review, including one started on github.com, or starts a Pending review when none exists. A reply to a
+  Pending review names that review in its mutation; one sent with Comment now names none, below. With one
+  open, it joins; with none, Tsugiki starts a Pending review and confirms its ID before queuing the reply,
+  and the reply adds to it. When GitHub refuses the
   reply, Tsugiki checks the viewer's Pending review: if the named review stopped being Pending between the
   two writes, it forgets the stale ID or keeps the Pending review GitHub names now, and the reply stays
   unsent; a validation refusal keeps the review it named. Clearing or replacing the ID queues a read of the
@@ -122,7 +123,9 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   anchor. The composer names the range above its text box, and the draft card shows the range after
   sending. The composer sends on its button or `Ctrl+Enter` and shows “Start a review” when the PR has no
   **Pending review**, or “Add to review” with “joins your Pending review” when one exists, including a
-  Pending review begun on github.com, read from the cached review. Escape or Cancel closes the composer
+  Pending review begun on github.com, read from the cached review. When the cached read says none is open,
+  the composer also shows “Comment now” beside the first button, sent at once as its own submitted Review
+  (next bullet); `Ctrl+Shift+Enter` sends it. Escape or Cancel closes the composer
   and keeps the text. The text saves as Unsent text scoped to the PR and the line target, so opening the
   line again restores it after navigation or reload. It shares the body limit and Send stays disabled while
   empty or over it. Once GitHub accepts it and the Files data refreshes, the pending comment shows in place
@@ -147,6 +150,27 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   closed-PR notes follow the new-thread composer's rules. A refused reply or a started review whose reply
   failed keeps the text editable for “Try again”; a started review stays saved so the next try replies in
   it.
+- Comment now (#419) sends a line, range or reply at once as its own submitted **Comment** Review, for a user
+  who wants one note out without opening a Pending review. It shows beside “Start a review” only, never
+  beside “Add to review”, and only when the cached read says no Pending review is open; an unread Files view
+  shows none, as the Submit form's unread Pending review shows none. A whole-file comment has no Comment now:
+  GitHub's new-review threads carry line locations only, so it keeps the Pending review flow. Both buttons
+  share the composer's validation, Unsent revision and send lock. **Offline** disables Comment now with the
+  same reason as Send; a **Read-only** Repository keeps the copy-or-discard composer, with no Comment now.
+  Before transport, Tsugiki checks the stored content for the viewer's Pending review: one that appeared
+  since the cached read stops the write, keeps the text, and refreshes the composer to “Add to review”; a
+  failed lookup keeps the text and sends no mutation. A line or range goes in one `addPullRequestReview`
+  with **Comment** as the event, the mapped head as `commitOID`, and the thread in `threads`, its body in the
+  thread and no summary body. On confirmation Tsugiki saves the submitted Review and its thread, advances
+  **Last seen**, applies the saved facts' review-request and Stale review rules and queues one read of the
+  PR, as a direct Submit does. A reply names its thread and body and no review; GitHub posts it at once. If
+  a Pending review opens between the check and the write, GitHub may add the reply to it instead: Tsugiki
+  saves that result and says the reply went into the Pending review, leaving the review for the user to
+  submit. An unknown outcome persists a Sending record before transport and reads back as a lost send does:
+  for a line or range, the viewer's newest submitted Review, matched by author, body and mapped anchor
+  against the newest Review on record before sending, so an older matching comment never confirms it; for a
+  reply, the thread's comments, with no review named. A match in a Pending review saves and says so, as
+  above. An ambiguous result keeps the text.
 - Edit on a draft card in the Files tab opens the inline composer at the draft's place, filled with the
   draft's raw Markdown, and captures that original text as the edit began. Save sends
   `updatePullRequestReviewComment` named by the draft's exact GitHub node ID within the viewer's Pending

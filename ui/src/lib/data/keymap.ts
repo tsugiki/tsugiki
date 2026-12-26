@@ -213,6 +213,13 @@ export const KEYMAP = [
     "context": "composer"
   },
   {
+    "action": "send_comment_now",
+    "title": "Send Comment Now",
+    "key": "ctrl+shift+enter",
+    "mac_key": null,
+    "context": "composer"
+  },
+  {
     "action": "open_in_editor",
     "title": "Open in Editor",
     "key": "ctrl+shift+e",

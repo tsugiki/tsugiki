@@ -2818,3 +2818,123 @@ fn an_accepted_edit_of_a_draft_the_store_no_longer_holds_is_refused() {
     );
     db.close();
 }
+
+/// A Comment now Review's facts and thread, as its answer gives them (#419): the facts name no
+/// head, so the held content's head stands.
+fn accepted_commented(id: &str) -> AcceptedReviewWrite {
+    let mut facts = pr_facts(1);
+    facts.head = None;
+    AcceptedReviewWrite::Commented {
+        thread: returned_thread(id, Submission::Submitted),
+        submitted: Box::new(SubmittedReview {
+            id: NodeId::new("PRR_now".to_owned()),
+            database_id: Some(crate::facts::pull_request_content::ReviewId::new(9)),
+            submitted_at: at_second(50),
+            author: Some(Login::new("octocat")),
+            state: ReviewState::Commented,
+            facts,
+            activity: crate::facts::activity::ItemActivity {
+                number: 1,
+                events: vec![],
+            },
+        }),
+    }
+}
+
+#[test]
+fn an_accepted_comment_now_replaces_its_synthetic_thread_and_clears_the_pending_id() {
+    let db = OpenStore::new("accepted-comment-now");
+    // The held content already carries the same synthetic thread, in a submitted Review and in
+    // the Pending review's drafts, and names the Comment now Review as its Pending review: the
+    // save must drop the copies, place the thread under its Review once, and clear the ID.
+    let synthetic = ThreadId::from_comment(ThreadCommentId::new(91));
+    let mut held = with_threads(
+        vec![returned_thread("comment:91", Submission::Submitted)],
+        vec![returned_thread("comment:91", Submission::Pending)],
+    );
+    held.pending_review_id = Some(NodeId::new("PRR_now".to_owned()));
+    db.store
+        .save_pull_request_content(&cpython(), 1, (held, at_second(0)))
+        .unwrap();
+    let key = UnsentKey::new_thread(cpython(), 1, new_thread_target());
+    let place = key.place.clone();
+    db.store
+        .save_unsent_text(key.clone(), Some("A note".to_owned()), rev(1))
+        .unwrap();
+
+    let accepted = accepted_commented("comment:91");
+    let AcceptedReviewWrite::Commented {
+        thread: held_thread,
+        ..
+    } = &accepted
+    else {
+        panic!("a Comment now write");
+    };
+    let thread_id = held_thread.id.clone();
+    assert_eq!(thread_id, synthetic);
+    db.store
+        .save_accepted_review_write((&cpython(), 1), accepted, (&place, rev(1), at_second(60)))
+        .map(|_| ())
+        .unwrap();
+
+    let read = db
+        .reader
+        .pull_request_content(&cpython(), 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.head, Some(sha("ccccccc")), "the held head stands");
+    assert!(read.pending.is_empty(), "the synthetic draft is gone");
+    assert!(read.pending_review_id.is_none());
+    let placed = read
+        .reviews
+        .iter()
+        .flat_map(|review| &review.threads)
+        .filter(|thread| thread.id == synthetic)
+        .count();
+    assert_eq!(placed, 1, "the thread stands once, under its Review");
+    assert_eq!(draft_of(&db, &key), Some(UnsentState::Empty));
+    db.close();
+}
+
+#[test]
+fn a_comment_now_save_older_than_the_held_facts_commits_nothing() {
+    let db = OpenStore::new("accepted-comment-now-stale");
+    db.store
+        .save_pull_request_content(&cpython(), 1, (with_threads(vec![], vec![]), at_second(0)))
+        .unwrap();
+    let mut newer = pr_facts(1);
+    newer.updated_at = at_second(100);
+    db.store
+        .save_pull_requests(&cpython(), vec![newer])
+        .unwrap();
+    let key = UnsentKey::new_thread(cpython(), 1, new_thread_target());
+    let place = key.place.clone();
+    db.store
+        .save_unsent_text(key.clone(), Some("A note".to_owned()), rev(1))
+        .unwrap();
+
+    let mut accepted = accepted_commented("comment:91");
+    if let AcceptedReviewWrite::Commented { submitted, .. } = &mut accepted {
+        submitted.facts.updated_at = at_second(50);
+    }
+    let problem = db
+        .store
+        .save_accepted_review_write((&cpython(), 1), accepted, (&place, rev(1), at_second(60)))
+        .unwrap_err();
+
+    assert_eq!(problem.kind, crate::error::ErrorKind::Conflict);
+    assert_eq!(
+        problem.message,
+        "Tsugiki has a newer read of this PR than its Comment now answer. Open the PR again, \
+         and send once it has settled."
+    );
+    assert_eq!(
+        draft_of(&db, &key),
+        Some(UnsentState::Draft {
+            body: "A note".to_owned(),
+            not_sent: false,
+        }),
+        "nothing commits, so the text stands"
+    );
+    db.close();
+}

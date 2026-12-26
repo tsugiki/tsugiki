@@ -579,6 +579,7 @@ table! {
     ScrollDiffUp: "Scroll diff up", (Ctrl ArrowUp | Alt ArrowUp), Diff;
     ScrollDiffDown: "Scroll diff down", (Ctrl ArrowDown | Alt ArrowDown), Diff;
     SendComment: "Send Comment", (Ctrl Enter), Composer;
+    SendCommentNow: "Send Comment Now", (CtrlShift Enter), Composer;
     OpenInEditor: "Open in Editor", (CtrlShift 'e'), Diff;
     LocalMark: "Local Mark", (Ctrl 'k', Plain 'm'), Anywhere;
     Pin: "Pin or Unpin", (Ctrl 'k', Plain 'p'), Anywhere;

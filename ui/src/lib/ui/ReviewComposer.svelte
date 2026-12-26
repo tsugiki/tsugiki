@@ -11,6 +11,7 @@
     replyToReviewThread,
     updateReviewComment,
     type SavedUnsent,
+    type SendMode,
     type UnsentKey,
   } from "$lib/state/item-write";
   import { closedPrNote } from "$lib/state/pr-notes";
@@ -92,6 +93,10 @@
           ? "Add to review"
           : "Start a review",
   );
+  // Comment now shows only when the cached read says there is no Pending review (#419): a whole-file
+  // thread has no such path, and an edit edits a draft in one. Offline disables it as it disables the
+  // first action, through the shared composer view.
+  const commentNow = $derived(target.kind !== "edit" && target.kind !== "file" && diff.pendingKnownNone);
   const closedNote = $derived(closedPrNote(prState));
   const place = $derived(
     target.kind === "line" && target.start
@@ -106,11 +111,20 @@
     stopDraft();
   });
 
-  async function send() {
+  async function send(mode: SendMode = { kind: "pending_review" }) {
+    // Pending review is the core's default, so only Comment now names its mode.
+    const chosen = mode.kind === "comment_now" ? { mode } : {};
     const data = await draft.send(!view.cannotSend && problem === undefined, (body, revision, onChecking) =>
       target.kind === "reply"
         ? replyToReviewThread(
-            { repository: diff.repository, number: diff.number, thread: target.thread, body, revision },
+            {
+              repository: diff.repository,
+              number: diff.number,
+              thread: target.thread,
+              body,
+              revision,
+              ...chosen,
+            },
             onChecking,
           )
         : target.kind === "edit"
@@ -126,11 +140,16 @@
               onChecking,
             )
           : postReviewThread(
-              { repository: diff.repository, number: diff.number, target, body, revision },
+              { repository: diff.repository, number: diff.number, target, body, revision, ...chosen },
               onChecking,
             ),
     );
     if (data !== null && alive) onclose();
+  }
+
+  function sendCommentNow() {
+    if (!commentNow) return;
+    void send({ kind: "comment_now" });
   }
 
   function cancel() {
@@ -140,7 +159,10 @@
   }
 
   function keydown(event: KeyboardEvent) {
-    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+    if (event.key === "Enter" && event.shiftKey && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      sendCommentNow();
+    } else if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
       event.preventDefault();
       void send();
     } else if (event.key === "Escape") {
@@ -177,6 +199,8 @@
       ? "joins your Pending review"
       : undefined}
   onsend={() => void send()}
+  secondActionLabel={commentNow ? "Comment now" : undefined}
+  onsecond={sendCommentNow}
   oncancel={cancel}
   oncleared={onclose}
 />

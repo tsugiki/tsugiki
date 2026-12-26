@@ -5,7 +5,7 @@ use super::comment::start_watched;
 use super::*;
 use crate::facts::issue_content::Comment;
 use crate::facts::pull_request_content::{
-    Anchor, NewThreadStart, NewThreadTarget, Opening, Resolution, Review, Side, Subject,
+    Anchor, NewThreadStart, NewThreadTarget, Opening, Resolution, Review, SendMode, Side, Subject,
     Submission, ThreadAction, ThreadComment, ThreadCommentId, ThreadId, ThreadLine,
     ThreadPermissions,
 };
@@ -108,7 +108,11 @@ pub(super) fn thread_line(id: &str, submission: Submission) -> ThreadLine {
     }
 }
 
-fn seeded_pr(name: &str, reviews: Vec<Review>, pending: Vec<ThreadLine>) -> (Folders, TempPath) {
+pub(super) fn seeded_pr(
+    name: &str,
+    reviews: Vec<Review>,
+    pending: Vec<ThreadLine>,
+) -> (Folders, TempPath) {
     seeded_pr_named(name, reviews, pending, None)
 }
 
@@ -262,14 +266,14 @@ pub(super) fn saved_text(session: &Session, place: &UnsentPlace) -> Option<Saved
         .unwrap()
 }
 
-fn new_thread_place(target: &NewThreadTarget) -> UnsentPlace {
+pub(super) fn new_thread_place(target: &NewThreadTarget) -> UnsentPlace {
     UnsentPlace::NewThread {
         number: 8,
         target: target.clone(),
     }
 }
 
-fn reply_place(thread: &str) -> UnsentPlace {
+pub(super) fn reply_place(thread: &str) -> UnsentPlace {
     UnsentPlace::Reply {
         number: 8,
         thread: ThreadId::new(thread),
@@ -293,7 +297,7 @@ fn side_name(side: Side) -> &'static str {
     clippy::too_many_arguments,
     reason = "a test comment names its id, body, author, time and review state in order"
 )]
-fn candidate_comment(
+pub(super) fn candidate_comment(
     id: &str,
     body: &str,
     author: &str,
@@ -376,7 +380,7 @@ fn read_back_threads(nodes: &[Value]) -> Result<Reply, Unreachable> {
     read_back_threads_page(nodes, None)
 }
 
-fn read_back_replies_page(
+pub(super) fn read_back_replies_page(
     thread: &str,
     nodes: &[Value],
     previous: Option<&str>,
@@ -400,7 +404,7 @@ fn read_back_replies_page(
     )
 }
 
-fn read_back_replies(thread: &str, nodes: &[Value]) -> Result<Reply, Unreachable> {
+pub(super) fn read_back_replies(thread: &str, nodes: &[Value]) -> Result<Reply, Unreachable> {
     read_back_replies_page(thread, nodes, None)
 }
 
@@ -416,7 +420,12 @@ pub(super) fn assert_locked(session: &Session, place: &UnsentPlace, body: &str, 
     );
 }
 
-fn draft_new_thread(folders: &Folders, target: &NewThreadTarget, body: &str, revision: i64) {
+pub(super) fn draft_new_thread(
+    folders: &Folders,
+    target: &NewThreadTarget,
+    body: &str,
+    revision: i64,
+) {
     let store = Store::open(&folders.database()).unwrap();
     let key = UnsentKey::new_thread(gcmon(), 8, target.clone());
     store
@@ -425,7 +434,7 @@ fn draft_new_thread(folders: &Folders, target: &NewThreadTarget, body: &str, rev
     store.close();
 }
 
-fn draft_reply(folders: &Folders, thread: &str, body: &str, revision: i64) {
+pub(super) fn draft_reply(folders: &Folders, thread: &str, body: &str, revision: i64) {
     let store = Store::open(&folders.database()).unwrap();
     let key = UnsentKey::reply(gcmon(), 8, ThreadId::new(thread));
     store
@@ -440,12 +449,33 @@ fn send_new_thread(
     (body, revision): (&str, i64),
     sent_at: OffsetDateTime,
 ) -> Result<(), Error> {
+    send_new_thread_in(
+        session,
+        target,
+        (body, revision),
+        SendMode::PendingReview,
+        sent_at,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a test send names its session, target, text, revision, mode and time in order"
+)]
+pub(super) fn send_new_thread_in(
+    session: &Session,
+    target: &NewThreadTarget,
+    (body, revision): (&str, i64),
+    mode: SendMode,
+    sent_at: OffsetDateTime,
+) -> Result<(), Error> {
     session.fetching().send_review_thread(
         (gcmon(), 8),
         (
             target.clone(),
             body.to_owned(),
             UnsentRevision::new(revision),
+            mode,
             sent_at,
         ),
         None,
@@ -458,12 +488,33 @@ fn send_reply(
     (body, revision): (&str, i64),
     sent_at: OffsetDateTime,
 ) -> Result<(), Error> {
+    send_reply_in(
+        session,
+        thread,
+        (body, revision),
+        SendMode::PendingReview,
+        sent_at,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a test send names its session, thread, text, revision, mode and time in order"
+)]
+pub(super) fn send_reply_in(
+    session: &Session,
+    thread: &str,
+    (body, revision): (&str, i64),
+    mode: SendMode,
+    sent_at: OffsetDateTime,
+) -> Result<(), Error> {
     session.fetching().send_review_reply(
         (gcmon(), 8),
         (
             ThreadId::new(thread),
             body.to_owned(),
             UnsentRevision::new(revision),
+            mode,
             sent_at,
         ),
         None,
@@ -1716,6 +1767,7 @@ fn a_stalled_new_thread_check_restores_locked_and_resumes_without_sending_again(
                 write_target,
                 "Looks good".to_owned(),
                 UnsentRevision::new(1),
+                SendMode::PendingReview,
                 sent_at,
             ),
             Some(Box::new(move || checking.send(()).unwrap())),
@@ -1831,6 +1883,7 @@ fn a_rate_limited_reply_check_stays_locked_until_it_finds_no_match() {
                 ThreadId::new(THREAD),
                 "Thanks".to_owned(),
                 UnsentRevision::new(1),
+                SendMode::PendingReview,
                 sent_at,
             ),
             Some(Box::new(move || checking.send(()).unwrap())),
@@ -2023,6 +2076,7 @@ fn a_write_queued_behind_another_is_refused_when_the_repository_turns_read_only(
                 first_write,
                 "First".to_owned(),
                 UnsentRevision::new(1),
+                SendMode::PendingReview,
                 sent_at,
             ),
             None,
@@ -2042,6 +2096,7 @@ fn a_write_queued_behind_another_is_refused_when_the_repository_turns_read_only(
                 second_write,
                 "Second".to_owned(),
                 UnsentRevision::new(1),
+                SendMode::PendingReview,
                 sent_at,
             ),
             None,

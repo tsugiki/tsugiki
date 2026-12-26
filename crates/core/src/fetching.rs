@@ -21,7 +21,7 @@ use crate::error::{Error, ErrorKind};
 use crate::facts::activity::{ItemKey, PutAway, ShowMuted, UndoAction};
 use crate::facts::patch_ids::PatchesOf;
 use crate::facts::pull_request_content::{
-    NewThreadTarget, ThreadAction, ThreadId, ThreadLine, ViewedAction,
+    NewThreadTarget, SendMode, ThreadAction, ThreadId, ThreadLine, ViewedAction,
 };
 use crate::facts::pull_requests::{
     HeadInMirror, NodeId, PrHead, ReviewedCommit, SubmitEvent, SubmitTarget,
@@ -113,16 +113,20 @@ pub(crate) enum WriteAction {
         action: ViewedAction,
     },
     /// A new review thread prepared from the user's target, with its text and Unsent text revision.
+    /// `mode` says whether it drafts into the Pending review or submits as its own Review (#419).
     NewThread {
         prepared: Box<PreparedNewThread>,
         body: String,
         revision: UnsentRevision,
+        mode: SendMode,
     },
-    /// A reply in existing thread `thread`, with its text and Unsent text revision.
+    /// A reply in existing thread `thread`, with its text and Unsent text revision, drafted into the
+    /// Pending review or sent straight out with no review named (#419).
     Reply {
         thread: ThreadId,
         body: String,
         revision: UnsentRevision,
+        mode: SendMode,
     },
     /// A Submit of the Pending review the user saw, or of a new Review (#402, #1308), with its summary
     /// text and Unsent revision.
@@ -922,10 +926,11 @@ impl Fetching {
     pub(crate) fn send_review_thread(
         &self,
         item: (RepositoryName, u32),
-        (target, body, revision, sent_at): (
+        (target, body, revision, mode, sent_at): (
             NewThreadTarget,
             String,
             UnsentRevision,
+            SendMode,
             OffsetDateTime,
         ),
         checking: Option<Box<dyn FnOnce() + Send>>,
@@ -947,6 +952,7 @@ impl Fetching {
                     prepared: Box::new(prepared),
                     body,
                     revision,
+                    mode,
                 },
                 sent_at,
             ),
@@ -995,7 +1001,13 @@ impl Fetching {
     pub(crate) fn send_review_reply(
         &self,
         item: (RepositoryName, u32),
-        (thread, body, revision, sent_at): (ThreadId, String, UnsentRevision, OffsetDateTime),
+        (thread, body, revision, mode, sent_at): (
+            ThreadId,
+            String,
+            UnsentRevision,
+            SendMode,
+            OffsetDateTime,
+        ),
         checking: Option<Box<dyn FnOnce() + Send>>,
     ) -> Result<(), Error> {
         self.write_item(
@@ -1005,6 +1017,7 @@ impl Fetching {
                     thread,
                     body,
                     revision,
+                    mode,
                 },
                 sent_at,
             ),

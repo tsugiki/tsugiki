@@ -8,7 +8,7 @@ use super::review_thread::{
     written_operations,
 };
 use super::*;
-use crate::facts::pull_request_content::{ReviewId, Submission};
+use crate::facts::pull_request_content::{ReviewId, SendMode, Submission};
 use crate::facts::pull_requests::{
     LatestReview, NodeId, ReviewDecision, SubmitEvent, SubmitTarget,
 };
@@ -59,7 +59,7 @@ fn send_submit_for(
     )
 }
 
-fn submitted_pr_node(event_state: &str, decision: &str) -> Value {
+pub(super) fn submitted_pr_node(event_state: &str, decision: &str) -> Value {
     let mut node = pr_node(
         8,
         &json!({
@@ -149,7 +149,7 @@ fn submitted_content(state: &str) -> Result<Reply, Unreachable> {
     )
 }
 
-fn store_facts(session: &Session) -> crate::facts::pull_requests::PullRequestFacts {
+pub(super) fn store_facts(session: &Session) -> crate::facts::pull_requests::PullRequestFacts {
     session
         .reader()
         .pull_request(&gcmon(), 8)
@@ -1267,6 +1267,7 @@ fn a_thread_write_is_refused_while_a_submit_reads_back() {
                 target,
                 "Looks good".to_owned(),
                 UnsentRevision::new(1),
+                SendMode::PendingReview,
                 sent_at,
             ),
             None,
@@ -1958,7 +1959,7 @@ fn read_back_new_answer(
     )
 }
 
-fn request_octocat_facts(folders: &Folders) {
+pub(super) fn request_octocat_facts(folders: &Folders) {
     let store = Store::open(&folders.database()).unwrap();
     let mut facts = crate::testing::pr_facts(8);
     facts.author = Some(Login::new("some-author"));

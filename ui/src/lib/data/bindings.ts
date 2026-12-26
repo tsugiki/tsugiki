@@ -384,7 +384,7 @@ export const commands = {
 	/**  Starts a new review thread and waits for GitHub and the Store off the window's thread. */
 	postReviewThread: (input: ReviewThreadInput_Deserialize, checking: Channel<boolean>) => typedError<SubmittedAt_Serialize, Error_Serialize>(__TAURI_INVOKE("post_review_thread", { input, checking })),
 	/**  Replies in an existing review thread and waits for GitHub and the Store off the window's thread. */
-	replyToReviewThread: (input: ReviewThreadReplyInput, checking: Channel<boolean>) => typedError<SubmittedAt_Serialize, Error_Serialize>(__TAURI_INVOKE("reply_to_review_thread", { input, checking })),
+	replyToReviewThread: (input: ReviewThreadReplyInput_Deserialize, checking: Channel<boolean>) => typedError<SubmittedAt_Serialize, Error_Serialize>(__TAURI_INVOKE("reply_to_review_thread", { input, checking })),
 	/**
 	 *  Submits the user's Pending review on a PR and waits for GitHub and the Store off the window's
 	 *  thread (#402).
@@ -598,7 +598,7 @@ export type Acted_Serialize = Answered_Serialize;
  *  An action the user can bind a key to, named in `[keys]` as serde names it: `archive`,
  *  `local_mark`.
  */
-export type Action = "command_palette" | "quick_open" | "go_to_definition" | "peek_definition" | "next_change" | "previous_change" | "next_thread" | "previous_thread" | "find_in_diff" | "toggle_sidebar" | "toggle_issue_list" | "next_pane" | "previous_pane" | "unfold" | "fold" | "toggle_detail_only" | "toggle_diff_view" | "toggle_files_mode" | "unfold_unchanged" | "toggle_viewed" | "toggle_rail_files" | "toggle_rail_review" | "search_in_rail" | "next_tab" | "previous_tab" | "next_file" | "previous_file" | "scroll_diff_up" | "scroll_diff_down" | "send_comment" | "open_in_editor" | "local_mark" | "pin" | "pick_theme" | "reload_themes" | "go_back" | "go_forward" | "open_on_github" | "switch_repository" | "go_home" | "reset_layout" | "archive" | "mute" | "mute_author" | "undo" | "mark_seen" | "mark_unseen" | "open_settings" | "zoom_in" | "zoom_out" | "zoom_reset" | "toggle_hud" | "open_devtools" | "show_keys";
+export type Action = "command_palette" | "quick_open" | "go_to_definition" | "peek_definition" | "next_change" | "previous_change" | "next_thread" | "previous_thread" | "find_in_diff" | "toggle_sidebar" | "toggle_issue_list" | "next_pane" | "previous_pane" | "unfold" | "fold" | "toggle_detail_only" | "toggle_diff_view" | "toggle_files_mode" | "unfold_unchanged" | "toggle_viewed" | "toggle_rail_files" | "toggle_rail_review" | "search_in_rail" | "next_tab" | "previous_tab" | "next_file" | "previous_file" | "scroll_diff_up" | "scroll_diff_down" | "send_comment" | "send_comment_now" | "open_in_editor" | "local_mark" | "pin" | "pick_theme" | "reload_themes" | "go_back" | "go_forward" | "open_on_github" | "switch_repository" | "go_home" | "reset_layout" | "archive" | "mute" | "mute_author" | "undo" | "mark_seen" | "mark_unseen" | "open_settings" | "zoom_in" | "zoom_out" | "zoom_reset" | "toggle_hud" | "open_devtools" | "show_keys";
 
 /**  A page of a Repository's Action history (#1172). */
 export type ActionHistory = ActionHistory_Serialize | ActionHistory_Deserialize;
@@ -4218,6 +4218,8 @@ export type ReviewThreadInput_Deserialize = {
 	target: NewThreadTarget_Deserialize,
 	body: string,
 	revision: UnsentRevision,
+	/**  Draft into the Pending review, or submit as its own Review at once (#419). */
+	mode?: SendMode,
 };
 
 export type ReviewThreadInput_Serialize = {
@@ -4226,14 +4228,30 @@ export type ReviewThreadInput_Serialize = {
 	target: NewThreadTarget_Serialize,
 	body: string,
 	revision: UnsentRevision,
+	/**  Draft into the Pending review, or submit as its own Review at once (#419). */
+	mode: SendMode,
 };
 
-export type ReviewThreadReplyInput = {
+export type ReviewThreadReplyInput = ReviewThreadReplyInput_Serialize | ReviewThreadReplyInput_Deserialize;
+
+export type ReviewThreadReplyInput_Deserialize = {
 	repository: RepositoryName,
 	number: number,
 	thread: string,
 	body: string,
 	revision: UnsentRevision,
+	/**  Draft into the Pending review, or send straight out with no review named (#419). */
+	mode?: SendMode,
+};
+
+export type ReviewThreadReplyInput_Serialize = {
+	repository: RepositoryName,
+	number: number,
+	thread: string,
+	body: string,
+	revision: UnsentRevision,
+	/**  Draft into the Pending review, or send straight out with no review named (#419). */
+	mode: SendMode,
 };
 
 /**  Someone's Review of a PR, as the Conversation shows it. */
@@ -4505,6 +4523,20 @@ export type Seen_Serialize = {
 	mark: SeenMark_Serialize,
 	state: SeenState,
 };
+
+/**
+ *  How a new thread or a reply is sent (#419): as a draft in the Pending review, which is what
+ *  shows today, or straight out on its own when the viewer has no Pending review. The window
+ *  chooses; the core checks again before transport.
+ */
+export type SendMode = 
+/**  Draft into the Pending review: the thread mutation, or a reply in the named review. */
+{ kind: "pending_review" } | 
+/**
+ *  Out at once: one `addPullRequestReview` as `COMMENT` for a line or range, or a reply with
+ *  no review named. Whole-file threads have no such path and never carry this mode.
+ */
+{ kind: "comment_now" };
 
 /**  A language server Tsugiki talks to. */
 export type ServerName = 

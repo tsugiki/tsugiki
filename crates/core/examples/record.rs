@@ -80,6 +80,11 @@ fn main() {
         println!("Recorded to {}", fixtures.display());
         return;
     }
+    if writes.as_deref() == Some("comment-now") {
+        record_comment_now(&fixtures, &scout);
+        println!("Recorded to {}", fixtures.display());
+        return;
+    }
     if matches!(
         writes.as_deref(),
         Some("conversation-comment" | "thread-resolution" | "file-viewed")
@@ -325,6 +330,43 @@ fn record_edit_draft(fixtures: &Path, scout: &GitHub) {
             );
         }
     }
+}
+
+/// Records a Comment now thread on the fixture PR (#419). The maintainer makes sure GitHub shows no
+/// Pending review of theirs on the fixture PR first; the submitted Review and its thread stay there.
+fn record_comment_now(fixtures: &Path, scout: &GitHub) {
+    let repository = RepositoryName::parse("tsugiki/tsugiki").expect("a Repository's name");
+    let head = scout
+        .pull_request_content(&repository, 1173)
+        .expect("read the fixture PR")
+        .content
+        .head
+        .expect("the fixture PR has a head");
+    let viewer = scout.viewer().expect("ask GitHub who the user is");
+    let recorder = Recorder::writes_only(
+        Box::new(Https::new()),
+        fixtures.join("pr-1173").join("comment-now"),
+        viewer.login.as_str(),
+    );
+    let github = GitHub::new(
+        Box::new(recorder),
+        read_token(TokenFrom::LIVE).expect("read the token"),
+    );
+    let scratch = tsugiki_test_git::temp_path("scratchpad/record-comment-now");
+    std::fs::create_dir_all(&scratch).expect("create the recording scratch folder");
+    let target = NewThreadTarget::Line {
+        path: "test-fixture.txt".to_owned(),
+        side: Side::Right,
+        line: 1,
+        start: None,
+        head,
+    };
+    tsugiki_core::session::write::record_fixture_comment_now(
+        &github,
+        &scratch.join("tsugiki.db"),
+        (target, "Fixture comment now, single line."),
+    )
+    .expect("comment now on the write fixture PR");
 }
 
 /// Reads the Conversation of a CPython PR, with its Reviews and their threads.

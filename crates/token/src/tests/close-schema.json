@@ -37,6 +37,14 @@
     "threads": "[DraftPullRequestReviewThread]"
   },
   "addPullRequestReviewPayload": { "pullRequestReview": "PullRequestReview" },
+  "draftReviewThreadInput": {
+    "path": "String!",
+    "body": "String!",
+    "line": "Int",
+    "side": "DiffSide",
+    "startLine": "Int",
+    "startSide": "DiffSide"
+  },
   "addReviewThreadReplyInput": {
     "pullRequestReviewId": "ID",
     "pullRequestReviewThreadId": "ID!",

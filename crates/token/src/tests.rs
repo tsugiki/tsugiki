@@ -675,7 +675,7 @@ fn review_thread_mutations_use_githubs_schema() {
         ),
         (
             Write::AddPullRequestReviewThreadReply {
-                review: review.clone(),
+                review: Some(review.clone()),
                 thread: thread.clone(),
                 body: "Thanks".to_owned(),
             },
@@ -915,6 +915,97 @@ fn a_direct_review_mutation_uses_githubs_schema() {
             "event": "APPROVE",
         } }),
         "a direct Approve with no summary sends no body"
+    );
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one case checks the single-line and range variables together"
+)]
+fn a_comment_now_review_submits_one_thread_as_a_comment() {
+    let schema: Value = serde_json::from_str(include_str!("tests/close-schema.json")).unwrap();
+    let pull_request = NodeId::new("PR_1".to_owned());
+    let selection = Selection {
+        payload: "{ pullRequestReview { id state } }",
+        fragments: "",
+    };
+    let commit_oid = "0123456789abcdef0123456789abcdef01234567";
+    for (start, threads) in [
+        (
+            None,
+            serde_json::json!([{
+                "path": "src/lib.rs",
+                "body": "Looks good",
+                "line": 12,
+                "side": "RIGHT",
+            }]),
+        ),
+        (
+            Some((10, DiffSide::Left)),
+            serde_json::json!([{
+                "path": "src/lib.rs",
+                "body": "Looks good",
+                "line": 12,
+                "side": "RIGHT",
+                "startLine": 10,
+                "startSide": "LEFT",
+            }]),
+        ),
+    ] {
+        let write = Write::CommentNowPullRequestReview {
+            pull_request: pull_request.clone(),
+            commit_oid: commit_oid.to_owned(),
+            path: "src/lib.rs".to_owned(),
+            start: start.map(|(line, side)| ReviewLine { side, line }),
+            end: ReviewLine {
+                side: DiffSide::Right,
+                line: 12,
+            },
+            body: "Looks good".to_owned(),
+        };
+        assert_eq!(write.operation(), "AddPullRequestReview");
+        assert_eq!(
+            write.variables(),
+            serde_json::json!({ "input": {
+                "pullRequestId": pull_request,
+                "commitOID": commit_oid,
+                "event": "COMMENT",
+                "threads": threads,
+            } }),
+            "the body goes in the thread, never as the summary"
+        );
+        for thread in threads.as_array().unwrap() {
+            for field_name in thread.as_object().unwrap().keys() {
+                let kind = &schema["draftReviewThreadInput"][field_name];
+                assert_ne!(kind, &Value::Null, "draftReviewThreadInput.{field_name}");
+            }
+        }
+        assert_eq!(
+            write.query(selection).unwrap(),
+            "mutation AddPullRequestReview($input: AddPullRequestReviewInput!) \
+             { addPullRequestReview(input: $input) \
+             { pullRequestReview { id state } } }"
+        );
+    }
+}
+
+#[test]
+fn a_reply_with_no_review_named_omits_the_review() {
+    let thread = NodeId::new("PRRT_1".to_owned());
+    let write = Write::AddPullRequestReviewThreadReply {
+        review: None,
+        thread: thread.clone(),
+        body: "Thanks".to_owned(),
+    };
+    assert_eq!(write.operation(), "AddPullRequestReviewThreadReply");
+    assert_eq!(
+        write.variables(),
+        serde_json::json!({ "input": {
+            "pullRequestReviewThreadId": thread,
+            "body": "Thanks",
+        } }),
+        "no review named is sent straight out"
     );
 }
 

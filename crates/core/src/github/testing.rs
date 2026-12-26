@@ -131,6 +131,19 @@ pub fn written_comment(id: &str, review: &str, review_state: &str, body: &str) -
     })
 }
 
+/// Stamps a comment a write returned as the one line subject a Comment now answer returns:
+/// with the `body` the answer selects and its line's fields.
+pub fn stamp_line_comment(mut comment: Value, body: &str, path: &str, line: u32) -> Value {
+    comment["body"] = json!(body);
+    comment["path"] = json!(path);
+    comment["line"] = json!(line);
+    comment["originalLine"] = json!(line);
+    comment["startLine"] = Value::Null;
+    comment["originalStartLine"] = Value::Null;
+    comment["subjectType"] = json!("LINE");
+    comment
+}
+
 /// The parts of the review thread a write's selections return.
 pub struct WrittenThread<'a> {
     pub id: &'a str,

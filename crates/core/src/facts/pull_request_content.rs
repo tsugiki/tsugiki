@@ -66,6 +66,13 @@ impl ThreadId {
         Self(node)
     }
 
+    /// A thread Tsugiki knows only by its first comment, keyed by that comment until a read brings
+    /// the thread's own ID (#419). The mutation's answer names no thread node, so a Comment now
+    /// send's thread stands under this ID and the queued read replaces it.
+    pub fn from_comment(comment: ThreadCommentId) -> Self {
+        Self(NodeId::from_text(format!("comment:{}", comment.get())))
+    }
+
     /// GitHub's node ID of the thread, which a write names it by.
     pub fn node(&self) -> &NodeId {
         &self.0
@@ -148,6 +155,20 @@ impl NewThreadTarget {
     }
 }
 
+/// How a new thread or a reply is sent (#419): as a draft in the Pending review, which is what
+/// shows today, or straight out on its own when the viewer has no Pending review. The window
+/// chooses; the core checks again before transport.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SendMode {
+    /// Draft into the Pending review: the thread mutation, or a reply in the named review.
+    #[default]
+    PendingReview,
+    /// Out at once: one `addPullRequestReview` as `COMMENT` for a line or range, or a reply with
+    /// no review named. Whole-file threads have no such path and never carry this mode.
+    CommentNow,
+}
+
 /// GitHub's node ID and state of the Review that a review thread write landed in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewRef {
@@ -179,6 +200,11 @@ pub struct SubmittedReview {
 
 /// The facts GitHub returned when it accepted a review thread write, which the Store commits and #732's
 /// read-back can save again.
+///
+/// # Errors
+///
+/// `Commented` boxes its `SubmittedReview`: that variant is by far the largest, because the facts it
+/// carries are a Submit's worth, so the enum would otherwise size every write by them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AcceptedReviewWrite {
     /// A new thread, in the Review `review` names.
@@ -198,6 +224,12 @@ pub enum AcceptedReviewWrite {
     Edit {
         comment: ThreadComment,
         review: ReviewRef,
+    },
+    /// A line or range comment sent at once as its own submitted Review (#419). `submitted`
+    /// carries the Review and the PR's facts as GitHub's answer gave them, as a Submit's does.
+    Commented {
+        thread: ThreadLine,
+        submitted: Box<SubmittedReview>,
     },
 }
 

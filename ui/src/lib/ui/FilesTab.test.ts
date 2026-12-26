@@ -3771,6 +3771,95 @@ describe("the new review thread composer", () => {
     );
   });
 
+  it("comments now beside Start a review, on Ctrl+Shift+Enter, and hides it once a Pending review is known", async () => {
+    const post = vi.mocked(postReviewThread);
+    const number = nextNumber();
+    const offline = { read_only: [], connection: "offline" as const };
+    const { files, rerender } = await tab(number).view(ready(rows.length), offline);
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    await fireEvent.click(commentButton("2+new line")!);
+    const textbox = box()!;
+
+    // Offline disables Comment now as it disables the first action.
+    const commentNow = screen.getByRole<HTMLButtonElement>("button", { name: "Comment now" });
+    expect(commentNow.disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Start a review" }).disabled).toBe(true);
+    await fireEvent.input(textbox, { target: { value: "Sent at once" } });
+    await rerender({
+      files,
+      now: NOW,
+      onlink,
+      onperson,
+      repositoryState: { read_only: [], connection: "online" },
+    });
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Comment now" }).disabled).toBe(false);
+
+    // Shift+Enter alone sends nothing; the shortcut selects Comment now as the button does, on
+    // Cmd+Shift+Enter too.
+    await fireEvent.keyDown(textbox, { key: "Enter", shiftKey: true });
+    await tick();
+    expect(post).not.toHaveBeenCalled();
+    await fireEvent.keyDown(textbox, { key: "Enter", metaKey: true, shiftKey: true });
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post).toHaveBeenCalledExactlyOnceWith(
+      {
+        repository: "python/cpython",
+        number,
+        target: addedTarget,
+        body: "Sent at once",
+        revision: 1,
+        mode: { kind: "comment_now" },
+      },
+      expect.any(Function),
+    );
+    await vi.waitFor(() => expect(composer()).toBeNull());
+
+    // Once a Pending review is known, Comment now is gone and the shortcut sends nothing.
+    cleanup();
+    post.mockClear();
+    const githubPending = {
+      ...diffThread("T1", 4),
+      comments: [reviewComment({ submission: "pending" })],
+    };
+    await tab(number).shown(ready(rows.length, { threads: [githubPending] }));
+    await vi.waitFor(() => {
+      expect(screen.getByText("Pending, yours")).toBeTruthy();
+      expect(lines()[4]).toBe("2+new line");
+    });
+    await fireEvent.click(commentButton("2+new line")!);
+    expect(screen.getByRole("button", { name: "Add to review" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Comment now" })).toBeNull();
+    const pendingBox = box()!;
+    await fireEvent.input(pendingBox, { target: { value: "Joins the review" } });
+    await fireEvent.keyDown(pendingBox, { key: "Enter", ctrlKey: true, shiftKey: true });
+    await tick();
+    expect(post).not.toHaveBeenCalled();
+    expect(composer()).not.toBeNull();
+    // Ctrl+Shift+Enter on the online composer selects Comment now as the button does.
+    cleanup();
+    post.mockClear();
+    await tab(number).shown(ready(rows.length));
+    await vi.waitFor(() => expect(lines()[4]).toBe("2+new line"));
+    await fireEvent.click(commentButton("2+new line")!);
+    const onlineBox = box()!;
+    await fireEvent.input(onlineBox, { target: { value: "Sent at once" } });
+    await fireEvent.keyDown(onlineBox, { key: "Enter", ctrlKey: true, shiftKey: true });
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post).toHaveBeenCalledExactlyOnceWith(
+      {
+        repository: "python/cpython",
+        number,
+        target: addedTarget,
+        body: "Sent at once",
+        revision: 1,
+        mode: { kind: "comment_now" },
+      },
+      expect.any(Function),
+    );
+  });
+
   it("ignores rows that take no comment and keeps one composer open on a second click", async () => {
     const files = await tab(nextNumber()).shown(ready(rows.length));
     await vi.waitFor(() => {
@@ -4954,6 +5043,46 @@ describe("the review thread reply composer", () => {
       { repository: "python/cpython", number, thread: "T1", body: "Looks good", revision: 1 },
       expect.any(Function),
     );
+  });
+
+  it("replies at once with Comment now when no Pending review is open, and not when one is", async () => {
+    const reply = vi.mocked(replyToReviewThread);
+    const number = nextNumber();
+    await show(number, ready(rows.length, { threads: [threadAt("T1", 4)] }));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    const boxHere = threadBox("Why not a set?");
+    await fireEvent.click(replyButtonIn(boxHere)!);
+    await tick();
+    expect(screen.getByRole("button", { name: "Start a review" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Comment now" })).toBeTruthy();
+
+    await fireEvent.input(box()!, { target: { value: "Sent at once" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Comment now" }));
+    await vi.waitFor(() => expect(reply).toHaveBeenCalledTimes(1));
+    expect(reply).toHaveBeenCalledExactlyOnceWith(
+      {
+        repository: "python/cpython",
+        number,
+        thread: "T1",
+        body: "Sent at once",
+        revision: 1,
+        mode: { kind: "comment_now" },
+      },
+      expect.any(Function),
+    );
+
+    cleanup();
+    reply.mockClear();
+    await show(number, ready(rows.length, { threads: [threadAt("T1", 4)], pending_review: true }));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    await fireEvent.click(replyButtonIn(threadBox("Why not a set?"))!);
+    await tick();
+    expect(screen.getByRole("button", { name: "Add to review" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Comment now" })).toBeNull();
   });
 
   it("shows no Reply in a Read-only Repository, keeping saved Unsent reply text for Copy or Discard", async () => {

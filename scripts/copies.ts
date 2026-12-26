@@ -103,8 +103,23 @@ export const ALLOWED: readonly Allowed[] = [
   },
   {
     files: ["crates/core/src/session/tests/review_thread.rs", "crates/core/src/session/tests/submit.rs"],
-    tokens: [61, 65, 67, 97],
+    tokens: [65],
     why: "Restart tests for a thread write and a Submit drive the same stall and recovery, and each checks its own write kind's record and verdict (#732, #402); a direct Comment checks its requests as a reply checks its own (#1308).",
+  },
+  {
+    files: ["crates/core/src/session/tests/comment_now.rs", "crates/core/src/session/tests/submit.rs"],
+    tokens: [61, 64, 68, 76, 78, 80, 95, 97],
+    why: "A Comment now that submits its own Review and a direct Submit each seed a requested review, send once, and check the saved Review, its requests and the read that follows (#419, #1308); a lost Comment now and a lost Submit each read back by the Review GitHub confirms, and each refusal keeps its text the same way.",
+  },
+  {
+    files: ["crates/core/src/session/tests/comment_now.rs", "crates/core/src/session/tests/review_thread.rs"],
+    tokens: [60, 61, 62, 63, 64, 66, 67, 68, 71, 75, 86, 88, 93, 98, 103, 124, 157],
+    why: "A Comment now reply and a Pending review reply each seed the same submitted thread, draft the same reply and read back the same way (#419, #409); a stalled Comment now check and a stalled thread check each restart locked and resume without a second mutation (#419); a refused Comment now and a refused thread write each keep their text and write marks.",
+  },
+  {
+    files: ["crates/core/src/session/tests/comment_now.rs", "crates/core/src/session/tests/recovery.rs"],
+    tokens: [61],
+    why: "A Comment now read-back a store can't settle and a recovery check each check the Sending record the next try inherits (#419, #402).",
   },
   {
     files: ["crates/core/src/session/tests/discard.rs", "crates/core/src/session/tests/submit.rs"],
@@ -115,16 +130,6 @@ export const ALLOWED: readonly Allowed[] = [
     files: ["crates/core/src/session/tests/submit.rs", "crates/core/src/store/pull_request_content/tests.rs"],
     tokens: [65],
     why: "A saved submitted Review and a replayed direct Submit are each checked by the Conversation they leave: no Pending review, and its one submitted Review (#402, #1308).",
-  },
-  {
-    files: ["crates/core/src/session/tests/recovery.rs", "crates/core/src/session/tests/submit.rs"],
-    tokens: [61],
-    why: "A recovery check and a Submit check each let the next check run after the same refusal, and each checks what the stored check does next (#402).",
-  },
-  {
-    files: ["crates/core/src/session/tests/review_thread.rs", "crates/core/src/session/tests/submit.rs"],
-    tokens: [60],
-    why: "A thread write and a Submit each resume from the same stall, and each checks its own write kind's record (#732, #402).",
   },
   {
     files: ["ui/src/lib/state/hit-code.svelte.test.ts", "ui/src/lib/ui/PeekCode.test.ts"],

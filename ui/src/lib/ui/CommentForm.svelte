@@ -28,8 +28,10 @@
     submitDisabled,
     reason,
     actionLabel,
+    secondActionLabel,
     pendingHint,
     onsend,
+    onsecond,
     oncancel,
     oncleared,
     children,
@@ -53,8 +55,11 @@
     submitDisabled?: boolean | undefined;
     reason?: string | undefined;
     actionLabel: string;
+    /** A second send beside the first (#419), shown only outside the Read-only fallback. */
+    secondActionLabel?: string | undefined;
     pendingHint?: string | undefined;
     onsend: () => void;
+    onsecond?: (() => void) | undefined;
     oncancel?: (() => void) | undefined;
     oncleared?: (() => void) | undefined;
     children?: Snippet | undefined;
@@ -189,6 +194,11 @@
         {/if}
       {:else}
         <button type="submit" disabled={submitDisabled ?? view.cannotSend}>{actionLabel}</button>
+        {#if secondActionLabel !== undefined}
+          <button type="button" disabled={submitDisabled ?? view.cannotSend} onclick={() => onsecond?.()}
+            >{secondActionLabel}</button
+          >
+        {/if}
         {#if pendingHint !== undefined}
           <span class="aside">{pendingHint}</span>
         {/if}

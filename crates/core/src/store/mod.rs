@@ -894,6 +894,11 @@ impl Store {
                 ErrorKind::Conflict,
                 "Tsugiki no longer holds this draft comment. Reopen the PR to read it again.",
             )),
+            pull_request_content::ReviewWriteSaved::StaleFacts => Err(Error::new(
+                ErrorKind::Conflict,
+                "Tsugiki has a newer read of this PR than its Comment now answer. Open the PR again, \
+                 and send once it has settled.",
+            )),
         }
     }
 

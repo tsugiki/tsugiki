@@ -17,8 +17,8 @@ use crate::error::{Error, ErrorKind};
 use crate::facts::CommitSha;
 use crate::facts::issue_content::IssueContent;
 use crate::facts::pull_request_content::{
-    AcceptedReviewWrite, NewThreadTarget, PullRequestContent, ReviewId, Submission, ThreadAction,
-    ThreadId, ThreadState, Viewed, ViewedAction,
+    AcceptedReviewWrite, NewThreadTarget, PullRequestContent, ReviewId, ReviewRef, SendMode,
+    Submission, ThreadAction, ThreadId, ThreadState, Viewed, ViewedAction,
 };
 use crate::facts::pull_requests::{
     LatestReview, MergeObservation, NodeId, ReviewState, SubmitEvent, SubmitTarget,
@@ -797,6 +797,20 @@ fn until_connected(
 /// and latest reviews as GitHub named them beside it.
 type SubmitVerdict = (NodeId, ReviewState, Vec<Login>, Vec<LatestReview>);
 
+/// What a Comment now thread's read-back matches (#419), beside the sent time and body the check
+/// carries: the PR subject, the sending account and time, and the mapped target with its baseline.
+struct CommentNowThreadCheck<'a> {
+    revision: &'a UnsentRevision,
+    subject: &'a NodeId,
+    account: &'a Option<Login>,
+    since: &'a OffsetDateTime,
+    body: &'a str,
+    anchor: &'a NewThreadTarget,
+    target: &'a NewThreadTarget,
+    target_branch: Option<&'a str>,
+    baseline: Option<ReviewId>,
+}
+
 struct PendingWrite {
     item: Item,
     sent_at: OffsetDateTime,
@@ -899,6 +913,32 @@ enum ReadBack {
         draft: DraftId,
         review: NodeId,
         body: String,
+    },
+    /// A Comment now thread whose mutation may have reached GitHub (#419). The read-back matches the
+    /// mapped anchor in a submitted Review after `baseline`; the mutation goes out once.
+    CommentNowThread {
+        revision: UnsentRevision,
+        subject: NodeId,
+        account: Option<Login>,
+        since: OffsetDateTime,
+        body: String,
+        /// The composer key's target, which keeps the original anchor when #401 remaps the line.
+        anchor: NewThreadTarget,
+        /// The target sent to GitHub, whose coordinates read-back matches.
+        target: NewThreadTarget,
+        /// The PR's target branch when the write went out, for #401's returned-placement check.
+        target_branch: Option<String>,
+        /// The ID of the sending account's latest submitted Review when the write went out.
+        baseline: Option<ReviewId>,
+    },
+    /// A Comment now reply whose mutation may have reached GitHub (#419). The read-back matches the
+    /// thread alone, in whichever Review GitHub put it.
+    CommentNowReply {
+        revision: UnsentRevision,
+        account: Option<Login>,
+        since: OffsetDateTime,
+        body: String,
+        thread: ThreadId,
     },
 }
 
@@ -1040,6 +1080,38 @@ impl PendingWrite {
                 subject,
             } => self.check_draft_delete(active, (draft, review, subject)),
             ReadBack::Discard { review } => self.check_discard(active, review),
+            ReadBack::CommentNowThread {
+                revision,
+                subject,
+                account,
+                since,
+                body,
+                anchor,
+                target,
+                target_branch,
+                baseline,
+            } => self.check_comment_now_thread(
+                active,
+                CommentNowThreadCheck {
+                    revision,
+                    subject,
+                    account,
+                    since,
+                    body: body.as_str(),
+                    anchor,
+                    target,
+                    target_branch: target_branch.as_deref(),
+                    baseline: *baseline,
+                },
+            ),
+            ReadBack::CommentNowReply {
+                revision,
+                account,
+                since,
+                body,
+                thread,
+            } => self
+                .check_comment_now_reply(active, (revision, account, since, body.as_str(), thread)),
         }
     }
 
@@ -1301,6 +1373,221 @@ impl PendingWrite {
             );
             Ok(CheckOutcome::Done {
                 result,
+                follow_up: None,
+            })
+        } else {
+            let key = UnsentKey::reply(item.repository.clone(), item.number, thread.clone());
+            report_store_error(board, store.finish_unmatched_comment_check(key, *revision));
+            board.changed(&written_item(item));
+            Ok(CheckOutcome::Done {
+                result: Err(Error::new(ErrorKind::WriteRefused, "Not sent")),
+                follow_up: None,
+            })
+        }
+    }
+
+    /// Settles a recovered `CommentNowThread` write's read-back (#419): a thread found in a submitted
+    /// Review after the baseline confirms one Review as a direct Submit's read-back does, so the
+    /// thread stands under the Review `submitted_from_read` confirms and the PR facts settle with it.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "finding the thread, checking its returned placement, reading the PR back, and saving under its Review are one ordered settlement"
+    )]
+    fn check_comment_now_thread(
+        &self,
+        active: ActiveWrite<'_>,
+        expected: CommentNowThreadCheck<'_>,
+    ) -> Result<CheckOutcome, Error> {
+        let CommentNowThreadCheck {
+            revision,
+            subject,
+            account,
+            since,
+            body,
+            anchor,
+            target,
+            target_branch,
+            baseline,
+        } = expected;
+        let ThreadParts {
+            board,
+            store,
+            github,
+        } = active.parts;
+        let context = active.context;
+        let reader = active.reader;
+        let item = &self.item;
+        let found = github.asking(thread_request(item), || {
+            github.find_commented_review_thread(
+                subject,
+                ReviewThreadMatch {
+                    body,
+                    since: *since,
+                    account: account.as_ref(),
+                    target,
+                },
+                baseline,
+            )
+        });
+        let found = found?;
+        let Some((mut thread, review, head)) = found else {
+            let key = UnsentKey::new_thread(item.repository.clone(), item.number, anchor.clone());
+            report_store_error(board, store.finish_unmatched_comment_check(key, *revision));
+            board.changed(&written_item(item));
+            return Ok(CheckOutcome::Done {
+                result: Err(Error::new(ErrorKind::WriteRefused, "Not sent")),
+                follow_up: None,
+            });
+        };
+        let placement = context.refreshes.fetching.check_returned_review_thread(
+            item,
+            target,
+            target_branch,
+            &head,
+            &thread,
+            &store.handle(),
+            board.changes(),
+        );
+        thread.line_check = placement.line_check;
+        // The found Review's own read-back names the PR's current review requests and latest
+        // reviews, as a Submit read-back's verdict does (#402): the thread search named none, and
+        // empty ones would wipe a request someone made while the check waited. A Review GitHub no
+        // longer returns confirms nothing, so the check settles unmatched rather than saving it.
+        let found_review =
+            github.asking(submit_request(item), || github.read_back_review(&review.id))?;
+        let Some(back) = found_review.filter(|back| back.state != ReviewState::Pending) else {
+            let key = UnsentKey::new_thread(item.repository.clone(), item.number, anchor.clone());
+            report_store_error(board, store.finish_unmatched_comment_check(key, *revision));
+            board.changed(&written_item(item));
+            return Ok(CheckOutcome::Done {
+                result: Err(Error::new(ErrorKind::WriteRefused, "Not sent")),
+                follow_up: None,
+            });
+        };
+        let read_it = || github.pull_request_content(&item.repository, item.number);
+        let read = github.asking(submit_request(item), read_it)?;
+        let parts = (
+            &read,
+            reader,
+            item,
+            (back.review_requests, back.latest_reviews),
+        );
+        let confirmed = (review.id.clone(), review.state, account.as_ref());
+        let mut submitted = match submitted_from_read(parts, confirmed) {
+            Ok(submitted) => submitted,
+            Err(problem) if final_read_back(&problem) => {
+                let key =
+                    UnsentKey::new_thread(item.repository.clone(), item.number, anchor.clone());
+                report_store_error(board, store.finish_unmatched_comment_check(key, *revision));
+                board.changed(&written_item(item));
+                return Ok(CheckOutcome::Done {
+                    result: Err(problem),
+                    follow_up: None,
+                });
+            }
+            Err(problem) => return Err(problem),
+        };
+        // The thread the read-back found stands under the confirmed Review, at the head the PR read
+        // names, as a confirmed send's thread does (#419).
+        submitted.author = thread
+            .comments
+            .first()
+            .and_then(|comment| comment.comment.author.clone())
+            .or(submitted.author);
+        let accepted = AcceptedReviewWrite::Commented {
+            thread,
+            submitted: Box::new(submitted),
+        };
+        let place = UnsentPlace::NewThread {
+            number: item.number,
+            target: anchor.clone(),
+        };
+        let result = keep_review_write(
+            ThreadParts {
+                board,
+                store,
+                github,
+            },
+            context,
+            item,
+            (accepted, &place, *revision, self.sent_at),
+        );
+        if result.is_ok() {
+            context
+                .refreshes
+                .fetching
+                .fetch_pull_request(item.repository.clone(), item.number);
+            placement.start_pending_check();
+        }
+        Ok(CheckOutcome::Done {
+            result,
+            follow_up: None,
+        })
+    }
+
+    /// Settles a recovered `CommentNowReply` write's read-back (#419): a reply found in the thread,
+    /// in whichever Review, saves as the send's own answer would; one found in a Pending review
+    /// still saved, and the caller says where it went.
+    fn check_comment_now_reply(
+        &self,
+        active: ActiveWrite<'_>,
+        (revision, account, since, body, thread): (
+            &UnsentRevision,
+            &Option<Login>,
+            &OffsetDateTime,
+            &str,
+            &ThreadId,
+        ),
+    ) -> Result<CheckOutcome, Error> {
+        let ThreadParts {
+            board,
+            store,
+            github,
+        } = active.parts;
+        let context = active.context;
+        let item = &self.item;
+        let found = github.asking(thread_request(item), || {
+            github.find_posted_review_reply(
+                thread,
+                ReviewReplyMatch {
+                    body,
+                    since: *since,
+                    account: account.as_ref(),
+                    review: None,
+                },
+            )
+        });
+        let found = found?;
+        if let Some(accepted) = found {
+            let into_pending = matches!(
+                &accepted,
+                AcceptedReviewWrite::Reply {
+                    review: ReviewRef {
+                        state: ReviewState::Pending,
+                        ..
+                    },
+                    ..
+                }
+            );
+            let place = UnsentPlace::Reply {
+                number: item.number,
+                thread: thread.clone(),
+            };
+            let result = keep_review_write(
+                ThreadParts {
+                    board,
+                    store,
+                    github,
+                },
+                context,
+                item,
+                (accepted, &place, *revision, self.sent_at),
+            );
+            Ok(CheckOutcome::Done {
+                result: match result {
+                    Ok(()) if into_pending => Err(reply_went_into_pending()),
+                    other => other,
+                },
                 follow_up: None,
             })
         } else {
@@ -2013,6 +2300,46 @@ fn restored_write(
             },
         )),
         (
+            PendingWriteTarget::CommentNowThread {
+                target,
+                target_branch,
+                baseline,
+            },
+            UnsentPlace::NewThread {
+                number,
+                target: anchor,
+            },
+        ) => Some((
+            *number,
+            ReadBack::CommentNowThread {
+                revision: check.revision,
+                subject: check.subject.clone(),
+                account: check.account.clone(),
+                since: check.since,
+                body: check.body.clone(),
+                anchor: anchor.clone(),
+                target: target.clone(),
+                target_branch: target_branch.clone(),
+                baseline: *baseline,
+            },
+        )),
+        (
+            PendingWriteTarget::CommentNowReply { thread },
+            UnsentPlace::Reply {
+                number,
+                thread: place_thread,
+            },
+        ) if thread == place_thread => Some((
+            *number,
+            ReadBack::CommentNowReply {
+                revision: check.revision,
+                account: check.account.clone(),
+                since: check.since,
+                body: check.body.clone(),
+                thread: thread.clone(),
+            },
+        )),
+        (
             PendingWriteTarget::DraftDelete { review },
             UnsentPlace::DraftDelete { number, draft },
         ) => Some((
@@ -2120,7 +2447,9 @@ impl ReadBackQueue {
                 )
                 | (
                     ReadBack::NewThread { .. }
+                    | ReadBack::CommentNowThread { .. }
                     | ReadBack::Reply { .. }
+                    | ReadBack::CommentNowReply { .. }
                     | ReadBack::DraftDelete { .. }
                     | ReadBack::DraftEdit { .. },
                     WriteAction::Submit { .. } | WriteAction::Discard { .. },
@@ -2145,9 +2474,26 @@ impl ReadBackQueue {
                     },
                     WriteAction::Reply { thread: asked, .. }
                     | WriteAction::Thread { thread: asked, .. },
+                )
+                | (
+                    ReadBack::CommentNowReply {
+                        thread: pending, ..
+                    },
+                    WriteAction::Reply { thread: asked, .. }
+                    | WriteAction::Thread { thread: asked, .. },
                 ) => check.item.is(&ask.item) && pending == asked,
                 (
                     ReadBack::NewThread {
+                        anchor,
+                        target: pending,
+                        ..
+                    },
+                    WriteAction::NewThread {
+                        prepared: asked, ..
+                    },
+                )
+                | (
+                    ReadBack::CommentNowThread {
                         anchor,
                         target: pending,
                         ..
@@ -2659,6 +3005,15 @@ fn keep_review_write(
     Ok(())
 }
 
+/// The error a Comment now reply that GitHub put into a Pending review opened meanwhile reports
+/// (#419): the reply is saved there, and the review stands for the user to submit or discard.
+fn reply_went_into_pending() -> Error {
+    Error::new(
+        ErrorKind::Conflict,
+        "Your reply went into your Pending review. Submit it from the review bar when you're ready.",
+    )
+}
+
 /// The conflict for a confirmed read-back with no stored PR facts to save through (#402).
 fn missing_pr_facts() -> Error {
     let message = "Tsugiki no longer holds this PR. Open the PR again to read it.";
@@ -2950,6 +3305,339 @@ fn accept_new_thread(
     saved.map(|()| None)
 }
 
+/// The baseline a Comment now thread records for its read-back (#419): the sending account's latest
+/// submitted Review, from a stored read that shows no Pending review and no kept draft. A stored
+/// Pending review refreshing the composer to Add to review is what stops the send, so no mutation
+/// goes out under a Pending review the user now has. When the account had no submitted Review then,
+/// the baseline is the newest Review of any author in the read (nothing, when it holds none), so
+/// the read-back requires a Review newer than everything known at send time in every case: a
+/// same-author comment posted on github.com seconds earlier, at or after the send's `since`, must
+/// not confirm a send that never landed.
+fn comment_now_baseline(
+    board: &mut StatusBoard,
+    (reader, item, account): (&StoreReader, &Item, Option<&Login>),
+) -> Result<Option<ReviewId>, Error> {
+    let number = item.number;
+    let read = move |snapshot: &Snapshot<'_>| snapshot.pull_request_content(number);
+    let content = reader.read_snapshot(&item.repository, read)?;
+    let Some(content) = content else {
+        return Err(Error::new(
+            ErrorKind::Conflict,
+            "Tsugiki hasn't read this PR's Pending review from GitHub yet. Open the PR \
+             again, and send once it has.",
+        ));
+    };
+    if content.pending_review_id.is_some() {
+        board.changed(&written_item(item));
+        return Err(Error::new(
+            ErrorKind::Conflict,
+            "You now have a Pending review on GitHub. Add this comment to that review.",
+        ));
+    }
+    match direct_baseline(&content, account) {
+        DirectBaseline::Known(Some(baseline)) if !pending_draft_kept(&content) => {
+            Ok(Some(baseline))
+        }
+        DirectBaseline::Known(None) if !pending_draft_kept(&content) => {
+            let newest = content
+                .reviews
+                .iter()
+                .rev()
+                .find_map(|review| review.id)
+                .unwrap_or(ReviewId::new(0));
+            Ok(Some(newest))
+        }
+        DirectBaseline::Known(_) | DirectBaseline::Unknown => Err(Error::new(
+            ErrorKind::Conflict,
+            "Tsugiki hasn't read this PR's Pending review from GitHub yet. Open the \
+             PR again, and send once it has.",
+        )),
+    }
+}
+
+/// Sends a Comment now thread (#419): the pending-review gate, the sending record, the one mutation,
+/// and settling its outcome are one send. The commit the mapped target counts in goes as `commitOID`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the pending-review gate, the sending record, the send, and settling its outcome are one send in order"
+)]
+fn send_comment_now_thread(
+    ThreadParts {
+        board,
+        store,
+        github,
+    }: ThreadParts<'_>,
+    context: &WriteContext<'_>,
+    reader: &StoreReader,
+    (item, prepared, body, revision, sent_at): (
+        &Item,
+        &crate::fetching::PreparedNewThread,
+        String,
+        UnsentRevision,
+        OffsetDateTime,
+    ),
+) -> Result<Option<ReadBack>, Error> {
+    let target = prepared.target.clone();
+    let commit_oid = match &target {
+        NewThreadTarget::Line { head, .. } => head.clone(),
+        NewThreadTarget::File { .. } => {
+            return Err(Error::new(
+                ErrorKind::QueryRefused,
+                "A whole-file comment needs a Pending review.",
+            ));
+        }
+    };
+    let account = sending_account(board, store);
+    let baseline = comment_now_baseline(board, (reader, item, account.as_ref()))?;
+    let github_sent_at = github.clock().at(sent_at);
+    let anchor = prepared.anchor.clone();
+    let target_branch = prepared.target_branch.clone();
+    let key = UnsentKey::new_thread(item.repository.clone(), item.number, anchor.clone());
+    let body_for_sending = body.clone();
+    let mut env = write::WriteEnv {
+        github,
+        settings: &context.refreshes.settings,
+        store,
+        reader,
+        board,
+    };
+    let before_send = |subject: &NodeId, began: OffsetDateTime| {
+        context
+            .refreshes
+            .fetching
+            .check_review_thread_head(item, &target)?;
+        let sending = PendingCommentCheck {
+            key: key.clone(),
+            revision,
+            subject: subject.clone(),
+            account: account.clone(),
+            since: whole_second_since(began, github_sent_at),
+            sent_at,
+            body: body_for_sending.clone(),
+            close: None,
+            target: PendingWriteTarget::CommentNowThread {
+                target: target.clone(),
+                target_branch: target_branch.clone(),
+                baseline,
+            },
+        };
+        store.save_pending_comment_check(&sending)
+    };
+    let on_refused = |board: &mut StatusBoard, _: &Error| {
+        report_store_error(board, store.clear_sending_comment(key.clone(), revision));
+    };
+    match write::post_comment_now_thread(
+        &mut env,
+        (item, &commit_oid, &target, &body),
+        before_send,
+        on_refused,
+    ) {
+        Ok(accepted) => accept_comment_now_thread(
+            ThreadParts {
+                board: env.board,
+                store,
+                github,
+            },
+            context,
+            item,
+            (
+                accepted,
+                anchor,
+                &target,
+                target_branch.as_deref(),
+                revision,
+                sent_at,
+            ),
+        ),
+        Err(write::SendFailure::Unconfirmed { subject, began }) => {
+            env.board.changed(&written_item(item));
+            Ok(Some(ReadBack::CommentNowThread {
+                revision,
+                subject,
+                account,
+                since: whole_second_since(began, github_sent_at),
+                body,
+                anchor: prepared.anchor.clone(),
+                target,
+                target_branch,
+                baseline,
+            }))
+        }
+        Err(write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem)) => {
+            Err(problem)
+        }
+    }
+}
+
+/// Saves a Comment now thread GitHub accepted, checking its returned placement first and starting the
+/// pending check once saved, and queues one read of the PR so the thread takes its real ID (#419).
+fn accept_comment_now_thread(
+    parts: ThreadParts<'_>,
+    context: &WriteContext<'_>,
+    item: &Item,
+    (mut accepted, anchor, target, target_branch, revision, sent_at): (
+        AcceptedReviewWrite,
+        NewThreadTarget,
+        &NewThreadTarget,
+        Option<&str>,
+        UnsentRevision,
+        OffsetDateTime,
+    ),
+) -> Result<Option<ReadBack>, Error> {
+    let ThreadParts {
+        board,
+        store,
+        github,
+    } = parts;
+    let mut pending_check = None;
+    if let AcceptedReviewWrite::Commented { thread, submitted } = &mut accepted
+        && let Some(head) = &submitted.facts.head
+    {
+        let placement = context.refreshes.fetching.check_returned_review_thread(
+            item,
+            target,
+            target_branch,
+            head,
+            thread,
+            &store.handle(),
+            board.changes(),
+        );
+        thread.line_check = placement.line_check;
+        pending_check = Some(placement);
+    }
+    let place = UnsentPlace::NewThread {
+        number: item.number,
+        target: anchor,
+    };
+    let saved = keep_review_write(
+        ThreadParts {
+            board,
+            store,
+            github,
+        },
+        context,
+        item,
+        (accepted, &place, revision, sent_at),
+    );
+    if saved.is_ok() {
+        context
+            .refreshes
+            .fetching
+            .fetch_pull_request(item.repository.clone(), item.number);
+        if let Some(placement) = pending_check {
+            placement.start_pending_check();
+        }
+    }
+    saved.map(|()| None)
+}
+
+/// Sends a Comment now reply (#419): the thread check, the sending record, the reply with no review
+/// named, and settling its outcome are one send. A reply GitHub puts into a Pending review opened
+/// meanwhile saves there, and the caller says where it went, leaving the review to submit.
+#[expect(
+    clippy::too_many_lines,
+    reason = "checking the thread is held, committing the sending record, posting the reply, and settling its outcome are one send in order"
+)]
+fn send_comment_now_reply(
+    ThreadParts {
+        board,
+        store,
+        github,
+    }: ThreadParts<'_>,
+    context: &WriteContext<'_>,
+    reader: &StoreReader,
+    (item, thread, body, revision, sent_at): (
+        &Item,
+        ThreadId,
+        String,
+        UnsentRevision,
+        OffsetDateTime,
+    ),
+) -> Result<Option<ReadBack>, Error> {
+    let account = sending_account(board, store);
+    let github_sent_at = github.clock().at(sent_at);
+    let key = UnsentKey::reply(item.repository.clone(), item.number, thread.clone());
+    let body_for_sending = body.clone();
+    let thread_for_sending = thread.clone();
+    let mut env = write::WriteEnv {
+        github,
+        settings: &context.refreshes.settings,
+        store,
+        reader,
+        board,
+    };
+    let _ = write::thread_state(reader, item, &thread)?;
+    let before_send = |subject: &NodeId, began: OffsetDateTime| {
+        let sending = PendingCommentCheck {
+            key: key.clone(),
+            revision,
+            subject: subject.clone(),
+            account: account.clone(),
+            since: whole_second_since(began, github_sent_at),
+            sent_at,
+            body: body_for_sending.clone(),
+            close: None,
+            target: PendingWriteTarget::CommentNowReply {
+                thread: thread_for_sending.clone(),
+            },
+        };
+        store.save_pending_comment_check(&sending)
+    };
+    let on_refused = |board: &mut StatusBoard, _: &Error| {
+        report_store_error(board, store.clear_sending_comment(key.clone(), revision));
+    };
+    match write::post_review_reply(
+        &mut env,
+        (item, None, &thread, &body),
+        before_send,
+        on_refused,
+    ) {
+        Ok(accepted) => {
+            let into_pending = matches!(
+                &accepted,
+                AcceptedReviewWrite::Reply {
+                    review: ReviewRef {
+                        state: ReviewState::Pending,
+                        ..
+                    },
+                    ..
+                }
+            );
+            let place = UnsentPlace::Reply {
+                number: item.number,
+                thread,
+            };
+            let saved = keep_review_write(
+                ThreadParts {
+                    board: env.board,
+                    store,
+                    github,
+                },
+                context,
+                item,
+                (accepted, &place, revision, sent_at),
+            );
+            match saved {
+                Ok(()) if into_pending => Err(reply_went_into_pending()),
+                other => other.map(|()| None),
+            }
+        }
+        Err(write::SendFailure::Unconfirmed { subject: _, began }) => {
+            env.board.changed(&written_item(item));
+            Ok(Some(ReadBack::CommentNowReply {
+                revision,
+                account,
+                since: whole_second_since(began, github_sent_at),
+                body,
+                thread,
+            }))
+        }
+        Err(write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem)) => {
+            Err(problem)
+        }
+    }
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "checking the thread is held, finding or starting its Pending review, committing the sending record, and settling the send are one send in order"
@@ -3013,7 +3701,7 @@ fn send_review_reply(
     };
     match write::post_review_reply(
         &mut env,
-        (item, &review, &thread, &body),
+        (item, Some(&review), &thread, &body),
         before_send,
         on_refused,
     ) {
@@ -4134,30 +4822,56 @@ fn send_write(
             prepared,
             body,
             revision,
-        } => send_new_thread(
-            ThreadParts {
-                board,
-                store,
-                github,
-            },
-            &context,
-            reader,
-            (&item, &prepared, body, revision, sent_at),
-        ),
+            mode,
+        } => match mode {
+            SendMode::PendingReview => send_new_thread(
+                ThreadParts {
+                    board,
+                    store,
+                    github,
+                },
+                &context,
+                reader,
+                (&item, &prepared, body, revision, sent_at),
+            ),
+            SendMode::CommentNow => send_comment_now_thread(
+                ThreadParts {
+                    board,
+                    store,
+                    github,
+                },
+                &context,
+                reader,
+                (&item, &prepared, body, revision, sent_at),
+            ),
+        },
         WriteAction::Reply {
             thread,
             body,
             revision,
-        } => send_review_reply(
-            ThreadParts {
-                board,
-                store,
-                github,
-            },
-            &context,
-            reader,
-            (&item, thread, body, revision, sent_at),
-        ),
+            mode,
+        } => match mode {
+            SendMode::PendingReview => send_review_reply(
+                ThreadParts {
+                    board,
+                    store,
+                    github,
+                },
+                &context,
+                reader,
+                (&item, thread, body, revision, sent_at),
+            ),
+            SendMode::CommentNow => send_comment_now_reply(
+                ThreadParts {
+                    board,
+                    store,
+                    github,
+                },
+                &context,
+                reader,
+                (&item, thread, body, revision, sent_at),
+            ),
+        },
         WriteAction::Submit {
             target,
             event,

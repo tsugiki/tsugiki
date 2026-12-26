@@ -458,6 +458,10 @@ const DOCUMENTED: &[(&str, &[Action])] = &[
         &[Action::ScrollDiffUp, Action::ScrollDiffDown],
     ),
     ("Send comment", &[Action::SendComment]),
+    (
+        "Send comment now, without a Pending review",
+        &[Action::SendCommentNow],
+    ),
     ("Open in editor", &[Action::OpenInEditor]),
     ("Local mark", &[Action::LocalMark]),
     ("Pin or unpin", &[Action::Pin]),

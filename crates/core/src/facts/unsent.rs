@@ -225,6 +225,21 @@ pub enum PendingWriteTarget {
     DraftDelete {
         review: NodeId,
     },
+    /// A line or range sent at once as its own submitted Review (#419). `baseline` is the newest
+    /// Review then on record, the sending account's own when they had one, so an older matching
+    /// comment, or one posted on github.com while the send was out, can't confirm the read-back.
+    CommentNowThread {
+        target: NewThreadTarget,
+        #[serde(default)]
+        target_branch: Option<String>,
+        baseline: Option<ReviewId>,
+    },
+    /// A reply sent with no review named (#419). The read-back matches the thread alone, as a
+    /// record saved before #409 recorded its review does; a match in a Pending review the
+    /// reply joined meanwhile still confirms, and the caller says where it went.
+    CommentNowReply {
+        thread: ThreadId,
+    },
 }
 
 /// A comment committed as Sending before transport, or waiting for #396 read-back across restarts

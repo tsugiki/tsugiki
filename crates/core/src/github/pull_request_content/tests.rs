@@ -11,7 +11,8 @@ use crate::facts::pull_request_content::{
 use crate::github::replay::Replayer;
 use crate::github::testing::{
     RATE_LIMIT, Scripted, WrittenThread, answer, files_page, github, page_info, pr_content,
-    pull_request_answer, read_back_threads_page, written_comment, written_thread,
+    pr_node, pull_request_answer, read_back_threads_page, stamp_line_comment, written_comment,
+    written_thread,
 };
 use crate::github::{Reply, Unreachable};
 use crate::login::Login;
@@ -1633,7 +1634,7 @@ fn scripted_review_reply_fixtures_replay_as_submitted_and_pending() {
     use tsugiki_token::NodeId;
 
     let write = crate::github::Write::AddPullRequestReviewThreadReply {
-        review: NodeId::new("PRR_1".to_owned()),
+        review: Some(NodeId::new("PRR_1".to_owned())),
         thread: NodeId::new("PRRT_1".to_owned()),
         body: "Thanks".to_owned(),
     };
@@ -1682,7 +1683,7 @@ fn scripted_null_review_write_fixtures_are_refused() {
     assert_eq!(problem.message, "GitHub returned no review thread.");
 
     let reply = crate::github::Write::AddPullRequestReviewThreadReply {
-        review: NodeId::new("PRR_1".to_owned()),
+        review: Some(NodeId::new("PRR_1".to_owned())),
         thread: NodeId::new("PRRT_1".to_owned()),
         body: "Thanks".to_owned(),
     };
@@ -1695,6 +1696,378 @@ fn scripted_null_review_write_fixtures_are_refused() {
     let problem = answer.accepted(ThreadId::new("PRRT_1")).unwrap_err();
     assert_eq!(problem.kind, ErrorKind::QueryRefused);
     assert_eq!(problem.message, "GitHub returned no review comment.");
+}
+
+#[test]
+fn scripted_comment_now_fixture_replays_as_a_commented_thread() {
+    use tsugiki_token::{NodeId, ReviewLine};
+
+    let write = crate::github::Write::CommentNowPullRequestReview {
+        pull_request: NodeId::new("PR_1".to_owned()),
+        commit_oid: "8ca3cddf0d72a1dd64ae9978ab6bad133f24695d".to_owned(),
+        path: "test-fixture.txt".to_owned(),
+        start: None,
+        end: ReviewLine {
+            side: tsugiki_token::DiffSide::Right,
+            line: 1,
+        },
+        body: "Fixture comment now, single line.".to_owned(),
+    };
+    let fragments = commented_review_fragments();
+    let selection = Selection {
+        payload: COMMENTED_REVIEW_PAYLOAD,
+        fragments: &fragments,
+    };
+    let data = replay_review_write("comment-now", &write, selection);
+    let answer: CommentNowAnswer = serde_json::from_value(data).unwrap();
+    let target = NewThreadTarget::Line {
+        path: "test-fixture.txt".to_owned(),
+        side: Side::Right,
+        line: 1,
+        start: None,
+        head: CommitSha::parse("8ca3cddf0d72a1dd64ae9978ab6bad133f24695d").unwrap(),
+    };
+    // The recording names the fixture PR as it scrubbed it: number 1173 under its stand-in owner.
+    let repository = RepositoryName::parse("user-3/tsugiki").unwrap();
+    let AcceptedReviewWrite::Commented { thread, submitted } = answer
+        .commented((
+            &target,
+            "Fixture comment now, single line.",
+            &repository,
+            1173,
+        ))
+        .unwrap()
+    else {
+        panic!("should be a commented thread");
+    };
+    assert_eq!(thread.path, "test-fixture.txt");
+    assert_eq!(thread.comments.len(), 1);
+    assert_eq!(thread.comments[0].body, "Fixture comment now, single line.");
+    assert_eq!(submitted.state, ReviewState::Commented);
+}
+
+/// A Comment now answer as `commented` reads it, with the comment's and Review's fields open to change.
+fn commented_answer_data(comment: Value, review_changes: &Value) -> Value {
+    let mut review = json!({
+        "id": "PRR_new",
+        "fullDatabaseId": "78",
+        "state": "COMMENTED",
+        "submittedAt": "2026-11-04T10:00:00Z",
+        "comments": { "nodes": [comment] },
+        "pullRequest": pr_node(1173, &json!({
+            "__typename": "PullRequest",
+            "repository": {
+                "nameWithOwner": "tsugiki/tsugiki",
+                "defaultBranchRef": { "name": "main" },
+            },
+        })),
+    });
+    for (key, value) in review_changes.as_object().unwrap() {
+        review[key] = value.clone();
+    }
+    json!({ "addPullRequestReview": { "pullRequestReview": review } })
+}
+
+fn commented_data_comment() -> Value {
+    let comment = read_back_comment(
+        "91",
+        "Looks good",
+        "octocat",
+        "2026-11-04T10:00:05Z",
+        "COMMENTED",
+    );
+    let mut comment = stamp_line_comment(comment, "Looks good", "test-fixture.txt", 1);
+    comment["pullRequestReview"] =
+        json!({ "id": "PRR_new", "fullDatabaseId": "78", "state": "COMMENTED" });
+    comment
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "each refusal case is one branch of the confirmation, checked in sequence"
+)]
+#[test]
+fn a_comment_now_answer_confirms_only_a_commented_review_of_the_named_pr() {
+    let target = NewThreadTarget::Line {
+        path: "test-fixture.txt".to_owned(),
+        side: Side::Right,
+        line: 1,
+        start: None,
+        head: CommitSha::parse("8ca3cddf0d72a1dd64ae9978ab6bad133f24695d").unwrap(),
+    };
+    let repository = RepositoryName::parse("tsugiki/tsugiki").unwrap();
+    let asked = |data: Value| {
+        let answer: CommentNowAnswer = serde_json::from_value(data).unwrap();
+        answer.commented((&target, "Looks good", &repository, 1173))
+    };
+    let good = || commented_answer_data(commented_data_comment(), &json!({}));
+
+    // A Review still Pending, or one GitHub names no PR for, confirms nothing.
+    assert!(
+        asked(commented_answer_data(
+            commented_data_comment(),
+            &json!({ "state": "PENDING" })
+        ))
+        .is_err()
+    );
+    assert!(
+        asked(commented_answer_data(
+            commented_data_comment(),
+            &json!({ "pullRequest": Value::Null })
+        ))
+        .is_err()
+    );
+    // Another PR's Review, or another Repository's, is not this send's.
+    let mut wrong_number = good();
+    wrong_number["addPullRequestReview"]["pullRequestReview"]["pullRequest"]["number"] = json!(8);
+    assert!(asked(wrong_number).is_err());
+    let mut wrong_repository = good();
+    wrong_repository["addPullRequestReview"]["pullRequestReview"]["pullRequest"]["repository"] =
+        json!({ "nameWithOwner": "someone-else/tsugiki" });
+    assert!(asked(wrong_repository).is_err());
+    // A whole-file send confirms nothing this way, whatever the answer says.
+    let file = NewThreadTarget::File {
+        path: "test-fixture.txt".to_owned(),
+    };
+    let answer: CommentNowAnswer = serde_json::from_value(good()).unwrap();
+    assert!(
+        answer
+            .commented((&file, "Looks good", &repository, 1173))
+            .is_err()
+    );
+    // A comment at another line than the send's confirms nothing, however else it matches.
+    let mut wrong_line = commented_data_comment();
+    wrong_line["line"] = json!(2);
+    wrong_line["originalLine"] = json!(2);
+    assert!(asked(commented_answer_data(wrong_line, &json!({}))).is_err());
+    // A range whose start only its original line names still confirms: GitHub answers a moved
+    // range with the start it moved from.
+    let range_target = NewThreadTarget::Line {
+        path: "test-fixture.txt".to_owned(),
+        side: Side::Right,
+        line: 1,
+        start: Some(NewThreadStart {
+            side: Side::Left,
+            line: 1,
+        }),
+        head: CommitSha::parse("8ca3cddf0d72a1dd64ae9978ab6bad133f24695d").unwrap(),
+    };
+    let mut moved_start = commented_data_comment();
+    moved_start["originalStartLine"] = json!(1);
+    let answer: CommentNowAnswer =
+        serde_json::from_value(commented_answer_data(moved_start, &json!({}))).unwrap();
+    assert!(
+        answer
+            .commented((&range_target, "Looks good", &repository, 1173))
+            .is_ok()
+    );
+}
+
+#[test]
+fn a_comment_now_answer_needs_the_comment_in_its_own_review() {
+    let target = NewThreadTarget::Line {
+        path: "test-fixture.txt".to_owned(),
+        side: Side::Right,
+        line: 1,
+        start: None,
+        head: CommitSha::parse("8ca3cddf0d72a1dd64ae9978ab6bad133f24695d").unwrap(),
+    };
+    let repository = RepositoryName::parse("tsugiki/tsugiki").unwrap();
+    let asked = |data: Value| {
+        let answer: CommentNowAnswer = serde_json::from_value(data).unwrap();
+        answer.commented((&target, "Looks good", &repository, 1173))
+    };
+
+    // A comment in another Reviewmatched the body and place but starts no thread here.
+    let mut other_review = commented_data_comment();
+    other_review["pullRequestReview"]["id"] = json!("PRR_elsewhere");
+    assert!(asked(commented_answer_data(other_review, &json!({}))).is_err());
+    // Without the comment's database ID no thread can stand under a key of its own.
+    let mut no_id = commented_data_comment();
+    no_id["fullDatabaseId"] = Value::Null;
+    assert!(asked(commented_answer_data(no_id, &json!({}))).is_err());
+    // A minimized comment opens hidden, as a read gives it.
+    let mut minimized = commented_data_comment();
+    minimized["isMinimized"] = json!(true);
+    minimized["minimizedReason"] = json!("OFF_TOPIC");
+    let AcceptedReviewWrite::Commented { thread, .. } =
+        asked(commented_answer_data(minimized, &json!({}))).unwrap()
+    else {
+        panic!("should be a commented thread");
+    };
+    assert_eq!(
+        thread.opening,
+        Opening::Hidden {
+            reason: HiddenReason::OffTopic
+        }
+    );
+    // A whole-file subject starts no thread here, whatever Review the comment sits in: the
+    // `threads` input has no such subject, so a send could never have made one.
+    let mut file_comment = commented_data_comment();
+    file_comment["subjectType"] = json!("FILE");
+    let wire: CommentNowCommentWire = serde_json::from_value(file_comment).unwrap();
+    assert!(
+        wire.thread(&NodeId::new("PRR_new".to_owned()), Side::Right)
+            .is_none()
+    );
+}
+
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "each candidate case is one branch of the search, checked in sequence"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
+#[test]
+fn read_back_commented_thread_skips_incomplete_and_older_candidates() {
+    let target = NewThreadTarget::Line {
+        path: "Lib/ast.py".to_owned(),
+        side: Side::Right,
+        line: 12,
+        start: None,
+        head: CommitSha::parse(READ_BACK_HEAD).unwrap(),
+    };
+    let account = Login::new("octocat");
+    let since = moment("2026-11-04T10:00:00Z");
+    let found = |script: Scripted, baseline: Option<ReviewId>| {
+        github(script).find_commented_review_thread(
+            &NodeId::new("PR_42".to_owned()),
+            ReviewThreadMatch {
+                body: "Looks good",
+                since,
+                account: Some(&account),
+                target: &target,
+            },
+            baseline,
+        )
+    };
+    let candidate = |review_database: Option<&str>| {
+        let mut comment = read_back_comment(
+            "71",
+            "Looks good",
+            "octocat",
+            "2026-11-04T10:00:05Z",
+            "COMMENTED",
+        );
+        comment["pullRequestReview"]["fullDatabaseId"] =
+            review_database.map_or(Value::Null, |id| json!(id));
+        read_back_thread("PRRT_new", comment)
+    };
+
+    // A candidate whose Review names no database ID never confirms against a baseline.
+    let no_database = Scripted::new(vec![read_back_threads_page(&[candidate(None)], None)]).0;
+    assert!(
+        found(no_database, Some(ReviewId::new(77)))
+            .unwrap()
+            .is_none()
+    );
+    // With no baseline kept, the same candidate confirms on body, author, anchor and time alone.
+    let no_baseline = Scripted::new(vec![read_back_threads_page(&[candidate(None)], None)]).0;
+    let (thread, review, _head) = found(no_baseline, None).unwrap().unwrap();
+    assert_eq!(thread.id, ThreadId::new("PRRT_new"));
+    assert_eq!(review.id.as_str(), "PRR_9");
+    // A Review at or before the baseline doesn't confirm, however new the comment is.
+    let baseline_review =
+        Scripted::new(vec![read_back_threads_page(&[candidate(Some("77"))], None)]).0;
+    assert!(
+        found(baseline_review, Some(ReviewId::new(77)))
+            .unwrap()
+            .is_none()
+    );
+    // A thread with no comments yet is skipped, and one whose first comment predates the send
+    // ends the search: nothing older can be this send's either.
+    let mut empty = candidate(Some("78"));
+    empty["comments"] = json!({ "totalCount": 0, "nodes": [] });
+    let empty_page = Scripted::new(vec![read_back_threads_page(&[empty], None)]).0;
+    assert!(
+        found(empty_page, Some(ReviewId::new(77)))
+            .unwrap()
+            .is_none()
+    );
+    let mut older_comment = read_back_comment(
+        "70",
+        "Looks good",
+        "octocat",
+        "2026-11-04T09:00:00Z",
+        "COMMENTED",
+    );
+    older_comment["pullRequestReview"]["fullDatabaseId"] = json!("78");
+    let older_page = Scripted::new(vec![read_back_threads_page(
+        &[read_back_thread("PRRT_old", older_comment)],
+        None,
+    )])
+    .0;
+    assert!(
+        found(older_page, Some(ReviewId::new(77)))
+            .unwrap()
+            .is_none()
+    );
+    // A matching thread whose Review names no state, or whose PR names no head, is skipped,
+    // not an error: a later thread may still be this send's.
+    let mut no_state = candidate(Some("78"));
+    no_state["comments"]["nodes"][0]["pullRequestReview"]["state"] = Value::Null;
+    let no_state_page = Scripted::new(vec![read_back_threads_page(&[no_state], None)]).0;
+    assert!(
+        found(no_state_page, Some(ReviewId::new(77)))
+            .unwrap()
+            .is_none()
+    );
+    let mut no_head = candidate(Some("78"));
+    no_head["pullRequest"]["headRefOid"] = json!("not-a-sha");
+    let no_head_page = Scripted::new(vec![read_back_threads_page(&[no_head], None)]).0;
+    assert!(
+        found(no_head_page, Some(ReviewId::new(77)))
+            .unwrap()
+            .is_none()
+    );
+    // A matching comment in no Review at all cannot be placed, so it is skipped too.
+    let mut no_review = candidate(Some("78"));
+    no_review["comments"]["nodes"][0]["pullRequestReview"] = Value::Null;
+    let no_review_page = Scripted::new(vec![read_back_threads_page(&[no_review], None)]).0;
+    assert!(
+        found(no_review_page, Some(ReviewId::new(77)))
+            .unwrap()
+            .is_none()
+    );
+    // GitHub no longer returning the PR is an error, not a miss.
+    for node in [json!({ "__typename": "Issue" }), Value::Null] {
+        let problem = found(answered_node(node), None).unwrap_err();
+        assert_eq!(problem.kind, ErrorKind::NotFound);
+    }
+    // A first page with no match pages back once, and the search ends there when it has no page.
+    let mut other_body = candidate(Some("78"));
+    other_body["comments"]["nodes"][0]["body"] = json!("Another note");
+    let paged = Scripted::new(vec![
+        read_back_threads_page(&[other_body], Some("older")),
+        read_back_threads_page(&[], None),
+    ])
+    .0;
+    assert!(found(paged, None).unwrap().is_none());
+    // A candidate in a Pending review is a draft, not this send's submitted Review: skipped,
+    // however new.
+    let mut pending = candidate(Some("78"));
+    pending["comments"]["nodes"][0]["pullRequestReview"]["state"] = json!("PENDING");
+    let pending_page = Scripted::new(vec![read_back_threads_page(&[pending], None)]).0;
+    assert!(
+        found(pending_page, Some(ReviewId::new(77)))
+            .unwrap()
+            .is_none()
+    );
+    // A page that offers no earlier cursor, or the cursor just used, ends the search in error
+    // rather than looping on it.
+    let stuck = Scripted::new(vec![
+        read_back_threads_page(&[], Some("same")),
+        read_back_threads_page(&[], Some("same")),
+    ])
+    .0;
+    let problem = found(stuck, None).unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::QueryRefused);
+    assert_eq!(
+        problem.message,
+        "GitHub returned no earlier review thread page."
+    );
 }
 
 const READ_BACK_HEAD: &str = "2222222222222222222222222222222222222222";

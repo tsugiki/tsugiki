@@ -76,6 +76,22 @@ pub(crate) const ADDED_REVIEW_REPLY: Selection<'static> = Selection {
     fragments: WRITTEN_COMMENT_FRAGMENT,
 };
 
+/// The payload of a mutation that adds a Review and submits it as `COMMENT` with one thread
+/// (#419): the Review and its PR facts as a Submit's answer gives them, and the comment the
+/// thread starts with its place in the diff. Its fragments are built per send beside it, as a
+/// Submit's are: the PR fragment is built from the shared PR fields, which no const can splice.
+pub(crate) const COMMENTED_REVIEW_PAYLOAD: &str = "{ pullRequestReview { id fullDatabaseId \
+     state submittedAt comments(first: 10) { nodes { ...WrittenReviewComment path line \
+     originalLine startLine originalStartLine subjectType } } \
+     pullRequest { __typename ...SubmittedPr } } }";
+
+/// The fragments a Comment now mutation's answer spreads (#419): the Submit PR fragment and the
+/// written-comment fragment. Built per send, as a Submit's fragment is, and borrowed by the send
+/// for its duration.
+pub(crate) fn commented_review_fragments() -> String {
+    format!("{} {WRITTEN_COMMENT_FRAGMENT}", submitted_pr_fragment())
+}
+
 /// The payload of a mutation that starts a Pending review (#409).
 pub(crate) const STARTED_REVIEW: Selection<'static> = Selection {
     payload: "{ pullRequestReview { id state } }",
@@ -228,8 +244,11 @@ struct ThreadCommentWire {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ReviewIdWire {
     id: ReviewNodeId,
+    #[serde(default, deserialize_with = "big_int")]
+    full_database_id: Option<u64>,
     #[serde(default)]
     state: Option<ReviewState>,
 }
@@ -677,6 +696,146 @@ impl GitHub {
                     },
                     head: head.ok_or_else(no_review_head)?,
                 }));
+            }
+            if !review_threads.page_info.has_previous_page {
+                return Ok(None);
+            }
+            let cursor = review_threads.page_info.start_cursor;
+            if cursor.is_none() || cursor == before {
+                return Err(Error::new(
+                    ErrorKind::QueryRefused,
+                    "GitHub returned no earlier review thread page.",
+                ));
+            }
+            before = cursor;
+        }
+    }
+
+    /// Looks for a thread a Comment now send created (#419): the sending account's thread, at the
+    /// mapped anchor, whose first comment matches the body and was created at or after `since`,
+    /// in a submitted Review after `baseline`. Gives the thread and its Review, or nothing when
+    /// no thread after the baseline matches, so an older matching thread can't confirm the send.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the paging loop reads its own wire types and cursor in one scenario; splitting it would hide the page order"
+    )]
+    pub(crate) fn find_commented_review_thread(
+        &self,
+        pull_request: &NodeId,
+        expected: ReviewThreadMatch<'_>,
+        baseline: Option<ReviewId>,
+    ) -> Result<Option<(ThreadLine, ReviewRef, CommitSha)>, Error> {
+        #[derive(Deserialize)]
+        struct Data {
+            node: Option<ThreadSubject>,
+        }
+        #[derive(Deserialize)]
+        #[serde(tag = "__typename")]
+        enum ThreadSubject {
+            PullRequest(ThreadsPage),
+            #[serde(other)]
+            Other,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct ThreadsPage {
+            review_threads: ThreadsConnection,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct ThreadsConnection {
+            nodes: Vec<Option<ThreadWire>>,
+            page_info: PreviousPage,
+        }
+        let query = format!(
+            "query ReadBackCommentedThread($id: ID!, $before: String) {{ node(id: $id) {{
+                __typename
+                ... on PullRequest {{ reviewThreads(last: 30, before: $before) {{
+                    nodes {{ ...ThreadState path line originalLine startLine originalStartLine \
+                              diffSide startDiffSide subjectType isOutdated \
+                              pullRequest {{ headRefOid }} comments(first: 100) {{ totalCount \
+                              nodes {{ ...WrittenReviewComment body viewerDidAuthor \
+                              pullRequestReview {{ fullDatabaseId }} }} }} }}
+                    pageInfo {{ hasPreviousPage startCursor }}
+                }} }}
+            }} {RATE_LIMIT_FIELDS} }} {THREAD_STATE_FRAGMENT} {WRITTEN_COMMENT_FRAGMENT}"
+        );
+        let mut before = None;
+        loop {
+            let Data { node } = self.query(&Request {
+                operation: "ReadBackCommentedThread",
+                query: query.as_str().into(),
+                variables: json!({ "id": pull_request, "before": before }),
+            })?;
+            let Some(ThreadSubject::PullRequest(ThreadsPage { review_threads })) = node else {
+                return Err(Error::new(
+                    ErrorKind::NotFound,
+                    "GitHub no longer returns the PR.",
+                ));
+            };
+            for thread in review_threads.nodes.into_iter().rev().flatten() {
+                let Some(comment) = thread.first_comment() else {
+                    continue;
+                };
+                if comment.created_at < expected.since {
+                    return Ok(None);
+                }
+                if !comment_matches(comment, (expected.body, expected.account))
+                    || !thread_matches_target(&thread, expected.target)
+                {
+                    continue;
+                }
+                let database = comment
+                    .pull_request_review
+                    .as_ref()
+                    .and_then(|review| review.full_database_id);
+                // A matching thread too incomplete to save doesn't confirm the send, but it
+                // doesn't stop the search either: a later thread may still be this send's, and
+                // erroring out here would leave the Sending record locked forever.
+                let Some(ParsedThread {
+                    review,
+                    review_state,
+                    head,
+                    thread,
+                }) = thread.into_line(None)
+                else {
+                    continue;
+                };
+                let Some(state) = review_state else {
+                    continue;
+                };
+                // A thread in a Pending review is a draft, not this send's submitted Review.
+                if state == ReviewState::Pending {
+                    continue;
+                }
+                // With a baseline, the candidate Review must be newer than everything known
+                // when the send went out: the account's latest submitted Review, or, when they
+                // had none, the newest Review of any author then known (`comment_now_baseline`
+                // records one or the other, so a new send always carries one). Without either,
+                // a same-author comment posted on github.com seconds earlier, at or after
+                // `since`, would confirm a send that never landed; that fallback is only for a
+                // Sending record an earlier build persisted, and the `since` guard above is
+                // all that remains for it. A candidate whose Review names no database ID never
+                // confirms either way.
+                let after_baseline = match (baseline, database) {
+                    (Some(baseline), Some(database)) => database > baseline.get(),
+                    (Some(_), None) => false,
+                    (None, _) => true,
+                };
+                if !after_baseline {
+                    continue;
+                }
+                let Some(head) = head else {
+                    continue;
+                };
+                return Ok(Some((
+                    thread,
+                    ReviewRef {
+                        id: review.0,
+                        state,
+                    },
+                    head,
+                )));
             }
             if !review_threads.page_info.has_previous_page {
                 return Ok(None);
@@ -1722,6 +1881,202 @@ fn unconfirmed() -> Error {
         ErrorKind::WriteOutcomeUnknown,
         "GitHub returned a review that doesn't confirm the Submit.",
     )
+}
+
+/// The comment a Comment now Review carries, as the mutation's answer gives it (#419). A review
+/// comment names no side, only its thread does, so the thread it starts stands at the target's
+/// side until the queued read brings the thread's own.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CommentNowCommentWire {
+    #[serde(flatten)]
+    comment: ThreadCommentWire,
+    path: String,
+    line: Option<u32>,
+    original_line: Option<u32>,
+    #[serde(default)]
+    start_line: Option<u32>,
+    #[serde(default)]
+    original_start_line: Option<u32>,
+    subject_type: SubjectType,
+}
+
+impl CommentNowCommentWire {
+    /// The thread this comment starts, in the Review `review` names, at the target's `side`
+    /// (#419). The resolution and permissions a read gives a thread aren't selected here, so they
+    /// stand open, as a fresh thread's do.
+    fn thread(self, review: &NodeId, side: Side) -> Option<ThreadLine> {
+        let comment = self.comment;
+        let first_review = comment.pull_request_review.as_ref()?;
+        if &first_review.id.0 != review {
+            return None;
+        }
+        let opening = match comment.minimized.reason() {
+            Some(reason) => Opening::Hidden { reason },
+            None => Opening::Words {
+                words: first_words(&comment.body_text),
+            },
+        };
+        // Only a line comment reaches here: `commented` matches line comments only, so a
+        // whole-file subject in the answer is one the send never made.
+        if self.subject_type != SubjectType::Line {
+            return None;
+        }
+        let subject = Subject::Line {
+            side,
+            line: self.line,
+            original: self.original_line,
+            start: self
+                .start_line
+                .or(self.original_start_line)
+                .map(|line| NewThreadStart { side, line }),
+        };
+        let hunk = DiffHunk::parse(&comment.diff_hunk);
+        let parsed = comment_from_wire(comment, None);
+        // Without the comment's database ID there's no per-thread key to stand the thread under:
+        // every such thread would share one synthetic ID, and the store's retain-by-ID would
+        // drop the earlier one when a later one saved. So this answer confirms nothing, and the
+        // caller reads the thread back instead.
+        let comment_id = parsed.id?;
+        let thread = ThreadLine {
+            // The mutation's answer names no thread node, so the store keys this one by its
+            // comment until the queued read brings the thread's own ID.
+            id: ThreadId::from_comment(comment_id),
+            path: self.path,
+            opening,
+            replies: 0,
+            resolution: Resolution::Open,
+            anchor: Anchor::Current,
+            action: None,
+            permissions: ThreadPermissions::default(),
+            subject,
+            comments: vec![parsed],
+            hunk,
+            line_check: None,
+        };
+        Some(thread)
+    }
+}
+
+/// GitHub's answer to a mutation that adds a Review and submits it as `COMMENT` with one thread
+/// (#419).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CommentNowAnswer {
+    add_pull_request_review: Option<CommentNowPayload>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CommentNowPayload {
+    pull_request_review: Option<CommentNowReviewWire>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CommentNowReviewWire {
+    id: NodeId,
+    #[serde(default)]
+    author: Option<Person>,
+    #[serde(default, deserialize_with = "big_int")]
+    full_database_id: Option<u64>,
+    state: ReviewState,
+    #[serde(with = "time::serde::rfc3339::option")]
+    submitted_at: Option<OffsetDateTime>,
+    comments: Option<CommentNowCommentsWire>,
+    pull_request: Option<SubmittedPrWire>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CommentNowCommentsWire {
+    nodes: Vec<Option<CommentNowCommentWire>>,
+}
+
+impl CommentNowAnswer {
+    /// The accepted thread in its submitted Review, and the PR's facts as the answer gave them
+    /// (#419), or why GitHub's answer confirms nothing. An answer whose thread or Review doesn't
+    /// match the send confirms nothing either, so the caller reads the thread back.
+    pub(crate) fn commented(
+        self,
+        (target, body, repository, number): (&NewThreadTarget, &str, &RepositoryName, u32),
+    ) -> Result<AcceptedReviewWrite, Error> {
+        // A whole-file target can't be made this way, so the answer confirms nothing for one
+        // before any of it is read: the send path refuses it before transport too.
+        let NewThreadTarget::Line {
+            path: target_path,
+            side,
+            line,
+            start,
+            ..
+        } = target
+        else {
+            return Err(unconfirmed());
+        };
+        let wire = self
+            .add_pull_request_review
+            .and_then(|payload| payload.pull_request_review)
+            .ok_or_else(unconfirmed)?;
+        if wire.state != ReviewState::Commented {
+            return Err(unconfirmed());
+        }
+        let Some(SubmittedPrWire::PullRequest(pr)) = wire.pull_request else {
+            return Err(unconfirmed());
+        };
+        if pr.number() != number || !pr.repository().is_same(repository) {
+            return Err(unconfirmed());
+        }
+        let (facts, activity) = (*pr).into();
+        let submitted = SubmittedReview {
+            id: wire.id.clone(),
+            database_id: wire.full_database_id.map(ReviewId::new),
+            submitted_at: wire.submitted_at.unwrap_or_else(OffsetDateTime::now_utc),
+            author: wire.author.map(|person| person.login),
+            state: wire.state,
+            facts,
+            activity,
+        };
+        let nodes = wire
+            .comments
+            .map(|comments| comments.nodes)
+            .unwrap_or_default();
+        let comment = nodes
+            .into_iter()
+            .flatten()
+            .find(|comment| {
+                normalized_markdown(&comment.comment.body) == normalized_markdown(body)
+                    && &comment.path == target_path
+                    && comment_line_matches(comment, *line, *start)
+            })
+            .ok_or_else(unconfirmed)?;
+        let thread = comment.thread(&wire.id, *side).ok_or_else(unconfirmed)?;
+        Ok(AcceptedReviewWrite::Commented {
+            thread,
+            submitted: Box::new(submitted),
+        })
+    }
+}
+
+/// Whether `comment` sits where the send put it: its line and range start (#419). A review
+/// comment carries no side, so the side isn't matched here; the thread the queued read brings
+/// names the sides, and a range's start side stands at the end's until then.
+fn comment_line_matches(
+    comment: &CommentNowCommentWire,
+    line: u32,
+    start: Option<NewThreadStart>,
+) -> bool {
+    if comment.subject_type != SubjectType::Line
+        || (comment.line != Some(line) && comment.original_line != Some(line))
+    {
+        return false;
+    }
+    match start {
+        Some(start) => {
+            comment.start_line == Some(start.line)
+                || comment.original_start_line == Some(start.line)
+        }
+        None => comment.start_line.is_none() && comment.original_start_line.is_none(),
+    }
 }
 
 /// GitHub's answer to a mutation that deletes a Pending review (#416).

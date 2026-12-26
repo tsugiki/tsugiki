@@ -839,6 +839,13 @@ export class PrFilesState {
     return this.threads.some((thread) => thread.comments.some((comment) => comment.submission === "pending"));
   }
 
+  /** Whether the cached read says the viewer has no Pending review (#419). Nothing until a ready view
+   * names none: an unread Files view doesn't know, as the Submit form's unread Pending review doesn't. */
+  get pendingKnownNone(): boolean {
+    const view = this.view;
+    return view?.state === "ready" && !view.pending_review && !this.pendingReview;
+  }
+
   /** Whether any new-thread, reply or draft-edit composer of the Files tab holds Unsent text (#413, #409,
    * #417). */
   get hasUnsentText(): boolean {

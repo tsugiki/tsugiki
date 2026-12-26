@@ -23,9 +23,10 @@ use crate::github::in_flight::Asking;
 use crate::github::issue_content::{ADDED_COMMENT, AddedComment};
 use crate::github::pull_request_content::{
     ADDED_REVIEW_REPLY, ADDED_REVIEW_THREAD, AddedReviewReplyAnswer, AddedReviewThreadAnswer,
-    DELETED_REVIEW, DeletedReviewAnswer, FILE_VIEWED, STARTED_REVIEW, StartedReviewAnswer,
-    SubmittedReviewAnswer, THREAD_STATE, ThreadAnswer, UPDATED_REVIEW_COMMENT,
-    UpdatedReviewCommentAnswer, ViewedAnswer, normalized_markdown, submitted_pr_fragment,
+    COMMENTED_REVIEW_PAYLOAD, CommentNowAnswer, DELETED_REVIEW, DeletedReviewAnswer, FILE_VIEWED,
+    STARTED_REVIEW, StartedReviewAnswer, SubmittedReviewAnswer, THREAD_STATE, ThreadAnswer,
+    UPDATED_REVIEW_COMMENT, UpdatedReviewCommentAnswer, ViewedAnswer, commented_review_fragments,
+    normalized_markdown, submitted_pr_fragment,
 };
 use crate::github::{GitHub, IssueCloseReason, Selection, ToItem, WriteError};
 use crate::latest::LatestReader;
@@ -175,6 +176,7 @@ fn reject_closed(
         ToItem::AddComment { .. }
         | ToItem::StartReview { .. }
         | ToItem::AddReviewThread { .. }
+        | ToItem::CommentNowThread { .. }
         | ToItem::AddReviewThreadReply { .. }
         | ToItem::ResolveReviewThread { .. }
         | ToItem::UnresolveReviewThread { .. }
@@ -418,12 +420,80 @@ pub(super) fn save_pending_review(
         })
 }
 
-/// Sends a reply in `thread` of `item` into Pending review `review`, and gives GitHub's facts once it
-/// accepts. A thread the store doesn't hold for the selected PR is refused before transport. `before_send`
-/// runs after local checks pass and before transport accepts the mutation.
+/// Sends a line or range thread at `target` of `item`, submitted as a `COMMENT` Review at `commit_oid`
+/// at once (#419), and gives GitHub's facts once it accepts. A whole-file target can't go this way:
+/// GitHub's new-review `threads` input has no whole-file subject type, so it is refused before
+/// transport, as an invalid local target is. `before_send` runs after local checks pass and before
+/// transport accepts the mutation.
+pub(super) fn post_comment_now_thread(
+    env: &mut WriteEnv<'_>,
+    (item, commit_oid, target, body): (&Item, &CommitSha, &NewThreadTarget, &str),
+    before_send: impl FnOnce(&NodeId, OffsetDateTime) -> Result<(), Error>,
+    mut on_refused: impl FnMut(&mut StatusBoard, &Error),
+) -> Result<AcceptedReviewWrite, SendFailure> {
+    validate_review_target(target).map_err(SendFailure::BeforeSend)?;
+    let NewThreadTarget::Line {
+        path,
+        side,
+        line,
+        start,
+        ..
+    } = target
+    else {
+        return Err(SendFailure::BeforeSend(Error::new(
+            ErrorKind::QueryRefused,
+            "A whole-file comment needs a Pending review.",
+        )));
+    };
+    let fragments = commented_review_fragments();
+    let selection = Selection {
+        payload: COMMENTED_REVIEW_PAYLOAD,
+        fragments: &fragments,
+    };
+    let item_write = ItemWrite {
+        repository: item.repository.clone(),
+        number: item.number,
+        write: ToItem::CommentNowThread {
+            commit_oid: commit_oid.clone(),
+            path: path.clone(),
+            side: *side,
+            line: *line,
+            start: *start,
+            body: body.to_owned(),
+        },
+        selection,
+    };
+    let asked = Asking::Thread {
+        repository: item.repository.clone(),
+        number: item.number,
+    };
+    let sent = env.github.asking(asked, || {
+        send_with::<CommentNowAnswer>(env, item_write, before_send, &mut on_refused)
+    })?;
+    // An answer that doesn't confirm the send is unconfirmed, not a refusal (#419): GitHub may
+    // already have submitted the Review, so the caller reads the thread back instead.
+    let unconfirmed = SendFailure::Unconfirmed {
+        subject: sent.subject,
+        began: sent.began,
+    };
+    sent.answer
+        .commented((target, body, &item.repository, item.number))
+        .map_err(|problem| {
+            log::warn!(
+                "GitHub's Comment now answer confirmed nothing: {}",
+                problem.message
+            );
+            unconfirmed
+        })
+}
+
+/// Sends a reply in `thread` of `item` into Pending review `review`, or with no review named straight
+/// out when none is open (#419), and gives GitHub's facts once it accepts. A thread the store doesn't
+/// hold for the selected PR is refused before transport. `before_send` runs after local checks pass and
+/// before transport accepts the mutation.
 pub(super) fn post_review_reply(
     env: &mut WriteEnv<'_>,
-    (item, review, thread, body): (&Item, &NodeId, &ThreadId, &str),
+    (item, review, thread, body): (&Item, Option<&NodeId>, &ThreadId, &str),
     before_send: impl FnOnce(&NodeId, OffsetDateTime) -> Result<(), Error>,
     mut on_refused: impl FnMut(&mut StatusBoard, &Error),
 ) -> Result<AcceptedReviewWrite, SendFailure> {
@@ -432,7 +502,7 @@ pub(super) fn post_review_reply(
         repository: item.repository.clone(),
         number: item.number,
         write: ToItem::AddReviewThreadReply {
-            review: review.clone(),
+            review: review.cloned(),
             thread: thread.node().clone(),
             body: body.to_owned(),
         },
@@ -1198,6 +1268,77 @@ pub fn record_fixture_review_thread(
     result
 }
 
+/// Records a Comment now thread through the live write path on the repository's dedicated fixture PR
+/// (#419). The maintainer makes sure the fixture PR has no Pending review of theirs first, as the
+/// send refuses one.
+///
+/// # Errors
+///
+/// Returns an error when the fixture PR has no head (`Conflict`), or when GitHub or the store fails
+/// while reading, creating or saving the thread, or when GitHub refuses the write.
+#[cfg(any(test, feature = "testing"))]
+pub fn record_fixture_comment_now(
+    github: &GitHub,
+    path: &std::path::Path,
+    (target, body): (NewThreadTarget, &str),
+) -> Result<(), Error> {
+    const FIXTURE_PR: u32 = 1173;
+    let repository = RepositoryName::parse("tsugiki/tsugiki")?;
+    let item = Item {
+        repository,
+        number: FIXTURE_PR,
+    };
+    let read = github.pull_request_content(&item.repository, item.number)?;
+    let commit_oid = read.content.head.clone().ok_or_else(|| {
+        Error::new(
+            ErrorKind::Conflict,
+            "The fixture PR has no head to comment on.",
+        )
+    })?;
+    let store = Store::open(path)?;
+    let (to_open, reader) = crate::store::reader();
+    let open = to_open.open(path)?;
+    let settings = crate::testing::listed(Vec::new());
+    let mut board = StatusBoard::quiet();
+    let saved = store
+        .save_pull_request_read(
+            &item.repository,
+            item.number,
+            (read.content, read.updated_at, read.merge),
+        )
+        .map(|_| ());
+    let result = saved.and_then(|()| {
+        let mut env = WriteEnv {
+            github,
+            settings: &settings,
+            store: &store,
+            reader: &reader,
+            board: &mut board,
+        };
+        let accepted = post_comment_now_thread(
+            &mut env,
+            (&item, &commit_oid, &target, body),
+            |_, _| Ok(()),
+            |_, _| {},
+        )
+        .map_err(SendFailure::problem)?;
+        let place = UnsentPlace::NewThread {
+            number: item.number,
+            target,
+        };
+        save_review_write(
+            &store,
+            &item,
+            accepted,
+            (&place, UnsentRevision::new(1), OffsetDateTime::now_utc()),
+        )
+        .map(|_| ())
+    });
+    open.close();
+    store.close();
+    result
+}
+
 /// Records a reply to the fixture PR's first review thread through the live write path.
 ///
 /// # Errors
@@ -1267,7 +1408,7 @@ pub fn record_fixture_review_reply(
         };
         let accepted = post_review_reply(
             &mut env,
-            (&item, &review, &thread, body),
+            (&item, Some(&review), &thread, body),
             |_, _| Ok(()),
             |_, _| {},
         )

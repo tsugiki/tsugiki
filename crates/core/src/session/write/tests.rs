@@ -655,7 +655,7 @@ fn the_review_fixture_recorders_report_a_refused_write() {
     let result = record_fixture_review_thread(
         &github(refused),
         &folder.join("thread.db"),
-        (target, "A note"),
+        (target.clone(), "A note"),
     );
     assert_eq!(result.unwrap_err().kind, ErrorKind::WriteRefused);
 
@@ -680,6 +680,145 @@ fn the_review_fixture_recorders_report_a_refused_write() {
     let result =
         record_fixture_review_reply(&github(refused), &folder.join("reply-start.db"), "A note");
     assert_eq!(result.unwrap_err().kind, ErrorKind::WriteRefused);
+
+    let (refused, _) = Scripted::new(vec![
+        pull_request_answer(fixture_pr(Resolution::Open), RATE_LIMIT),
+        replied(403, "Forbidden"),
+    ]);
+    let result = record_fixture_comment_now(
+        &github(refused),
+        &folder.join("comment-now.db"),
+        (target.clone(), "A note"),
+    );
+    assert_eq!(result.unwrap_err().kind, ErrorKind::WriteRefused);
+}
+
+/// GitHub's answer to a fixture Comment now: a submitted COMMENTED Review whose one comment
+/// sits at `test-fixture.txt` line 1.
+fn comment_now_fixture_answer() -> Result<Reply, Unreachable> {
+    let comment = crate::github::testing::stamp_line_comment(
+        written_comment("91", "PRR_now", "COMMENTED", "A note"),
+        "A note",
+        "test-fixture.txt",
+        1,
+    );
+    let mut pr = crate::github::testing::pr_node(
+        1173,
+        &json!({
+            "headRefOid": VIEWED_HEAD,
+            "repository": {
+                "nameWithOwner": "tsugiki/tsugiki",
+                "defaultBranchRef": { "name": "main" },
+            },
+        }),
+    );
+    pr["__typename"] = json!("PullRequest");
+    answer(
+        json!({ "addPullRequestReview": { "pullRequestReview": {
+            "id": "PRR_now",
+            "fullDatabaseId": "78",
+            "state": "COMMENTED",
+            "submittedAt": "2026-11-04T10:00:00Z",
+            "comments": { "nodes": [comment] },
+            "pullRequest": pr,
+        } } }),
+        RATE_LIMIT,
+    )
+}
+
+#[test]
+fn the_recording_path_posts_a_fixture_comment_now() {
+    let folder = crate::testing::temp_path("record-fixture-comment-now");
+    std::fs::create_dir_all(&folder).unwrap();
+    let target = NewThreadTarget::Line {
+        path: "test-fixture.txt".to_owned(),
+        side: Side::Right,
+        line: 1,
+        start: None,
+        head: CommitSha::parse(VIEWED_HEAD).unwrap(),
+    };
+    let (transport, asked) = Scripted::new(vec![
+        pull_request_answer(fixture_pr(Resolution::Open), RATE_LIMIT),
+        comment_now_fixture_answer(),
+    ]);
+    record_fixture_comment_now(
+        &github(transport),
+        &folder.join("store.db"),
+        (target, "A note"),
+    )
+    .unwrap();
+    let (read, variables) = asked.recv().unwrap();
+    assert_eq!(read, "FetchPullRequestContent");
+    assert_eq!(variables["number"], 1173);
+    let (write, variables) = asked.recv().unwrap();
+    assert_eq!(write, "AddPullRequestReview");
+    assert_eq!(
+        variables,
+        json!({ "input": {
+            "pullRequestId": "PR_1",
+            "commitOID": "0123abc",
+            "event": "COMMENT",
+            "threads": [{
+                "path": "test-fixture.txt",
+                "body": "A note",
+                "line": 1,
+                "side": "RIGHT",
+            }],
+        } })
+    );
+}
+
+#[test]
+fn the_comment_now_recorder_reports_a_fixture_with_no_head() {
+    let folder = crate::testing::temp_path("record-fixture-comment-now-no-head");
+    std::fs::create_dir_all(&folder).unwrap();
+    let target = NewThreadTarget::Line {
+        path: "test-fixture.txt".to_owned(),
+        side: Side::Right,
+        line: 1,
+        start: None,
+        head: CommitSha::parse(VIEWED_HEAD).unwrap(),
+    };
+    let (transport, _) = Scripted::new(vec![pull_request_answer(
+        pr_content(&json!({ "headRefOid": "not-a-sha" })),
+        RATE_LIMIT,
+    )]);
+    let problem = record_fixture_comment_now(
+        &github(transport),
+        &folder.join("store.db"),
+        (target, "A note"),
+    )
+    .unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::Conflict);
+    assert_eq!(problem.message, "The fixture PR has no head to comment on.");
+}
+
+#[test]
+fn the_comment_now_recorder_refuses_a_whole_file_target() {
+    let folder = crate::testing::temp_path("record-fixture-comment-now-file");
+    std::fs::create_dir_all(&folder).unwrap();
+    let target = NewThreadTarget::File {
+        path: "test-fixture.txt".to_owned(),
+    };
+    let (transport, asked) = Scripted::new(vec![pull_request_answer(
+        fixture_pr(Resolution::Open),
+        RATE_LIMIT,
+    )]);
+    let problem = record_fixture_comment_now(
+        &github(transport),
+        &folder.join("store.db"),
+        (target, "A note"),
+    )
+    .unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::QueryRefused);
+    assert_eq!(
+        problem.message,
+        "A whole-file comment needs a Pending review."
+    );
+    // The read asked, but no mutation followed the refusal.
+    let (read, _) = asked.recv().unwrap();
+    assert_eq!(read, "FetchPullRequestContent");
+    assert!(asked.try_recv().is_err());
 }
 
 #[test]

@@ -373,6 +373,12 @@ impl NodeId {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// A node ID Tsugiki built itself, for a fact GitHub gave without one (#419). It never reaches
+    /// GitHub as a mutation's target: a write names only IDs a read or an answer gave it.
+    pub fn from_text(text: String) -> Self {
+        Self(text)
+    }
 }
 
 #[cfg(any(test, feature = "testing"))]
@@ -458,15 +464,29 @@ pub enum Write {
         event: SubmitReviewEvent,
         body: Option<String>,
     },
+    /// Adds a Review to a PR, submitted as `COMMENT` at once with one line or range thread in
+    /// `threads`, for `commit_oid` (#419). The comment body goes in the thread, never as the
+    /// summary. The thread is a line or range by construction: GitHub's
+    /// `DraftPullRequestReviewThread` has no whole-file subject type, so a file thread can't be
+    /// made this way.
+    CommentNowPullRequestReview {
+        pull_request: NodeId,
+        commit_oid: String,
+        path: String,
+        start: Option<ReviewLine>,
+        end: ReviewLine,
+        body: String,
+    },
     /// Adds a thread to the user's Pending review on a PR, without naming a review.
     AddPullRequestReviewThread {
         pull_request: NodeId,
         target: ReviewThreadTarget,
         body: String,
     },
-    /// Adds a reply to an existing review thread in the named Pending review (#409).
+    /// Adds a reply to an existing review thread in the named Pending review (#409), or with no
+    /// `review` named, straight out as its own submitted Review when none is open (#419).
     AddPullRequestReviewThreadReply {
-        review: NodeId,
+        review: Option<NodeId>,
         thread: NodeId,
         body: String,
     },
@@ -707,6 +727,52 @@ impl Write {
                     }),
                 }
             }
+            Self::CommentNowPullRequestReview {
+                pull_request,
+                commit_oid,
+                path,
+                start,
+                end,
+                body,
+            } => {
+                #[derive(Serialize)]
+                #[serde(rename_all = "camelCase")]
+                struct ThreadInput<'a> {
+                    path: &'a str,
+                    body: &'a str,
+                    line: u32,
+                    side: DiffSide,
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    start_line: Option<u32>,
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    start_side: Option<DiffSide>,
+                }
+                #[derive(Serialize)]
+                #[serde(rename_all = "camelCase")]
+                struct Input<'a> {
+                    pull_request_id: &'a NodeId,
+                    #[serde(rename = "commitOID")]
+                    commit_oid: &'a str,
+                    event: SubmitReviewEvent,
+                    threads: Vec<ThreadInput<'a>>,
+                }
+                let threads = vec![ThreadInput {
+                    path,
+                    body,
+                    line: end.line,
+                    side: end.side,
+                    start_line: start.map(|start| start.line),
+                    start_side: start.map(|start| start.side),
+                }];
+                serde_json::json!({
+                    "input": Input {
+                        pull_request_id: pull_request,
+                        commit_oid,
+                        event: SubmitReviewEvent::Comment,
+                        threads,
+                    }
+                })
+            }
             Self::AddPullRequestReviewThreadReply {
                 review,
                 thread,
@@ -715,13 +781,14 @@ impl Write {
                 #[derive(Serialize)]
                 #[serde(rename_all = "camelCase")]
                 struct ReplyInput<'a> {
-                    pull_request_review_id: &'a NodeId,
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    pull_request_review_id: Option<&'a NodeId>,
                     pull_request_review_thread_id: &'a NodeId,
                     body: &'a str,
                 }
                 serde_json::json!({
                     "input": ReplyInput {
-                        pull_request_review_id: review,
+                        pull_request_review_id: review.as_ref(),
                         pull_request_review_thread_id: thread,
                         body,
                     }
@@ -786,7 +853,8 @@ impl Write {
             Self::MarkFileAsViewed { .. } => &MARK_FILE_AS_VIEWED,
             Self::UnmarkFileAsViewed { .. } => &UNMARK_FILE_AS_VIEWED,
             Self::StartPendingPullRequestReview { .. }
-            | Self::AddAndSubmitPullRequestReview { .. } => &ADD_PULL_REQUEST_REVIEW,
+            | Self::AddAndSubmitPullRequestReview { .. }
+            | Self::CommentNowPullRequestReview { .. } => &ADD_PULL_REQUEST_REVIEW,
             Self::AddPullRequestReviewThread { .. } => &ADD_PULL_REQUEST_REVIEW_THREAD,
             Self::AddPullRequestReviewThreadReply { .. } => &ADD_PULL_REQUEST_REVIEW_THREAD_REPLY,
             Self::SubmitPendingPullRequestReview { .. } => &SUBMIT_PULL_REQUEST_REVIEW,

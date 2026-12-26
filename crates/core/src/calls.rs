@@ -21,7 +21,7 @@ use crate::error::{Error, ErrorKind};
 use crate::facts::CommitSha;
 use crate::facts::activity::{ActionHistory, ActionHistoryPage, ItemKey, ShowMuted};
 use crate::facts::pull_request_content::{
-    NewThreadTarget, ThreadAction, ThreadId, Viewed, ViewedAction,
+    NewThreadTarget, SendMode, ThreadAction, ThreadId, Viewed, ViewedAction,
 };
 use crate::facts::pull_requests::{HeadInMirror, NodeId, SubmitEvent, SubmitTarget};
 use crate::facts::unsent::{
@@ -704,21 +704,25 @@ impl Calls {
     }
 
     /// Sends a new review thread at `target` and waits until the Store has kept GitHub's answer (#400).
+    /// `mode` drafts it into the Pending review, or submits it at once as its own Review (#419); a
+    /// whole-file target can't submit at once, and the core refuses that before transport.
     ///
     /// # Errors
     ///
     /// Returns an error when the body is empty or over GitHub's 262,144-byte limit, when `revision`
     /// isn't positive (`QueryRefused`), when `target` can't anchor a thread (`QueryRefused`), when
-    /// its line moved or can't be checked (`Conflict`), when Tsugiki isn't connected or has no
-    /// token, when the Repository is Read-only or the PR hasn't been read, when GitHub refuses the
-    /// write or its outcome is unknown, or when the store can't save it.
+    /// its line moved or can't be checked (`Conflict`), when `mode` submits at once but the stored
+    /// read shows a Pending review (`Conflict`), when Tsugiki isn't connected or has no token, when
+    /// the Repository is Read-only or the PR hasn't been read, when GitHub refuses the write or its
+    /// outcome is unknown, or when the store can't save it.
     pub fn post_review_thread(
         &self,
         item: (RepositoryName, u32),
-        (target, body, revision, submitted_at): (
+        (target, body, revision, mode, submitted_at): (
             NewThreadTarget,
             String,
             UnsentRevision,
+            SendMode,
             SubmittedAt,
         ),
         checking: Option<Box<dyn FnOnce() + Send>>,
@@ -728,12 +732,15 @@ impl Calls {
         validate_review_target(&target)?;
         self.fetching.send_review_thread(
             item,
-            (target, body, revision, submitted_at.at()),
+            (target, body, revision, mode, submitted_at.at()),
             checking,
         )
     }
 
     /// Replies in review thread `thread` and waits until the Store has kept GitHub's answer (#400).
+    /// `mode` drafts the reply into the Pending review, or sends it straight out with no review
+    /// named (#419); a reply that GitHub puts into a Pending review opened meanwhile is saved there
+    /// and said so.
     ///
     /// # Errors
     ///
@@ -745,13 +752,22 @@ impl Calls {
     pub fn reply_to_review_thread(
         &self,
         item: (RepositoryName, u32),
-        (thread, body, revision, submitted_at): (ThreadId, String, UnsentRevision, SubmittedAt),
+        (thread, body, revision, mode, submitted_at): (
+            ThreadId,
+            String,
+            UnsentRevision,
+            SendMode,
+            SubmittedAt,
+        ),
         checking: Option<Box<dyn FnOnce() + Send>>,
     ) -> Result<(), Error> {
         validate_comment_body(&body)?;
         validate_revision(revision)?;
-        self.fetching
-            .send_review_reply(item, (thread, body, revision, submitted_at.at()), checking)
+        self.fetching.send_review_reply(
+            item,
+            (thread, body, revision, mode, submitted_at.at()),
+            checking,
+        )
     }
 
     /// Submits on PR `item` as `event` with an optional summary `body`, and waits until the Store has

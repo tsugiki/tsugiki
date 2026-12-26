@@ -1,0 +1,238 @@
+{
+  "body": {
+    "data": {
+      "addPullRequestReview": {
+        "pullRequestReview": {
+          "comments": {
+            "nodes": [
+              {
+                "author": {
+                  "login": "octocat"
+                },
+                "body": "Fixture comment now, single line.",
+                "bodyHTML": "<p dir=\"auto\">Fixture comment now, single line.</p>",
+                "bodyText": "Fixture comment now, single line.",
+                "createdAt": "2026-12-26T13:43:58Z",
+                "diffHunk": "@@ -0,0 +1,3 @@\n+This file gives the GitHub write fixture a known diff.",
+                "fullDatabaseId": "5060813777",
+                "id": "PRRC_kwDOVfKsgM8AAAABLaXj0Q",
+                "isMinimized": false,
+                "line": 1,
+                "minimizedReason": null,
+                "originalLine": 1,
+                "originalStartLine": null,
+                "path": "test-fixture.txt",
+                "pullRequestReview": {
+                  "id": "PRR_kwDOVfKsgM8AAAABhFABjA",
+                  "state": "COMMENTED"
+                },
+                "startLine": null,
+                "state": "SUBMITTED",
+                "subjectType": "LINE"
+              }
+            ]
+          },
+          "fullDatabaseId": "6514803084",
+          "id": "PRR_kwDOVfKsgM8AAAABhFABjA",
+          "pullRequest": {
+            "__typename": "PullRequest",
+            "additions": 3,
+            "assignees": {
+              "nodes": []
+            },
+            "author": {
+              "login": "octocat"
+            },
+            "baseRefName": "main",
+            "baseRefOid": "5d6f83e3e5ca7c76e70a22368e525d4939e6cd7a",
+            "body": "## Summary\n\nThis pull request stays open so maintainers can record GitHub mutation responses for Tsugiki's replay\ntests. Its diff contains one fixture file. Test comments may accumulate as maintainers make new recordings.\n\n## Evidence\n\nThe fixture adds `test-fixture.txt` and has no application changes.\n\n## Merge Danger\n\nLeave this pull request open. It is a target for recordings.\n",
+            "changedFiles": 1,
+            "closingIssuesReferences": {
+              "nodes": []
+            },
+            "commits": {
+              "nodes": [
+                {
+                  "commit": {
+                    "committer": {
+                      "user": {
+                        "login": "octocat"
+                      }
+                    },
+                    "message": "Add the permanent GitHub write fixture",
+                    "parents": {
+                      "totalCount": 1
+                    }
+                  }
+                },
+                {
+                  "commit": {
+                    "committer": {
+                      "user": {
+                        "login": "octocat"
+                      }
+                    },
+                    "message": "Change the fixture file after a Viewed mark",
+                    "parents": {
+                      "totalCount": 1
+                    }
+                  }
+                }
+              ],
+              "totalCount": 2
+            },
+            "deletions": 0,
+            "headRefOid": "8ca3cddf0d72a1dd64ae9978ab6bad133f24695d",
+            "isDraft": true,
+            "labels": {
+              "nodes": []
+            },
+            "lastCommit": {
+              "nodes": [
+                {
+                  "commit": {
+                    "statusCheckRollup": {
+                      "state": "SUCCESS"
+                    }
+                  }
+                }
+              ]
+            },
+            "latestReviews": {
+              "nodes": []
+            },
+            "mergeCommit": null,
+            "mergeable": "MERGEABLE",
+            "number": 1173,
+            "repository": {
+              "defaultBranchRef": {
+                "name": "main"
+              },
+              "nameWithOwner": "user-3/tsugiki"
+            },
+            "reviewDecision": null,
+            "reviewRequests": {
+              "nodes": []
+            },
+            "state": "OPEN",
+            "timelineItems": {
+              "nodes": [
+                {
+                  "__typename": "PullRequestCommit",
+                  "commit": {
+                    "author": {
+                      "name": "Sergey Miryanov",
+                      "user": {
+                        "login": "octocat"
+                      }
+                    },
+                    "committedDate": "2026-11-29T06:24:35Z",
+                    "committer": {
+                      "name": "Sergey Miryanov",
+                      "user": {
+                        "login": "octocat"
+                      }
+                    }
+                  }
+                },
+                {
+                  "__typename": "IssueComment",
+                  "author": {
+                    "__typename": "Bot",
+                    "login": "user-1"
+                  },
+                  "bodyText": "Merging this PR will not alter performance\nNEW This report is also available as an interactive artifact: open it in the Artifacts tab (turn on Pull Request Artifacts first).\n✅ 1 untouched benchmark\n⏩ 25 skipped benchmarks1\n\nComparing fixtures/github-write (8ca3cdd) with main (206ebb2)\n\n  \n    \n    \n    \n  \n\nFootnotes\n\n\n25 benchmarks were skipped, so the baseline results were used instead. If they were deleted from the codebase, click here and archive them to remove them from the performance reports. ↩",
+                  "createdAt": "2026-11-29T06:26:40Z"
+                },
+                {
+                  "__typename": "IssueComment",
+                  "author": {
+                    "__typename": "User",
+                    "login": "octocat"
+                  },
+                  "bodyText": "Conversation write fixture.",
+                  "createdAt": "2026-11-29T06:32:28Z"
+                },
+                {
+                  "__typename": "IssueComment",
+                  "author": {
+                    "__typename": "Bot",
+                    "login": "user-2"
+                  },
+                  "bodyText": "user-2 Report\n✅ All modified and coverable lines are covered by tests.\n📢 Thoughts on this report? Let us know!",
+                  "createdAt": "2026-11-29T06:33:01Z"
+                },
+                {
+                  "__typename": "PullRequestReview",
+                  "author": {
+                    "__typename": "User",
+                    "login": "octocat"
+                  },
+                  "submittedAt": "2026-12-18T08:39:08Z"
+                },
+                {
+                  "__typename": "PullRequestCommit",
+                  "commit": {
+                    "author": {
+                      "name": "Sergey Miryanov",
+                      "user": {
+                        "login": "octocat"
+                      }
+                    },
+                    "committedDate": "2026-12-18T13:10:11Z",
+                    "committer": {
+                      "name": "Sergey Miryanov",
+                      "user": {
+                        "login": "octocat"
+                      }
+                    }
+                  }
+                },
+                {
+                  "__typename": "IssueComment",
+                  "author": {
+                    "__typename": "User",
+                    "login": "octocat"
+                  },
+                  "bodyText": "Fixture recipe for review thread writes (#400)\njust record-review-threads (or npm run record -- review-threads) posts the review thread writes from the live write path on #1173 and records their scrubbed answers under crates/core/tests/fixtures/github/pr-1173/:\n\nreply-submitted: a reply to the existing thread while no Pending review is open, which posts in a submitted COMMENTED review.\nthread-single-line: a new thread on line 1 RIGHT of test-fixture.txt.\nthread-range: a new thread on lines 1 to 3 RIGHT of test-fixture.txt.\nthread-file: a new thread on the whole file test-fixture.txt.\nreply-pending: a reply to the existing thread while the Pending review is open, which joins it.\n\nBefore recording, discard any Pending review on #1173 so reply-submitted is truly submitted. After recording, discard the Pending review the new threads opened so the next run starts clean.\nPR #1173's hunk adds test-fixture.txt only, so it has no LEFT lines to record a mixed-side range against. The mixed-side request target is covered by the token and scripted tests using the shape recorded in #373 (try 5c); recording one live would need a fixture hunk with both sides.\nThe fixtures in the #400 PR are live recordings from #1173; check them before committing if the response selection changes. They leave a Pending review with the three fixture threads and the pending reply on #1173, which can be discarded before recording again.",
+                  "createdAt": "2026-12-19T16:34:19Z"
+                },
+                {
+                  "__typename": "PullRequestReview",
+                  "author": {
+                    "__typename": "User",
+                    "login": "octocat"
+                  },
+                  "submittedAt": "2026-12-26T13:18:48Z"
+                },
+                {
+                  "__typename": "PullRequestReview",
+                  "author": {
+                    "__typename": "User",
+                    "login": "octocat"
+                  },
+                  "submittedAt": "2026-12-26T13:37:34Z"
+                },
+                {
+                  "__typename": "PullRequestReview",
+                  "author": {
+                    "__typename": "User",
+                    "login": "octocat"
+                  },
+                  "submittedAt": "2026-12-26T13:43:58Z"
+                }
+              ]
+            },
+            "title": "Permanent GitHub write fixture for tests",
+            "updatedAt": "2026-12-26T13:37:34Z"
+          },
+          "state": "COMMENTED",
+          "submittedAt": "2026-12-26T13:43:58Z"
+        }
+      }
+    }
+  },
+  "query": "mutation AddPullRequestReview($input: AddPullRequestReviewInput!) { addPullRequestReview(input: $input) { pullRequestReview { id fullDatabaseId state submittedAt comments(first: 10) { nodes { ...WrittenReviewComment path line originalLine startLine originalStartLine subjectType } } pullRequest { __typename ...SubmittedPr } } } } fragment SubmittedPr on PullRequest { number title state isDraft updatedAt additions deletions changedFiles baseRefName body mergeCommit { oid } baseRefOid headRefOid mergeable repository { nameWithOwner defaultBranchRef { name } } closingIssuesReferences(first: 100) { nodes { number repository { nameWithOwner } } } author { login } assignees(first: 20) { nodes { login } } labels(first: 100) { nodes { name } } reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { login } ... on Bot { login } } } } latestReviews(first: 100) { nodes { author { login } state } } reviewDecision lastCommit: commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } commits(first: 100) { totalCount nodes { commit { message parents { totalCount } committer { user { login } } } } } timelineItems(last: 50, itemTypes: [PULL_REQUEST_COMMIT, ISSUE_COMMENT, PULL_REQUEST_REVIEW, READY_FOR_REVIEW_EVENT, HEAD_REF_FORCE_PUSHED_EVENT, MENTIONED_EVENT, REVIEW_REQUESTED_EVENT, ASSIGNED_EVENT]) { nodes { __typename ... on PullRequestCommit { commit { committedDate author { name user { login } } committer { name user { login } } } } ... on IssueComment { createdAt author { __typename login } bodyText } ... on PullRequestReview { submittedAt author { __typename login } } ... on ReadyForReviewEvent { createdAt actor { __typename login } } ... on HeadRefForcePushedEvent { createdAt actor { __typename login } } ... on MentionedEvent { createdAt actor { __typename login } } ... on ReviewRequestedEvent { createdAt requestedReviewer { ... on User { login } ... on Bot { login } } } ... on AssignedEvent { createdAt assignee { ... on User { login } ... on Bot { login } } } } } } fragment WrittenReviewComment on PullRequestReviewComment { id body fullDatabaseId state pullRequestReview { id state } author { login } createdAt bodyHTML bodyText isMinimized minimizedReason diffHunk }",
+  "reset": 1798293258,
+  "status": 200
+}

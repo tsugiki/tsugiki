@@ -23,7 +23,7 @@ use tsugiki_core::diff::{DiffRow, HeadLine};
 use tsugiki_core::error::{Error, ErrorKind};
 use tsugiki_core::facts::activity::{ActionHistory, ActionHistoryPage, ShowMuted};
 use tsugiki_core::facts::pull_request_content::{
-    NewThreadTarget, ThreadAction, ThreadId, ViewedAction,
+    NewThreadTarget, SendMode, ThreadAction, ThreadId, ViewedAction,
 };
 use tsugiki_core::facts::pull_requests::{NodeId, SubmitEvent, SubmitTarget};
 use tsugiki_core::facts::unsent::{DraftId, UnsentKey, UnsentRevision};
@@ -140,6 +140,9 @@ pub(crate) struct ReviewThreadInput {
     target: NewThreadTarget,
     body: String,
     revision: UnsentRevision,
+    /// Draft into the Pending review, or submit as its own Review at once (#419).
+    #[serde(default)]
+    mode: SendMode,
 }
 
 /// Starts a new review thread and waits for GitHub and the Store off the window's thread.
@@ -155,7 +158,13 @@ pub(crate) async fn post_review_thread(
     check_aside(move || {
         calls.post_review_thread(
             (input.repository, input.number),
-            (input.target, input.body, input.revision, submitted_at),
+            (
+                input.target,
+                input.body,
+                input.revision,
+                input.mode,
+                submitted_at,
+            ),
             Some(tell_checking(checking)),
         )
     })
@@ -170,6 +179,9 @@ pub(crate) struct ReviewThreadReplyInput {
     thread: ThreadId,
     body: String,
     revision: UnsentRevision,
+    /// Draft into the Pending review, or send straight out with no review named (#419).
+    #[serde(default)]
+    mode: SendMode,
 }
 
 /// Replies in an existing review thread and waits for GitHub and the Store off the window's thread.
@@ -185,7 +197,13 @@ pub(crate) async fn reply_to_review_thread(
     check_aside(move || {
         calls.reply_to_review_thread(
             (input.repository, input.number),
-            (input.thread, input.body, input.revision, submitted_at),
+            (
+                input.thread,
+                input.body,
+                input.revision,
+                input.mode,
+                submitted_at,
+            ),
             Some(tell_checking(checking)),
         )
     })

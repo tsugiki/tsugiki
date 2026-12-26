@@ -32,7 +32,7 @@ use time::{Date, Duration, OffsetDateTime};
 
 use crate::error::{Error, ErrorKind};
 use crate::facts::CommitSha;
-use crate::facts::pull_request_content::{NewThreadTarget, Side};
+use crate::facts::pull_request_content::{NewThreadStart, NewThreadTarget, Side};
 use crate::facts::pull_requests::SubmitEvent;
 use crate::github::clock::{GitHubClock, skew_warning};
 use crate::github::gate::{Gate, Hold};
@@ -85,9 +85,21 @@ pub enum ToItem {
         target: NewThreadTarget,
         body: String,
     },
-    /// Adds a reply to review thread `thread` in Pending review `review` (#409).
+    /// Adds a line or range thread and submits it as a `COMMENT` Review at once (#419). A line
+    /// or range by construction: GitHub's new-review `threads` input has no whole-file subject
+    /// type, so the caller refuses a whole-file target before building this.
+    CommentNowThread {
+        commit_oid: CommitSha,
+        path: String,
+        side: Side,
+        line: u32,
+        start: Option<NewThreadStart>,
+        body: String,
+    },
+    /// Adds a reply to review thread `thread` in Pending review `review` (#409), or with no
+    /// `review` named, straight out when none is open (#419).
     AddReviewThreadReply {
-        review: NodeId,
+        review: Option<NodeId>,
         thread: NodeId,
         body: String,
     },
@@ -120,6 +132,10 @@ pub enum ToItem {
 
 impl ToItem {
     /// The write that does this to the item GitHub knows as `subject`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "each write kind maps to its token write here, so a new kind is reviewed in one place"
+    )]
     fn on(self, subject: NodeId) -> Write {
         match self {
             Self::AddComment { body } => Write::AddComment { subject, body },
@@ -142,6 +158,27 @@ impl ToItem {
             Self::AddReviewThread { target, body } => Write::AddPullRequestReviewThread {
                 pull_request: subject,
                 target: review_target(target),
+                body,
+            },
+            Self::CommentNowThread {
+                commit_oid,
+                path,
+                side,
+                line,
+                start,
+                body,
+            } => Write::CommentNowPullRequestReview {
+                pull_request: subject,
+                commit_oid: commit_oid.as_str().to_owned(),
+                path,
+                start: start.map(|start| ReviewLine {
+                    side: review_side(start.side),
+                    line: start.line,
+                }),
+                end: ReviewLine {
+                    side: review_side(side),
+                    line,
+                },
                 body,
             },
             Self::AddReviewThreadReply {

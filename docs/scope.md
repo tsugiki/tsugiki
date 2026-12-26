@@ -156,8 +156,8 @@ section's file in [devel/](devel/) says how it behaves. Read the files a ticket 
 
 ### Comments ([comments.md](devel/comments.md))
 
-- Comments on a line or a range into the user's **Pending review**, replies, resolving, `suggestion` blocks,
-  and comments on the whole PR.
+- Comments on a line or a range into the user's **Pending review** or sent at once with no Pending review
+  open, replies, resolving, `suggestion` blocks, and comments on the whole PR.
 
 ### Go to definition ([definitions.md](devel/definitions.md))
 

@@ -432,15 +432,11 @@ impl Definitions {
             lookup,
             HighlightAsker { ticket, reply },
         ));
-        match answer.recv() {
-            Ok(highlights) => highlights,
-            Err(_) => {
-                log::warn!(
-                    "Tsugiki's definition lookups have stopped, so the highlight answers empty."
-                );
-                Vec::new()
-            }
+        if let Ok(highlights) = answer.recv() {
+            return highlights;
         }
+        log::warn!("Tsugiki's definition lookups have stopped, so the highlight answers empty.");
+        Vec::new()
     }
 
     /// Cancels the highlight request with `ticket`, which then answers empty.

@@ -295,8 +295,9 @@ fn read_page(link: &Link<'_>, poll: &mut Poll, check: &mut ChangeCheck) -> Resul
         poll.tag.clone(),
     ) {
         (RepositorySize::Large, _, _) => ChangeCheck::Skipped,
-        (RepositorySize::Small, Revisit::Deferred, _) => ChangeCheck::Untagged,
-        (RepositorySize::Small, _, None) => ChangeCheck::Untagged,
+        (RepositorySize::Small, Revisit::Deferred, _) | (RepositorySize::Small, _, None) => {
+            ChangeCheck::Untagged
+        }
         (RepositorySize::Small, _, Some(tag)) => ChangeCheck::Tagged(tag),
     };
     Ok(Step::saved_if_any(touched))

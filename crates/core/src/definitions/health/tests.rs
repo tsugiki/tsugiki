@@ -1,5 +1,9 @@
 use super::*;
 
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "`read_check` takes the `io::Result` a real run gives, so the helper hands one back"
+)]
 fn printed(text: &str) -> io::Result<String> {
     Ok(text.to_owned())
 }

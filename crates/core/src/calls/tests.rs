@@ -44,7 +44,9 @@ impl Setup {
         let (fetching, session, heard, headless) = handle_with_headless();
         let (definitions, opened) = Definitions::recording(sources());
         let world = World::new(&format!("calls-{name}"));
-        let (settings, view) = latest::channel(listing(vec![world.view.settings()]));
+        let (settings, view) = latest::channel(listing(vec![
+            crate::workbench::testing::ViewWorld::settings(),
+        ]));
         Self {
             world,
             settings,
@@ -71,7 +73,7 @@ impl Setup {
 
     /// What PR 7's Files tab shows.
     fn pr_files(&self) -> Option<PrFiles> {
-        self.work().pr_files(&self.world.repository(), 7).unwrap()
+        self.work().pr_files(&World::repository(), 7).unwrap()
     }
 
     /// The PRs whose Conversations the session was asked to read.
@@ -408,7 +410,7 @@ fn saving_a_filter_appends_it_off_the_workbench_and_starts_its_search_ahead_of_t
 fn a_fetch_of_an_unstored_item_asks_the_session_and_is_offline_once_it_drops_the_reply() {
     let calls = Setup::new("fetch-unstored");
     let fetching = calls.fetching.clone();
-    let repository = calls.world.repository();
+    let repository = World::repository();
 
     let asking = std::thread::spawn(move || fetching.fetch_unstored(repository, 12));
     let heard = named(calls.session.recv_timeout(Duration::from_secs(10)).unwrap());
@@ -428,7 +430,7 @@ fn a_fetch_of_an_unstored_item_asks_the_session_and_is_offline_once_it_drops_the
 fn a_fill_of_inbox_placeholders_sends_their_numbers_to_the_session() {
     let calls = Setup::new("fill-placeholders");
     let fetching = calls.fetching.clone();
-    let repository = calls.world.repository();
+    let repository = World::repository();
 
     let asking = std::thread::spawn(move || fetching.fill_placeholders(repository, vec![7, 8]));
     let heard = named(calls.session.recv_timeout(Duration::from_secs(10)).unwrap());
@@ -448,7 +450,7 @@ fn opening_a_pr_puts_it_on_screen_once_its_conversation_is_asked_for() {
         ..calls.work()
     };
 
-    let opened = work.open_pull_request(&calls.world.repository(), 7);
+    let opened = work.open_pull_request(&World::repository(), 7);
 
     let heard: Vec<String> = calls.session.try_iter().map(named).collect();
     assert!(opened.is_err(), "{opened:?}");
@@ -498,10 +500,7 @@ fn the_files_tab_of_a_head_the_mirror_lacks_fetches_it_first() {
     let files = calls.pr_files();
 
     assert!(matches!(files, Some(PrFiles::Fetching { .. })), "{files:?}");
-    assert_eq!(
-        calls.heard.firsts(),
-        [(calls.world.repository(), elsewhere())]
-    );
+    assert_eq!(calls.heard.firsts(), [(World::repository(), elsewhere())]);
     assert_eq!(calls.conversations_read(), [0_u32; 0]);
     calls.finish();
 }
@@ -534,7 +533,7 @@ fn the_files_tab_of_a_head_the_mirror_holds_shows_its_diff_without_moving_the_ch
 #[test]
 fn accepting_a_diff_moves_the_checkout_and_opens_the_language_servers_files_from_it() {
     let calls = Setup::new("accept-diff");
-    let repository = calls.world.repository();
+    let repository = World::repository();
     let base = CommitSha::parse(&"a".repeat(40)).unwrap();
     let head = CommitSha::parse(&"b".repeat(40)).unwrap();
     let files = ["Tools/shop.py", "Lib/os.py", "README.rst"].map(str::to_owned);
@@ -566,7 +565,7 @@ fn accepting_a_diff_moves_the_checkout_and_opens_the_language_servers_files_from
 #[test]
 fn a_late_accepted_diff_cannot_move_the_checkout_or_the_language_servers_back() {
     let calls = Setup::new("accept-diff-late");
-    let repository = calls.world.repository();
+    let repository = World::repository();
     let sha = |letter: char| CommitSha::parse(&letter.to_string().repeat(40)).unwrap();
     let (newer, older) = (
         LookupAt {
@@ -673,10 +672,7 @@ fn the_files_tab_of_a_moved_head_shows_the_diff_before_and_fetches_the_newer_fir
         matches!(&threads, DiffThreads::HeldBack { newer, count: 0, .. } if *newer == elsewhere().commit),
         "{threads:?}"
     );
-    assert_eq!(
-        calls.heard.firsts(),
-        [(calls.world.repository(), elsewhere())]
-    );
+    assert_eq!(calls.heard.firsts(), [(World::repository(), elsewhere())]);
     calls.finish();
 }
 
@@ -692,7 +688,7 @@ fn before_its_mirror_is_cloned_the_files_tab_shows_the_clone_it_queued() {
         serde_json::to_value(files).unwrap(),
         json!({ "state": "cloning" })
     );
-    assert_eq!(calls.heard.clones(), [calls.world.repository()]);
+    assert_eq!(calls.heard.clones(), [World::repository()]);
     calls.finish();
 }
 
@@ -700,7 +696,7 @@ fn before_its_mirror_is_cloned_the_files_tab_shows_the_clone_it_queued() {
 fn a_clone_that_waits_for_the_user_asks_and_queues_nothing() {
     let calls = Setup::new("asking");
 
-    let files = (calls.work()).answer(&calls.world.repository(), 7, FilesRead::Asking);
+    let files = (calls.work()).answer(&World::repository(), 7, FilesRead::Asking);
 
     assert_eq!(files.unwrap(), PrFiles::Asking);
     assert_eq!(calls.heard.clones(), []);
@@ -714,10 +710,7 @@ fn the_files_tab_of_a_repository_the_settings_dont_list_queues_no_clone() {
     calls.world.has_pr(None, "main");
     calls.settings.set(&listing(vec![]));
 
-    let problem = calls
-        .work()
-        .pr_files(&calls.world.repository(), 7)
-        .unwrap_err();
+    let problem = calls.work().pr_files(&World::repository(), 7).unwrap_err();
 
     assert_eq!(
         problem.message,
@@ -735,15 +728,12 @@ fn the_files_tab_of_a_pr_whose_conversation_named_no_head_asks_github_no_more() 
     calls.world.has_pr(None, "main");
     calls.world.has_conversation(None);
     let read_this_launch = Item {
-        repository: calls.world.repository(),
+        repository: World::repository(),
         number: 7,
     };
     calls.headless.note(&read_this_launch, NoHead::Unnamed);
 
-    let problem = calls
-        .work()
-        .pr_files(&calls.world.repository(), 7)
-        .unwrap_err();
+    let problem = calls.work().pr_files(&World::repository(), 7).unwrap_err();
 
     assert_eq!(
         problem.message,
@@ -763,14 +753,14 @@ fn the_files_tab_of_a_pr_whose_conversation_read_failed_says_why_and_leaves_the_
     calls.world.mirrors(&mirrored);
     calls.world.has_pr(None, "main");
     let read_this_launch = Item {
-        repository: calls.world.repository(),
+        repository: World::repository(),
         number: 7,
     };
     calls
         .headless
         .note(&read_this_launch, NoHead::Unread(ItemUnread::Other));
 
-    let files = calls.work().pr_files(&calls.world.repository(), 7).unwrap();
+    let files = calls.work().pr_files(&World::repository(), 7).unwrap();
 
     assert_eq!(
         files,
@@ -810,7 +800,7 @@ fn opening_a_pr_reads_its_conversation_though_the_mirrors_folder_cant_be_found()
         ..calls.work()
     };
 
-    let opened = work.open_pull_request(&calls.world.repository(), 7);
+    let opened = work.open_pull_request(&World::repository(), 7);
 
     assert_eq!(opened.unwrap_err(), missing);
     assert_eq!(calls.conversations_read(), [7]);
@@ -836,14 +826,11 @@ fn opening_a_pr_reads_its_conversation_and_fetches_a_head_the_mirror_lacks_first
 
     calls
         .work()
-        .open_pull_request(&calls.world.repository(), 7)
+        .open_pull_request(&World::repository(), 7)
         .unwrap();
 
     assert_eq!(calls.conversations_read(), [7]);
-    assert_eq!(
-        calls.heard.firsts(),
-        [(calls.world.repository(), elsewhere())]
-    );
+    assert_eq!(calls.heard.firsts(), [(World::repository(), elsewhere())]);
     calls.finish();
 }
 
@@ -856,7 +843,7 @@ fn opening_a_pr_whose_head_tsugiki_doesnt_know_reads_its_conversation_once() {
 
     calls
         .work()
-        .open_pull_request(&calls.world.repository(), 7)
+        .open_pull_request(&World::repository(), 7)
         .unwrap();
 
     assert_eq!(calls.conversations_read(), [7]);
@@ -1201,8 +1188,8 @@ fn workbench_inbox_and_issue_reads_report_displayed_open_prs() {
 
     drop(calls.workbench(cpython(), &WorkbenchView::Whole).unwrap());
     let counts = calls.workbench(cpython(), &WorkbenchView::Counts).unwrap();
-    assert!(counts.items.is_empty());
-    assert!(counts.muted.is_empty());
+    assert_eq!(counts.items.len(), 0);
+    assert_eq!(counts.muted.len(), 0);
     drop(calls.inbox(cpython(), InboxPage::All, "").unwrap());
     drop(calls.issue(cpython(), 10).unwrap());
     db.close();
@@ -1298,7 +1285,7 @@ fn applying_maintained_recomputes_workbench_offline_and_keeps_read_only_for_writ
 
     let before = calls.workbench(cpython(), &WorkbenchView::Whole).unwrap();
     assert_eq!(before.count, 0);
-    assert!(before.items.is_empty());
+    assert_eq!(before.items.len(), 0);
 
     let applied = settings
         .apply(SettingsChanges {
@@ -1336,7 +1323,7 @@ fn applying_maintained_recomputes_workbench_offline_and_keeps_read_only_for_writ
     );
     let reverted = calls.workbench(cpython(), &WorkbenchView::Whole).unwrap();
     assert_eq!(reverted.count, 0);
-    assert!(reverted.items.is_empty());
+    assert_eq!(reverted.items.len(), 0);
     assert!(session.try_iter().next().is_some());
     db.close();
 }

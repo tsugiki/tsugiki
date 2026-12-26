@@ -238,14 +238,21 @@ fn poll_query(searches: usize) -> String {
         .into_iter()
         .chain(filters)
         .collect();
-    let asked: String = (0..searches)
-        .map(|at| {
-            format!(
+    let mut asked = String::new();
+    {
+        use std::fmt::Write as _;
+        for at in 0..searches {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "writing to a String cannot fail"
+            )]
+            let _ = write!(
+                asked,
                 "f{at}: search(query: $filter{at}, type: ISSUE_ADVANCED, first: $first) {{ issueCount \
                  pageInfo {{ hasNextPage endCursor }} nodes {{ {FOUND_FIELDS} }} }} "
-            )
-        })
-        .collect();
+            );
+        }
+    }
     format!(
         "query {REFRESH_REPOSITORY}($owner: String!, $name: String!, $since: DateTime!, \
          $issues: Int!, $issuesAfter: String, $prs: Int!, $prsAfter: String{declared}) {{ \

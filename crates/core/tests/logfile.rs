@@ -35,6 +35,10 @@ fn gh_prints_a_token_of_no_known_shape() -> io::Result<GhOutput> {
     gh_prints(&format!("{NO_KNOWN_SHAPE}\n"))
 }
 
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "`gh_token`'s environment reader answers `Option<String>`, so the helper hands one back"
+)]
 fn gh_token_holds_a_token_of_no_known_shape() -> Option<String> {
     Some(IN_GH_TOKEN.to_owned())
 }

@@ -107,7 +107,7 @@ fn a_line_ends_at_a_lone_carriage_return_too_as_lsp_counts_lines() {
 
     assert_eq!(lines, ["one", "two", "three", "", "five"]);
     assert_eq!(split("one\n"), ["one"]);
-    assert!(split("").is_empty());
+    assert_eq!(split("").len(), 0);
 }
 
 #[test]

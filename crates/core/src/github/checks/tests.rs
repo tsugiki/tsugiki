@@ -208,8 +208,7 @@ fn a_prs_conversation_read_follows_every_page_of_its_checks() {
 
     let checks = match read.checks {
         ChecksRead::Known(checks) => checks,
-        ChecksRead::Unavailable => panic!("expected known checks"),
-        ChecksRead::NotAsked => panic!("expected known checks"),
+        ChecksRead::Unavailable | ChecksRead::NotAsked => panic!("expected known checks"),
     };
     let names: Vec<&str> = checks
         .checks
@@ -428,8 +427,7 @@ fn a_check_page_without_a_rollup_adds_no_checks() {
 
     let checks = match read.checks {
         ChecksRead::Known(checks) => checks,
-        ChecksRead::Unavailable => panic!("expected known checks"),
-        ChecksRead::NotAsked => panic!("expected known checks"),
+        ChecksRead::Unavailable | ChecksRead::NotAsked => panic!("expected known checks"),
     };
     let names: Vec<&str> = checks
         .checks

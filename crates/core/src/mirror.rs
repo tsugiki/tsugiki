@@ -326,6 +326,7 @@ impl Remotes {
     }
 
     /// The same remotes, sized by `size_of` on a disk that `free_space` measures, for tests.
+    #[must_use]
     pub fn on_disk(self, size_of: SizeOf, free_space: FreeSpace) -> Self {
         Self {
             size_of: Sizes::Own(size_of),
@@ -1658,19 +1659,16 @@ impl Worker {
     /// Tries a clone of `repository`, which failed for the reason in `words`, again after a wait, which
     /// doubles each time it fails in a row.
     fn fail_clone(&mut self, repository: RepositoryName, words: String) {
-        let tries = match self
+        let tries = if let Some((_, tries)) = self
             .clone_tries
             .iter_mut()
             .find(|(one, _)| one.is_same(&repository))
         {
-            Some((_, tries)) => {
-                *tries = tries.saturating_add(1);
-                *tries
-            }
-            None => {
-                self.clone_tries.push((repository.clone(), 1));
-                1
-            }
+            *tries = tries.saturating_add(1);
+            *tries
+        } else {
+            self.clone_tries.push((repository.clone(), 1));
+            1
         };
         let retry_at = Instant::now() + clone_wait(self.remotes.retry, tries);
         self.wait_clone(repository, words, retry_at);
@@ -2200,9 +2198,9 @@ fn read_progress_until_done(progress: Box<dyn Read + Send>, messages: &Sender<Me
         match read_progress(&text) {
             Some(progress) => tell_worker(messages, Message::Progress(progress)),
             None if text.starts_with("fatal: ") || text.starts_with("error: ") => {
-                last_error = text.trim().to_owned();
+                text.trim().clone_into(&mut last_error);
             }
-            None if !text.trim().is_empty() => last_words = text.trim().to_owned(),
+            None if !text.trim().is_empty() => text.trim().clone_into(&mut last_words),
             None => {}
         }
         line.clear();

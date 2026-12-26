@@ -84,10 +84,9 @@ unused_results = "deny" # A drop can hide a failure: change the code, or say why
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 } # Clippy's default set, which CI turns into errors.
-doc_markdown = "warn" # Public docs name types and items in code spans, so rustdoc links them.
-missing_errors_doc = "warn" # A public fallible call states the failures its caller can act on.
-missing_panics_doc = "warn" # A public call that panics names the precondition that causes it.
-too_many_lines = "warn" # A reader stops holding a function past the threshold in clippy.toml, so a phase gets its own function.
+pedantic = { level = "warn", priority = -1 } # The stricter set, which catches what a reviewer would ask for.
+must_use_candidate = "allow" # A pure call's result rarely needs forcing on a caller, and `unused_results` catches the dropped `#[must_use]` ones.
+needless_pass_by_value = "allow" # Message handlers take ownership of fields from matched messages.
 undocumented_unsafe_blocks = "deny" # An unsafe block says why its pointers stay valid, so a reader need not trace the calls.
 
 # Failures are returned, so the status bar can say what went wrong and the app stays up.

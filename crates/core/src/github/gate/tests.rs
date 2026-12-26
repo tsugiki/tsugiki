@@ -50,7 +50,7 @@ fn the_gate_opens_at_the_reset() {
 fn a_refusal_holds_until_the_time_github_named() {
     let reset = NOW + Duration::minutes(5);
 
-    let gate = Gate::default().refused(Some(reset), NOW);
+    let gate = Gate::refused_at(Some(reset), NOW);
 
     assert_eq!(gate.holds_until(None, NOW), Some((reset, Hold::Refused)));
     assert_eq!(gate.holds_until(None, reset), None);
@@ -62,7 +62,7 @@ fn a_refusal_says_when_it_lifts_though_the_floor_holds_longer() {
     let reset = NOW + Duration::minutes(30);
     let below = points_left(RATE_LIMIT_FLOOR - 1, reset);
 
-    let gate = Gate::default().refused(Some(refused_at), NOW);
+    let gate = Gate::refused_at(Some(refused_at), NOW);
 
     assert_eq!(
         gate.holds_until(Some(below), NOW),
@@ -75,8 +75,8 @@ fn a_refusal_says_when_it_lifts_though_the_floor_holds_longer() {
 
 #[test]
 fn a_refusal_with_no_time_or_a_past_one_holds_a_minute() {
-    let unnamed = Gate::default().refused(None, NOW);
-    let past = Gate::default().refused(Some(NOW - Duration::minutes(5)), NOW);
+    let unnamed = Gate::refused_at(None, NOW);
+    let past = Gate::refused_at(Some(NOW - Duration::minutes(5)), NOW);
 
     assert_eq!(opens_at(unnamed, None, NOW), Some(NOW + REFUSED_WAIT));
     assert_eq!(opens_at(past, None, NOW), Some(NOW + REFUSED_WAIT));
@@ -87,8 +87,8 @@ fn the_gate_holds_until_the_later_of_the_two_and_says_which() {
     let soon = NOW + Duration::minutes(5);
     let later = NOW + Duration::minutes(30);
 
-    let refused_first = Gate::default().refused(Some(soon), NOW);
-    let refused_last = Gate::default().refused(Some(later), NOW);
+    let refused_first = Gate::refused_at(Some(soon), NOW);
+    let refused_last = Gate::refused_at(Some(later), NOW);
 
     assert_eq!(
         refused_first.holds_until(Some(points_left(10, later)), NOW),
@@ -109,7 +109,7 @@ fn the_gate_holds_no_longer_than_an_hour() {
         Some(NOW + LONGEST_HOLD)
     );
     assert_eq!(
-        opens_at(Gate::default().refused(Some(far), NOW), None, NOW),
+        opens_at(Gate::refused_at(Some(far), NOW), None, NOW),
         Some(NOW + LONGEST_HOLD)
     );
 }

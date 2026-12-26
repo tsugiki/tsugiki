@@ -226,8 +226,8 @@ fn ask_unheard(owner: &mut Owner, lookup: &Lookup, ticket: Ticket) {
 
 /// A listener that hands each value it hears to the receiver it comes with.
 fn heard<T: Send + 'static>() -> (Box<dyn Fn(T) + Send>, Receiver<T>) {
-    let (hears, heard) = mpsc::channel();
-    (Box::new(move |value| pass_on(&hears, value)), heard)
+    let (sends, receives) = mpsc::channel();
+    (Box::new(move |value| pass_on(&sends, value)), receives)
 }
 
 /// A listener to a server's index that ignores it.
@@ -364,7 +364,7 @@ fn a_builtin_is_found_outside_the_repository() {
     ));
 
     // typeshed declares `print` twice, as overloads.
-    assert!(!found.is_empty());
+    assert_ne!(found.len(), 0);
     for hit in found {
         let Place::Outside { path } = &hit.place else {
             panic!("{hit:?}")
@@ -1938,15 +1938,15 @@ fn a_removed_repository_or_a_crash_tells_the_lookup_that_clangd_stopped() {
     let asked = ask(&mut owner, &lookup, Ticket(1));
     assert_found(answer_of(&mut owner, &asked));
     let crashing = c_files("definitions-indexing-crash");
-    let (mut other, crashes) = fake_clangd(&crashing);
-    crashes.progress(json!({"kind": "begin", "title": "indexing", "percentage": 0}));
+    let (mut other, doomed) = fake_clangd(&crashing);
+    doomed.progress(json!({"kind": "begin", "title": "indexing", "percentage": 0}));
     index_moved_on(&mut other, 1);
     let lookup = c_lookup(&crashing, DiffEnd::Head, 11, "spam_count");
     let crashed = ask(&mut other, &lookup, Ticket(1));
     assert_found(answer_of(&mut other, &crashed));
 
     owner.remove(&cpython());
-    crashes.crash(3, "clangd: out of memory\n");
+    doomed.crash(3, "clangd: out of memory\n");
     index_moved_on(&mut other, 1);
 
     let heard: Vec<Index> = asked.indexed.try_iter().collect();
@@ -2553,11 +2553,11 @@ fn eggs_c(fixture: &Fixture) -> PathBuf {
 }
 
 /// What a clangd that runs with `problem` says in place of nothing found.
-fn clangd_problem(problem: ServerProblem) -> Result<Answer, Error> {
-    Ok(Answer::Problem {
+fn clangd_problem(problem: ServerProblem) -> Answer {
+    Answer::Problem {
         server: ServerName::Clangd,
         problem,
-    })
+    }
 }
 
 #[test]
@@ -2582,7 +2582,7 @@ fn a_clangd_without_its_built_in_headers_says_so_once_it_can_t_find_stddef_h() {
             problem: problem.clone()
         }
     );
-    assert_eq!(answer, clangd_problem(problem));
+    assert_eq!(answer, Ok(clangd_problem(problem)));
     // With its built-in headers there, `stddef.h` is a header of the system's.
     let header = "stddef.h".to_owned();
     let problem = ServerProblem::SystemHeadersMissing { header };
@@ -2704,7 +2704,7 @@ fn a_system_header_clangd_can_t_find_says_so_and_one_of_the_repository_s_says_no
         problem: problem.clone(),
     };
     assert_eq!(status, said);
-    assert_eq!(answer, clangd_problem(problem));
+    assert_eq!(answer, Ok(clangd_problem(problem)));
     assert_eq!(still, said);
 }
 
@@ -2733,7 +2733,7 @@ fn a_clangd_that_never_reports_its_index_says_it_isn_t_indexing() {
             problem: problem.clone()
         }
     );
-    assert_eq!(answer, clangd_problem(problem));
+    assert_eq!(answer, Ok(clangd_problem(problem)));
     assert!(
         !heard
             .iter()
@@ -2787,7 +2787,7 @@ fn nothing_found_again_once_the_index_is_built_leaves_the_problem_that_says_why(
 
     let header = "stdlib.h".to_owned();
     let problem = ServerProblem::SystemHeadersMissing { header };
-    assert_eq!(answer, clangd_problem(problem));
+    assert_eq!(answer, Ok(clangd_problem(problem)));
     assert_eq!(news, Index::Stopped);
     assert_eq!(fake.asked(), 2);
 }
@@ -3357,7 +3357,7 @@ pub fn shadow() -> i32 {
     assert!(owner.servers.is_empty());
 
     // Start rust-analyzer via an explicit definition lookup.
-    assert!(!hits(look(&mut owner, &outer_lookup)).is_empty());
+    assert_ne!(hits(look(&mut owner, &outer_lookup)).len(), 0);
     let key = (cpython(), ServerName::RustAnalyzer);
     assert!(
         owner

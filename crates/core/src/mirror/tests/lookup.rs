@@ -67,7 +67,7 @@ impl Place {
     }
 
     /// Where the PR on screen wants the Lookup checkout of `name`, and where the worker says it is then.
-    fn look_up(&self, mirrors: &Mirrors, name: &RepositoryName, at: LookupAt) -> LookupCheckout {
+    fn look_up(mirrors: &Mirrors, name: &RepositoryName, at: LookupAt) -> LookupCheckout {
         mirrors.requests().look_up(name.clone(), at);
         mirrors.requests().lookup_checkout(name.clone()).unwrap()
     }
@@ -150,7 +150,7 @@ fn the_checkout_holds_a_prs_base_and_added_files_moves_on_and_goes_with_the_repo
         base: first_base.clone(),
         head: one,
     };
-    let first = place.look_up(&mirrors, &hello, at_one.clone());
+    let first = Place::look_up(&mirrors, &hello, at_one.clone());
     let first_commit = checked_out(&first.folder);
     let first_news = fs::read_to_string(first.folder.join("NEWS")).unwrap();
     // The next move needs only what the mirror holds, so GitHub can be out of reach.
@@ -161,7 +161,7 @@ fn the_checkout_holds_a_prs_base_and_added_files_moves_on_and_goes_with_the_repo
         base: second_base.clone(),
         head: two,
     };
-    let second = place.look_up(&mirrors, &hello, at_two.clone());
+    let second = Place::look_up(&mirrors, &hello, at_two.clone());
     let second_commit = checked_out(&second.folder);
     mirrors.stop_cleanly(PLENTY);
     let added = fs::read_to_string(second.folder.join("Lib/new module.py")).unwrap();
@@ -204,7 +204,7 @@ fn the_mirrors_gc_keeps_the_commit_the_checkout_is_on() {
         base: one.clone(),
         head: one.clone(),
     };
-    let checkout = place.look_up(&mirrors, &hello, at);
+    let checkout = Place::look_up(&mirrors, &hello, at);
     mirrors.stop_cleanly(PLENTY);
 
     // PR 1 has left the work, so its ref goes, and gc prunes what nothing reaches.

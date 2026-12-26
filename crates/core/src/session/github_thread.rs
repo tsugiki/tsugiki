@@ -242,11 +242,22 @@ pub(super) struct Refreshes {
     pub(super) filled: RefCell<HashSet<(RepositoryName, u32)>>,
     /// How many of the user's refreshes it has done, and the copy the session counts those it passed on
     /// against.
+    #[expect(
+        clippy::struct_field_names,
+        reason = "`refreshes_done` counts the refreshes done, beside the copy the session reads them from"
+    )]
     pub(super) refreshes_done: Cell<u64>,
     pub(super) done_copy: RefCell<LatestWriter<u64>>,
     /// Each PR whose first page of Viewed files named more pages, which the thread reads one page a turn
     /// (#582).
     pub(super) pending_viewed: RefCell<VecDeque<ViewedJob>>,
+}
+
+/// A stop already waiting in `Refreshes`' backlog: the plain `Stop`, or the thread's own `Stopped` with
+/// the problem that stopped it.
+enum PendingStop {
+    Stop,
+    Stopped(Error),
 }
 
 /// A PR whose Viewed files are still being read, with the walk that reads its next page.
@@ -414,7 +425,7 @@ impl Refreshes {
 
     /// Returns whether a stop has already arrived so recovery loops exit without starting more network work
     /// (#397). Leaves other queued messages in order.
-    fn pending_stop(&self) -> Option<Option<Error>> {
+    fn pending_stop(&self) -> Option<PendingStop> {
         let mut backlog = self.backlog.borrow_mut();
         backlog.extend(self.incoming.try_iter());
         let index = backlog.iter().position(|message| {
@@ -422,9 +433,9 @@ impl Refreshes {
         })?;
         let message = backlog.remove(index)?;
         if let GitHubMessage::Stopped(problem) = message {
-            Some(Some(problem))
+            Some(PendingStop::Stopped(problem))
         } else {
-            Some(None)
+            Some(PendingStop::Stop)
         }
     }
 
@@ -743,7 +754,7 @@ pub(super) fn run_thread(
     refreshes: &Refreshes,
 ) {
     let ran = catch_unwind(AssertUnwindSafe(|| {
-        watch(&mut board, (store, reader), access, refreshes)
+        watch(&mut board, (store, reader), access, refreshes);
     }));
     if ran.is_err() {
         board.stopped(stopped_checking());
@@ -1053,52 +1064,49 @@ impl PendingWrite {
         } = active.parts;
         let context = active.context;
         let reader = active.reader;
-        match verdict {
-            Some((review, state, requests, latest)) => {
-                let read_it = || github.pull_request_content(&item.repository, item.number);
-                let read = github.asking(submit_request(item), read_it)?;
-                let parts = (&read, reader, item, (requests, latest));
-                let confirmed = (review, state, account);
-                let submitted = match submitted_from_read(parts, confirmed) {
-                    Ok(submitted) => submitted,
-                    Err(problem) if final_read_back(&problem) => {
-                        // No stored facts to save through will not come from retrying: settle
-                        // the check, unlocking the summary, as a final read-back does.
-                        settle_unmatched_submit(board, store, item, revision);
-                        board.changed(&written_item(item));
-                        return Ok(CheckOutcome::Done {
-                            result: Err(problem),
-                            follow_up: None,
-                        });
-                    }
-                    Err(problem) => return Err(problem),
-                };
-                let place = UnsentPlace::SubmitSummary {
-                    number: item.number,
-                };
-                let result = keep_submitted(
-                    ThreadParts {
-                        board,
-                        store,
-                        github,
-                    },
-                    context,
-                    item,
-                    (submitted, &place, revision, self.sent_at, false),
-                );
-                Ok(CheckOutcome::Done {
-                    result,
-                    follow_up: None,
-                })
-            }
-            None => {
-                settle_unmatched_submit(board, store, item, revision);
-                board.changed(&written_item(item));
-                Ok(CheckOutcome::Done {
-                    result: Err(Error::new(ErrorKind::WriteRefused, "Not sent")),
-                    follow_up: None,
-                })
-            }
+        if let Some((review, state, requests, latest)) = verdict {
+            let read_it = || github.pull_request_content(&item.repository, item.number);
+            let read = github.asking(submit_request(item), read_it)?;
+            let parts = (&read, reader, item, (requests, latest));
+            let confirmed = (review, state, account);
+            let submitted = match submitted_from_read(parts, confirmed) {
+                Ok(submitted) => submitted,
+                Err(problem) if final_read_back(&problem) => {
+                    // No stored facts to save through will not come from retrying: settle
+                    // the check, unlocking the summary, as a final read-back does.
+                    settle_unmatched_submit(board, store, item, revision);
+                    board.changed(&written_item(item));
+                    return Ok(CheckOutcome::Done {
+                        result: Err(problem),
+                        follow_up: None,
+                    });
+                }
+                Err(problem) => return Err(problem),
+            };
+            let place = UnsentPlace::SubmitSummary {
+                number: item.number,
+            };
+            let result = keep_submitted(
+                ThreadParts {
+                    board,
+                    store,
+                    github,
+                },
+                context,
+                item,
+                (submitted, &place, revision, self.sent_at, false),
+            );
+            Ok(CheckOutcome::Done {
+                result,
+                follow_up: None,
+            })
+        } else {
+            settle_unmatched_submit(board, store, item, revision);
+            board.changed(&written_item(item));
+            Ok(CheckOutcome::Done {
+                result: Err(Error::new(ErrorKind::WriteRefused, "Not sent")),
+                follow_up: None,
+            })
         }
     }
 
@@ -1129,33 +1137,30 @@ impl PendingWrite {
                 account: account.as_ref(),
             },
         )?;
-        Ok(match found {
-            Some(comment) => {
-                let result = keep_comment(
-                    board,
-                    store,
-                    item,
-                    (comment, *revision, self.sent_at, close.cloned()),
-                );
-                let follow_up = if result.is_ok() && self.wait.is_none() {
-                    close.cloned().map(|action| PendingFollowUpClose {
-                        item: item.clone(),
-                        action,
-                        sent_at: self.sent_at,
-                    })
-                } else {
-                    None
-                };
-                CheckOutcome::Done { result, follow_up }
-            }
-            None => {
-                let key = UnsentKey::conversation(item.repository.clone(), item.number);
-                report_store_error(board, store.finish_unmatched_comment_check(key, *revision));
-                board.changed(&written_item(item));
-                CheckOutcome::Done {
-                    result: Err(Error::new(ErrorKind::WriteRefused, "Not sent")),
-                    follow_up: None,
-                }
+        Ok(if let Some(comment) = found {
+            let result = keep_comment(
+                board,
+                store,
+                item,
+                (comment, *revision, self.sent_at, close.cloned()),
+            );
+            let follow_up = if result.is_ok() && self.wait.is_none() {
+                close.cloned().map(|action| PendingFollowUpClose {
+                    item: item.clone(),
+                    action,
+                    sent_at: self.sent_at,
+                })
+            } else {
+                None
+            };
+            CheckOutcome::Done { result, follow_up }
+        } else {
+            let key = UnsentKey::conversation(item.repository.clone(), item.number);
+            report_store_error(board, store.finish_unmatched_comment_check(key, *revision));
+            board.changed(&written_item(item));
+            CheckOutcome::Done {
+                result: Err(Error::new(ErrorKind::WriteRefused, "Not sent")),
+                follow_up: None,
             }
         })
     }
@@ -1198,56 +1203,52 @@ impl PendingWrite {
             )
         });
         let found = found?;
-        match found {
-            Some(mut accepted) => {
-                let mut pending_check = None;
-                if let AcceptedReviewWrite::NewThread { thread, head, .. } = &mut accepted {
-                    let placement = context.refreshes.fetching.check_returned_review_thread(
-                        item,
-                        target,
-                        target_branch,
-                        head,
-                        thread,
-                        &store.handle(),
-                        board.changes(),
-                    );
-                    thread.line_check = placement.line_check;
-                    pending_check = Some(placement);
-                }
-                let place = UnsentPlace::NewThread {
-                    number: item.number,
-                    target: anchor.clone(),
-                };
-                let result = keep_review_write(
-                    ThreadParts {
-                        board,
-                        store,
-                        github,
-                    },
-                    context,
+        if let Some(mut accepted) = found {
+            let mut pending_check = None;
+            if let AcceptedReviewWrite::NewThread { thread, head, .. } = &mut accepted {
+                let placement = context.refreshes.fetching.check_returned_review_thread(
                     item,
-                    (accepted, &place, *revision, self.sent_at),
+                    target,
+                    target_branch,
+                    head,
+                    thread,
+                    &store.handle(),
+                    board.changes(),
                 );
-                if result.is_ok()
-                    && let Some(placement) = pending_check
-                {
-                    placement.start_pending_check();
-                }
-                Ok(CheckOutcome::Done {
-                    result,
-                    follow_up: None,
-                })
+                thread.line_check = placement.line_check;
+                pending_check = Some(placement);
             }
-            None => {
-                let key =
-                    UnsentKey::new_thread(item.repository.clone(), item.number, anchor.clone());
-                report_store_error(board, store.finish_unmatched_comment_check(key, *revision));
-                board.changed(&written_item(item));
-                Ok(CheckOutcome::Done {
-                    result: Err(Error::new(ErrorKind::WriteRefused, "Not sent")),
-                    follow_up: None,
-                })
+            let place = UnsentPlace::NewThread {
+                number: item.number,
+                target: anchor.clone(),
+            };
+            let result = keep_review_write(
+                ThreadParts {
+                    board,
+                    store,
+                    github,
+                },
+                context,
+                item,
+                (accepted, &place, *revision, self.sent_at),
+            );
+            if result.is_ok()
+                && let Some(placement) = pending_check
+            {
+                placement.start_pending_check();
             }
+            Ok(CheckOutcome::Done {
+                result,
+                follow_up: None,
+            })
+        } else {
+            let key = UnsentKey::new_thread(item.repository.clone(), item.number, anchor.clone());
+            report_store_error(board, store.finish_unmatched_comment_check(key, *revision));
+            board.changed(&written_item(item));
+            Ok(CheckOutcome::Done {
+                result: Err(Error::new(ErrorKind::WriteRefused, "Not sent")),
+                follow_up: None,
+            })
         }
     }
 
@@ -1283,36 +1284,33 @@ impl PendingWrite {
             )
         });
         let found = found?;
-        match found {
-            Some(accepted) => {
-                let place = UnsentPlace::Reply {
-                    number: item.number,
-                    thread: thread.clone(),
-                };
-                let result = keep_review_write(
-                    ThreadParts {
-                        board,
-                        store,
-                        github,
-                    },
-                    context,
-                    item,
-                    (accepted, &place, *revision, self.sent_at),
-                );
-                Ok(CheckOutcome::Done {
-                    result,
-                    follow_up: None,
-                })
-            }
-            None => {
-                let key = UnsentKey::reply(item.repository.clone(), item.number, thread.clone());
-                report_store_error(board, store.finish_unmatched_comment_check(key, *revision));
-                board.changed(&written_item(item));
-                Ok(CheckOutcome::Done {
-                    result: Err(Error::new(ErrorKind::WriteRefused, "Not sent")),
-                    follow_up: None,
-                })
-            }
+        if let Some(accepted) = found {
+            let place = UnsentPlace::Reply {
+                number: item.number,
+                thread: thread.clone(),
+            };
+            let result = keep_review_write(
+                ThreadParts {
+                    board,
+                    store,
+                    github,
+                },
+                context,
+                item,
+                (accepted, &place, *revision, self.sent_at),
+            );
+            Ok(CheckOutcome::Done {
+                result,
+                follow_up: None,
+            })
+        } else {
+            let key = UnsentKey::reply(item.repository.clone(), item.number, thread.clone());
+            report_store_error(board, store.finish_unmatched_comment_check(key, *revision));
+            board.changed(&written_item(item));
+            Ok(CheckOutcome::Done {
+                result: Err(Error::new(ErrorKind::WriteRefused, "Not sent")),
+                follow_up: None,
+            })
         }
     }
 
@@ -1412,7 +1410,7 @@ impl PendingWrite {
                 follow_up: None,
             });
         }
-        self.retry_thread(
+        Ok(self.retry_thread(
             ActiveWrite {
                 parts: ThreadParts {
                     board,
@@ -1423,7 +1421,7 @@ impl PendingWrite {
                 reader: active.reader,
             },
             (thread, action),
-        )
+        ))
     }
 
     /// Retries a thread resolution GitHub didn't report, and settles its outcome.
@@ -1431,7 +1429,7 @@ impl PendingWrite {
         &self,
         active: ActiveWrite<'_>,
         (thread, action): (&ThreadId, &ThreadAction),
-    ) -> Result<CheckOutcome, Error> {
+    ) -> CheckOutcome {
         let ThreadParts {
             board,
             store,
@@ -1452,23 +1450,21 @@ impl PendingWrite {
         }) {
             Ok(state) => {
                 let result = keep_thread(env.board, store, (item, &state, self.sent_at));
-                Ok(CheckOutcome::Done {
+                CheckOutcome::Done {
                     result,
                     follow_up: None,
-                })
+                }
             }
-            Err(write::SendFailure::Unconfirmed { .. }) => {
-                Ok(CheckOutcome::Again(ReadBack::Thread {
-                    thread: thread.clone(),
-                    action: *action,
-                    retried: true,
-                }))
-            }
+            Err(write::SendFailure::Unconfirmed { .. }) => CheckOutcome::Again(ReadBack::Thread {
+                thread: thread.clone(),
+                action: *action,
+                retried: true,
+            }),
             Err(write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem)) => {
-                Ok(CheckOutcome::Done {
+                CheckOutcome::Done {
                     result: Err(problem),
                     follow_up: None,
-                })
+                }
             }
         }
     }
@@ -1541,7 +1537,7 @@ impl PendingWrite {
                 follow_up: None,
             });
         }
-        self.retry_viewed(
+        Ok(self.retry_viewed(
             ActiveWrite {
                 parts: ThreadParts {
                     board,
@@ -1552,7 +1548,7 @@ impl PendingWrite {
                 reader: active.reader,
             },
             (path, action, snapshot_head),
-        )
+        ))
     }
 
     /// Retries a Viewed mark GitHub didn't report, and settles its outcome.
@@ -1560,7 +1556,7 @@ impl PendingWrite {
         &self,
         active: ActiveWrite<'_>,
         (path, action, snapshot_head): (&str, &ViewedAction, &CommitSha),
-    ) -> Result<CheckOutcome, Error> {
+    ) -> CheckOutcome {
         let ThreadParts {
             board,
             store,
@@ -1586,25 +1582,23 @@ impl PendingWrite {
                     context.refreshes,
                     (item, path, snapshot_head, state),
                 );
-                Ok(CheckOutcome::Done {
+                CheckOutcome::Done {
                     result,
                     follow_up: None,
-                })
+                }
             }
-            Err(write::SendFailure::Unconfirmed { .. }) => {
-                Ok(CheckOutcome::Again(ReadBack::Viewed {
-                    path: path.to_owned(),
-                    action: *action,
-                    retried: true,
-                    snapshot_head: snapshot_head.clone(),
-                }))
-            }
+            Err(write::SendFailure::Unconfirmed { .. }) => CheckOutcome::Again(ReadBack::Viewed {
+                path: path.to_owned(),
+                action: *action,
+                retried: true,
+                snapshot_head: snapshot_head.clone(),
+            }),
             Err(write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem)) => {
                 env.board.problem(problem.clone());
-                Ok(CheckOutcome::Done {
+                CheckOutcome::Done {
                     result: Err(problem),
                     follow_up: None,
-                })
+                }
             }
         }
     }
@@ -1784,6 +1778,8 @@ impl PendingWrite {
         active: ActiveWrite<'_>,
         (draft, review, subject): (&DraftId, &NodeId, &NodeId),
     ) -> Result<CheckOutcome, Error> {
+        use crate::github::pull_request_content::DraftDeletion;
+
         let ThreadParts {
             board,
             store,
@@ -1791,7 +1787,6 @@ impl PendingWrite {
         } = active.parts;
         let context = active.context;
         let item = &self.item;
-        use crate::github::pull_request_content::DraftDeletion;
         let check = || github.draft_deletion(subject, draft, review);
         let found = github.asking(thread_request(item), check)?;
         let result = match found {
@@ -2118,13 +2113,38 @@ impl ReadBackQueue {
             .iter()
             .any(|check| match (&check.read_back, &ask.action) {
                 (ReadBack::Comment { .. }, WriteAction::Comment { .. })
-                | (ReadBack::Close { .. }, WriteAction::Close(_)) => check.item.is(&ask.item),
+                | (ReadBack::Close { .. }, WriteAction::Close(_))
+                | (
+                    ReadBack::Submit { .. } | ReadBack::SubmitNew { .. } | ReadBack::Discard { .. },
+                    WriteAction::Submit { .. } | WriteAction::Discard { .. },
+                )
+                | (
+                    ReadBack::NewThread { .. }
+                    | ReadBack::Reply { .. }
+                    | ReadBack::DraftDelete { .. }
+                    | ReadBack::DraftEdit { .. },
+                    WriteAction::Submit { .. } | WriteAction::Discard { .. },
+                )
+                | (
+                    ReadBack::Submit { .. } | ReadBack::SubmitNew { .. } | ReadBack::Discard { .. },
+                    WriteAction::NewThread { .. }
+                    | WriteAction::Reply { .. }
+                    | WriteAction::DeleteDraft { .. }
+                    | WriteAction::EditDraft { .. },
+                ) => check.item.is(&ask.item),
                 (
                     ReadBack::Thread {
                         thread: pending, ..
                     },
                     WriteAction::Thread { thread: asked, .. }
                     | WriteAction::Reply { thread: asked, .. },
+                )
+                | (
+                    ReadBack::Reply {
+                        thread: pending, ..
+                    },
+                    WriteAction::Reply { thread: asked, .. }
+                    | WriteAction::Thread { thread: asked, .. },
                 ) => check.item.is(&ask.item) && pending == asked,
                 (
                     ReadBack::NewThread {
@@ -2140,34 +2160,9 @@ impl ReadBackQueue {
                         && (&asked.anchor == anchor || &asked.target == pending)
                 }
                 (
-                    ReadBack::Reply {
-                        thread: pending, ..
-                    },
-                    WriteAction::Reply { thread: asked, .. }
-                    | WriteAction::Thread { thread: asked, .. },
-                ) => check.item.is(&ask.item) && pending == asked,
-                (
                     ReadBack::Viewed { path: pending, .. },
                     WriteAction::Viewed { path: asked, .. },
                 ) => check.item.is(&ask.item) && pending == asked,
-                (
-                    ReadBack::Submit { .. } | ReadBack::SubmitNew { .. } | ReadBack::Discard { .. },
-                    WriteAction::Submit { .. } | WriteAction::Discard { .. },
-                ) => check.item.is(&ask.item),
-                (
-                    ReadBack::NewThread { .. }
-                    | ReadBack::Reply { .. }
-                    | ReadBack::DraftDelete { .. }
-                    | ReadBack::DraftEdit { .. },
-                    WriteAction::Submit { .. } | WriteAction::Discard { .. },
-                )
-                | (
-                    ReadBack::Submit { .. } | ReadBack::SubmitNew { .. } | ReadBack::Discard { .. },
-                    WriteAction::NewThread { .. }
-                    | WriteAction::Reply { .. }
-                    | WriteAction::DeleteDraft { .. }
-                    | WriteAction::EditDraft { .. },
-                ) => check.item.is(&ask.item),
                 (
                     ReadBack::DraftEdit { draft: pending, .. }
                     | ReadBack::DraftDelete { draft: pending, .. },
@@ -2414,7 +2409,7 @@ impl ReadBackQueue {
         let Some(stopped) = refreshes.pending_stop() else {
             return false;
         };
-        if let Some(problem) = stopped {
+        if let PendingStop::Stopped(problem) = stopped {
             board.stopped(problem);
         }
         true
@@ -3170,12 +3165,11 @@ fn review_for_reply(env: &mut write::WriteEnv<'_>, item: &Item) -> Result<(NodeI
         .reader
         .pending_review_start_unknown(&item.repository, item.number)?
     {
-        match find_pending()? {
-            Some(review) => Some(review),
-            None => {
-                store.clear_pending_review_start_unknown((&item.repository, item.number))?;
-                None
-            }
+        if let Some(review) = find_pending()? {
+            Some(review)
+        } else {
+            store.clear_pending_review_start_unknown((&item.repository, item.number))?;
+            None
         }
     } else {
         None
@@ -3594,7 +3588,7 @@ fn send_delete_draft(
         })
     };
     let refused = |board: &mut StatusBoard, _: &Error| {
-        report_store_error(board, store.clear_sending_comment(key.clone(), revision))
+        report_store_error(board, store.clear_sending_comment(key.clone(), revision));
     };
     let subject = write::delete_draft(&mut env, (item, &draft), before_send, refused)
         .map_err(write::SendFailure::problem)?;
@@ -3893,7 +3887,7 @@ fn send_close_action_inner(
         &mut store_commit_failed,
     );
     match write::close_item(&mut env, (item, &close), before_send, |board, problem| {
-        record_failure(board, problem)
+        record_failure(board, problem);
     }) {
         Ok(observed) => keep_close(
             env.board,
@@ -4459,7 +4453,7 @@ fn run_watch(
                 );
                 match syncs.step(&github, store) {
                     Ok(progress) => {
-                        schedule.after_step(&syncs, &progress, &mut due.repository);
+                        schedule.after_step(&syncs, progress.as_ref(), &mut due.repository);
                         tell_progress(board, &refreshes.fetching, &syncs, progress);
                     }
                     // The next refresh shows whether GitHub is back, and the sync carries on from there.
@@ -4662,13 +4656,12 @@ impl RefreshTracker {
     fn after_step(
         &mut self,
         syncs: &Syncs,
-        progress: &Option<Progress>,
+        progress: Option<&Progress>,
         window: &mut RefreshWindow,
     ) {
-        if matches!(
-            progress,
-            Some(Progress::Finished(last_sync)) if syncs.is_open(&last_sync.repository)
-        ) {
+        if let Some(Progress::Finished(last_sync)) = progress
+            && syncs.is_open(&last_sync.repository)
+        {
             self.has_synced = true;
             *window = RefreshWindow::starting_now(self.interval);
         }

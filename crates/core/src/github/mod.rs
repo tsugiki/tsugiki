@@ -530,7 +530,7 @@ impl GitHub {
             return problem;
         };
         let reset = resets_at.and_then(|at| OffsetDateTime::from_unix_timestamp(at.into()).ok());
-        let gate = self.gate.get().refused(reset, self.clock.get().now());
+        let gate = Gate::refused_at(reset, self.clock.get().now());
         self.gate.set(gate);
         rate_limited(self.points_back(), &problem.message)
     }
@@ -981,7 +981,7 @@ fn read_with_refused<D: DeserializeOwned>(
     }
 
     // GitHub returns null at these exact paths when it no longer knows the requested ID or number.
-    fn gone_node(error: &&GraphqlError) -> bool {
+    fn gone_node(error: &GraphqlError) -> bool {
         if !matches!(error.kind, Some(GraphqlErrorKind::NotFound)) {
             return false;
         }

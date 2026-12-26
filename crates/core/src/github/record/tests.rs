@@ -39,8 +39,8 @@ fn scrubbing_removes_the_token_in_use() {
 #[test]
 fn scrubbing_removes_anything_shaped_like_a_github_token() {
     assert_eq!(
-        scrub(r#"see:\ngho_abc %3Dghp_def, other"#, &token()),
-        r#"see:\n[token] %3D[token], other"#
+        scrub(r"see:\ngho_abc %3Dghp_def, other", &token()),
+        r"see:\n[token] %3D[token], other"
     );
 }
 

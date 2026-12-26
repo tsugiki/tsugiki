@@ -885,7 +885,7 @@ fn run(database: Database, threads: Threads, keeper: &Keeper) {
             reason = "the scope joins the GitHub thread, which catches its own panics"
         )]
         scope.spawn(move || {
-            github_thread::run_thread(board, (shared, &github_reader), access, &refreshes)
+            github_thread::run_thread(board, (shared, &github_reader), access, &refreshes);
         });
         let kept = catch_unwind(AssertUnwindSafe(|| keeper.run(&store)));
         let stop = match kept {

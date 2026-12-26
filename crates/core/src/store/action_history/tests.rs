@@ -488,7 +488,7 @@ fn reads_bounded_updates_for_newer_and_affected_entries() {
         },
     )
     .unwrap();
-    assert!(quiet.entries.is_empty());
+    assert_eq!(quiet.entries.len(), 0);
     assert_eq!(quiet.older, None);
 
     // A new action, an Undo on an older row, and a title update return only the delta rows, deduplicated

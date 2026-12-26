@@ -5,6 +5,7 @@ use std::sync::OnceLock;
 use tsugiki_test_git::{Snapshot, git, run_git};
 
 use super::*;
+use crate::diff::testing::assigned as lines;
 use crate::patch_ids::{ChangedFile, changed_files};
 use crate::testing::import::{Change, Commit, Mode, import};
 use crate::testing::{TempPath, add_config};
@@ -78,10 +79,6 @@ impl Place {
 /// Writes `text` at `path`.
 fn file<'a>(path: &'a str, text: &'a str) -> Change<'a> {
     Change::Write(Mode::File, path, text.as_bytes())
-}
-
-fn lines(numbers: std::ops::RangeInclusive<u32>) -> String {
-    numbers.map(|n| format!("x{n} = {n}\n")).collect()
 }
 
 /// `text` with line 5 changed, as the PR changes `Lib/ast.py`.
@@ -282,9 +279,9 @@ fn a_file_turned_into_a_symlink_or_a_submodule_a_rename_and_a_mode_change_each_g
 #[test]
 fn the_users_diff_settings_leave_the_patch_ids_alone() {
     let place = Place::new("settings");
-    let changed = ast_as_the_pr_has_it().replace("x12 = 12", "x12 = 'twelve'");
+    let altered = ast_as_the_pr_has_it().replace("x12 = 12", "x12 = 'twelve'");
     let changes = [
-        file("Lib/ast.py", &changed),
+        file("Lib/ast.py", &altered),
         file("Lib/\u{fc}nicode.py", "\nx = 1\n\ny = 2\n"),
     ];
     let pr = place.commit("pr", &[&place.first], &changes);

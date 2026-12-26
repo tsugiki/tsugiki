@@ -3,6 +3,10 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::status::{EstimateScope, PhaseEstimate, SyncPart};
 
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "`record_step` takes the `Option<UnitProgress>` a step may or may not carry, so the helper hands one back"
+)]
 fn recent_issues(completed: u32, total: u32) -> Option<UnitProgress> {
     Some(UnitProgress {
         scope: EstimateScope::RecentIssues,

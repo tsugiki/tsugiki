@@ -1257,14 +1257,13 @@ pub fn record_fixture_review_reply(
             reader: &reader,
             board: &mut board,
         };
-        let review = match pending_review {
-            Some(review) => review,
-            None => {
-                let review = start_pending_review(&mut env, &item, head.as_ref(), |_, _| {})
-                    .map_err(SendFailure::problem)?;
-                store.save_pending_review_id((&item.repository, item.number), &review.id)?;
-                review.id
-            }
+        let review = if let Some(review) = pending_review {
+            review
+        } else {
+            let review = start_pending_review(&mut env, &item, head.as_ref(), |_, _| {})
+                .map_err(SendFailure::problem)?;
+            store.save_pending_review_id((&item.repository, item.number), &review.id)?;
+            review.id
         };
         let accepted = post_review_reply(
             &mut env,

@@ -74,7 +74,7 @@ pub(super) fn save(
     match &results.problem {
         Some(FilterProblem::CutOff) => mark_cut_off(&transaction, repository, query)?,
         Some(FilterProblem::Refused(words)) => {
-            save_problem(&transaction, repository, query, words)?
+            save_problem(&transaction, repository, query, words)?;
         }
         None => {}
     }

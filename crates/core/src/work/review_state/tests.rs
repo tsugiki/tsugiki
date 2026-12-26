@@ -68,7 +68,7 @@ fn state_of(pull_request: PullRequestFacts, reviews: ReviewFacts) -> YourReview 
     let rows = workbench
         .items
         .iter()
-        .flat_map(|listed| match &listed.item {
+        .filter_map(|listed| match &listed.item {
             WorkbenchItem::StandalonePr(tree) => Some(tree.row.clone()),
             WorkbenchItem::Issue(_)
             | WorkbenchItem::StandaloneBackport(_)

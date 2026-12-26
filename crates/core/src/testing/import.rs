@@ -97,7 +97,7 @@ fn commit_into(stream: &mut Vec<u8>, mark: usize, commit: &Commit<'_>) {
                 stream.extend_from_slice(line.as_bytes());
             }
             Change::Rename(from, to) => {
-                stream.extend_from_slice(format!("R {from} {to}\n").as_bytes())
+                stream.extend_from_slice(format!("R {from} {to}\n").as_bytes());
             }
             Change::Delete(path) => stream.extend_from_slice(format!("D {path}\n").as_bytes()),
         }

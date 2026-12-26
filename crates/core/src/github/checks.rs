@@ -158,18 +158,15 @@ fn status_outcome(
     conclusion: Option<ConclusionWire>,
 ) -> CheckOutcome {
     match status {
-        Some(CheckStatusWire::Completed) => conclusion
-            .map(conclusion_outcome)
-            .unwrap_or(CheckOutcome::Neutral),
+        Some(CheckStatusWire::Completed) => {
+            conclusion.map_or(CheckOutcome::Neutral, conclusion_outcome)
+        }
         Some(CheckStatusWire::Queued) => CheckOutcome::Queued,
         Some(CheckStatusWire::InProgress) => CheckOutcome::Running,
         Some(CheckStatusWire::Waiting) => CheckOutcome::Waiting,
-        Some(CheckStatusWire::Pending) => CheckOutcome::Pending,
+        Some(CheckStatusWire::Pending | CheckStatusWire::Unknown) => CheckOutcome::Pending,
         Some(CheckStatusWire::Requested) => CheckOutcome::Requested,
-        Some(CheckStatusWire::Unknown) => CheckOutcome::Pending,
-        None => conclusion
-            .map(conclusion_outcome)
-            .unwrap_or(CheckOutcome::Pending),
+        None => conclusion.map_or(CheckOutcome::Pending, conclusion_outcome),
     }
 }
 
@@ -206,7 +203,7 @@ impl ContextWire {
     }
 
     /// This check as the PR header lists it.
-    fn into_check(self) -> Option<Check> {
+    fn into_check(self) -> Check {
         match self {
             Self::CheckRun {
                 name,
@@ -216,13 +213,13 @@ impl ContextWire {
                 started_at,
                 completed_at,
                 check_suite,
-            } => Some(Check {
+            } => Check {
                 name: check_run_name(name, check_suite),
                 outcome: status_outcome(status, conclusion),
                 details_url: details_url(url),
                 started_at,
                 completed_at,
-            }),
+            },
             Self::StatusContext {
                 context,
                 state,
@@ -233,17 +230,16 @@ impl ContextWire {
                     StatusStateWire::Expected => CheckOutcome::Expected,
                     StatusStateWire::Error => CheckOutcome::Error,
                     StatusStateWire::Failure => CheckOutcome::Failed,
-                    StatusStateWire::Pending => CheckOutcome::Pending,
+                    StatusStateWire::Pending | StatusStateWire::Unknown => CheckOutcome::Pending,
                     StatusStateWire::Success => CheckOutcome::Passed,
-                    StatusStateWire::Unknown => CheckOutcome::Pending,
                 };
-                Some(Check {
+                Check {
                     name: context,
                     outcome,
                     details_url: details_url(target_url),
                     started_at: created_at,
                     completed_at: None,
-                })
+                }
             }
         }
     }
@@ -289,7 +285,7 @@ fn checks_of(nodes: Vec<Option<ContextWire>>) -> Vec<Check> {
     let mut checks: Vec<Check> = nodes
         .into_iter()
         .flatten()
-        .filter_map(ContextWire::into_check)
+        .map(ContextWire::into_check)
         .collect();
     sort_checks(&mut checks);
     checks

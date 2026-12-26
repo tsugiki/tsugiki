@@ -526,12 +526,11 @@ impl Highlighter {
             versions,
             reply,
         };
-        match self.jobs.send(job).ok().and_then(|()| answer.recv().ok()) {
-            Some(trees) => trees,
-            None => {
-                log::warn!("Tsugiki's highlighter has stopped, so the diff shows plain");
-                HashMap::new()
-            }
+        if let Some(trees) = self.jobs.send(job).ok().and_then(|()| answer.recv().ok()) {
+            trees
+        } else {
+            log::warn!("Tsugiki's highlighter has stopped, so the diff shows plain");
+            HashMap::new()
         }
     }
 }
@@ -767,12 +766,12 @@ impl Worker {
                 text,
                 reply,
             } => {
-                let shelf = &mut self.store.shelf;
+                let the_shelf = &mut self.store.shelf;
                 // Two chunks of a file can each find the shelf without it, and both ask.
-                let kept = shelf.whole(&file, file.key(&text));
+                let kept = the_shelf.whole(&file, file.key(&text));
                 let tree = kept.or_else(|| {
                     let tree = Arc::new(Parsed::parse(language, text)?);
-                    shelf.put_whole(file, Arc::clone(&tree), self.store.wholes_cap);
+                    the_shelf.put_whole(file, Arc::clone(&tree), self.store.wholes_cap);
                     Some(tree)
                 });
                 #[expect(

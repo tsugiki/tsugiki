@@ -103,13 +103,13 @@ impl Walk {
                 .filter(|origin| origins.contains(origin))
                 .unwrap_or(pr.number);
             let fixed = fixed_numbers(pr, repository);
-            let fixes: BTreeSet<u32> = fixed.intersection(&walk.issues).copied().collect();
-            for issue in &fixes {
+            let common: BTreeSet<u32> = fixed.intersection(&walk.issues).copied().collect();
+            for issue in &common {
                 walk.fixing.entry(*issue).or_default().push(pr.number);
             }
             walk.members.entry(family).or_default().push(pr.number);
             walk.family.extend([(pr.number, family)]);
-            walk.fixes.extend([(pr.number, fixes)]);
+            walk.fixes.extend([(pr.number, common)]);
         }
         walk
     }

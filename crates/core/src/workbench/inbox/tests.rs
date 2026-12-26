@@ -52,7 +52,7 @@ fn outline(inbox: &Inbox) -> Vec<(&'static str, u32, Vec<u32>)> {
 fn read(world: &ViewWorld, page: InboxPage) -> Inbox {
     Inbox::read(
         &world.db.reader,
-        &world.settings(),
+        &ViewWorld::settings(),
         InboxAsk { page, search: "" },
         now(),
     )
@@ -63,7 +63,7 @@ fn read(world: &ViewWorld, page: InboxPage) -> Inbox {
 fn searched(world: &ViewWorld, text: &str) -> Inbox {
     Inbox::read(
         &world.db.reader,
-        &world.settings(),
+        &ViewWorld::settings(),
         InboxAsk {
             page: InboxPage::Latest,
             search: text,
@@ -211,7 +211,7 @@ fn a_change_of_conventions_regroups_the_prs_with_no_sync() {
     );
     let github = RepositorySettings {
         conventions: Conventions::Github,
-        ..world.settings()
+        ..ViewWorld::settings()
     };
 
     let under_cpython = read(&world, InboxPage::Latest);
@@ -1056,7 +1056,7 @@ fn an_item_updated_in_the_second_the_first_page_starts_is_on_it_alone() {
 
     let latest = Inbox::read(
         &world.db.reader,
-        &world.settings(),
+        &ViewWorld::settings(),
         InboxAsk {
             page: InboxPage::Latest,
             search: "",
@@ -1863,6 +1863,6 @@ fn a_placeholder_keeps_its_place_and_narrows_to_itself() {
         }
     );
     assert_eq!(narrowed_by(item.clone(), &|_, _| false), Some(item.clone()));
-    assert!(item.keys().is_empty());
+    assert_eq!(item.keys().len(), 0);
     assert_eq!(item.clone().without(&|_| true), Some(item));
 }

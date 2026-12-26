@@ -207,7 +207,7 @@ fn waiting_writes_go_ahead_of_refresh_and_conversation_reads_in_order() {
             sent_at: OffsetDateTime::now_utc(),
             wait: WriteWait {
                 reply: reply(),
-                checking: Default::default(),
+                checking: crate::fetching::CheckingWrite::default(),
             },
         };
         to_github
@@ -240,7 +240,7 @@ fn waiting_writes_go_ahead_of_refresh_and_conversation_reads_in_order() {
         sent_at: OffsetDateTime::now_utc(),
         wait: WriteWait {
             reply: reply(),
-            checking: Default::default(),
+            checking: crate::fetching::CheckingWrite::default(),
         },
     };
     to_github

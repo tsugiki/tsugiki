@@ -830,7 +830,7 @@ fn deleting_the_last_draft_reads_back_both_ids_after_a_lost_reply() {
         .pull_request_content(&gcmon(), 8)
         .unwrap()
         .unwrap();
-    assert!(content.pending.is_empty());
+    assert_eq!(content.pending.len(), 0);
     assert!(content.pending_review_id.is_none());
     let operations: Vec<_> = asked.try_iter().take(4).collect();
     assert_eq!(

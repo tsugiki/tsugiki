@@ -39,7 +39,7 @@ const ON_SCREEN_REFRESH: Duration = Duration::from_secs(60);
 
 /// The time between two checks of GitHub Releases for a newer version, after the one at start-up. GitHub
 /// lets one address ask 60 times an hour without a token, and this asks four times a day.
-const RELEASE_CHECK: Duration = Duration::from_secs(6 * 60 * 60);
+const RELEASE_CHECK: Duration = Duration::from_hours(6);
 
 /// The world outside the window that Tsugiki reaches: GitHub's API and `gh`, GitHub Releases without a
 /// token, where mirrors are cloned from, and the system's picker of folders and programs.

@@ -585,6 +585,10 @@ fn recent_commands(owner: State<'_, SettingsOwner>) -> Vec<CommandId> {
 /// The native side's recorded moments of this launch's start-up, in milliseconds from Tsugiki's code
 /// starting to run.
 #[derive(Debug, Clone, Copy, Default)]
+#[expect(
+    clippy::struct_field_names,
+    reason = "the `_ms` suffix says each moment is a millisecond count, as the recorder's clock gives"
+)]
 struct NativeStartup {
     window_shown_ms: Option<f64>,
     core_started_ms: Option<f64>,

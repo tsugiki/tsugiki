@@ -626,6 +626,10 @@ impl UserWorkSync {
 
     /// The phase whose work a summary records, if the sync is past `Starting` and in a phase a refresh
     /// counts.
+    #[expect(
+        clippy::match_same_arms,
+        reason = "each phase names its refresh phase in lifecycle order, so `Starting` stays first though it counts as none, as `Searching` and `Loading` do"
+    )]
     fn refresh_phase(&self) -> Option<RefreshPhase> {
         match &self.phase {
             Phase::Starting => None,

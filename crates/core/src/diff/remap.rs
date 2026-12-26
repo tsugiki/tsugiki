@@ -108,9 +108,8 @@ fn map_target(
         },
         None => None,
     };
-    let selections = match select(&old.diff, (start_row, end_row), (side, line)) {
-        Some(selections) => selections,
-        None => return Ok(Remap::Changed),
+    let Some(selections) = select(&old.diff, (start_row, end_row), (side, line)) else {
+        return Ok(Remap::Changed);
     };
     let head_changes = TreeChanges::read(mirror, displayed_head, newer_head)?;
     let base_changes = TreeChanges::read(mirror, &old.base, &new.base)?;
@@ -315,17 +314,17 @@ impl FileMap {
                 binary: false,
             }),
             Some(Change::Modified) => {
-                let patch = pair_patch(mirror, (old, new), (path, path))?;
-                Self::from_patch(Some(path.to_owned()), &patch)
+                let diff_text = pair_patch(mirror, (old, new), (path, path))?;
+                Ok(Self::from_patch(Some(path.to_owned()), &diff_text))
             }
             Some(Change::Moved { new_path }) => {
-                let patch = pair_patch(mirror, (old, new), (path, new_path))?;
-                Self::from_patch(Some(new_path.clone()), &patch)
+                let diff_text = pair_patch(mirror, (old, new), (path, new_path))?;
+                Ok(Self::from_patch(Some(new_path.clone()), &diff_text))
             }
         }
     }
 
-    fn from_patch(new_path: Option<String>, patch: &str) -> Result<Self, ()> {
+    fn from_patch(new_path: Option<String>, patch: &str) -> Self {
         let mut hunks = Vec::new();
         let mut binary = false;
         for line in patch.lines() {
@@ -337,11 +336,11 @@ impl FileMap {
                 hunks.push(hunk);
             }
         }
-        Ok(Self {
+        Self {
             new_path,
             hunks,
             binary,
-        })
+        }
     }
 
     fn map_line(&self, line: u32) -> Option<u32> {

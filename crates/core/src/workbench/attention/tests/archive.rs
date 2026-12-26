@@ -280,7 +280,7 @@ fn an_archived_pr_leaves_the_stale_reviews_view_and_its_count() {
     world.archive_in(&stale, 1);
 
     let read = world.view(&stale);
-    assert!(read.items.is_empty());
+    assert_eq!(read.items.len(), 0);
     assert_eq!(read.stale_reviews, 0);
     world.finish();
 }

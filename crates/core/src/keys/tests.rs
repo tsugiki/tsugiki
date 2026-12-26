@@ -11,6 +11,10 @@ fn binding(action: Action, key: Option<Keys>, context: Context) -> Binding {
 }
 
 /// The key `text` names, which a test means to be one.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "`binding` takes the `Option<Keys>` a TOML key gives, so the helper hands one back"
+)]
 fn keys(text: &str) -> Option<Keys> {
     Some(Keys::parse(text).unwrap_or_else(|| panic!("{text:?} isn't a key")))
 }
@@ -538,8 +542,10 @@ fn each_action_has_the_key_the_docs_give_it() {
         let actions = DOCUMENTED
             .iter()
             .find(|(cell, _)| *cell == action_cell)
-            .map(|(_, actions)| *actions)
-            .unwrap_or_else(|| panic!("keyboard.md's row {action_cell:?} names no action here"));
+            .map_or_else(
+                || panic!("keyboard.md's row {action_cell:?} names no action here"),
+                |(_, actions)| *actions,
+            );
         let bindings: Vec<&Binding> = actions
             .iter()
             .filter_map(|action| TABLE.iter().find(|row| row.action == *action))

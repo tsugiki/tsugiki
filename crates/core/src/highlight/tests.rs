@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::path::Path;
 
 use super::*;
@@ -38,11 +39,13 @@ pub(crate) fn with_spans(text: &str, spans: &[Span]) -> String {
     let mut at = 0;
     for span in spans {
         out.push_str(&piece(at, span.start));
-        out.push_str(&format!(
+        write!(
+            out,
             "[{:?} {}]",
             span.highlight,
             piece(span.start, span.end)
-        ));
+        )
+        .unwrap();
         at = span.end;
     }
     out + &piece(at, u32::try_from(text.len()).unwrap())
@@ -175,8 +178,8 @@ fn each_sample_is_highlighted_as_its_snapshot_shows() {
     }
     for (index, spec) in LANGUAGES.iter().enumerate() {
         let name = spec.name;
-        let sampled = highlighted.contains(&Language { spec, index });
-        assert!(sampled || spec.files.is_empty(), "{name} has a sample");
+        let shown = highlighted.contains(&Language { spec, index });
+        assert!(shown || spec.files.is_empty(), "{name} has a sample");
     }
 }
 

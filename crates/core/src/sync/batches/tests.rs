@@ -78,7 +78,7 @@ fn a_fetch_below_the_floor_holds_the_next_step_back() {
     }
 
     let ready = syncs.ready_at().unwrap();
-    assert!(ready > before + Duration::from_secs(3000), "{ready:?}");
+    assert!(ready > before + Duration::from_mins(50), "{ready:?}");
     assert_eq!(harness.numbers(), [1]);
     harness.finish();
 }

@@ -36,10 +36,10 @@ fn found(query: &Query, text: &str) -> Found {
     lines
         .into_iter()
         .map(|line| {
-            let matched = (line.ranges.iter())
+            let parts = (line.ranges.iter())
                 .map(|range| part(&line.text, *range))
                 .collect();
-            (line.line, line.text, matched)
+            (line.line, line.text, parts)
         })
         .collect()
 }

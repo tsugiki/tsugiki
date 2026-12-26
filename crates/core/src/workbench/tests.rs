@@ -38,7 +38,7 @@ fn a_pinned_issue_no_filter_reaches_is_on_the_workbench_marked_pinned_until_unpi
     store.pin(&cpython(), 1).unwrap();
     let read = || {
         let (view, order) = (&WorkbenchView::Whole, ListOrder::Attention);
-        Workbench::read(&world.db.reader, &world.settings(), view, order).unwrap()
+        Workbench::read(&world.db.reader, &ViewWorld::settings(), view, order).unwrap()
     };
 
     let pinned = read();
@@ -82,7 +82,7 @@ fn each_pin_says_what_its_unpin_does_to_the_issue_on_the_workbench() {
     };
     store.archive(&cpython(), archiving, now).unwrap();
     let (view, order) = (&WorkbenchView::Pinned, ListOrder::Attention);
-    let pinned = Workbench::read(&world.db.reader, &world.settings(), view, order).unwrap();
+    let pinned = Workbench::read(&world.db.reader, &ViewWorld::settings(), view, order).unwrap();
 
     world.finish();
     let unpins: BTreeMap<u32, Unpin> = (pinned.items.iter())
@@ -112,10 +112,10 @@ fn an_unpin_leaves_a_muted_pin_muted_though_it_closed_and_nothing_else_keeps_it(
     world.has(vec![], vec![closed]);
     world.mute_issue(1, vec![1]);
     let facts = world.db.reader.work_facts(&cpython()).unwrap();
-    let causes = Causes::of(&facts, &world.settings());
-    let unpinned = unpinned_in_own_right(&facts, &world.settings(), &causes);
+    let causes = Causes::of(&facts, &ViewWorld::settings());
+    let unpinned = unpinned_in_own_right(&facts, &ViewWorld::settings(), &causes);
     let held_closings = facts.activity.held_closings.clone();
-    let items = candidates_of(facts, &world.settings(), &BTreeSet::new(), &causes);
+    let items = candidates_of(facts, &ViewWorld::settings(), &BTreeSet::new(), &causes);
 
     world.finish();
     let judged: Vec<Unpin> = (items.into_iter())
@@ -170,7 +170,7 @@ fn the_pinned_view_lists_the_pins_in_the_workbench_order_and_counts_those_that_n
     let read = |view: &WorkbenchView| {
         Workbench::read(
             &world.db.reader,
-            &world.settings(),
+            &ViewWorld::settings(),
             view,
             ListOrder::Attention,
         )
@@ -266,14 +266,13 @@ fn a_merged_pr_of_the_users_keeps_no_issue_on_the_workbench() {
 fn an_items_marks_are_its_own_and_each_of_its_rows_backports_included() {
     let world = ViewWorld::new("workbench-marks");
     world.has_crossed_links();
-    let (items, _) = grouped_whole(&world, &world.settings());
+    let (items, _) = grouped_whole(&world, &ViewWorld::settings());
     let shapes = |items: &[WorkbenchItem]| -> Vec<&'static str> {
         let shape = |item: &WorkbenchItem| match item {
             WorkbenchItem::Issue(issue) if issue.pull_requests.iter().any(is_backport) => "issue",
-            WorkbenchItem::Issue(_) => "",
+            WorkbenchItem::Issue(_) | WorkbenchItem::Placeholder(_) => "",
             WorkbenchItem::StandalonePr(_) => "pr",
             WorkbenchItem::StandaloneBackport(_) => "backport",
-            WorkbenchItem::Placeholder(_) => "",
         };
         let mut shapes: Vec<_> = items.iter().map(shape).filter(|s| !s.is_empty()).collect();
         shapes.sort_unstable();
@@ -338,12 +337,12 @@ fn placeholder(kind: RowKind, number: u32) -> WorkbenchItem {
 fn a_placeholder_holds_no_rows_mark_or_state_and_says_where_it_stands() {
     let mut pr = placeholder(RowKind::PullRequest, 4242);
     assert_eq!(pr.updated_at_and_number(), (at(2), 4242));
-    assert!(pr.rows().is_empty());
+    assert_eq!(pr.rows().len(), 0);
     assert_eq!(pr.key(), ItemKey::PullRequest { number: 4242 });
-    assert!(pr.marks_mut().is_empty());
+    assert_eq!(pr.marks_mut().len(), 0);
     assert!(pr.seen().is_none());
     assert!(!pr.is_open());
-    assert!(pr.numbers().is_empty());
+    assert_eq!(pr.numbers().len(), 0);
 
     let issue = placeholder(RowKind::Issue, 4243);
     assert_eq!(issue.key(), ItemKey::Issue { number: 4243 });
@@ -353,7 +352,7 @@ fn a_placeholder_holds_no_rows_mark_or_state_and_says_where_it_stands() {
 fn a_standalone_backport_is_open_as_its_row_is() {
     let world = ViewWorld::new("workbench-backport-open");
     world.has_crossed_links();
-    let (items, _) = grouped_whole(&world, &world.settings());
+    let (items, _) = grouped_whole(&world, &ViewWorld::settings());
     let backport = (items.into_iter()).find_map(|item| match item {
         WorkbenchItem::StandaloneBackport(backport) => Some(backport),
         WorkbenchItem::Issue(_)

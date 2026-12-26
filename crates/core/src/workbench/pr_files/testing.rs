@@ -73,7 +73,7 @@ impl World {
     pub(crate) fn has_conversation(&self, head: Option<CommitSha>) {
         let mut content = crate::workbench::pr_view::testing::reviewed();
         content.head = head;
-        let name = self.repository();
+        let name = Self::repository();
         self.view
             .db
             .store
@@ -83,20 +83,20 @@ impl World {
 
     /// The mirror of `mirrored`, where Tsugiki keeps CPython's.
     pub(crate) fn mirrors(&self, mirrored: &Mirrored) {
-        let mirror = self.folders.mirror(&self.repository());
+        let mirror = self.folders.mirror(&Self::repository());
         std::fs::create_dir_all(mirror.parent().unwrap()).unwrap();
         std::fs::rename(&mirrored.mirror, mirror).unwrap();
     }
 
-    pub(crate) fn repository(&self) -> RepositoryName {
-        self.view.settings().name
+    pub(crate) fn repository() -> RepositoryName {
+        ViewWorld::settings().name
     }
 
     /// PR 7's diff from `base` to `head`.
-    pub(crate) fn diff_of(&self, head: &CommitSha, base: &CommitSha) -> DiffOf {
+    pub(crate) fn diff_of(head: &CommitSha, base: &CommitSha) -> DiffOf {
         DiffOf {
             pr: PrAt {
-                repository: self.repository(),
+                repository: Self::repository(),
                 number: 7,
                 head: head.clone(),
             },
@@ -107,7 +107,7 @@ impl World {
     /// What a read of PR 7's Files tab finds, while its clone doesn't wait for an answer.
     pub(crate) fn read(&self) -> Option<FilesRead> {
         self.sources()
-            .read(&self.repository(), 7, &|| false)
+            .read(&Self::repository(), 7, &|| false)
             .unwrap()
     }
 

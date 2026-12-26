@@ -17,7 +17,7 @@ fn range(from: Date, to: Date) -> CreatedRange {
     CreatedRange { from, to }
 }
 
-fn first_page<'a>(query: &'a FilterQuery, created: Option<CreatedRange>) -> FilterSearch<'a> {
+fn first_page(query: &FilterQuery, created: Option<CreatedRange>) -> FilterSearch<'_> {
     FilterSearch {
         query,
         created,

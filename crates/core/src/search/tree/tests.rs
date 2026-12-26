@@ -175,19 +175,19 @@ fn a_search_stops_at_the_most_matches_and_says_so() {
         .collect();
     let fixture = Fixture::of_bytes("search-tree-most", &base, &[]);
     let matcher = Matcher::new(&query("spam")).unwrap();
-    let mut matches = 0;
+    let mut total = 0;
     let outcome = search(
         &fixture.checkout,
         &matcher,
         &AtomicBool::new(false),
         &mut |batch| {
             let lines = batch.iter().flat_map(|hits| &hits.lines);
-            matches += lines.map(LineHit::matches).sum::<u32>();
+            total += lines.map(LineHit::matches).sum::<u32>();
         },
     )
     .unwrap();
     assert_eq!(outcome, Outcome::Stopped);
-    assert_eq!(matches, MOST_MATCHES);
+    assert_eq!(total, MOST_MATCHES);
 }
 
 #[test]

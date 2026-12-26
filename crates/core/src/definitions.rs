@@ -177,6 +177,10 @@ impl ServerName {
     }
 
     /// The server that answers lookups in the file at `path`, by its extension.
+    #[expect(
+        clippy::case_sensitive_file_extension_comparisons,
+        reason = "ty, rust-analyzer and clangd each name their files by a lower-case extension, so `.PY` gets no server"
+    )]
     fn of(path: &str) -> Option<Self> {
         if path.ends_with(".py") || path.ends_with(".pyi") {
             Some(Self::Ty)
@@ -1353,16 +1357,15 @@ impl Owner {
             self.trouble(key, ServerProblem::stopped(exit));
         }
         let (_, name) = key;
-        match self.lasts.get(key) {
-            Some(Last::Problem(problem @ ServerProblem::Stopped { .. })) => Ok(Answer::Problem {
+        if let Some(Last::Problem(problem @ ServerProblem::Stopped { .. })) = self.lasts.get(key) {
+            Ok(Answer::Problem {
                 server: *name,
                 problem: problem.clone(),
-            }),
-            _ => {
-                let named = name.as_str();
-                let cause = RequestError::Exited;
-                Err(failed(&format!("{named} couldn't answer: {cause}")))
-            }
+            })
+        } else {
+            let named = name.as_str();
+            let cause = RequestError::Exited;
+            Err(failed(&format!("{named} couldn't answer: {cause}")))
         }
     }
 
@@ -1378,7 +1381,7 @@ impl Owner {
                 self.tell(now);
             }
             (Indexing::Unreported | Indexing::Building(_), Indexing::Built) => {
-                self.ask_again(watch)
+                self.ask_again(watch);
             }
             (Indexing::Built | Indexing::Ended, Indexing::Built) | (_, Indexing::Ended) => {}
         }

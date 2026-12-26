@@ -483,5 +483,5 @@ fn a_news_entry_whose_path_has_a_line_break_leaves_the_others_their_text() {
 fn a_pr_without_news_entries_has_none() {
     let mirrored = Mirrored::new("no-news");
 
-    assert!(mirrored.read().news.is_empty());
+    assert_eq!(mirrored.read().news.len(), 0);
 }

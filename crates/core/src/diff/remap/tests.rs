@@ -29,8 +29,8 @@ fn line(
 
 fn parsed(path: &str, hunk: &str) -> Diff {
     let numstat = format!("1\t0\t{path}\0");
-    let patch = format!("diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n{hunk}\n");
-    Diff::parse(&numstat, &patch).unwrap()
+    let text = format!("diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n{hunk}\n");
+    Diff::parse(&numstat, &text).unwrap()
 }
 
 fn empty(base: &CommitSha) -> MirrorDiff {
@@ -339,8 +339,7 @@ fn binary_files_and_closed_hunk_maps_refuse_lines() {
     let binary = FileMap::from_patch(
         Some("logo.png".to_owned()),
         "Binary files a/logo.png and b/logo.png differ",
-    )
-    .unwrap();
+    );
     assert_eq!(binary.map_line(1), None);
 
     let map = FileMap {

@@ -13,7 +13,7 @@ impl World {
     /// What the Mirror holds of PR 7's head, as opening the PR finds.
     fn head_in_mirror(&self) -> Option<HeadInMirror> {
         self.sources()
-            .head_in_mirror(&self.repository(), 7)
+            .head_in_mirror(&Self::repository(), 7)
             .unwrap()
     }
 }
@@ -40,7 +40,7 @@ fn before_the_user_says_where_its_mirror_gets_its_objects_a_pr_asks() {
     let world = World::new("asking");
     world.has_pr(None, "main");
 
-    let read = world.sources().read(&world.repository(), 7, &|| true);
+    let read = world.sources().read(&World::repository(), 7, &|| true);
 
     assert_eq!(read.unwrap(), Some(FilesRead::Asking));
     world.finish();
@@ -110,7 +110,7 @@ fn a_viewed_snapshot_matches_files_by_their_path_at_the_head_only_for_that_head(
         .db
         .store
         .save_pull_request_viewed(
-            &world.repository(),
+            &World::repository(),
             7,
             ViewedSnapshot {
                 head: head.clone(),
@@ -153,7 +153,7 @@ fn a_viewed_snapshot_matches_files_by_their_path_at_the_head_only_for_that_head(
         .view
         .db
         .store
-        .save_pull_request_viewed(&world.repository(), 7, other)
+        .save_pull_request_viewed(&World::repository(), 7, other)
         .unwrap();
     let read = world.read().unwrap();
     let FilesRead::Held { viewed, .. } = read else {
@@ -230,7 +230,7 @@ fn opening_a_pr_finds_the_head_the_mirror_holds_and_reads_no_diff() {
 
     assert_eq!(world.head_in_mirror(), Some(HeadInMirror::Held));
     let at = PrAt {
-        repository: world.repository(),
+        repository: World::repository(),
         number: 7,
         head: mirrored.head.clone(),
     };
@@ -360,7 +360,7 @@ fn a_target_branch_the_mirror_lacks_says_so() {
     world.has_pr(Some(mirrored.head.clone()), "3.14");
 
     let problem = (world.sources())
-        .read(&world.repository(), 7, &|| false)
+        .read(&World::repository(), 7, &|| false)
         .unwrap_err();
 
     assert_eq!(
@@ -381,7 +381,7 @@ fn a_head_in_the_mirror_shows_its_files_and_each_chunk_of_rows() {
     world.has_pr(Some(head.clone()), "main");
 
     let files = world.read().unwrap();
-    let of = world.diff_of(&head, &read.base);
+    let of = World::diff_of(&head, &read.base);
     let rows = world.sources().rows(&of, 0..3).unwrap();
     // main marks Lib/ast.py generated, and the window has collapsed no file.
     let all = 0..whole.row_count();
@@ -438,7 +438,7 @@ fn a_thread_tsugiki_read_in_the_conversation_sits_under_its_line() {
         start: None,
     };
     let numbered = thread.comments[0].id.map(ThreadCommentId::get).unwrap();
-    let name = world.repository();
+    let name = World::repository();
     let save = |content| {
         world
             .view
@@ -503,7 +503,7 @@ fn the_lines_a_gap_leaves_out_come_from_the_head_highlighted_and_stop_at_its_end
     let read = mirrored.read();
     world.mirrors(&mirrored);
     world.has_pr(Some(head.clone()), "main");
-    let of = world.diff_of(&head, &read.base);
+    let of = World::diff_of(&head, &read.base);
     let at = |path: &str| {
         let mut files = read.diff.files().iter();
         u32::try_from(files.position(|file| file.path == path).unwrap()).unwrap()
@@ -542,7 +542,7 @@ fn the_diff_on_show_answers_without_asking_git_again() {
     world.mirrors(&mirrored);
     world.has_pr(Some(mirrored.head.clone()), "main");
     let first = world.read();
-    let mirror = world.folders.mirror(&world.repository());
+    let mirror = world.folders.mirror(&World::repository());
 
     // git would now say the mirror has no Target branch.
     run_git(&mirror, &["update-ref", "-d", "refs/heads/main"]);
@@ -561,7 +561,7 @@ fn rows_of_a_diff_no_longer_on_show_are_read_again_from_its_base() {
     world.mirrors(&mirrored);
     // The PR moved to 3.14 after the window read its files against main.
     world.has_pr(Some(head.clone()), "3.14");
-    let of = world.diff_of(&head, &whole.base);
+    let of = World::diff_of(&head, &whole.base);
     let elsewhere = DiffOf {
         pr: PrAt {
             number: 8,
@@ -586,7 +586,7 @@ fn a_line_has_its_row_or_its_line_at_the_head_where_no_hunk_shows_it() {
     let whole = mirrored.read();
     world.mirrors(&mirrored);
     world.has_pr(Some(head.clone()), "main");
-    let of = world.diff_of(&head, &whole.base);
+    let of = World::diff_of(&head, &whole.base);
     let row = |path: &str, side, line| {
         let line = FileLine {
             path: path.to_owned(),

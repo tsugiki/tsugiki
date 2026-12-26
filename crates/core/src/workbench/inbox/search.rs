@@ -127,13 +127,12 @@ impl Search {
                     "pr" => search.matches.push(Match::Kind(RowKind::PullRequest)),
                     "open" => search.matches.push(Match::State(State::Open)),
                     "closed" => search.matches.push(Match::State(State::Closed)),
-                    // The states GitHub knows and the cache doesn't: they keep Tsugiki from adding
-                    // `is:open`, and the answer waits on GitHub.
-                    "merged" | "unmerged" => search.needs_github = true,
+                    // The states GitHub knows and the cache doesn't, like `merged` and `unmerged`:
+                    // they keep Tsugiki from adding `is:open`, and the answer waits on GitHub.
                     _ => search.needs_github = true,
                 },
-                ("state", _) => search.needs_github = true,
-                // Anything else names a form the cache doesn't read, or holds no value at all.
+                // Anything else, `state:` included, names a form the cache doesn't read, or holds
+                // no value at all: the answer waits on GitHub either way.
                 _ => search.needs_github = true,
             }
         }

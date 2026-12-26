@@ -240,11 +240,11 @@ fn a_fetch_passed_on_before_github_went_away_asks_nothing_and_answers_offline() 
     queued.session.stop(PLENTY);
 
     assert_eq!(fetched, Ok(UNFETCHED_OFFLINE));
-    let fetches = queued
+    let asked_later = queued
         .asked
         .try_iter()
         .filter(|operation| operation == "FetchItem");
-    assert_eq!(fetches.count(), 0);
+    assert_eq!(asked_later.count(), 0);
 }
 
 /// The GitHub thread owns its queue, so what waits there goes with the thread, reply and all, and the fetch

@@ -3,6 +3,7 @@ use std::cell::Cell;
 use tsugiki_test_git::mirror_with_branch;
 
 use super::*;
+use crate::diff::testing::assigned;
 use crate::diff::{Diff, PrAt, Start, read};
 use crate::facts::CommitSha;
 use crate::testing::TempPath;
@@ -55,11 +56,6 @@ fn pr(number: u32, head: &CommitSha) -> PrAt {
         number,
         head: head.clone(),
     }
-}
-
-/// Python that sets `x1` to 1, and so on.
-fn assigned(lines: std::ops::RangeInclusive<u32>) -> String {
-    lines.map(|n| format!("x{n} = {n}\n")).collect()
 }
 
 /// A PR that changes a Python file and a C file, adds a Python file, and deletes another.
@@ -517,7 +513,7 @@ fn a_diff_with_no_file_tsugiki_highlights_asks_git_for_nothing() {
     let read = open.read(Path::new("no-mirror"), &[(0, Side::Head)]);
 
     assert!(matches!(read.as_slice(), [((0, Side::Head), Read::Plain)]));
-    assert!(blobs(Path::new("no-mirror"), &[]).is_empty());
+    assert_eq!(blobs(Path::new("no-mirror"), &[]).len(), 0);
 }
 
 /// A file at `commit`, by its path.
@@ -544,12 +540,12 @@ fn counted<'a>(reads: &'a Cell<u32>, text: &str) -> impl FnOnce() -> Result<Stri
     }
 }
 
-fn pass() -> Result<Vec<Vec<Span>>, Error> {
-    Ok(vec![vec![Span {
+fn pass() -> Vec<Vec<Span>> {
+    vec![vec![Span {
         start: 0,
         end: 4,
         highlight: crate::highlight::Highlight::Keyword,
-    }]])
+    }]]
 }
 
 #[test]
@@ -593,7 +589,7 @@ fn a_file_the_kept_diff_has_no_tree_for_is_parsed_whole() {
     let spans =
         highlighter.whole_spans(&repo.mirror, &lines(&gone, 1..2), counted(&reads, "pass\n"));
 
-    assert_eq!((spans, reads.get()), (pass(), 1));
+    assert_eq!((spans, reads.get()), (Ok(pass()), 1));
 }
 
 #[test]
@@ -640,10 +636,10 @@ fn the_thread_keeps_the_four_files_parsed_whole_that_were_used_last() {
         first
             .iter()
             .chain([&used, &fifth, &kept])
-            .all(|spans| *spans == pass())
+            .all(|spans| *spans == Ok(pass()))
     );
     assert_eq!((reads_kept, reads_dropped), (5, 5));
-    assert_eq!((dropped, reads.get()), (pass(), 6));
+    assert_eq!((dropped, reads.get()), (Ok(pass()), 6));
 }
 
 /// What the worker answers an ask for `file` parsed whole from `text`.

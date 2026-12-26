@@ -296,12 +296,7 @@ fn new_thread_unsent_lists_each_target_of_one_pr_with_its_state() {
             },
         }]
     );
-    assert!(
-        db.reader
-            .new_thread_unsent(&cpython(), 7)
-            .unwrap()
-            .is_empty()
-    );
+    assert_eq!(db.reader.new_thread_unsent(&cpython(), 7).unwrap().len(), 0);
     db.close();
 }
 
@@ -475,11 +470,9 @@ fn draft_edits_list_each_edited_draft_of_one_pr_with_its_state() {
         ],
         "each draft of the PR is listed once, with its own saved state"
     );
-    assert!(
-        db.reader
-            .draft_edit_unsent(&cpython(), 43)
-            .unwrap()
-            .is_empty()
+    assert_eq!(
+        db.reader.draft_edit_unsent(&cpython(), 43).unwrap().len(),
+        0
     );
     db.close();
 }
@@ -684,7 +677,7 @@ fn pending_checks_persist_and_unmatched_marks_not_sent() {
     reopened
         .finish_unmatched_comment_check(key.clone(), rev(5))
         .unwrap();
-    assert!(reopened.pending_comment_checks().unwrap().is_empty());
+    assert_eq!(reopened.pending_comment_checks().unwrap().len(), 0);
     let after = reader
         .read_snapshot(&cpython(), |snapshot| {
             snapshot.unsent_text(&UnsentPlace::Conversation { number: 9 })
@@ -846,7 +839,7 @@ fn sending_record_clears_on_refusal_and_keeps_unsent_text() {
     assert_eq!(db.store.pending_comment_checks().unwrap(), vec![check]);
 
     db.store.clear_sending_comment(key, rev(2)).unwrap();
-    assert!(db.store.pending_comment_checks().unwrap().is_empty());
+    assert_eq!(db.store.pending_comment_checks().unwrap().len(), 0);
     let saved = db
         .reader
         .read_snapshot(&cpython(), |snapshot| {

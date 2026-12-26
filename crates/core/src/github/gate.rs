@@ -28,7 +28,7 @@ pub(crate) struct Gate {
 impl Gate {
     /// The gate after GitHub refused a request at `now`, its time, for its rate limit, which lifts at
     /// `resets_at` if it said.
-    pub(crate) fn refused(self, resets_at: Option<OffsetDateTime>, now: OffsetDateTime) -> Self {
+    pub(crate) fn refused_at(resets_at: Option<OffsetDateTime>, now: OffsetDateTime) -> Self {
         let until = resets_at
             .filter(|at| *at > now)
             .unwrap_or(now + REFUSED_WAIT);

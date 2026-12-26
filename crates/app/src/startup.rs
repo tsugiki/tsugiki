@@ -240,9 +240,9 @@ fn pick(app: &AppHandle, what: Pick) -> Option<PathBuf> {
     if let Some(window) = app.get_webview_window("main") {
         picker = picker.set_parent(&window);
     }
-    let picked = match what {
+    let choice = match what {
         Pick::Folder => picker.blocking_pick_folder(),
         Pick::Program => picker.blocking_pick_file(),
     };
-    picked?.into_path().ok()
+    choice?.into_path().ok()
 }

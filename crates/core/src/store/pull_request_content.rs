@@ -524,8 +524,8 @@ pub(super) fn save_submitted(
     // the whole save then, rather than moving the threads and clearing the summary while the review
     // facts stay stale: the Sending record stays, and the next read settles it.
     let asked = Numbers::of(std::iter::once(number));
-    let held = pull_requests::read(&transaction, repository, Items::Numbered(&asked))?;
-    if held
+    let stored = pull_requests::read(&transaction, repository, Items::Numbered(&asked))?;
+    if stored
         .first()
         .is_some_and(|held| held.updated_at > submitted.facts.updated_at)
     {
@@ -700,8 +700,7 @@ pub(super) fn save_accepted_review(
         AcceptedReviewWrite::NewThread { thread, .. } => thread
             .comments
             .first()
-            .map(|comment| comment.comment.created_at)
-            .unwrap_or(seen_at),
+            .map_or(seen_at, |comment| comment.comment.created_at),
         AcceptedReviewWrite::Reply { comment, .. } | AcceptedReviewWrite::Edit { comment, .. } => {
             comment.comment.created_at
         }

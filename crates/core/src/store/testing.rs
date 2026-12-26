@@ -560,6 +560,10 @@ pub(super) fn migrated() -> Connection {
     connection
 }
 
+#[expect(
+    clippy::case_sensitive_file_extension_comparisons,
+    reason = "the backups a test writes carry a lower-case `.bak`, so only that suffix is listed"
+)]
 pub(super) fn backups(folder: &Path) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(folder)
         .unwrap()

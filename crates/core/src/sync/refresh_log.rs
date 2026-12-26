@@ -104,12 +104,18 @@ impl RefreshTiming {
         );
         for phase in RefreshPhase::ALL {
             if let Some(timing) = self.phases.get(&phase) {
-                line.push_str(&format!(
+                use std::fmt::Write as _;
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "writing to a String cannot fail"
+                )]
+                let _ = write!(
+                    line,
                     " {}={:.1}s/{}req",
                     phase.name(),
                     timing.elapsed.as_secs_f64(),
                     timing.requests,
-                ));
+                );
             }
         }
         Some(line)

@@ -96,12 +96,11 @@ pub(crate) fn start_git_with_env(
         )]
         thread::spawn(move || drop(stdin.write_all(&input)));
     }
-    match git.0.stderr().take() {
-        Some(progress) => Ok((git, progress)),
-        None => {
-            git.stop();
-            Err(io::Error::other("git's error output wasn't piped"))
-        }
+    if let Some(progress) = git.0.stderr().take() {
+        Ok((git, progress))
+    } else {
+        git.stop();
+        Err(io::Error::other("git's error output wasn't piped"))
     }
 }
 

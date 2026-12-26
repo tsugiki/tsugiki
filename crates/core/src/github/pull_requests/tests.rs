@@ -571,7 +571,7 @@ fn a_recorded_pr_carries_the_commit_its_branch_is_at() {
         .fetch_pull_requests(PrFetch::Work, &ids(&["a"]), 25)
         .unwrap();
 
-    assert!(!batch.pull_requests.is_empty());
+    assert_ne!(batch.pull_requests.len(), 0);
     for pr in &batch.pull_requests {
         assert!(pr.head.is_some(), "PR #{} has no head", pr.number);
     }

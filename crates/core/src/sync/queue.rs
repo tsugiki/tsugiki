@@ -682,10 +682,9 @@ impl Syncs {
     /// with the news of the step that sync saved before its place failed to save, if it holds one.
     fn count_failure(&mut self, turn: &Turn, problem: &Error) -> Option<Progress> {
         match turn {
-            // A fill costs a request a try, and waits for the next refresh like the rest.
-            Turn::Fill => None,
-            // A search keeps no place and handles its own retry in its step.
-            Turn::Filter => None,
+            // A fill costs a request a try, and waits for the next refresh like the rest. A search
+            // keeps no place and handles its own retry in its step.
+            Turn::Fill | Turn::Filter => None,
             // A tree keeps no place, so it holds no step whose place failed to save.
             Turn::Tree => {
                 let gave_up = self.trees.front_mut().is_some_and(|tree| {

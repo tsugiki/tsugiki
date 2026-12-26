@@ -130,7 +130,7 @@ fn an_unknown_discard_absent_on_read_back_is_discarded_and_never_sent_twice() {
         .pull_request_content(&gcmon(), 8)
         .unwrap()
         .unwrap();
-    assert!(read.pending.is_empty());
+    assert_eq!(read.pending.len(), 0);
     assert!(read.pending_review_id.is_none());
     assert_eq!(
         read.reviews[0].threads[0]
@@ -277,7 +277,7 @@ fn a_delete_answer_naming_another_review_reads_back_the_one_it_targeted() {
         .unwrap()
         .unwrap();
     assert!(read.pending_review_id.is_none());
-    assert!(read.pending.is_empty());
+    assert_eq!(read.pending.len(), 0);
     assert_eq!(
         asked_operations(&asked),
         ["Viewer", "DeletePullRequestReview", "ReadBackReview"],
@@ -321,7 +321,7 @@ fn replays_the_discard_recording_against_the_fixture_pr() {
         .pull_request_content(&gcmon(), 8)
         .unwrap()
         .unwrap();
-    assert!(read.pending.is_empty());
+    assert_eq!(read.pending.len(), 0);
     assert!(read.pending_review_id.is_none());
     session.stop(PLENTY);
 }
@@ -386,7 +386,7 @@ fn a_not_found_discard_reads_the_exact_review_back_and_counts_it_discarded() {
         .pull_request_content(&gcmon(), 8)
         .unwrap()
         .unwrap();
-    assert!(read.pending.is_empty());
+    assert_eq!(read.pending.len(), 0);
     assert!(read.pending_review_id.is_none());
     assert_eq!(
         asked_operations(&asked),

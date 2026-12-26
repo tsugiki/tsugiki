@@ -208,7 +208,7 @@ fn accepting_a_submit_saves_the_review_and_its_state_and_queues_one_read() {
             state: ReviewState::Approved,
         }]
     );
-    assert!(facts.review_requests.is_empty());
+    assert_eq!(facts.review_requests.len(), 0);
     let asked = accepted_review_operations(
         &session,
         &summary_place(),
@@ -394,7 +394,7 @@ fn not_found_reads_the_pr_again_reports_it_and_keeps_the_summary() {
     );
     session.stop(PLENTY);
     let store = Store::open(&folders.database()).unwrap();
-    assert!(store.pending_comment_checks().unwrap().is_empty());
+    assert_eq!(store.pending_comment_checks().unwrap().len(), 0);
     store.close();
 }
 
@@ -439,7 +439,7 @@ fn a_refused_submit_keeps_the_summary_and_sends_nothing_more() {
     );
     session.stop(PLENTY);
     let store = Store::open(&folders.database()).unwrap();
-    assert!(store.pending_comment_checks().unwrap().is_empty());
+    assert_eq!(store.pending_comment_checks().unwrap().len(), 0);
     store.close();
 }
 
@@ -694,7 +694,7 @@ fn a_stalled_submit_check_restores_locked_and_resumes_without_sending_again() {
     );
     session2.stop(PLENTY);
     let store = Store::open(&folders.database()).unwrap();
-    assert!(store.pending_comment_checks().unwrap().is_empty());
+    assert_eq!(store.pending_comment_checks().unwrap().len(), 0);
     store.close();
 }
 
@@ -1346,7 +1346,7 @@ fn a_confirmed_read_back_without_the_prs_facts_settles_unlocked_and_sends_nothin
 
     // The Sending record is gone, so a restart doesn't resume a check that will never settle.
     let store = Store::open(&folders.database()).unwrap();
-    assert!(store.pending_comment_checks().unwrap().is_empty());
+    assert_eq!(store.pending_comment_checks().unwrap().len(), 0);
     store.close();
 }
 
@@ -1389,7 +1389,7 @@ fn a_confirmed_read_back_the_read_does_not_show_still_saves_the_submitted_state(
         }],
         "the submitted state stands even when the read shows no such Review"
     );
-    assert!(facts.review_requests.is_empty());
+    assert_eq!(facts.review_requests.len(), 0);
     session.stop(PLENTY);
 }
 
@@ -1754,7 +1754,7 @@ fn a_restored_check_with_no_sending_account_credits_the_reads_own_latest_review(
         }],
         "with no account known, the read's own latest review in that state stands"
     );
-    assert!(facts.review_requests.is_empty());
+    assert_eq!(facts.review_requests.len(), 0);
     assert_eq!(
         asked_operations(&asked),
         ["ReadBackReview", "FetchPullRequestContent"],
@@ -1762,7 +1762,7 @@ fn a_restored_check_with_no_sending_account_credits_the_reads_own_latest_review(
     );
     session.stop(PLENTY);
     let store = Store::open(&folders.database()).unwrap();
-    assert!(store.pending_comment_checks().unwrap().is_empty());
+    assert_eq!(store.pending_comment_checks().unwrap().len(), 0);
     store.close();
 }
 
@@ -2014,7 +2014,7 @@ fn accepting_a_direct_submit_saves_the_review_and_its_state_and_queues_one_read(
             state: ReviewState::Approved,
         }]
     );
-    assert!(facts.review_requests.is_empty());
+    assert_eq!(facts.review_requests.len(), 0);
     let asked = accepted_review_operations(
         &session,
         &summary_place(),
@@ -2181,7 +2181,7 @@ fn a_refused_direct_submit_keeps_the_summary_and_sends_nothing_more() {
     );
     session.stop(PLENTY);
     let store = Store::open(&folders.database()).unwrap();
-    assert!(store.pending_comment_checks().unwrap().is_empty());
+    assert_eq!(store.pending_comment_checks().unwrap().len(), 0);
     store.close();
 }
 
@@ -2229,7 +2229,7 @@ fn an_unknown_direct_submit_is_read_back_after_its_baseline_and_never_sent_twice
         (Some(sent_at), false, Some(earlier), Some(flagged))
     );
     let facts = store_facts(&session);
-    assert!(facts.review_requests.is_empty());
+    assert_eq!(facts.review_requests.len(), 0);
     assert_eq!(
         asked_operations(&asked),
         [
@@ -2437,7 +2437,7 @@ fn replays_the_direct_submit_recording() {
         .pull_request_content(&gcmon(), 8)
         .unwrap()
         .unwrap();
-    assert!(read.pending.is_empty());
+    assert_eq!(read.pending.len(), 0);
     assert!(read.pending_review_id.is_none());
     assert_eq!(read.reviews.len(), 1);
     assert_eq!(read.reviews[0].state, ReviewState::Approved);
@@ -2536,6 +2536,6 @@ fn a_stalled_direct_check_restores_locked_and_resumes_without_sending_again() {
     );
     session2.stop(PLENTY);
     let store = Store::open(&folders.database()).unwrap();
-    assert!(store.pending_comment_checks().unwrap().is_empty());
+    assert_eq!(store.pending_comment_checks().unwrap().len(), 0);
     store.close();
 }

@@ -105,9 +105,19 @@ fn chunk_defines(bencher: divan::Bencher<'_, '_>) {
 
 /// A header of `DEFINES` macros, one to a line.
 fn defines() -> String {
-    (0..DEFINES)
-        .map(|define| format!("#define SLOT_{define} (((Py_ssize_t){define} << 2) | FLAG)\n"))
-        .collect()
+    use std::fmt::Write as _;
+    let mut text = String::new();
+    for define in 0..DEFINES {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "writing to a String cannot fail"
+        )]
+        let _ = writeln!(
+            text,
+            "#define SLOT_{define} (((Py_ssize_t){define} << 2) | FLAG)"
+        );
+    }
+    text
 }
 
 /// C in CPython's style: a comment, a function with a declaration, a call with a string, a branch and a

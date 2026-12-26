@@ -582,10 +582,10 @@ fn a_store_that_cant_say_which_issues_have_no_state_leaves_them_for_the_next_lau
     until_finished(&mut syncs, &harness);
     let stopped = Store::stopped();
 
-    let stepped = syncs.step(&harness.github, &stopped).unwrap();
+    let outcome = syncs.step(&harness.github, &stopped).unwrap();
     stopped.close();
 
-    assert_eq!(stepped, None);
+    assert_eq!(outcome, None);
     assert_eq!(syncs.ready_at(), None);
     assert_eq!(harness.operations(), ["RefreshRepository"]);
     harness.finish();
@@ -2966,7 +2966,7 @@ fn a_pr_number_isnt_asked_for_again_and_one_github_doesnt_find_is_at_the_next_re
         BTreeSet::from([40]),
         "41 is a PR's number"
     );
-    assert!(harness.issue_numbers().is_empty());
+    assert_eq!(harness.issue_numbers().len(), 0);
     harness.finish();
 }
 
@@ -2988,7 +2988,7 @@ fn a_batch_of_issues_github_refuses_waits_for_the_next_refresh_and_this_one_fini
     drop(run(&mut refreshing(filtering(&[])), &harness));
 
     assert!(!state.refresh_under_way, "the refresh finished");
-    assert!(held_after_the_first.is_empty());
+    assert_eq!(held_after_the_first.len(), 0);
     assert_eq!(
         harness.operations(),
         [

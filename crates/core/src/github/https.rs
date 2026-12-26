@@ -70,12 +70,11 @@ fn expiration(text: &str) -> Option<OffsetDateTime> {
     static WARNED: OnceLock<()> = OnceLock::new();
     let parsed = text.split_once(' ').and_then(|(date, rest)| {
         let (clock, zone) = rest.split_once(' ')?;
-        let offset = match zone {
-            "UTC" => "Z".to_owned(),
-            _ => {
-                let (hours, minutes) = zone.split_at_checked(3)?;
-                format!("{hours}:{minutes}")
-            }
+        let offset = if zone == "UTC" {
+            "Z".to_owned()
+        } else {
+            let (hours, minutes) = zone.split_at_checked(3)?;
+            format!("{hours}:{minutes}")
         };
         OffsetDateTime::parse(&format!("{date}T{clock}{offset}"), &Rfc3339).ok()
     });

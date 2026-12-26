@@ -191,7 +191,7 @@ fn read_action_history_pages(
             .len(),
         1
     );
-    assert!(
+    assert_eq!(
         action_history::read(
             connection,
             repository,
@@ -199,7 +199,8 @@ fn read_action_history_pages(
         )
         .unwrap()
         .entries
-        .is_empty()
+        .len(),
+        0
     );
     assert_eq!(
         action_history::read(
@@ -658,11 +659,12 @@ fn a_placeholder_fill_saves_both_kinds_and_skips_the_numbers_the_store_holds() {
         )
         .unwrap();
 
-    assert!(
+    assert_eq!(
         store
             .numbers_lacking(&repository, &[7, 8, 9])
             .unwrap()
-            .is_empty()
+            .len(),
+        0
     );
     let facts = store.work_facts(&repository).unwrap();
     assert!(facts.issues.iter().any(|issue| issue.number == 8));

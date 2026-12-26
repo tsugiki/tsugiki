@@ -171,6 +171,10 @@ impl Paint {
     /// The rule for a capture name, or its leading part, in every language: `Some(None)` leaves it alone,
     /// and `None` means there's no rule. The names are those of Helix's, Neovim's and the grammars' own
     /// queries.
+    #[expect(
+        clippy::option_option,
+        reason = "the outer `Option` says a shared rule was found, so `Paint::of` stops trimming the name there"
+    )]
     fn shared(name: &str) -> Option<Option<Self>> {
         let highlight = match name {
             "keyword" | "operator" | "conditional" | "repeat" | "include" | "exception"
@@ -440,7 +444,7 @@ impl Parsed {
             if let Some(Paint::Color(highlight)) = painted {
                 match spans.last_mut() {
                     Some(last) if last.end == at && last.highlight == highlight => {
-                        last.end += width
+                        last.end += width;
                     }
                     _ => spans.push(Span {
                         start: at,

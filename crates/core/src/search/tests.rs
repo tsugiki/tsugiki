@@ -194,7 +194,7 @@ fn queries_on_older_and_newer_diffs_move_no_checkout_whatever_order_their_thread
             (vec![("b.py".to_owned(), vec![2])], End::Done),
             "newer first: {newer_first}"
         );
-        assert!(heard.look_ups().is_empty());
+        assert_eq!(heard.look_ups().len(), 0);
     }
 }
 

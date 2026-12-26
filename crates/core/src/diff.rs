@@ -704,8 +704,8 @@ fn merge_base_or(
     head: &CommitSha,
 ) -> std::io::Result<CommitSha> {
     let named = format!("{other}^{{commit}}");
-    let held = git(mirror, &["rev-parse", "--verify", "--quiet", &named]).is_ok();
-    merge_base(mirror, if held { other } else { branch }, head)
+    let present = git(mirror, &["rev-parse", "--verify", "--quiet", &named]).is_ok();
+    merge_base(mirror, if present { other } else { branch }, head)
 }
 
 /// The merge base of `head` and the commit git's revision `other` names.

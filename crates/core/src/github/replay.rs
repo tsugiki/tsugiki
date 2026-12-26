@@ -104,8 +104,10 @@ impl Recording {
     /// The recorded answer, to `query`, which the recording at `path` must have been made of.
     fn answer(self, path: &Path, query: &str) -> Reply {
         assert_eq!(
-            self.query, query,
-            "the query changed since {path:?} was recorded: record it again"
+            self.query,
+            query,
+            "the query changed since {} was recorded: record it again",
+            path.display()
         );
         let body = (self.body.as_str()).map_or_else(|| self.body.to_string(), ToOwned::to_owned);
         Reply {

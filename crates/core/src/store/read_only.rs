@@ -121,7 +121,7 @@ pub(super) fn marked(
 fn token_columns(token: TokenSeen) -> (&'static str, Option<i64>) {
     (
         kind_column(token.kind),
-        token.expires.map(|at| at.unix_timestamp()),
+        token.expires.map(time::OffsetDateTime::unix_timestamp),
     )
 }
 

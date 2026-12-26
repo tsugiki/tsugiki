@@ -1511,7 +1511,7 @@ fn a_sync_of_a_repository_the_settings_no_longer_list_goes_on_under_the_defaults
 
     // GitHub, which has no answer scripted, is asked, where a sync that lost its settings would stop.
     assert_eq!(failure.problem.kind, ErrorKind::Offline);
-    assert!(!harness.operations().is_empty());
+    assert_ne!(harness.operations().len(), 0);
     harness.finish();
 }
 
@@ -1673,7 +1673,7 @@ fn displayed_prs_prioritizes_open_issues_and_active_list_without_dropping_tail()
     syncs.set_displayed_workbench(&gcmon(), vec![999]);
     syncs.set_displayed_inbox(&gcmon(), InboxDisplay::Replace, vec![998]);
     syncs.set_displayed_issue(&gcmon(), 7, vec![997]);
-    assert!(syncs.displayed.numbers().is_empty());
+    assert_eq!(syncs.displayed.numbers().len(), 0);
 
     syncs.set_displayed_workbench(&cpython(), vec![1, 2, 2]);
     assert_eq!(syncs.displayed.numbers(), vec![1, 2]);
@@ -1699,7 +1699,7 @@ fn displayed_prs_prioritizes_open_issues_and_active_list_without_dropping_tail()
 
     // Clearing displayed PRs drops all surfaces.
     syncs.clear_displayed();
-    assert!(syncs.displayed.numbers().is_empty());
+    assert_eq!(syncs.displayed.numbers().len(), 0);
 }
 
 #[expect(

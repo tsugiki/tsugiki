@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::net::TcpListener;
@@ -45,6 +46,10 @@ fn named(name: &str) -> RepositoryName {
 }
 
 /// The answer of a user who has the mirror download everything.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "`clone_mirror` takes the `Option<MirrorSource>` the dialog answers, so the helper hands one back"
+)]
 fn download() -> Option<MirrorSource> {
     Some(MirrorSource::Download)
 }
@@ -590,12 +595,10 @@ impl FakeStart {
 
     /// Ends this git, with the mirror's PR refs at `landed` after it.
     fn succeed_with(self, landed: Vec<PrHead>) {
-        let refs: String = landed
-            .iter()
-            .map(|PrHead { number, commit, .. }| {
-                format!("{} refs/tsugiki/pull/{number}/head\n", commit.as_str())
-            })
-            .collect();
+        let mut refs = String::new();
+        for PrHead { number, commit, .. } in &landed {
+            writeln!(refs, "{} refs/tsugiki/pull/{number}/head", commit.as_str()).unwrap();
+        }
         self.refs.send(refs).unwrap();
         self.end(Outcome::Succeeded);
     }
@@ -800,9 +803,15 @@ fn fake_rev_list(mirror: &Path, args: &[&OsStr]) -> io::Result<String> {
         .iter()
         .filter_map(|arg| CommitSha::parse(arg.to_str()?));
     let held = commits.filter(|commit| fake_object(mirror, commit).exists());
-    Ok(held
-        .map(|commit| format!("{}\n", commit.as_str()))
-        .collect())
+    let mut text = String::new();
+    for commit in held {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "writing to a String cannot fail"
+        )]
+        let _ = writeln!(text, "{}", commit.as_str());
+    }
+    Ok(text)
 }
 
 /// The URL of each remote of a clone `fake_clone` made, as `config --get-regexp` lists them.
@@ -811,9 +820,15 @@ fn fake_remote_urls(folder: &Path) -> io::Result<String> {
     let urls = config
         .lines()
         .filter_map(|line| line.trim().strip_prefix("url = "));
-    Ok(urls
-        .map(|url| format!("remote.origin.url {url}\n"))
-        .collect())
+    let mut text = String::new();
+    for url in urls {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "writing to a String cannot fail"
+        )]
+        let _ = writeln!(text, "remote.origin.url {url}");
+    }
+    Ok(text)
 }
 
 impl Mirrors {

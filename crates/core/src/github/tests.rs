@@ -164,7 +164,9 @@ fn a_request_while_the_rate_limit_holds_asks_nothing_and_says_when_it_can() {
     assert_eq!(error.kind, limited_until(Some(reset)));
     assert_eq!(asked.try_iter().count(), 0);
     assert_eq!(
-        github.points_back().map(|at| at.unix_timestamp()),
+        github
+            .points_back()
+            .map(time::OffsetDateTime::unix_timestamp),
         Some(reset.into())
     );
 }

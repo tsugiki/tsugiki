@@ -141,7 +141,7 @@ impl DiffSources<'_> {
         let viewed = self.reader.pull_request_viewed(repository, number)?;
         // The diff on show is in the mirror, so asking git again would only cost a moment.
         if let Some(open) = self.diffs.shown(&at, target) {
-            return Ok(Some(held(&open, &content, &viewed)));
+            return Ok(Some(held(&open, content.as_ref(), viewed.as_ref())));
         }
         match diff::held(&mirror, &pr.target_branch, &head) {
             Held::NoHead => {
@@ -153,7 +153,7 @@ impl DiffSources<'_> {
                     &pr.target_branch,
                     target,
                     &start,
-                    &content,
+                    content.as_ref(),
                 );
                 let older = older?;
                 let head = PrHead {
@@ -173,7 +173,7 @@ impl DiffSources<'_> {
             Held::Both => {
                 let read = || diff::read(&mirror, &pr.target_branch, &start, &head);
                 let open = self.diffs.get_or_read(&at, target, read)?;
-                Ok(Some(held(&open, &content, &viewed)))
+                Ok(Some(held(&open, content.as_ref(), viewed.as_ref())))
             }
         }
     }
@@ -295,15 +295,14 @@ impl DiffSources<'_> {
 /// the Viewed mark of each file from `viewed` when that snapshot is for it.
 fn held(
     open: &OpenDiff,
-    content: &Option<PullRequestContent>,
-    viewed: &Option<ViewedSnapshot>,
+    content: Option<&PullRequestContent>,
+    viewed: Option<&ViewedSnapshot>,
 ) -> FilesRead {
-    let threads: Vec<DiffThread> = (content.as_ref())
+    let threads: Vec<DiffThread> = content
         .filter(|content| content.head.as_ref() == Some(&open.pr.head))
         .map(|content| threads::place(&open.diff, content.threads()))
         .unwrap_or_default();
     let viewed = viewed
-        .as_ref()
         .filter(|snapshot| snapshot.head == open.pr.head)
         .map(|snapshot| {
             open.diff
@@ -339,7 +338,7 @@ fn older_diff(
     target_branch: &str,
     target: Against<'_>,
     start: &Start,
-    content: &Option<PullRequestContent>,
+    content: Option<&PullRequestContent>,
 ) -> Result<Option<OlderDiff>, Error> {
     let older = diff::last_head(mirror, number)
         .filter(|older| matches!(diff::held(mirror, target_branch, older), Held::Both));
@@ -350,7 +349,7 @@ fn older_diff(
             ..at.clone()
         };
         let open = sources.diffs.get_or_read(&at, target, read)?;
-        let count = (content.as_ref()).map_or(0, |content| content.threads().count());
+        let count = content.map_or(0, |content| content.threads().count());
         Ok::<_, Error>(OlderDiff {
             diff: shown(&open, &[]),
             threads: u32::try_from(count).unwrap_or(u32::MAX),

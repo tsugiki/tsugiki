@@ -41,7 +41,7 @@ fn mute_author_marks_the_trees_of_their_open_items_and_names_each_number_it_touc
         viewer: Some(me()),
         pull_requests,
         issues,
-        filters: Default::default(),
+        filters: std::collections::BTreeMap::default(),
         activity: ActivityFacts::default(),
         reviews: ReviewFacts::default(),
     };

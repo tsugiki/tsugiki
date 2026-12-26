@@ -86,13 +86,22 @@ pub struct FilterSearch<'a> {
 impl FilterSearch<'_> {
     /// The search GitHub runs. The brackets keep the user's `OR` inside this Repository (ADR 0015).
     pub(super) fn text(&self, repository: &RepositoryName) -> String {
+        use std::fmt::Write as _;
         let query = self.query.as_str();
         let mut text = format!("repo:{repository} ({query})");
         if let Some(CreatedRange { from, to }) = self.created {
-            text.push_str(&format!(" created:{from}..{to}"));
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "writing to a String cannot fail"
+            )]
+            let _ = write!(text, " created:{from}..{to}");
         }
         if let Some(since) = self.since {
-            text.push_str(&format!(" updated:>={}", github_time(since)));
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "writing to a String cannot fail"
+            )]
+            let _ = write!(text, " updated:>={}", github_time(since));
         }
         text
     }

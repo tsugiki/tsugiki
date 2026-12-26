@@ -655,7 +655,7 @@ pub struct LanguageServers {
 }
 
 /// The idle time, in minutes, unless `machine.toml` says otherwise.
-const IDLE_MINUTES: NonZeroU32 = NonZeroU32::new(30).unwrap();
+const IDLE_MINUTES: NonZeroU32 = NonZeroU32::new(30).expect("30 is nonzero");
 
 impl Default for LanguageServers {
     fn default() -> Self {
@@ -1357,7 +1357,7 @@ impl SettingsFiles {
                 // A reset takes the comment on its key too: kept, the key would hold the old size.
                 match size {
                     Some(size) => {
-                        merge_value(section, key, &toml_edit::value(i64::from(size)), None)
+                        merge_value(section, key, &toml_edit::value(i64::from(size)), None);
                     }
                     None => take_out(section, key),
                 }
@@ -1711,15 +1711,15 @@ impl Owner {
         let Ok(saved) = saved else {
             return;
         };
-        let saves = (self.session.as_mut()).map(|told| told.saves(saved, by));
+        let handed = (self.session.as_mut()).map(|told| told.saves(saved, by));
         let session = &mut self.session;
         // The saves go to the session before the answer too, so it hears of the change before whatever the
         // one who asked sends it next, and from this thread alone, in the order the changes saved. They go
         // in one step with the view, so a session that finds a save counted in the view finds it in its
         // queue.
         self.writer.set_then(saved, || {
-            if let (Some(told), Some(saves)) = (session, saves) {
-                told.hand_over(saves);
+            if let (Some(told), Some(handed)) = (session, handed) {
+                told.hand_over(handed);
             }
         });
         // Each change reads `machine.toml` again, which may hold a hand edit to the list.
@@ -2689,25 +2689,22 @@ fn put_inline_filters(list: &mut Array, edits: &[EditedFilter]) {
         .collect();
     list.clear();
     for (at, edit) in edits.iter().enumerate() {
-        let filter = match claim(&mut kept, edit) {
-            Some(mut filter) => {
-                put_name_and_search(&mut filter, edit);
-                // A key added at the end would follow the space before the `}`, so it moves to the new last
-                // value, as `read_only` does. It is a Filter whose switch stays that this leaves be.
-                let closing = closing_space(&filter);
-                put_switch(&mut filter, edit);
-                if let Some(closing) = closing {
-                    keep_closing_space(&mut filter, closing);
-                }
-                filter
+        let filter = if let Some(mut filter) = claim(&mut kept, edit) {
+            put_name_and_search(&mut filter, edit);
+            // A key added at the end would follow the space before the `}`, so it moves to the new last
+            // value, as `read_only` does. It is a Filter whose switch stays that this leaves be.
+            let closing = closing_space(&filter);
+            put_switch(&mut filter, edit);
+            if let Some(closing) = closing {
+                keep_closing_space(&mut filter, closing);
             }
-            None => {
-                let mut added = InlineTable::new();
-                put_name_and_search(&mut added, edit);
-                put_switch(&mut added, edit);
-                added.fmt();
-                added
-            }
+            filter
+        } else {
+            let mut added = InlineTable::new();
+            put_name_and_search(&mut added, edit);
+            put_switch(&mut added, edit);
+            added.fmt();
+            added
         };
         let mut filter = Value::InlineTable(filter);
         if !holds_comment(filter.decor()) {
@@ -2883,8 +2880,8 @@ fn put_first_in_recent(file: &mut Table, name: &RepositoryName, opened_at: Offse
         .cloned()
         .unwrap_or_default();
     let mut head = recent_entry(name, Some(opened_at));
-    let held = recent.iter().position(|entry| names(entry, name));
-    if let Some(index) = held {
+    let at = recent.iter().position(|entry| names(entry, name));
+    if let Some(index) = at {
         *head.decor_mut() = recent.remove(index).decor().clone();
     }
     recent.insert_formatted(0, head);
@@ -2904,10 +2901,10 @@ fn put_first_in_recent_commands(file: &mut Table, command: &CommandId) -> Vec<Co
         .cloned()
         .unwrap_or_default();
     let mut head = Value::from(command.as_str());
-    let held = commands
+    let at = commands
         .iter()
         .position(|entry| entry.as_str() == Some(command.as_str()));
-    if let Some(index) = held {
+    if let Some(index) = at {
         *head.decor_mut() = commands.remove(index).decor().clone();
     }
     commands.insert_formatted(0, head);

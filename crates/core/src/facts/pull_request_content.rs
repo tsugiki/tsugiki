@@ -544,9 +544,8 @@ impl ThreadPermissions {
     pub const fn action(self, resolution: Resolution) -> Option<ThreadAction> {
         match resolution {
             Resolution::Open if self.can_resolve => Some(ThreadAction::Resolve),
-            Resolution::Open => None,
             Resolution::Resolved if self.can_unresolve => Some(ThreadAction::Unresolve),
-            Resolution::Resolved => None,
+            Resolution::Open | Resolution::Resolved => None,
         }
     }
 

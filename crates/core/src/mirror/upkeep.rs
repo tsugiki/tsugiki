@@ -11,7 +11,7 @@ use std::{fs, io};
 use super::{Job, Run, Turn, Worker};
 use crate::repository::RepositoryName;
 
-const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+const DAY: Duration = Duration::from_hours(24);
 
 /// The file beside a mirror, in its Repository's folder, that says when it last had its upkeep.
 const UPKEEP_FILE: &str = "upkeep.toml";
@@ -301,9 +301,17 @@ impl Worker {
         let (step, input): (&[&str], String) = if plan.pruning.is_empty() {
             (plan.task.args(), String::new())
         } else {
-            let deletes = (plan.pruning.iter())
-                .map(|number| format!("delete refs/tsugiki/pull/{number}/head\n"))
-                .collect();
+            let mut deletes = String::new();
+            {
+                use std::fmt::Write as _;
+                for number in &plan.pruning {
+                    #[expect(
+                        clippy::let_underscore_must_use,
+                        reason = "writing to a String cannot fail"
+                    )]
+                    let _ = writeln!(deletes, "delete refs/tsugiki/pull/{number}/head");
+                }
+            }
             (&["update-ref", "--stdin"], deletes)
         };
         let in_mirror = [OsStr::new("-C"), plan.mirror.as_os_str()];

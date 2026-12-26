@@ -234,30 +234,7 @@ impl Worker {
     /// Starts the git of `step` in `mirror`: `git update-ref` to point refs at commits the mirror has, or
     /// `git fetch` with a refspec from each SHA to its ref.
     fn start_step(&mut self, repository: RepositoryName, mirror: PathBuf, step: Step) {
-        let (args, input): (Vec<&OsStr>, String) = match &step {
-            Step::Point { present, .. } => {
-                let args = vec![
-                    OsStr::new("-C"),
-                    mirror.as_os_str(),
-                    OsStr::new("update-ref"),
-                    OsStr::new("--stdin"),
-                ];
-                let updates = (present.iter())
-                    .map(|(number, commit)| {
-                        format!("update {REVIEWED_REFS}{number} {}\n", commit.as_str())
-                    })
-                    .collect();
-                (args, updates)
-            }
-            Step::Fetch { missing } => {
-                let refspecs = (missing.iter())
-                    .map(|(number, commit)| {
-                        format!("+{}:{REVIEWED_REFS}{number}\n", commit.as_str())
-                    })
-                    .collect();
-                (fetch_args(&mirror, &[]), refspecs)
-            }
-        };
+        let (args, input): (Vec<&OsStr>, String) = Self::step_args(&mirror, &step);
         let started = self.git.start(&args, input.as_bytes());
         match (started, step) {
             (Ok(started), step) => {
@@ -283,6 +260,46 @@ impl Worker {
                 );
                 self.put_back_reviewed(&repository, missing);
                 self.pace = Pace::Stalled;
+            }
+        }
+    }
+
+    /// The git of `step` in `mirror`: `git update-ref` to point refs at commits the mirror has, or
+    /// `git fetch` with a refspec from each SHA to its ref.
+    fn step_args<'a>(mirror: &'a Path, step: &Step) -> (Vec<&'a OsStr>, String) {
+        use std::fmt::Write as _;
+        match step {
+            Step::Point { present, .. } => {
+                let args = vec![
+                    OsStr::new("-C"),
+                    mirror.as_os_str(),
+                    OsStr::new("update-ref"),
+                    OsStr::new("--stdin"),
+                ];
+                let mut updates = String::new();
+                for (number, commit) in present {
+                    #[expect(
+                        clippy::let_underscore_must_use,
+                        reason = "writing to a String cannot fail"
+                    )]
+                    let _ = writeln!(
+                        updates,
+                        "update {REVIEWED_REFS}{number} {}",
+                        commit.as_str()
+                    );
+                }
+                (args, updates)
+            }
+            Step::Fetch { missing } => {
+                let mut refspecs = String::new();
+                for (number, commit) in missing {
+                    #[expect(
+                        clippy::let_underscore_must_use,
+                        reason = "writing to a String cannot fail"
+                    )]
+                    let _ = writeln!(refspecs, "+{}:{REVIEWED_REFS}{number}", commit.as_str());
+                }
+                (fetch_args(mirror, &[]), refspecs)
             }
         }
     }

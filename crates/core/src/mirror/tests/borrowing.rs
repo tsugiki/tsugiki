@@ -72,6 +72,10 @@ fn start_asking(place: &Place) -> (Mirrors, Receiver<FakeStart>, Receiver<Option
     (mirrors, starts, asked)
 }
 
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "`clone_mirror` takes the `Option<MirrorSource>` the dialog answers, so the helper hands one back"
+)]
 fn borrow(folder: &Path) -> Option<MirrorSource> {
     Some(MirrorSource::Borrow {
         folder: folder.to_path_buf(),
@@ -266,7 +270,7 @@ fn a_real_borrowed_mirror_stands_alone_and_the_lender_is_untouched() {
     mirrors.stop_cleanly(PLENTY);
 
     let mirror = place.folders.mirror(&hello);
-    assert!(!clone.is_empty());
+    assert_ne!(clone.len(), 0);
     assert!(mirror.join("HEAD").exists(), "{}", mirror.display());
     assert!(!mirror.join("objects/info/alternates").exists());
     assert_eq!(snapshot(&folder), before);

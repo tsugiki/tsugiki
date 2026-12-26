@@ -20,8 +20,8 @@ use crate::token::WriteScope;
 
 const DATE: &str = "Tue, 10 Nov 2026 12:00:00 GMT";
 
-fn noon() -> Option<OffsetDateTime> {
-    Some(OffsetDateTime::from_unix_timestamp(1_794_312_000).unwrap())
+fn noon() -> OffsetDateTime {
+    OffsetDateTime::from_unix_timestamp(1_794_312_000).unwrap()
 }
 
 fn answer(date: Option<&str>, reset: Option<&str>, etag: Option<&str>) -> Answer {
@@ -201,7 +201,14 @@ fn each_recorded_request_passes_the_token_crates_check_for_its_operation() {
             .iter()
             .filter(|(name, _)| path.file_name().is_some_and(|file| file == name.as_str()))
             .collect();
-        if !same_operation.is_empty() {
+        if same_operation.is_empty() {
+            let request = Request {
+                operation: "Recorded",
+                query: Cow::Borrowed(query),
+                variables: json!({}),
+            };
+            assert_eq!(refusal(&graphql_body(&request)), None, "{path:?}");
+        } else {
             assert!(
                 same_operation
                     .iter()
@@ -209,13 +216,6 @@ fn each_recorded_request_passes_the_token_crates_check_for_its_operation() {
                 "{path:?} was recorded from a query none of its writes asks now"
             );
             recorded.push(query.to_owned());
-        } else {
-            let request = Request {
-                operation: "Recorded",
-                query: Cow::Borrowed(query),
-                variables: json!({}),
-            };
-            assert_eq!(refusal(&graphql_body(&request)), None, "{path:?}");
         }
         checked += 1;
     }
@@ -236,7 +236,7 @@ fn a_reply_reads_githubs_clock_and_its_rate_limit_reset() {
     assert_eq!(reply.status, 200);
     assert_eq!(reply.body, "{}");
     assert_eq!(reply.reset, Some(1_794_312_000));
-    assert_eq!(reply.date, noon());
+    assert_eq!(reply.date, Some(noon()));
 }
 
 #[test]
@@ -262,7 +262,7 @@ fn a_conditional_reply_keeps_the_tag_and_githubs_clock() {
     .unwrap();
     assert_eq!(reply.status, 304);
     assert_eq!(reply.etag.as_deref(), Some("W/\"abc\""));
-    assert_eq!(reply.date, noon());
+    assert_eq!(reply.date, Some(noon()));
 }
 
 #[test]
@@ -300,15 +300,15 @@ fn a_reply_says_what_the_token_s_scopes_let_it_write_and_when_it_expires() {
         grant,
         Grant {
             scopes: Some(WriteScope::Public),
-            expires: noon(),
+            expires: Some(noon()),
         }
     );
 }
 
 #[test]
 fn a_token_expiry_may_name_an_offset_and_one_that_doesnt_parse_is_left_out() {
-    assert_eq!(expiration("2026-11-10 13:00:00 +0100"), noon());
-    assert_eq!(expiration("2026-11-10 07:00:00 -0500"), noon());
+    assert_eq!(expiration("2026-11-10 13:00:00 +0100"), Some(noon()));
+    assert_eq!(expiration("2026-11-10 07:00:00 -0500"), Some(noon()));
     for unread in [
         "soon",
         "2026-11-10 12:00:00",

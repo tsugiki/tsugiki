@@ -100,18 +100,20 @@ pub fn run() {
         },
     };
     let core = connect_core(app.handle(), folders, outside, REFRESH);
-    app.run(move |_app, event| {
+    // On macOS the OS hands a link to the running app rather than starting a second `tsg`.
+    #[cfg(target_os = "macos")]
+    let running = app.handle().clone();
+    app.run(move |_, event| {
         if let RunEvent::Exit = event {
             core.stop(QUIT_PATIENCE);
             log::logger().flush();
         }
-        // On macOS the OS hands a link to the running app rather than starting a second `tsg`.
         #[cfg(target_os = "macos")]
         if let RunEvent::Opened { urls } = event {
             for url in urls {
                 launch::open(Build::CURRENT, url.as_str());
             }
-            bring_forward(_app);
+            bring_forward(&running);
         }
     });
 }
@@ -240,9 +242,9 @@ fn pick(app: &AppHandle, what: Pick) -> Option<PathBuf> {
     if let Some(window) = app.get_webview_window("main") {
         picker = picker.set_parent(&window);
     }
-    let picked = match what {
+    let choice = match what {
         Pick::Folder => picker.blocking_pick_folder(),
         Pick::Program => picker.blocking_pick_file(),
     };
-    picked?.into_path().ok()
+    choice?.into_path().ok()
 }

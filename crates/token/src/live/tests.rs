@@ -29,7 +29,7 @@ fn a_copy_of_this_binary_sleeps_when_asked() {
 fn a_program_that_ends_in_time_gives_what_it_printed() {
     let output = wait_for(copy_of_this_binary(&[]), Duration::from_secs(60)).unwrap();
     assert!(output.status.success());
-    assert!(!output.stdout.is_empty());
+    assert_ne!(output.stdout.len(), 0);
 }
 
 #[test]
@@ -37,7 +37,7 @@ fn a_program_that_ended_keeps_its_answer_however_late_the_check() {
     let mut child = copy_of_this_binary(&[]);
     assert!(child.wait().unwrap().success());
     let output = wait_for(child, Duration::ZERO).unwrap();
-    assert!(!output.stdout.is_empty());
+    assert_ne!(output.stdout.len(), 0);
 }
 
 #[test]

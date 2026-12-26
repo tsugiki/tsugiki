@@ -18,7 +18,7 @@ fn a_change_a_last_sync_or_the_points_coming_back_with_nobody_listening_isnt_a_n
     });
     board.points_back(Some(OffsetDateTime::UNIX_EPOCH));
 
-    assert!(announced(&seen).is_empty());
+    assert_eq!(announced(&seen).len(), 0);
 }
 
 #[test]

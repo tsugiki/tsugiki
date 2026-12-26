@@ -358,7 +358,7 @@ pub(super) fn recovers_from_each_failure(scenario: &Scenario) -> Vec<String> {
             lost: None,
             quit_before: None,
         };
-        assert!(!failing.check(&format!("ask-{request}"), trouble).is_empty());
+        assert_ne!(failing.check(&format!("ask-{request}"), trouble).len(), 0);
     }
     for call in 0..clean.store_calls {
         let trouble = Trouble {

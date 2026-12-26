@@ -1160,7 +1160,7 @@ fn a_submitted_reply_moves_a_cached_pending_thread_into_its_submitted_review() {
         .pull_request_content(&cpython(), 1)
         .unwrap()
         .unwrap();
-    assert!(read.pending.is_empty());
+    assert_eq!(read.pending.len(), 0);
     assert!(read.pending_review_id.is_none());
     assert_eq!(read.reviews.len(), 1);
     assert_eq!(read.reviews[0].state, ReviewState::Commented);
@@ -1439,7 +1439,7 @@ fn a_pending_reply_to_a_pending_thread_keeps_it_in_the_pending_review() {
         .pull_request_content(&cpython(), 1)
         .unwrap()
         .unwrap();
-    assert!(read.reviews.is_empty());
+    assert_eq!(read.reviews.len(), 0);
     assert_eq!(read.pending.len(), 1);
     assert_eq!(read.pending[0].comments.len(), 2);
     assert_eq!(read.pending[0].comments[1].submission, Submission::Pending);
@@ -1721,7 +1721,7 @@ fn a_submitted_review_save_moves_pending_threads_clears_the_summary_and_advances
         .unwrap()
         .expect("the PR's facts are stored")
         .0;
-    assert!(saved.review_requests.is_empty());
+    assert_eq!(saved.review_requests.len(), 0);
     assert_eq!(saved.review_decision, Some(ReviewDecision::Approved));
     assert_eq!(
         draft_of(&db, &key),
@@ -2080,7 +2080,7 @@ fn a_submitted_save_with_no_pending_threads_and_no_head_keeps_none() {
         .pull_request_content(&cpython(), 1)
         .unwrap()
         .unwrap();
-    assert!(read.pending.is_empty());
+    assert_eq!(read.pending.len(), 0);
     assert!(read.pending_review_id.is_none());
     assert_eq!(
         read.reviews.len(),
@@ -2207,7 +2207,7 @@ fn a_submitted_save_with_no_pending_threads_places_the_submitted_review() {
         "the placed Review stands under the confirmed author, not a colleague's"
     );
     assert_eq!(placed.commit, Some(sha("ccccccc")));
-    assert!(placed.threads.is_empty());
+    assert_eq!(placed.threads.len(), 0);
     assert_eq!(
         db.store.reviewed_commits(&cpython()).unwrap(),
         vec![ReviewedCommit {

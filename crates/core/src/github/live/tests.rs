@@ -33,7 +33,7 @@ fn git_s_batch_gives_each_blob_s_bytes_and_nothing_for_the_rest() {
 
 #[test]
 fn reading_no_blob_asks_git_for_nothing() {
-    assert!(read_blobs(Path::new("no-folder"), &[]).unwrap().is_empty());
+    assert_eq!(read_blobs(Path::new("no-folder"), &[]).unwrap().len(), 0);
 }
 
 #[test]

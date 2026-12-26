@@ -100,6 +100,10 @@ impl NewsPiece {
 
 impl NewsEntry {
     /// Whether the file at `path` is a NEWS entry: `Misc/NEWS.d/next/<section>/<name>.rst`.
+    #[expect(
+        clippy::case_sensitive_file_extension_comparisons,
+        reason = "CPython's NEWS fragments are named with a lower-case `.rst`, so only that suffix is an entry"
+    )]
     pub fn is_entry(path: &str) -> bool {
         path.strip_prefix(NEXT)
             .is_some_and(|rest| rest.contains('/') && path.ends_with(".rst"))

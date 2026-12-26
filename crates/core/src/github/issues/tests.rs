@@ -298,7 +298,7 @@ fn a_number_github_refuses_alone_is_given_back_as_refused_and_the_others_stand()
     let numbers: Vec<u32> = fetched.issues.iter().map(|issue| issue.number).collect();
     assert_eq!(numbers, [1, 3]);
     assert_eq!(fetched.refused, [2]);
-    assert!(fetched.issueless.is_empty());
+    assert_eq!(fetched.issueless.len(), 0);
     assert_eq!(fetched.asked_for, 3);
 }
 
@@ -372,6 +372,6 @@ fn the_recording_holds_the_query_the_client_sends() {
         .map(|rest| rest.split(')').next().unwrap().parse().unwrap())
         .collect();
 
-    assert!(!numbers.is_empty());
+    assert_ne!(numbers.len(), 0);
     assert_eq!(recorded, fetch_issues_query(&numbers));
 }

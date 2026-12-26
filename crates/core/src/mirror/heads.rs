@@ -355,8 +355,8 @@ impl Prs {
             if !matches!(head.ask, Some(Ask::Awaited)) {
                 continue;
             }
-            let held = (head.settled.as_ref()).is_some_and(|s| s.landed_at(&commit));
-            head.ask = Some(if held {
+            let landed = (head.settled.as_ref()).is_some_and(|s| s.landed_at(&commit));
+            head.ask = Some(if landed {
                 Ask::Held
             } else {
                 asked = true;

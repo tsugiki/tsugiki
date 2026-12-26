@@ -127,7 +127,7 @@ fn each_check_announces_only_a_newer_version_it_hasnt_told() {
     }
     drop(check);
     // The thread drops `ask` as it ends.
-    for _ in asks.iter() {}
+    for _ in &asks {}
     let told: Vec<String> = news.try_iter().map(|new| new.version).collect();
 
     assert_eq!(told, ["999.0.0", "1000.0.0"]);

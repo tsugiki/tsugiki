@@ -194,7 +194,7 @@ fn reviews_read_oldest_first_each_with_the_threads_it_started() {
             },
         ]
     );
-    assert!(content.reviews[1].threads.is_empty());
+    assert_eq!(content.reviews[1].threads.len(), 0);
     assert_eq!(content.earlier_reviews, 0);
     assert_eq!(
         content.head.as_ref().map(CommitSha::as_str),
@@ -1381,7 +1381,7 @@ fn recorded_thread_mutation_answers_read_the_changed_thread() {
         let answer: ThreadAnswer =
             serde_json::from_value(recording["body"]["data"].clone()).unwrap();
         let state = answer.state().unwrap();
-        assert!(!state.id.as_str().is_empty());
+        assert_ne!(state.id.as_str().len(), 0);
         assert_eq!(state.resolution, resolution, "{file}");
         assert_eq!(
             state.permissions,

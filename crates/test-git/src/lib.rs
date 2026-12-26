@@ -138,8 +138,8 @@ pub fn remote(remotes: &Path, name: &str) {
     // Two tests that build the same remote at once each build it, rather than one waiting on the other.
     let found = BUILT.lock().unwrap().get(name).cloned();
     let built = found.unwrap_or_else(|| {
-        let build = BUILDS.fetch_add(1, Ordering::Relaxed);
-        let folder = temp_path(&format!("remote-{build}"));
+        let number = BUILDS.fetch_add(1, Ordering::Relaxed);
+        let folder = temp_path(&format!("remote-{number}"));
         let (work, bare) = (work(&folder, name), bare(&folder, name));
         fs::create_dir_all(&work).unwrap();
         run_git(&work, &["init", "-q", "-b", "main"]);
@@ -300,7 +300,8 @@ pub fn fake_server() -> PathBuf {
 /// The language server the environment variable `name` names. One that isn't there fails the test.
 fn test_server(name: &str) -> PathBuf {
     let path = PathBuf::from(env::var_os(name).unwrap_or_default());
-    assert!(path.is_file(), "{name}={path:?}: see just test-servers");
+    let shown = path.display();
+    assert!(path.is_file(), "{name}={shown}: see just test-servers");
     path
 }
 

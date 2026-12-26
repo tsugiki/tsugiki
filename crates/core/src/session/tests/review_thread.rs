@@ -542,7 +542,7 @@ fn a_single_line_thread_starts_a_pending_review_and_shows_it_before_refresh() {
         .unwrap()
         .unwrap();
     assert_eq!(read.head, CommitSha::parse(RETURNED_HEAD));
-    assert!(read.reviews.is_empty());
+    assert_eq!(read.reviews.len(), 0);
     assert_eq!(read.pending.len(), 1);
     let thread = &read.pending[0];
     assert_eq!(thread.id, ThreadId::new(NEW_THREAD));
@@ -739,7 +739,7 @@ fn a_reply_joins_a_pending_review_and_clears_its_revision() {
         .unwrap()
         .unwrap();
     assert_eq!(read.head, CommitSha::parse(RETURNED_HEAD));
-    assert!(read.pending.is_empty());
+    assert_eq!(read.pending.len(), 0);
     let thread = &read.reviews[0].threads[0];
     assert_eq!(thread.comments.len(), 2);
     assert_eq!(thread.comments[1].id, Some(ThreadCommentId::new(95)));
@@ -850,7 +850,7 @@ fn a_submitted_reply_moves_a_cached_pending_thread_into_its_returned_review() {
         .pull_request_content(&gcmon(), 8)
         .unwrap()
         .unwrap();
-    assert!(read.pending.is_empty());
+    assert_eq!(read.pending.len(), 0);
     assert_eq!(read.reviews.len(), 1);
     assert_eq!(read.reviews[0].state, ReviewState::Commented);
     let thread = &read.reviews[0].threads[0];
@@ -1262,7 +1262,7 @@ fn a_reply_in_a_pending_review_after_a_lost_reply_is_read_back_and_saved() {
         .unwrap()
         .unwrap();
     assert_eq!(read.head, CommitSha::parse(RETURNED_HEAD));
-    assert!(read.pending.is_empty());
+    assert_eq!(read.pending.len(), 0);
     let thread = &read.reviews[0].threads[0];
     assert_eq!(thread.comments.len(), 2);
     assert_eq!(thread.comments[1].id, Some(ThreadCommentId::new(95)));
@@ -1788,7 +1788,7 @@ fn a_stalled_new_thread_check_restores_locked_and_resumes_without_sending_again(
     );
     session2.stop(PLENTY);
     let store = Store::open(&folders.database()).unwrap();
-    assert!(store.pending_comment_checks().unwrap().is_empty());
+    assert_eq!(store.pending_comment_checks().unwrap().len(), 0);
     store.close();
 }
 
@@ -1892,7 +1892,7 @@ fn a_rate_limited_reply_check_stays_locked_until_it_finds_no_match() {
     assert_eq!(asked_operations(&asked2), ["ReadBackReviewReply"]);
     session2.stop(PLENTY);
     let store = Store::open(&folders.database()).unwrap();
-    assert!(store.pending_comment_checks().unwrap().is_empty());
+    assert_eq!(store.pending_comment_checks().unwrap().len(), 0);
     store.close();
 }
 
@@ -2110,7 +2110,7 @@ fn a_reply_without_a_pending_review_starts_one_and_replies_in_it() {
         .unwrap()
         .unwrap();
     assert_eq!(read.head, CommitSha::parse(RETURNED_HEAD));
-    assert!(read.pending.is_empty());
+    assert_eq!(read.pending.len(), 0);
     assert_eq!(
         read.pending_review_id.as_ref().map(NodeId::as_str),
         Some("PRR_started")
@@ -3666,11 +3666,11 @@ impl LocalPr {
         let repository = gcmon().to_string();
         tsugiki_test_git::remote(&remotes, &repository);
         let work = remotes.join("work").join(&repository);
-        let bare = remotes.join(format!("{repository}.git"));
+        let bare_mirror = remotes.join(format!("{repository}.git"));
         write_file(&work, PATH, base);
         run_git(&work, &["add", PATH]);
         run_git(&work, &["commit", "-qm", "Base file"]);
-        let bare_text = bare.to_string_lossy().into_owned();
+        let bare_text = bare_mirror.to_string_lossy().into_owned();
         run_git(&work, &["push", "-q", &bare_text, "HEAD:refs/heads/main"]);
         run_git(&work, &["switch", "-qc", "pr"]);
         write_file(&work, PATH, old);

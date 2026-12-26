@@ -22,7 +22,7 @@ use crate::workbench::testing::{
 };
 
 fn view(world: &ViewWorld, number: u32) -> Option<PrView> {
-    PrView::read(&world.db.reader, &world.settings(), number).unwrap()
+    PrView::read(&world.db.reader, &ViewWorld::settings(), number).unwrap()
 }
 
 #[test]
@@ -260,7 +260,7 @@ fn a_pr_shows_its_reviews_oldest_first_with_their_threads_as_last_read() {
         .db
         .store
         .save_pull_request_content(
-            &world.settings().name,
+            &ViewWorld::settings().name,
             9,
             (reviewed(), OffsetDateTime::UNIX_EPOCH),
         )
@@ -323,7 +323,7 @@ fn a_pr_shows_its_pending_review_and_each_draft_in_its_threads() {
         .db
         .store
         .save_pull_request_content(
-            &world.settings().name,
+            &ViewWorld::settings().name,
             9,
             (content.clone(), OffsetDateTime::UNIX_EPOCH),
         )
@@ -369,21 +369,21 @@ fn a_pr_shows_its_pending_review_and_each_draft_in_its_threads() {
         .db
         .store
         .save_pull_request_content(
-            &world.settings().name,
+            &ViewWorld::settings().name,
             9,
             (content.clone(), OffsetDateTime::UNIX_EPOCH),
         )
         .unwrap();
     let empty = view(&world, 9).unwrap().pending_review.unwrap();
     assert_eq!(empty.id.as_ref().map(NodeId::as_str), Some("PRR_empty"));
-    assert!(empty.drafts.is_empty());
+    assert_eq!(empty.drafts.len(), 0);
     // A PR with no Pending review shows none, and a PR Tsugiki hasn't read does too.
     content.pending_review_id = None;
     world
         .db
         .store
         .save_pull_request_content(
-            &world.settings().name,
+            &ViewWorld::settings().name,
             9,
             (content, OffsetDateTime::UNIX_EPOCH),
         )
@@ -446,7 +446,7 @@ fn a_draft_without_its_own_words_shows_its_threads_opening() {
         .db
         .store
         .save_pull_request_content(
-            &world.settings().name,
+            &ViewWorld::settings().name,
             9,
             (content, OffsetDateTime::UNIX_EPOCH),
         )
@@ -478,7 +478,7 @@ fn a_pr_shows_the_unsent_text_of_each_new_thread_composer() {
     let target = NewThreadTarget::File {
         path: "Lib/ast.py".to_owned(),
     };
-    let key = UnsentKey::new_thread(world.settings().name.clone(), 9, target.clone());
+    let key = UnsentKey::new_thread(ViewWorld::settings().name.clone(), 9, target.clone());
     world
         .db
         .store
@@ -518,7 +518,7 @@ fn a_pr_shows_the_unsent_text_of_each_reply_composer() {
         thread: ThreadId::new("T1"),
     };
     let key = UnsentKey {
-        repository: world.settings().name.clone(),
+        repository: ViewWorld::settings().name.clone(),
         place,
     };
     world
@@ -573,7 +573,7 @@ fn a_pr_shows_the_unsent_text_of_each_draft_edit() {
     }];
     content.pending = vec![pending];
     content.pending_review_id = Some(NodeId::new("PRR_pending".to_owned()));
-    let name = world.settings().name;
+    let name = ViewWorld::settings().name;
     world
         .db
         .store
@@ -621,7 +621,7 @@ fn a_pr_shows_the_unsent_text_of_the_submit_summary() {
         vec![],
     );
     let key = UnsentKey {
-        repository: world.settings().name.clone(),
+        repository: ViewWorld::settings().name.clone(),
         place: UnsentPlace::SubmitSummary { number: 9 },
     };
     world
@@ -680,7 +680,7 @@ fn the_window_gets_githubs_number_for_each_comment_and_review() {
         .db
         .store
         .save_pull_request_content(
-            &world.settings().name,
+            &ViewWorld::settings().name,
             9,
             (reviewed(), OffsetDateTime::UNIX_EPOCH),
         )
@@ -711,7 +711,7 @@ fn each_read_of_a_pr_replaces_its_reviews() {
         }],
         vec![],
     );
-    let name = world.settings().name;
+    let name = ViewWorld::settings().name;
     world
         .db
         .store
@@ -746,7 +746,7 @@ fn a_pr_read_before_tsugiki_read_reviews_has_none_until_the_next_read() {
     world
         .db
         .store
-        .save_issue_content(&world.settings().name, 9, conversation.clone())
+        .save_issue_content(&ViewWorld::settings().name, 9, conversation.clone())
         .unwrap();
 
     let content = view(&world, 9).unwrap().content.unwrap();
@@ -761,7 +761,7 @@ fn a_pr_shows_the_row_the_grouping_of_every_pr_gives_it_under_each_conventions()
     let world = ViewWorld::new("pr-view-whole");
     world.has_crossed_links();
 
-    for settings in under_each(&world.settings()) {
+    for settings in under_each(&ViewWorld::settings()) {
         let (items, causes) = grouped_whole(&world, &settings);
         let facts = world.db.reader.work_facts(&settings.name).unwrap();
         let shared = SharedReviews::of(&facts.pull_requests, settings.conventions);

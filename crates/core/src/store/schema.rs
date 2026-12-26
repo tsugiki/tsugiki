@@ -3,6 +3,7 @@
 //! migrations disagree, so the drawing can't go stale.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use rusqlite::named_params;
 
@@ -122,7 +123,11 @@ fn markdown() -> rusqlite::Result<String> {
         (Side::Cache, "## The cache: what GitHub says"),
         (Side::State, "## State: the user's and the sync's"),
     ] {
-        text.push_str(&format!("\n{heading}\n"));
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "writing to a String cannot fail"
+        )]
+        let _ = write!(text, "\n{heading}\n");
         for diagram in Diagram::ALL
             .into_iter()
             .filter(|diagram| diagram.side() == side)
@@ -134,7 +139,11 @@ fn markdown() -> rusqlite::Result<String> {
                 .collect();
             let drawn = mermaid(&connection, &tables)?;
             let heading = diagram.heading();
-            text.push_str(&format!("\n### {heading}\n\n```mermaid\n{drawn}```\n"));
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "writing to a String cannot fail"
+            )]
+            let _ = write!(text, "\n### {heading}\n\n```mermaid\n{drawn}```\n");
         }
     }
     Ok(text)
@@ -173,7 +182,11 @@ fn mermaid(connection: &Connection, tables: &[&str]) -> rusqlite::Result<String>
             keys.iter()
                 .any(|key| key.columns.iter().any(|column| column == name))
         };
-        text.push_str(&format!("    {table} {{\n"));
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "writing to a String cannot fail"
+        )]
+        let _ = writeln!(text, "    {table} {{");
         for column in &columns {
             let marks = match (column.key, points(&column.name)) {
                 (Key::Primary, true) => " PK, FK",
@@ -186,7 +199,11 @@ fn mermaid(connection: &Connection, tables: &[&str]) -> rusqlite::Result<String>
                 Nulls::NotNull => "",
             };
             let Column { kind, name, .. } = column;
-            text.push_str(&format!("        {kind} {name}{marks}{nullable}\n"));
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "writing to a String cannot fail"
+            )]
+            let _ = writeln!(text, "        {kind} {name}{marks}{nullable}");
         }
         text.push_str("    }\n");
         for key in keys {

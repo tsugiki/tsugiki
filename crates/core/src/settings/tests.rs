@@ -53,10 +53,12 @@ fn add_all(files: &mut SettingsFiles, names: &[&str], first: OffsetDateTime) {
 
 /// Puts back `settings.toml` holding only `names`, as a user who removed the others by hand would.
 fn hold_only(folders: &Folders, names: &[&str]) {
-    let text: String = names
-        .iter()
-        .map(|name| format!("[[repositories]]\nname = \"{name}\"\n"))
-        .collect();
+    use std::fmt::Write as _;
+    let mut text = String::new();
+    for name in names {
+        writeln!(text, "[[repositories]]").unwrap();
+        writeln!(text, "name = \"{name}\"").unwrap();
+    }
     fs::write(folders.settings_file(), text).unwrap();
 }
 
@@ -190,7 +192,7 @@ fn the_check_for_a_new_version_turns_off_in_settings_toml() {
     let files = SettingsFiles::load(folders);
 
     assert!(!files.loaded().settings.releases.check);
-    assert!(files.loaded().problems.is_empty());
+    assert_eq!(files.loaded().problems.len(), 0);
 }
 
 #[test]
@@ -201,7 +203,7 @@ fn a_value_in_settings_toml_is_read_at_start() {
     let files = SettingsFiles::load(folders);
 
     assert_eq!(files.loaded().settings, hidden());
-    assert!(files.loaded().problems.is_empty());
+    assert_eq!(files.loaded().problems.len(), 0);
 }
 
 #[test]
@@ -3065,7 +3067,7 @@ fn settings_path_moves_settings_toml() {
     let files = SettingsFiles::load(folders);
 
     assert_eq!(files.loaded().settings, hidden());
-    assert!(files.loaded().problems.is_empty());
+    assert_eq!(files.loaded().problems.len(), 0);
 }
 
 #[test]

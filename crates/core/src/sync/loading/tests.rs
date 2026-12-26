@@ -970,7 +970,7 @@ fn a_window_page_below_the_floor_holds_the_next_step_back() {
     drop(run_until_asked(&mut syncs, &harness, "WindowIssues"));
 
     let ready = syncs.ready_at().unwrap();
-    assert!(ready > before + std::time::Duration::from_secs(3000));
+    assert!(ready > before + std::time::Duration::from_mins(50));
     harness.finish();
 }
 

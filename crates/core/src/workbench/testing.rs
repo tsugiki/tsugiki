@@ -199,7 +199,7 @@ impl ViewWorld {
         Self { db }
     }
 
-    pub(crate) fn settings(&self) -> RepositorySettings {
+    pub(crate) fn settings() -> RepositorySettings {
         cpython_settings()
     }
 

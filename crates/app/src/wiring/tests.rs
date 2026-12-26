@@ -87,10 +87,10 @@ struct Wired {
     states: Receiver<Value>,
     held: Receiver<Value>,
     heads: Receiver<Value>,
-    failed_heads: Receiver<Value>,
+    head_failures: Receiver<Value>,
     new_versions: Receiver<Value>,
     servers: Receiver<Value>,
-    _app: App<MockRuntime>,
+    app: App<MockRuntime>,
 }
 
 impl Wired {
@@ -148,7 +148,7 @@ impl Wired {
         let states = hear(&app, "mirror-states-changed");
         let held = hear(&app, "mirrors-held-changed");
         let heads = hear(&app, "heads-fetched");
-        let failed_heads = hear(&app, "heads-fetch-failed");
+        let head_failures = hear(&app, "heads-fetch-failed");
         let new_versions = hear(&app, "new-version-found");
         let servers = hear(&app, "language-servers-changed");
         // The window opens before the core connects, as `startup.rs` opens it.
@@ -177,10 +177,10 @@ impl Wired {
             states,
             held,
             heads,
-            failed_heads,
+            head_failures,
             new_versions,
             servers,
-            _app: app,
+            app,
         }
     }
 
@@ -2212,7 +2212,7 @@ fn the_inbox_reads_the_synced_open_items_a_page_at_a_time_latest_first() {
         .flat_map(|item| item["pull_requests"].as_array().unwrap())
         .filter(|entry| entry["state"] == "OPEN")
         .collect();
-    assert!(!open_under_open_issues.is_empty());
+    assert_ne!(open_under_open_issues.len(), 0);
     for entry in open_under_open_issues {
         let held = rows.iter().any(|row| row["number"] == entry["number"]);
         assert!(
@@ -2577,7 +2577,7 @@ fn a_disk_short_of_room_for_a_clone_says_so_and_check_again_looks_once_more() {
     let short = wired.problems.recv_timeout(PLENTY).unwrap();
     let asked = wired.ask("mirror_problem", json!({})).unwrap();
     wired.call("check_mirrors_again", json!({}));
-    let measured = measures
+    let second = measures
         .recv_timeout(PLENTY)
         .and(measures.recv_timeout(PLENTY));
     // The check before Check again's measure would have said so by now.
@@ -2589,7 +2589,7 @@ fn a_disk_short_of_room_for_a_clone_says_so_and_check_again_looks_once_more() {
     assert_eq!(short["needed_mb"], 6 * 1024);
     assert_eq!(short["free_mb"], 1024);
     assert_eq!(asked, short);
-    assert!(measured.is_ok(), "Check again measures the disk once more");
+    assert!(second.is_ok(), "Check again measures the disk once more");
     assert!(
         heard.is_err(),
         "a disk still short is nothing new: {heard:?}"
@@ -2966,7 +2966,7 @@ fn a_failed_fetch_of_a_prs_head_reaches_the_window_with_why() {
             .as_array()
             .is_some_and(|items| items.contains(&json!(1)))
     };
-    let heard = std::iter::from_fn(|| wired.failed_heads.recv_timeout(PLENTY).ok()).find(names_1);
+    let heard = std::iter::from_fn(|| wired.head_failures.recv_timeout(PLENTY).ok()).find(names_1);
     drop(wired.stop());
 
     assert_eq!(fetching.unwrap(), json!({ "state": "fetching" }));
@@ -3151,7 +3151,7 @@ fn offline_a_text_search_reads_the_code_of_the_diff_on_show_and_tells_the_window
     let head = mirror_with_pr_1(&folders, &root);
     someone_elses_pr_1(&folders, &head);
     let wired = Wired::start(Ok(folders), no_network());
-    let changes = hear(&wired._app, "text-search-changed");
+    let changes = hear(&wired.app, "text-search-changed");
 
     wait_for_message(&wired.held, PLENTY);
     let before = wired.ask("text_search_state", json!({}));

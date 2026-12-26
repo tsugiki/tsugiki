@@ -790,6 +790,10 @@ fn accounts_after_failures() -> Vec<(Account, Account, Account)> {
 }
 
 #[test]
+#[expect(
+    clippy::manual_assert_eq,
+    reason = "an `Account` names the user's login, so the assert must not print it"
+)]
 fn a_failure_github_answered_leaves_the_last_login_unconfirmed_and_no_longer_offline() {
     let answered = [
         ErrorKind::QueryRefused,
@@ -819,6 +823,10 @@ fn a_failure_github_answered_with_no_last_login_leaves_nobody_unconfirmed() {
 }
 
 #[test]
+#[expect(
+    clippy::manual_assert_eq,
+    reason = "an `Account` names the user's login, so the assert must not print it"
+)]
 fn a_certificate_the_clock_doesnt_accept_leaves_the_account_as_it_was_before_any_click() {
     for (account, _, expected) in accounts_after_failures() {
         let after = after_a_job_failed(account, None, ErrorKind::CertificateDates);
@@ -1247,7 +1255,7 @@ fn a_fill_github_refuses_one_number_for_handles_it_and_asks_nothing_more_for_it(
         "a refused number is handled, as a missing one is"
     );
     let db = OpenStore::of(folders.database(), folder);
-    assert!(db.reader.work_facts(&gcmon()).unwrap().issues.is_empty());
+    assert_eq!(db.reader.work_facts(&gcmon()).unwrap().issues.len(), 0);
     db.close();
 }
 
@@ -1270,7 +1278,7 @@ fn a_fill_github_cant_answer_keeps_the_placeholders() {
     session.stop(PLENTY);
 
     let db = OpenStore::of(folders.database(), folder);
-    assert!(db.reader.work_facts(&gcmon()).unwrap().issues.is_empty());
+    assert_eq!(db.reader.work_facts(&gcmon()).unwrap().issues.len(), 0);
     db.close();
 }
 
@@ -1639,7 +1647,7 @@ fn mark_unseen_flags_the_item_from_now() {
                 archived: None,
             },
             None,
-        )
+        );
     });
 
     let flagged = activity.marked_unseen.get(&7).copied().unwrap();
@@ -1700,7 +1708,7 @@ fn reading_a_pr_on_screen_leaves_last_seen_alone() {
     let access = replying(vec![signed_in(), pr_content_reply()]);
 
     let (content, activity, _) = after_asking("fetch-pr", access, |asked| {
-        asked.fetch_pull_request(gcmon(), 7)
+        asked.fetch_pull_request(gcmon(), 7);
     });
 
     assert_eq!(content.unwrap().body_html, "<p>Fixes the crash</p>");
@@ -2479,7 +2487,7 @@ fn a_demand_after_a_read_ended_reads_again() {
 /// session's queue and syncs, with settings that list gcmon and gcmon opened, and a Mirror worker that only
 /// listens.
 struct OneRead {
-    _folder: TempPath,
+    folder: TempPath,
     store: Store,
     github: GitHub,
     demands: Fetching,
@@ -2541,7 +2549,7 @@ impl OneRead {
                 .map(|conversation| pull_request_answer(conversation, RATE_LIMIT)),
         );
         let github = connect_alone(&mut quiet_board(), &store, replying(replies)).unwrap();
-        let (demands, incoming, heard) = crate::fetching::testing::handle();
+        let (demands, incoming, answers) = crate::fetching::testing::handle();
         let listing = listed(vec![plain_gcmon()]);
         let mut syncs = Syncs::new(listing.clone());
         syncs.add(gcmon());
@@ -2560,14 +2568,14 @@ impl OneRead {
         // The session's thread took the Sync the syncs above added gcmon by.
         passing.opened.borrow_mut().push(gcmon());
         Self {
-            _folder: folder,
+            folder,
             store,
             github,
             demands,
             passing,
             queue,
             syncs,
-            heard,
+            heard: answers,
         }
     }
 
@@ -2838,7 +2846,7 @@ fn losing_the_network_while_reading_an_issue_shows_on_the_status_bar() {
     let access = replying(vec![signed_in(), Err(Unreachable::Offline)]);
 
     let (content, _, shown) = after_asking("offline-issue", access, |asked| {
-        asked.fetch_issue(gcmon(), 7)
+        asked.fetch_issue(gcmon(), 7);
     });
 
     assert_eq!(content, None);
@@ -3054,7 +3062,7 @@ fn checks_dont_put_off_the_next_refresh() {
     let started = Instant::now();
     let due = Due::starting_at(started, refreshes.intervals);
     let mut syncs = Syncs::default();
-    let refreshed = AtomicBool::new(false);
+    let checked = AtomicBool::new(false);
 
     thread::scope(|scope| {
         #[expect(
@@ -3063,7 +3071,7 @@ fn checks_dont_put_off_the_next_refresh() {
                       check fails rather than hangs"
         )]
         scope.spawn(|| {
-            while !refreshed.load(Ordering::Relaxed) && started.elapsed() < PLENTY {
+            while !checked.load(Ordering::Relaxed) && started.elapsed() < PLENTY {
                 let (reply, answer) = mpsc::channel();
                 let check = GitHubMessage::Check {
                     name: gcmon(),
@@ -3082,7 +3090,7 @@ fn checks_dont_put_off_the_next_refresh() {
             }
         };
         assert!(matches!(turn, Turn::Refresh), "{turn:?}");
-        refreshed.store(true, Ordering::Relaxed);
+        checked.store(true, Ordering::Relaxed);
         // Answers the checks still on their way, until the message that stops it.
         while !matches!(refreshes.next_turn(&github, &mut syncs, due), Turn::Stop) {}
     });
@@ -3176,7 +3184,7 @@ fn a_sync_fills_the_workbench_and_says_so() {
     let reader = session.reader();
 
     session.fetching().sync(gcmon());
-    let changed = changes.recv().unwrap();
+    let notice = changes.recv().unwrap();
     let workbench = Workbench::read(
         &reader,
         &plain_gcmon(),
@@ -3187,7 +3195,7 @@ fn a_sync_fills_the_workbench_and_says_so() {
     session.stop(PLENTY);
 
     assert_eq!(
-        changed,
+        notice,
         Change {
             repository: gcmon(),
             items: vec![7],
@@ -3595,13 +3603,13 @@ fn a_hand_edit_to_the_settings_tells_the_window_and_the_windows_own_switch_doesn
 
     // A Repository not opened since launch hears of its hand edit too, as its page in Settings follows its
     // state (#1057). Nothing for the window's own save.
-    let changed = |repository| Change {
+    let notice = |repository| Change {
         repository,
         items: vec![],
     };
     assert_eq!(
         changes.try_iter().collect::<Vec<_>>(),
-        [changed(elsewhere), changed(gcmon()), changed(gcmon())]
+        [notice(elsewhere), notice(gcmon()), notice(gcmon())]
     );
 }
 
@@ -4099,6 +4107,10 @@ fn show_muted_answers_once_the_store_kept_the_switch_or_why_it_couldnt() {
     let took_on = keeper.take(&db.store, on);
     let (off, lost) = switch(ShowMuted::Off);
     let took_off = keeper.take(&lossy, off);
+    #[expect(
+        clippy::redundant_closure_for_method_calls,
+        reason = "`read_snapshot` wants a closure over any snapshot lifetime, which the method path is not"
+    )]
     let read = (db.reader).read_snapshot(&gcmon(), |snapshot| snapshot.show_muted());
 
     // The lossy store's thread holds the store's queue open, which closing the store waits on.
@@ -4303,8 +4315,8 @@ fn keeping_patches(
 
 #[test]
 fn the_session_keeps_the_patch_ids_the_mirror_read_and_tells_the_window_whose_they_are() {
-    let head = PatchReads::Read(vec![patches_of("4567def", 'a')]);
-    let (heard, held) = keeping_patches("keeps-patches", replying(vec![signed_in()]), vec![head]);
+    let reads = PatchReads::Read(vec![patches_of("4567def", 'a')]);
+    let (heard, held) = keeping_patches("keeps-patches", replying(vec![signed_in()]), vec![reads]);
 
     assert_eq!(
         heard,
@@ -4323,9 +4335,9 @@ fn a_session_with_no_token_keeps_patch_ids_too() {
         transport: Box::new(Canned(Err(Unreachable::Offline))),
         token_from: NO_GH,
     };
-    let head = PatchReads::Read(vec![patches_of("4567def", 'a')]);
+    let reads = PatchReads::Read(vec![patches_of("4567def", 'a')]);
 
-    let (heard, held) = keeping_patches("keeps-patches-offline", access, vec![head]);
+    let (heard, held) = keeping_patches("keeps-patches-offline", access, vec![reads]);
 
     assert_eq!(heard[0].items, [8]);
     assert_eq!(held.patches.len(), 1);
@@ -4333,9 +4345,13 @@ fn a_session_with_no_token_keeps_patch_ids_too() {
 
 #[test]
 fn a_new_session_forgets_why_the_last_run_couldnt_read_patch_ids() {
-    let head = PatchReads::Read(vec![patches_of("4567def", 'a')]);
+    let reads = PatchReads::Read(vec![patches_of("4567def", 'a')]);
 
-    let (_, held) = keeping_patches("forgets-unchecked", replying(vec![signed_in()]), vec![head]);
+    let (_, held) = keeping_patches(
+        "forgets-unchecked",
+        replying(vec![signed_in()]),
+        vec![reads],
+    );
 
     assert_eq!(held.unchecked, BTreeMap::new());
 }
@@ -4574,10 +4590,10 @@ fn an_unstored_item_offline_is_unfetched_shows_offline_and_asks_nothing_after() 
 
     assert_eq!([fetched, again], [UNFETCHED_OFFLINE; 2]);
     // Once the status says offline, a fetch keeps nobody waiting on a request bound to fail.
-    let fetches = asked
+    let sent = asked
         .try_iter()
         .filter(|(operation, _)| operation == "FetchItem");
-    assert_eq!(fetches.count(), 1);
+    assert_eq!(sent.count(), 1);
     let offline_as = Status::from(Account::OfflineAs {
         last_login: Login::new("octocat"),
     });
@@ -4755,7 +4771,7 @@ fn heard_board(
     let changes = heard.clone();
     let mut shown = 0;
     // Either thread of a session can tell of a change, so the count is behind a lock.
-    let changed = std::sync::Mutex::new((0, on_change));
+    let tally = std::sync::Mutex::new((0, on_change));
     let board = StatusBoard::new(Box::new(move |status: &Status| {
         heard.send(Heard::Status(status.clone())).unwrap();
         shown += 1;
@@ -4763,7 +4779,7 @@ fn heard_board(
     }))
     .with_changes(Box::new(move |change: &Change| {
         changes.send(Heard::Changed(change.items.clone())).unwrap();
-        let mut held = changed.lock().unwrap();
+        let mut held = tally.lock().unwrap();
         held.0 += 1;
         let count = held.0;
         (held.1)(count);
@@ -5499,11 +5515,11 @@ fn failure_of<T>(answer: Result<T, Error>) -> Option<(ErrorKind, String)> {
 }
 
 /// What `fetching::answered` says once the thread it asks has stopped.
-fn not_connected() -> Option<(ErrorKind, String)> {
-    Some((
+fn not_connected() -> (ErrorKind, String) {
+    (
         ErrorKind::Offline,
         crate::fetching::NOT_CONNECTED.to_owned(),
-    ))
+    )
 }
 
 /// Runs `ask` on a thread of its own and waits up to `PLENTY` for its answer, so a call that would wait for
@@ -5530,7 +5546,7 @@ fn once_the_github_thread_stopped_the_mirrors_size_check_says_at_once_it_isnt_co
     let size = beside(move || size_of(&gcmon()));
     session.stop(PLENTY);
 
-    assert_eq!(failure_of(size.unwrap()), not_connected());
+    assert_eq!(failure_of(size.unwrap()), Some(not_connected()));
 }
 
 #[test]
@@ -5541,7 +5557,7 @@ fn once_the_github_thread_stopped_add_repositorys_check_says_at_once_it_isnt_con
     let checked = beside(move || fetching.check(gcmon()));
     session.stop(PLENTY);
 
-    assert_eq!(failure_of(checked.unwrap()), not_connected());
+    assert_eq!(failure_of(checked.unwrap()), Some(not_connected()));
 }
 
 #[test]
@@ -6127,6 +6143,21 @@ fn refresh_schedule_tracks_open_manual_refresh_and_switch_while_ignoring_account
     session.stop(PLENTY);
 }
 
+struct ToggleTransport {
+    offline: Arc<AtomicBool>,
+    quiet: QuietRepository,
+}
+
+impl Transport for ToggleTransport {
+    fn post(&self, token: &Token, request: &Request<'_>) -> Result<Reply, Unreachable> {
+        if self.offline.load(Ordering::Relaxed) {
+            drop(self.quiet.asked.send(request.operation.to_owned()));
+            return Err(Unreachable::Offline);
+        }
+        self.quiet.post(token, request)
+    }
+}
+
 #[test]
 fn refresh_schedule_clears_while_offline_and_returns_on_reconnect() {
     let (folders, _folder) = temp_folders("refresh-schedule-offline");
@@ -6134,19 +6165,6 @@ fn refresh_schedule_clears_while_offline_and_returns_on_reconnect() {
     let offline = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&offline);
     let (asked_tx, asked) = mpsc::channel();
-    struct ToggleTransport {
-        offline: Arc<AtomicBool>,
-        quiet: QuietRepository,
-    }
-    impl Transport for ToggleTransport {
-        fn post(&self, token: &Token, request: &Request<'_>) -> Result<Reply, Unreachable> {
-            if self.offline.load(Ordering::Relaxed) {
-                drop(self.quiet.asked.send(request.operation.to_owned()));
-                return Err(Unreachable::Offline);
-            }
-            self.quiet.post(token, request)
-        }
-    }
     let access = GitHubAccess {
         transport: Box::new(ToggleTransport {
             offline: flag,
@@ -6221,10 +6239,10 @@ fn a_pr_content_read_updates_merge_conflicts_and_publishes_a_change() {
     read_conversation(&mut board, &one.store, &read, &pr_7()).unwrap();
 
     // Normal Change was published for PR 7 so header and rows update together.
-    let changes: Vec<Change> = changed.try_iter().collect();
+    let notices: Vec<Change> = changed.try_iter().collect();
     assert!(
-        changes.iter().any(|change| change.items.contains(&7)),
-        "expected a Change for PR 7: {changes:?}"
+        notices.iter().any(|change| change.items.contains(&7)),
+        "expected a Change for PR 7: {notices:?}"
     );
     let pr = one
         .store
@@ -6236,7 +6254,7 @@ fn a_pr_content_read_updates_merge_conflicts_and_publishes_a_change() {
     assert!(pr.has_merge_conflicts());
 
     let (to_open, reader) = crate::store::reader();
-    let open = to_open.open(&one._folder.join("tsugiki.db")).unwrap();
+    let open = to_open.open(&one.folder.join("tsugiki.db")).unwrap();
     let view = PrView::read(&reader, &plain_gcmon(), 7).unwrap().unwrap();
     assert!(view.row.merge_conflicts);
     let inbox = Inbox::read(

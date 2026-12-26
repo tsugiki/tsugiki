@@ -58,12 +58,12 @@ fn printed() -> (String, String) {
     let mut numstat = Vec::new();
     let mut patch = Vec::new();
     for file in 0..FILES {
-        let path = format!("Lib/test/test_module_{file}.py");
-        numstat.push(format!("{}\t{}\t{path}\0", 15 * HUNKS, 12 * HUNKS));
-        patch.push(format!("diff --git a/{path} b/{path}"));
+        let location = format!("Lib/test/test_module_{file}.py");
+        numstat.push(format!("{}\t{}\t{location}\0", 15 * HUNKS, 12 * HUNKS));
+        patch.push(format!("diff --git a/{location} b/{location}"));
         patch.push("index 0123456..89abcde 100644".to_owned());
-        patch.push(format!("--- a/{path}"));
-        patch.push(format!("+++ b/{path}"));
+        patch.push(format!("--- a/{location}"));
+        patch.push(format!("+++ b/{location}"));
         for hunk in 0..HUNKS {
             let old = 1 + hunk * 100;
             let new = old + hunk * 3;

@@ -399,10 +399,10 @@ fn record_a_refresh(github: &GitHub, repository: &RepositoryName) {
         "{} PRs in the batch of changes",
         changed.pull_requests.len()
     );
-    let probed = github
+    let checked = github
         .probe_pull_requests(repository, &numbers, REFRESH_PAGE)
         .expect("probe those PRs");
-    println!("{} PRs probed", probed.probes.len());
+    println!("{} PRs probed", checked.probes.len());
 }
 
 /// One page of each search, one batch of what they found, one batch of the Issues those PRs name, and one of

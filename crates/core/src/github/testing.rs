@@ -10,7 +10,10 @@
 use tsugiki_token::testing::{gh_alone, gh_prints};
 
 use super::item::alias;
-use super::*;
+use super::{
+    GitHub, Grant, OffsetDateTime, Reply, RepositoryName, Request, Selection, ToItem, Token,
+    TokenFrom, Transport, Unreachable, Value, Write, in_flight, json,
+};
 use crate::facts::CommitSha;
 use crate::facts::pull_request_content::{Viewed, ViewedSnapshot};
 use crate::facts::pull_requests::NodeId;

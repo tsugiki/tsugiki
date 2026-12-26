@@ -634,6 +634,10 @@ fn show_muted_starts_off_and_keeps_its_value_per_repository_through_a_restart() 
 
     let db = OpenStore::of(path, folder);
     let show_muted = |name: &RepositoryName| {
+        #[expect(
+            clippy::redundant_closure_for_method_calls,
+            reason = "`read_snapshot` wants a closure over any snapshot lifetime, which the method path is not"
+        )]
         let read = db
             .reader
             .read_snapshot(name, |snapshot| snapshot.show_muted());

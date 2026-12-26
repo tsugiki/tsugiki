@@ -90,7 +90,7 @@ fn a_merged_backport_a_filter_matched_keeps_its_origin_pr_listed() {
             query: query.clone(),
             on_workbench: OnWorkbench::Off,
         }],
-        ..world.settings()
+        ..ViewWorld::settings()
     };
     let found = FilterResults {
         numbers: [11].into(),
@@ -154,7 +154,7 @@ fn a_merged_pr_that_needs_attention_or_matched_a_filter_keeps_its_origin_pr_out_
 }
 
 fn view(world: &ViewWorld, number: u32) -> Option<IssueView> {
-    IssueView::read(&world.db.reader, &world.settings(), number).unwrap()
+    IssueView::read(&world.db.reader, &ViewWorld::settings(), number).unwrap()
 }
 
 fn pr_row(view: &IssueView) -> &WorkbenchRow {
@@ -262,7 +262,7 @@ fn a_muted_issue_names_no_pr_for_a_review_request_that_stood_at_the_mute() {
 /// Mute on Issue `number` as its view draws it now.
 fn mute(world: &ViewWorld, number: u32) {
     let numbers = view(world, number).unwrap().issue.seen.mark.numbers;
-    world.mute_issue(number, numbers)
+    world.mute_issue(number, numbers);
 }
 
 #[test]
@@ -342,7 +342,7 @@ fn an_issue_nobody_has_to_act_on_still_has_a_view_with_what_was_last_read() {
     world
         .db
         .store
-        .save_issue_content(&world.settings().name, 1, content.clone())
+        .save_issue_content(&ViewWorld::settings().name, 1, content.clone())
         .unwrap();
 
     let view = view(&world, 1).unwrap();
@@ -462,7 +462,7 @@ fn an_issue_shows_the_tree_the_grouping_of_every_pr_gives_it_under_each_conventi
             .map(|(number, entries)| (number, numbers(&by_first(entries))))
             .collect()
     };
-    let (cpython, _) = grouped_whole(&world, &world.settings());
+    let (cpython, _) = grouped_whole(&world, &ViewWorld::settings());
     assert_eq!(
         trees(cpython),
         [
@@ -473,7 +473,7 @@ fn an_issue_shows_the_tree_the_grouping_of_every_pr_gives_it_under_each_conventi
         "the links cross as the fixture means them to"
     );
 
-    for settings in under_each(&world.settings()) {
+    for settings in under_each(&ViewWorld::settings()) {
         let (items, causes) = grouped_whole(&world, &settings);
         for item in items {
             let WorkbenchItem::Issue(whole) = item else {

@@ -351,12 +351,12 @@ impl Server {
         )]
         thread::spawn(move || read_output(output, &errors_closed, &reads));
         let (writes, bodies) = mpsc::channel();
-        let writer = inputs.clone();
+        let input_writer = inputs.clone();
         #[expect(
             unused_results,
             reason = "it ends when the owner drops `writes`, or when the server stops reading"
         )]
-        thread::spawn(move || write_input(input, &bodies, &writer));
+        thread::spawn(move || write_input(input, &bodies, &input_writer));
         let owner = Owner {
             writes,
             process,

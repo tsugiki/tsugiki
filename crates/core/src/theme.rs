@@ -565,7 +565,7 @@ impl Theme {
         let mut name = None;
         let mut kind = None;
         let mut extends = None;
-        for (key, item) in root.iter() {
+        for (key, item) in root {
             match key {
                 "name" => name = item.as_str().map(str::to_owned),
                 "kind" => kind = item.as_str().and_then(ThemeKind::parse),
@@ -652,12 +652,18 @@ fn key_line(text: &str, table: &dyn TableLike, key: &str) -> Option<usize> {
 
 /// The line, counted from 1, that byte `offset` of `text` sits on.
 fn line_at(text: &str, offset: usize) -> usize {
-    let before = text.as_bytes().get(..offset).unwrap_or(text.as_bytes());
-    before
+    #[expect(
+        clippy::naive_bytecount,
+        reason = "a theme is one small file, so counting its newlines by hand needs no dependency"
+    )]
+    let newlines = text
+        .as_bytes()
+        .get(..offset)
+        .unwrap_or(&[])
         .iter()
         .filter(|byte| **byte == b'\n')
-        .count()
-        .saturating_add(1)
+        .count();
+    newlines + 1
 }
 
 /// A theme ready for the window: each token as a CSS variable, and the kind, which the root's
@@ -901,18 +907,17 @@ impl ThemeLibrary {
             ThemeChoice::Side(side) => ThemeInForce::Side { side: *side },
             ThemeChoice::Theme(name) => {
                 let found = self.usable.iter().find(|theme| theme.name == name.as_str());
-                match found {
-                    Some(theme) => ThemeInForce::Named {
+                if let Some(theme) = found {
+                    ThemeInForce::Named {
                         name: name.clone(),
                         side: theme.kind,
-                    },
-                    None => {
-                        let missing = name.as_str();
-                        problems.push(format!(
-                            "{place}: No theme is named {missing:?}, so Tsugiki follows the system."
-                        ));
-                        ThemeInForce::System
                     }
+                } else {
+                    let missing = name.as_str();
+                    problems.push(format!(
+                        "{place}: No theme is named {missing:?}, so Tsugiki follows the system."
+                    ));
+                    ThemeInForce::System
                 }
             }
         };
@@ -1035,12 +1040,11 @@ fn resolve(built_in: &[Theme], files: &[(String, Theme)]) -> (Vec<Theme>, Vec<Fa
             let earlier = first.get(theme.name.as_str());
             earlier.map(|&earlier| ThemeFailure::NameTaken(earlier.to_owned()))
         };
-        match taken {
-            Some(why) => failed.push(FailedTheme::of(file, theme, why)),
-            None => {
-                first.extend([(theme.name.as_str(), file.as_str())]);
-                owners.push((file, theme));
-            }
+        if let Some(why) = taken {
+            failed.push(FailedTheme::of(file, theme, why));
+        } else {
+            first.extend([(theme.name.as_str(), file.as_str())]);
+            owners.push((file, theme));
         }
     }
     let resolver = Resolver {
@@ -1109,27 +1113,26 @@ impl<'a> Resolver<'a> {
         if base_theme.kind != theme.kind {
             return Err(ThemeFailure::OtherSide(base.clone(), base_theme.kind));
         }
-        let mut colors = match built {
-            Some(built) => built.colors.clone(),
-            None => {
-                through.push(&theme.name);
-                let found = self.colors(base_theme, through);
-                #[expect(unused_results, reason = "it is `theme`'s own name, pushed above")]
-                through.pop();
-                let in_loop =
-                    |names: &[ThemeName]| names.iter().any(|name| name.as_str() == theme.name);
-                // A loop through this file fails it with the loop; any other failure is its base's.
-                found.map_err(|why| match why {
-                    ThemeFailure::Loop(names) if in_loop(&names) => ThemeFailure::Loop(names),
-                    ThemeFailure::Loop(_)
-                    | ThemeFailure::BuiltInName
-                    | ThemeFailure::ReservedName
-                    | ThemeFailure::NameTaken(_)
-                    | ThemeFailure::NoSuchTheme(_)
-                    | ThemeFailure::OtherSide(..)
-                    | ThemeFailure::BaseFailed(_) => ThemeFailure::BaseFailed(base.clone()),
-                })?
-            }
+        let mut colors = if let Some(built) = built {
+            built.colors.clone()
+        } else {
+            through.push(&theme.name);
+            let found = self.colors(base_theme, through);
+            #[expect(unused_results, reason = "it is `theme`'s own name, pushed above")]
+            through.pop();
+            let in_loop =
+                |names: &[ThemeName]| names.iter().any(|name| name.as_str() == theme.name);
+            // A loop through this file fails it with the loop; any other failure is its base's.
+            found.map_err(|why| match why {
+                ThemeFailure::Loop(names) if in_loop(&names) => ThemeFailure::Loop(names),
+                ThemeFailure::Loop(_)
+                | ThemeFailure::BuiltInName
+                | ThemeFailure::ReservedName
+                | ThemeFailure::NameTaken(_)
+                | ThemeFailure::NoSuchTheme(_)
+                | ThemeFailure::OtherSide(..)
+                | ThemeFailure::BaseFailed(_) => ThemeFailure::BaseFailed(base.clone()),
+            })?
         };
         colors.extend(theme.colors.iter().map(|(&token, &color)| (token, color)));
         Ok(colors)

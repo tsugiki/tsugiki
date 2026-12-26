@@ -379,7 +379,7 @@ impl LanguageServer {
             return Err(NotReady::Problem(ServerProblem::stopped(exit)));
         }
         let (writer, indexing) = latest::channel(Indexing::Built);
-        let watched = Watched {
+        let source = Watched {
             index: setup.index,
             index_due: match &setup.troubles {
                 None => IndexDue::Never,
@@ -396,7 +396,7 @@ impl LanguageServer {
                 Headers::new(troubles.program, (folder.clone(), at.head.clone()), texts)
             }),
         };
-        let (events, watcher) = watch(events, watched, writer, news);
+        let (events, watcher) = watch(events, source, writer, news);
         let visited = match setup.unopened {
             Unopened::FromDisk => None,
             Unopened::Refused => Some(VecDeque::new()),
@@ -649,14 +649,14 @@ enum Heard {
 /// opens a file, which starts the wait for clangd's index if it is the first.
 fn watch(
     events: Receiver<Event>,
-    watched: Watched,
+    start: Watched,
     mut indexing: LatestWriter<Indexing>,
     news: OnNews,
 ) -> (Receiver<Event>, Sender<Heard>) {
-    let (passes, passed) = mpsc::channel();
+    let (passes, received) = mpsc::channel();
     // A thread of their own hands the events on, so the watcher hears a file opened while it waits.
-    let (hears, heard) = mpsc::channel();
-    let forwards = hears.clone();
+    let (sends_heard, heard_on) = mpsc::channel();
+    let forwards = sends_heard.clone();
     #[expect(
         unused_results,
         reason = "it ends when the server's events end, or when the watcher has gone and a send to it fails"
@@ -666,16 +666,16 @@ fn watch(
             .chain([Heard::Ended])
             .try_for_each(|heard| forwards.send(heard))
     });
-    let first = if watched.index.is_some() {
+    let first = if start.index.is_some() {
         Indexing::Unreported
     } else {
         Indexing::Built
     };
     indexing.set(&first);
-    let headers = (watched.headers).map(|headers| read_headers(headers, Arc::clone(&news)));
+    let headers = (start.headers).map(|headers| read_headers(headers, Arc::clone(&news)));
     let mut watcher = Watcher {
-        index: watched.index,
-        index_due: watched.index_due,
+        index: start.index,
+        index_due: start.index_due,
         headers,
         indexing,
         news,
@@ -688,7 +688,7 @@ fn watch(
     )]
     thread::spawn(move || {
         loop {
-            let event = match heard.recv_timeout(watcher.wait()) {
+            let event = match heard_on.recv_timeout(watcher.wait()) {
                 Ok(Heard::Event(event)) => event,
                 Ok(Heard::Opened) => {
                     watcher.opened();
@@ -711,7 +711,7 @@ fn watch(
         }
         watcher.ended();
     });
-    (passed, hears)
+    (received, sends_heard)
 }
 
 /// Reads the diagnostics it is sent with `headers` on a thread of their own, which reads the disk and git,

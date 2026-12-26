@@ -242,7 +242,7 @@ fn transport_sees_sending_committed_before_mutation_and_refusal_clears_it() {
     session.stop(PLENTY);
 
     let store = Store::open(&folders.database()).unwrap();
-    assert!(store.pending_comment_checks().unwrap().is_empty());
+    assert_eq!(store.pending_comment_checks().unwrap().len(), 0);
     store.close();
 }
 
@@ -398,7 +398,7 @@ fn assert_stage_outcome(session: &Session, verdict: RecoveryVerdict, sent_at: Of
             assert_eq!(gcmon_activity(session).last_seen.get(&7), Some(&sent_at));
         }
         RecoveryVerdict::Unmatched => {
-            assert!(content7.comments.is_empty());
+            assert_eq!(content7.comments.len(), 0);
             assert_eq!(
                 read_unsent(session, 7),
                 Some(SavedUnsent {

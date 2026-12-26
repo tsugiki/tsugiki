@@ -354,7 +354,7 @@ impl GitHub {
             // Issue a PR names can be opened later, or one GitHub hid be restored.
             match answers.remove(&field) {
                 Some(Some(Numbered::Issue(issue))) if issue.number() == *number => {
-                    issues.push(issue)
+                    issues.push(issue);
                 }
                 Some(Some(Numbered::Issue(_) | Numbered::PullRequest)) => issueless.push(*number),
                 Some(None) | None => {}

@@ -162,7 +162,7 @@ fn the_refusals_leave_the_cached_conversation_as_it_was() {
         .issue_content(&gcmon(), 7)
         .unwrap()
         .unwrap();
-    assert!(content.comments.is_empty());
+    assert_eq!(content.comments.len(), 0);
     session.stop(PLENTY);
 }
 
@@ -205,7 +205,7 @@ fn gateway_errors_read_back_without_counting_a_comment_that_predates_the_send() 
         .issue_content(&gcmon(), 7)
         .unwrap()
         .unwrap();
-    assert!(content.comments.is_empty());
+    assert_eq!(content.comments.len(), 0);
     session.stop(PLENTY);
 }
 
@@ -843,7 +843,7 @@ fn restart_while_uncertain_comment_waits_on_rate_limit_marks_not_sent_when_unmat
         .issue_content(&gcmon(), 7)
         .unwrap()
         .unwrap();
-    assert!(content.comments.is_empty());
+    assert_eq!(content.comments.len(), 0);
     let operations: Vec<_> = asked2.try_iter().map(|(op, _)| op).collect();
     assert_eq!(operations, ["ReadBackComment"]);
     session2.stop(PLENTY);

@@ -254,6 +254,10 @@ fn handshake_failed(error: CertificateError) -> ureq::Error {
 #[test]
 fn a_certificate_outside_its_dates_is_about_the_clock() {
     // webpki's verifier, which ureq uses, gives the two with context.
+    #[expect(
+        clippy::duration_suboptimal_units,
+        reason = "a date in seconds, as the Unix epoch is counted"
+    )]
     let time = UnixTime::since_unix_epoch(Duration::from_secs(1_800_000_000));
     let causes = [
         handshake_failed(CertificateError::ExpiredContext {

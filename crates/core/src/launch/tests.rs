@@ -75,7 +75,7 @@ fn what_a_request_says_is_one_line_whatever_it_was_given() {
 
 #[test]
 fn this_programs_command_line_starts_with_its_name() {
-    assert!(!command_line().is_empty());
+    assert_ne!(command_line().len(), 0);
 }
 
 #[test]

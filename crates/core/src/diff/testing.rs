@@ -11,12 +11,22 @@ use crate::facts::CommitSha;
 use crate::testing::{TempPath, sha, temp_path};
 
 fn numbered(lines: std::ops::RangeInclusive<u32>) -> String {
-    lines.map(|n| format!("line {n}\n")).collect()
+    use std::fmt::Write as _;
+    let mut text = String::new();
+    for n in lines {
+        writeln!(text, "line {n}").unwrap();
+    }
+    text
 }
 
 /// Python that sets `x1` to 1, and so on.
-fn assigned(lines: std::ops::RangeInclusive<u32>) -> String {
-    lines.map(|n| format!("x{n} = {n}\n")).collect()
+pub(crate) fn assigned(lines: std::ops::RangeInclusive<u32>) -> String {
+    use std::fmt::Write as _;
+    let mut text = String::new();
+    for n in lines {
+        writeln!(text, "x{n} = {n}").unwrap();
+    }
+    text
 }
 
 /// A mirror with a branch `main`, and a PR branch `pr` started from main's first commit. main has moved on

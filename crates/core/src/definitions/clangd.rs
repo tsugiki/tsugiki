@@ -375,6 +375,10 @@ fn core_files(folder: &Path) -> Vec<String> {
 
 /// Adds the C files under `relative` in the checkout at `folder` to `files`, past those it skips. It follows
 /// no link, so a link to a folder above can't loop.
+#[expect(
+    clippy::case_sensitive_file_extension_comparisons,
+    reason = "clangd compiles the checkout's `.c` files, and `.C` is C++ there, so only lower-case `.c` is gathered"
+)]
 fn gather(folder: &Path, relative: &str, files: &mut Vec<String>) {
     let Ok(entries) = fs::read_dir(folder.join(relative)) else {
         return;

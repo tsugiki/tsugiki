@@ -266,7 +266,7 @@ fn a_muted_authors_archived_item_leaves_the_archived_view() {
     world.mute_author(&colleague());
 
     let read = world.view(&WorkbenchView::Archived);
-    assert!(read.items.is_empty());
+    assert_eq!(read.items.len(), 0);
     world.finish();
 }
 

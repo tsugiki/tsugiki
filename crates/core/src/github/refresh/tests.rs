@@ -250,19 +250,19 @@ fn listing(answer: Result<ConditionalReply, Unreachable>, tag: Option<&Etag>) ->
     github(lists).check_list(&cpython(), tag).unwrap()
 }
 
-fn checked(status: u16, etag: Option<&str>) -> Result<ConditionalReply, Unreachable> {
-    Ok(ConditionalReply {
+fn checked(status: u16, etag: Option<&str>) -> ConditionalReply {
+    ConditionalReply {
         date: None,
         status,
         etag: etag.map(str::to_owned),
-    })
+    }
 }
 
 #[test]
 fn a_list_check_sends_the_tag_it_was_given() {
     let (sent, asked) = mpsc::channel();
     let lists = Lists {
-        answer: checked(304, None),
+        answer: Ok(checked(304, None)),
         asked: sent,
     };
     let tag = Etag::new("W/\"abc\"");
@@ -282,7 +282,7 @@ fn a_list_check_sends_the_tag_it_was_given() {
 #[test]
 fn a_list_check_is_in_flight_until_github_answers() {
     let lists = Lists {
-        answer: checked(304, None),
+        answer: Ok(checked(304, None)),
         asked: mpsc::channel().0,
     };
     let mut github = github(lists);
@@ -301,7 +301,7 @@ fn a_list_check_is_in_flight_until_github_answers() {
 #[test]
 fn a_list_check_says_nothing_about_graphql() {
     let lists = Lists {
-        answer: checked(304, None),
+        answer: Ok(checked(304, None)),
         asked: mpsc::channel().0,
     };
     let github = github(lists);
@@ -312,14 +312,20 @@ fn a_list_check_says_nothing_about_graphql() {
 
 #[test]
 fn a_list_that_moved_gives_its_new_tag() {
-    let check = listing(checked(200, Some("\"new\"")), None);
+    let check = listing(Ok(checked(200, Some("\"new\""))), None);
     assert_eq!(check, ListCheck::Moved(Some(Etag::new("\"new\""))));
 }
 
 #[test]
 fn a_list_check_that_fails_counts_as_moved() {
-    assert_eq!(listing(checked(200, None), None), ListCheck::Moved(None));
-    assert_eq!(listing(checked(500, None), None), ListCheck::Moved(None));
+    assert_eq!(
+        listing(Ok(checked(200, None)), None),
+        ListCheck::Moved(None)
+    );
+    assert_eq!(
+        listing(Ok(checked(500, None)), None),
+        ListCheck::Moved(None)
+    );
     assert_eq!(
         listing(Err(Unreachable::Offline), None),
         ListCheck::Moved(None)
@@ -339,7 +345,7 @@ fn a_transport_with_no_rest_counts_as_unreachable() {
 fn a_list_check_while_the_rate_limit_holds_asks_nothing_and_fails() {
     let (sent, asked) = mpsc::channel();
     let lists = Lists {
-        answer: checked(304, None),
+        answer: Ok(checked(304, None)),
         asked: sent,
     };
     let github = github(lists);
@@ -502,7 +508,7 @@ fn the_recorded_probe_reads_as_a_probe() {
         .probe_pull_requests(&cpython(), &numbers, numbers.len())
         .unwrap();
 
-    assert!(!batch.probes.is_empty());
+    assert_ne!(batch.probes.len(), 0);
 }
 
 #[test]

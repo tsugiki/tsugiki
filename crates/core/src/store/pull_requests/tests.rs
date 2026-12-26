@@ -727,7 +727,7 @@ fn mergeability_caches_confirmed_results_across_offline_reopen_and_ignores_missi
     use crate::facts::pull_requests::{MergeObservation, Mergeability, Mergeable, MergeableState};
     use crate::github::refresh::PrProbe;
 
-    let (path, _folder) = temp_database("pr-mergeability-cache");
+    let (path, folder) = temp_database("pr-mergeability-cache");
     let h1 = sha("1111111111111111111111111111111111111111");
     let b1 = sha("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
     let probe = |merge: MergeObservation| PrProbe {
@@ -817,7 +817,7 @@ fn mergeability_caches_confirmed_results_across_offline_reopen_and_ignores_missi
     store.close();
 
     // Reopening Offline shows the cached conflict for (h1, b1).
-    let reopened = OpenStore::of(path, _folder);
+    let reopened = OpenStore::of(path, folder);
     let pr = reopened
         .reader
         .work_facts(&cpython())

@@ -665,19 +665,43 @@ fn removing_a_repository_stops_its_servers_cancels_the_lookup_on_one_and_leaves_
     assert!(!owner.prs.contains_key(&cpython()));
 }
 
-/// A highlight asked after the servers' thread stopped answers empty, as a lookup answers its stopped
-/// error: the thread is gone, so no answer can come back (#1323).
+/// A highlight asked through the handle hands back what a running ty finds, and one asked after the
+/// servers' thread stopped answers empty, as a lookup answers its stopped error: the thread is gone,
+/// so no answer can come back (#1323).
 #[test]
-fn a_highlight_asked_of_a_stopped_thread_answers_empty() {
-    let fixture = cpython_pr("definitions-highlight-stopped");
-    let definitions = Definitions::start(sources(Some(fixture.checkout.clone()), None));
+fn a_highlight_asked_through_the_handle_hands_back_what_ty_finds_and_answers_empty_once_stopped() {
+    let source = "def outer():\n    i = 1\n    return i\n";
+    let fixture = Fixture::new(
+        "definitions-highlight-handle",
+        &[("Include/patchlevel.h", PATCHLEVEL), ("a.py", "")],
+        &[("a.py", Some(source))],
+    );
+    let definitions = Definitions::start(sources(Some(fixture.checkout.clone()), Some(ty())));
+    let at = fixture.checkout.at.clone();
+
+    definitions.opened(cpython(), at, &["a.py".to_owned()]);
+    let asked = lookup_in(&fixture, ("a.py", DiffEnd::Head), (2, "i"), source);
+    let found = definitions.highlights(asked.clone(), Ticket(1));
 
     definitions.stop(Duration::from_secs(10));
+    let stopped = definitions.highlights(asked, Ticket(2));
 
     assert_eq!(
-        definitions.highlights(lookup(&fixture, DiffEnd::Head, 12, "eggs"), Ticket(1)),
-        Vec::new()
+        found,
+        vec![
+            SymbolOccurrence {
+                line: 2,
+                start: 4,
+                end: 5
+            },
+            SymbolOccurrence {
+                line: 3,
+                start: 11,
+                end: 12
+            },
+        ]
     );
+    assert_eq!(stopped, Vec::new());
 }
 
 #[test]

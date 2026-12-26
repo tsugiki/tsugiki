@@ -100,7 +100,7 @@ pub fn run() {
         },
     };
     let core = connect_core(app.handle(), folders, outside, REFRESH);
-    app.run(move |_app, event| {
+    app.run(move |app, event| {
         if let RunEvent::Exit = event {
             core.stop(QUIT_PATIENCE);
             log::logger().flush();
@@ -111,8 +111,10 @@ pub fn run() {
             for url in urls {
                 launch::open(Build::CURRENT, url.as_str());
             }
-            bring_forward(_app);
+            bring_forward(app);
         }
+        #[cfg(not(target_os = "macos"))]
+        let _ = app;
     });
 }
 

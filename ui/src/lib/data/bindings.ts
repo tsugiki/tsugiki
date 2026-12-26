@@ -377,6 +377,11 @@ export const commands = {
 	 */
 	saveUnsentText: (key: UnsentKey_Deserialize, body: string | null, revision: UnsentRevision) => typedError<null, Error_Serialize>(__TAURI_INVOKE("save_unsent_text", { key, body, revision })),
 	/**
+	 *  Moves a stranded new review thread's Unsent text to the place the user clicked, straight on the Store
+	 *  thread (#420). Returns the destination revision the text landed at.
+	 */
+	moveUnsentText: (source: UnsentKey_Deserialize, destination: UnsentKey_Deserialize, revision: UnsentRevision) => typedError<UnsentRevision, Error_Serialize>(__TAURI_INVOKE("move_unsent_text", { source, destination, revision })),
+	/**
 	 *  Posts a comment on an Issue or PR and waits for GitHub and the Store off the window's thread.
 	 *  Returns the local submission timestamp captured when the app accepted the action (#395).
 	 */
@@ -5591,7 +5596,12 @@ export type UnsentState =
 /**  Editable Unsent text saved in the Store. */
 { kind: "draft"; body: string; 
 /**  True when a read-back for this revision finished and found no matching comment on GitHub. */
-not_sent: boolean } | 
+not_sent: boolean; 
+/**
+ *  True when the line this text anchors to changed in a newer push, so the text keeps its old
+ *  anchor until the user places it again (#420). Only a new review thread carries it.
+ */
+needs_placement: boolean } | 
 /**  A send for this revision had an uncertain outcome and waits for read-back to confirm or clear it. */
 { kind: "checking"; body: string };
 

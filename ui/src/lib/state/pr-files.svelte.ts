@@ -67,7 +67,7 @@ import {
 } from "./diff-layout";
 import { type DiffEnds, diffKey } from "./diff-ends";
 import { FilePages, samePage, type FilesMode, type Page } from "./file-pages";
-import { hasText } from "./unsent-text";
+import { hasText, needsPlacement } from "./unsent-text";
 import {
   diffShows,
   FileView,
@@ -84,7 +84,7 @@ import { HitCode, type CodePick } from "./hit-code.svelte";
 import { HighlightState } from "./highlights.svelte";
 import { type Answer as CommandAnswer, ask } from "./answer";
 import { hud, type Jump, type JumpTimer } from "./hud.svelte";
-import { setFileViewed } from "./item-write";
+import { moveUnsentText, setFileViewed } from "./item-write";
 import type { PanesState } from "./panes.svelte";
 import {
   noDefinitionMs,
@@ -129,11 +129,14 @@ export type LaidBlock = LaidThread & {
   block:
     | { kind: "thread"; thread: DiffThread; index: number }
     | { kind: "peek"; peek: Peek }
-    | { kind: "composer"; target: NewThreadTarget };
+    | { kind: "composer"; target: NewThreadTarget }
+    | { kind: "stranded"; target: NewThreadTarget };
 };
 /** The new review thread composer's id among the blocks under the diff's rows, distinct from GitHub's thread
  * ids. */
 export const COMPOSER_ID = "new thread composer";
+/** The id of the stranded composer for target key `key` among the blocks under the diff's rows (#420). */
+export const strandedId = (key: string) => `stranded composer:${key}`;
 /** The places the new thread composer guesses it takes before the tab measures it. */
 export const COMPOSER_ROWS = 12;
 export type { NewThreadStart, NewThreadTarget, ReviewSide, SavedUnsent };
@@ -364,6 +367,21 @@ export class PrFilesState {
         block: { kind: "composer", target: composer.target },
       });
     }
+    if (ready) {
+      // A stranded draft's composer sits above its file's threads, at the file's header row (#420). The
+      // inline composer for its old target, if one somehow still shows, gives way to it.
+      for (const entry of this.stranded) {
+        if (entry.file === undefined) continue;
+        const file = view.files[entry.file] as DiffFile;
+        const id = strandedId(newThreadKey(entry.target));
+        threads = withUnder(threads, {
+          at: { kind: "row", row: file.row },
+          places: this.#measured.get(this.#key(id)) ?? COMPOSER_ROWS,
+          id,
+          block: { kind: "stranded", target: entry.target },
+        });
+      }
+    }
     const peek = this.#diffPeek;
     return new DiffLayout(
       ready ? view.rows : 0,
@@ -490,6 +508,55 @@ export class PrFilesState {
   /** The places of each open thread the tab has measured, by its id and the view it was drawn in: a thread
    * side by side is as wide as its column, so it wraps and takes more places than in the unified view. */
   #measured = new SvelteMap<string, number>();
+  /** Unsent new-thread text whose lines changed in a newer push, waiting for the user to place it again
+   * (#420): each saved target flagged as needing placement, with its text, and the file it sits in when
+   * the current diff still has that file. */
+  get stranded(): { target: NewThreadTarget; saved: SavedUnsent; file: number | undefined }[] {
+    if (this.view?.state !== "ready") return [];
+    const view = this.view;
+    const keys = new SvelteSet<string>();
+    for (const entry of view.unsent) keys.add(newThreadKey(entry.target));
+    for (const key of this.#lineSaved.keys()) keys.add(key);
+    const found: { target: NewThreadTarget; saved: SavedUnsent; file: number | undefined }[] = [];
+    for (const key of keys) {
+      if (this.#dismissedStranded.has(key)) continue;
+      const saved = this.#savedAt(key);
+      if (!needsPlacement(saved)) continue;
+      const target = this.targetOfStranded(key, view) as NewThreadTarget;
+      const index = view.files.findIndex((file) => file.path === target.path);
+      found.push({ target, saved: saved as SavedUnsent, file: index === -1 ? undefined : index });
+    }
+    return found;
+  }
+
+  /** The target key `key` names, from the read or from a local stranding (#420). */
+  targetOfStranded(key: string, view: Ready): NewThreadTarget | undefined {
+    return (
+      view.unsent.find((entry) => newThreadKey(entry.target) === key)?.target ?? this.#strandedLocal.get(key)
+    );
+  }
+
+  /** New-thread targets a composer stranded locally, by their key (#420). */
+  #strandedLocal = new SvelteMap<string, NewThreadTarget>();
+  /** Why the last placement of stranded text was refused, shown at its composer (#420). */
+  placementProblem = $state<string>();
+  /** The flush each open stranded composer's registered, by its target's key, so a click on a line
+   * number can save that composer's latest edit before the Store moves its text (#420). */
+  #flushStranded = new SvelteMap<string, () => Promise<void>>();
+
+  /** Registers `flush` as `target`'s stranded composer's way to save its latest edit, and returns its
+   * unregister (#420). */
+  registerStrandedFlush(target: NewThreadTarget, flush: () => Promise<void>): () => void {
+    const key = newThreadKey(target);
+    this.#flushStranded.set(key, flush);
+    return () => {
+      if (this.#flushStranded.get(key) === flush) this.#flushStranded.delete(key);
+    };
+  }
+
+  /** Whether a placement of stranded text is already in flight (#420). */
+  #placing = false;
+
   /** The thread to move to once the diff comes, as one opened from the Conversation before it did. */
   #revealing: string | undefined;
   /** The thread the tab last moved to, which F8 goes on from. */
@@ -1010,11 +1077,72 @@ export class PrFilesState {
     return this.#range({ row: from, target: start }, last);
   }
 
-  /** Whether a click on row `row`'s line number opens the composer: a commentable row, and a writable
-   * Repository or Unsent text already saved there. */
+  /** Whether a click on row `row`'s line number offers anything: the composer, or placing stranded text
+   * there (#420) while stranded text waits, or a writable Repository or Unsent text already saved there. */
   canOpenLine(row: number, readOnly: boolean): boolean {
     const target = this.lineTarget(row);
-    return target !== undefined && (!readOnly || hasText(this.unsentFor(target)));
+    return target !== undefined && (!readOnly || hasText(this.unsentFor(target)) || this.stranded.length > 0);
+  }
+
+  /** Strands the Unsent text at `target` locally (#420): the core's changed-lines refusal marked it in the
+   * Store, and this keeps the tab showing it waiting for placement until a read brings the mark back. */
+  strandLocally(target: NewThreadTarget, saved: SavedUnsent) {
+    const key = newThreadKey(target);
+    this.#strandedLocal.set(key, target);
+    this.noteLineUnsent(target, saved);
+    this.closeComposer();
+    this.placementProblem = undefined;
+  }
+
+  /** Hides the stranded composer for `target` in this tab, keeping its Unsent text (#420). A read that
+   * still carries the mark brings it back, as a restart does. */
+  dismissStranded(target: NewThreadTarget) {
+    this.#dismissedStranded.add(newThreadKey(target));
+  }
+
+  /** Stranded targets dismissed in this tab (#420). */
+  #dismissedStranded = new SvelteSet<string>();
+
+  /** Places the stranded Unsent text of `entry` on `destination` at row `row` (#420): flushes the active
+   * edit first, then asks the Store to move the text in one transaction, and opens the composer at the
+   * new place only once the Store confirms. A refusal keeps both places and says why at the stranded
+   * composer. */
+  async placeStranded(
+    entry: { target: NewThreadTarget; saved: SavedUnsent },
+    destination: NewThreadTarget,
+    row: number,
+  ): Promise<void> {
+    if (this.#placing) return;
+    this.#placing = true;
+    try {
+      await this.#flushStranded.get(newThreadKey(entry.target))?.();
+      const current = this.unsentFor(entry.target) as SavedUnsent;
+      // Cleared (or started checking) text has nothing to place: the stranded composer gives way.
+      if (current.state.kind !== "draft") return;
+      const { revision } = current;
+      const { body } = current.state;
+      const answer = await moveUnsentText(
+        { repository: this.repository, kind: "new_thread", number: this.number, target: entry.target },
+        { repository: this.repository, kind: "new_thread", number: this.number, target: destination },
+        revision,
+      );
+      if (answer.status === "error") {
+        this.placementProblem = answer.error.message;
+        return;
+      }
+      const landed = answer.data;
+      this.placementProblem = undefined;
+      this.#dismissedStranded.delete(newThreadKey(entry.target));
+      this.noteLineUnsent(entry.target, { revision: revision + 1, state: { kind: "empty" } });
+      this.noteLineUnsent(destination, {
+        revision: landed,
+        state: { kind: "draft", body, not_sent: false, needs_placement: false },
+      });
+      this.#anchor = undefined;
+      this.#showComposer(row, destination);
+    } finally {
+      this.#placing = false;
+    }
   }
 
   /** Shows the composer under row `row` for `target`, unless it is already open there. */
@@ -1033,6 +1161,15 @@ export class PrFilesState {
   openLine(row: number, readOnly = false, picked?: Column, shift = false) {
     const target = this.lineTarget(row, picked);
     if (target === undefined) return;
+    // A plain click on a commentable line places stranded text there, on that single line (#420); a
+    // range gesture (Shift, drag) opens a fresh composer as usual.
+    if (!shift) {
+      const entry = this.stranded[0];
+      if (entry !== undefined && !sameTarget(entry.target, target)) {
+        void this.placeStranded(entry, target, row);
+        return;
+      }
+    }
     let chosen: NewThreadTarget = target;
     let at = row;
     let nextAnchor: { row: number; target: LineTarget } | undefined = { row, target };
@@ -1060,6 +1197,15 @@ export class PrFilesState {
   ) {
     const start = this.lineTarget(from, fromPicked);
     if (start === undefined) return;
+    // While stranded text waits, a drag's press on a line number places it on that single line (#420),
+    // as a click does. A drag to other lines still opens a range composer.
+    if (from !== to) {
+      const entry = this.stranded[0];
+      if (entry !== undefined && !sameTarget(entry.target, start)) {
+        void this.placeStranded(entry, start, from);
+        return;
+      }
+    }
     const dragged = this.#dragged(from, start, to, toPicked);
     if (readOnly && !hasText(this.unsentFor(dragged.target))) return;
     this.#anchor = { row: from, target: start };
@@ -1094,6 +1240,11 @@ export class PrFilesState {
   /** Keeps the saved state a composer handed over before a read brings it back in the view. */
   noteLineUnsent(target: NewThreadTarget, saved: SavedUnsent) {
     this.#lineSaved.set(newThreadKey(target), saved);
+  }
+
+  /** Stranded drafts on files the current diff no longer has, which the tab shows above the diff (#420). */
+  get orphanStranded(): { target: NewThreadTarget; saved: SavedUnsent }[] {
+    return this.stranded.filter((entry) => entry.file === undefined);
   }
 
   /** Whether the thread offers Reply: a writable Repository or saved Unsent text for its reply. */

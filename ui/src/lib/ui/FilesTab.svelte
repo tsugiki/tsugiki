@@ -63,6 +63,7 @@
   };
   const os = currentOs();
   const orphanEdit = $derived(files.orphanEdit);
+  const orphanStranded = $derived(files.orphanStranded);
   /** The bar's words for `page`: where its file comes among the files, and its path, or what it shows. */
   const pageWords = (page: Page) => {
     const counted = files.pages.counted(page);
@@ -180,6 +181,21 @@
     {/if}
     <SplitPeek {files} peek={files.peekOn(undefined, "split")}>
       <div class="diff">
+        {#each orphanStranded as entry (entry.target)}
+          <!-- Stranded text on a file the current diff no longer has: the composer above the diff, so the
+               text can still be recovered and placed (#420). -->
+          <div class="orphan-edit">
+            {#key entry.target}
+              <ReviewComposer
+                diff={files}
+                target={entry.target}
+                {repositoryState}
+                state={prState}
+                onclose={() => files.dismissStranded(entry.target)}
+              />
+            {/key}
+          </div>
+        {/each}
         <DiffRows
           diff={files}
           files={files.view.files}

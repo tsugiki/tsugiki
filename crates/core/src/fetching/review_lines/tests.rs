@@ -150,10 +150,8 @@ fn check_for(
     }
 }
 
-fn refused(result: Result<PreparedNewThread, Error>) {
-    let problem = result.unwrap_err();
-    assert_eq!(problem.kind, ErrorKind::Conflict);
-    assert_eq!(problem.message, UNCHECKED_LINE);
+fn refused(result: Result<PreparedNewThread, PrepareRefusal>) {
+    assert_eq!(result.unwrap_err(), PrepareRefusal::Unchecked);
 }
 
 #[test]
@@ -290,6 +288,10 @@ fn check_head_refuses_a_moved_or_missing_head() {
         },
     )
     .unwrap();
+    assert_eq!(
+        check_head(None, &item, &wanted).unwrap_err().message,
+        UNCHECKED_LINE
+    );
     bench.close();
 }
 

@@ -131,11 +131,28 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   empty or over it. Once GitHub accepts it and the Files data refreshes, the pending comment shows in place
   as the thread card, in its side's column side by side.
 - While a new thread sends, the composer locks its text and buttons with “Sending…”. A known refusal gives
-  its reason and offers “Try again” with the text kept. A changed-line refusal keeps the Unsent text and
-  anchor for re-placement. An unknown outcome follows the Sending and read-back rules above; the composer
+  its reason and offers “Try again” with the text kept. A changed-line refusal strands the text instead
+  (next): the Unsent text keeps its old anchor above its file's threads, sending disabled, until the user
+  places it again. An unknown outcome follows the Sending and read-back rules above; the composer
   shows the Checking state until the verdict, and uses the command's result whichever arrives first. A draft
   GitHub placed on a newer push keeps its card marked “check its line” and shows the warning to delete and
   place it again if it's wrong.
+- Unsent text stranded by the changed-lines refusal above stays at its former target, flagged in the
+  saved state as waiting for placement; the flag survives reopening the Files tab and restarting
+  Tsugiki. Its composer moves above that file's threads and shows the former lines and the short former
+  commit struck through, then “These lines changed in the newer push. Click a line number to place it
+  again.” Sending stays disabled. Cancel hides the composer for this tab; the text stays saved. The
+  composer shows above the diff when the former file is gone from it, so the user can still recover the
+  text. A click on a commentable line of the current diff places the text on that single line, at the
+  current head and by the usual side rules, unified and side by side. Tsugiki saves the active edit
+  first, then one Store transaction checks that the source still holds that revision waiting for
+  placement and that the destination holds no Unsent text and no pending write, writes the text at the
+  destination, and leaves a newer cleared revision at the source, so a late save from before the move
+  can't recreate the old draft. Only then does the composer open at the new place, with Send available
+  under the usual rules and still needing its own press. A collision, a stale source or a failed move
+  leaves both places intact; Tsugiki says why at the stranded composer, and the user picks another
+  line. An uncheckable line, another refusal, and a GitHub-accepted thread marked “check its line” keep
+  the behaviour above and do not strand the text.
 - A new-thread composer in a **Read-only** Repository opens only on a line with saved Unsent text; it shows
   the Read-only reason with “Copy and open on GitHub” and “Discard” in place of Send, and offers no composer
   on other lines. While **Offline** in a writable Repository it stays editable and saves text, with Send
@@ -207,10 +224,11 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   mapped line to remain commentable on the newer diff. Unchanged lines keep their sides and order, and the
   thread goes out at their new line numbers. A changed, removed or ambiguous selection, or one outside the
   new diff, is refused with “These lines changed in the newer push”; if the Mirror cannot check the
-  selection, Tsugiki reports that the line could not be checked. Both keep the original Unsent text and
-  anchor for re-placement and send nothing. Tsugiki checks the stored head again just before sending in
-  case it moved while mapping. Whole-file threads have no line to map, and replies keep targeting their
-  existing thread.
+  selection, Tsugiki reports that the line could not be checked. The changed-lines refusal marks the
+  Unsent text as waiting for placement at its old anchor (the bullet before the sending bullet above) and
+  sends nothing; the uncheckable one keeps its place and sends nothing. Tsugiki checks the stored head
+  again just before sending in case it moved while mapping. Whole-file threads have no line to map, and
+  replies keep targeting their existing thread.
 - After GitHub accepts a new line thread, Tsugiki compares the returned PR head with the head the send
   used. When the head moved, the confirmed draft stays saved where GitHub placed it, with no second
   mutation. Tsugiki fetches the returned head through the Mirror and checks that GitHub's placement still

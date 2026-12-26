@@ -21,6 +21,7 @@ import {
 import type { YourReview } from "$lib/state/workbench.svelte";
 import { copyText, openOnGitHub } from "$lib/state/browser";
 import {
+  moveUnsentText,
   postReviewThread,
   replyToReviewThread,
   saveUnsentText,
@@ -109,6 +110,7 @@ vi.mock("$lib/state/browser", () => ({
 
 vi.mock("$lib/state/item-write", () => ({
   saveUnsentText: vi.fn(),
+  moveUnsentText: vi.fn(),
   postReviewThread: vi.fn(),
   replyToReviewThread: vi.fn(),
   setFileViewed: vi.fn(),
@@ -232,6 +234,7 @@ beforeEach(() => {
   core.documentHighlights.mockResolvedValue(ok([]));
   core.cancelHighlights.mockResolvedValue();
   vi.mocked(saveUnsentText).mockResolvedValue(done);
+  vi.mocked(moveUnsentText).mockResolvedValue(ok(2));
   vi.mocked(postReviewThread).mockResolvedValue(ok("2026-11-04T10:00:00Z"));
   vi.mocked(replyToReviewThread).mockResolvedValue(ok("2026-11-04T10:00:00Z"));
   vi.mocked(updateReviewComment).mockResolvedValue(ok("2026-11-04T10:00:00Z"));
@@ -4383,7 +4386,7 @@ describe("the new review thread composer", () => {
     const readOnly = { read_only: ["token" as const], connection: "online" as const };
     const saved = (body: string): SavedUnsent => ({
       revision: 1,
-      state: { kind: "draft", body, not_sent: false },
+      state: { kind: "draft", body, not_sent: false, needs_placement: false },
     });
     const rangeTarget = {
       kind: "line",
@@ -4676,7 +4679,7 @@ describe("the new review thread composer", () => {
 
     const newer: SavedUnsent = {
       revision: 4,
-      state: { kind: "draft", body: "From store", not_sent: false },
+      state: { kind: "draft", body: "From store", not_sent: false, needs_placement: false },
     };
     core.pullRequestFiles.mockResolvedValueOnce(
       ok(ready(rows.length, { unsent: [{ target: addedTarget, saved: newer }] })),
@@ -4687,7 +4690,7 @@ describe("the new review thread composer", () => {
     cleanup();
     const saved: SavedUnsent = {
       revision: 3,
-      state: { kind: "draft", body: "From store", not_sent: false },
+      state: { kind: "draft", body: "From store", not_sent: false, needs_placement: false },
     };
     await tab(number).shown(ready(rows.length, { unsent: [{ target: addedTarget, saved }] }));
     await vi.waitFor(() => {
@@ -4726,7 +4729,7 @@ describe("the new review thread composer", () => {
     const post = vi.mocked(postReviewThread);
     post.mockResolvedValueOnce({
       status: "error",
-      error: { kind: "conflict", message: "These lines changed in the newer push." },
+      error: { kind: "write_refused", message: "GitHub refused this comment." },
     });
     post.mockResolvedValueOnce(ok("2026-11-04T10:00:00Z"));
     const number = nextNumber();
@@ -4738,7 +4741,7 @@ describe("the new review thread composer", () => {
     await fireEvent.input(box()!, { target: { value: "Keep me" } });
     await fireEvent.click(screen.getByRole("button", { name: "Start a review" }));
     await vi.waitFor(() => {
-      expect(screen.getByRole("alert").textContent).toContain("These lines changed in the newer push.");
+      expect(screen.getByRole("alert").textContent).toContain("GitHub refused this comment.");
     });
     expect(box()!.value).toBe("Keep me");
     expect(box()!.readOnly).toBe(false);
@@ -4752,6 +4755,350 @@ describe("the new review thread composer", () => {
       expect.any(Function),
     );
     await vi.waitFor(() => expect(composer()).toBeNull());
+  });
+
+  it("strands the text at its old lines after a changed-lines refusal, and places it on a clicked line", async () => {
+    const post = vi.mocked(postReviewThread);
+    const move = vi.mocked(moveUnsentText);
+    post.mockResolvedValueOnce({
+      status: "error",
+      error: { kind: "conflict", message: "These lines changed in the newer push." },
+    });
+    const number = nextNumber();
+    const files = await tab(number).shown(ready(rows.length));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    await fireEvent.click(commentButton("2+new line")!);
+    await fireEvent.input(box()!, { target: { value: "Keep me" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Start a review" }));
+
+    // The inline composer gives way to the stranded one above the file's threads, at its header (#420).
+    await vi.waitFor(() => {
+      expect(files.stranded).toHaveLength(1);
+    });
+    expect(files.composer).toBeUndefined();
+    expect(box()!.value).toBe("Keep me");
+    const former = document.querySelector(".former");
+    expect(former?.textContent).toContain("+2");
+    expect(former?.querySelector("s")?.textContent).toBe("+2");
+    expect(former?.textContent).toContain("· abc");
+    expect(
+      screen.getByText("These lines changed in the newer push. Click a line number to place it again."),
+    ).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Start a review" }).disabled).toBe(true);
+
+    // A click on another line places the text there and opens the composer; Send still asks separately.
+    await fireEvent.click(commentButton("11 Notes", 1)!);
+    await vi.waitFor(() => expect(move).toHaveBeenCalledTimes(1));
+    expect(move).toHaveBeenCalledWith(keyFor(number, addedTarget), keyFor(number, contextTarget), 1);
+    await vi.waitFor(() => expect(files.composer?.target).toEqual(contextTarget));
+    expect(files.stranded).toHaveLength(0);
+    expect(box()!.value).toBe("Keep me");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Start a review" }).disabled).toBe(false);
+
+    await fireEvent.click(screen.getByRole("button", { name: "Start a review" }));
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    expect(post).toHaveBeenLastCalledWith(
+      { repository: "python/cpython", number, target: contextTarget, body: "Keep me", revision: 2 },
+      expect.any(Function),
+    );
+    await vi.waitFor(() => expect(composer()).toBeNull());
+  });
+
+  it("shows stranded text from the read, above its file's threads, with its former range struck through", async () => {
+    const number = nextNumber();
+    const rangeTarget = {
+      kind: "line",
+      path: "news.txt",
+      side: "RIGHT",
+      line: 2,
+      start: { side: "LEFT", line: 2 },
+      head: "def5678",
+    } as const;
+    const saved: SavedUnsent = {
+      revision: 3,
+      state: { kind: "draft", body: "Range words", not_sent: false, needs_placement: true },
+    };
+    const files = await tab(number).shown(ready(rows.length, { unsent: [{ target: rangeTarget, saved }] }));
+    await vi.waitFor(() => {
+      expect(box()!.value).toBe("Range words");
+    });
+    expect(files.stranded).toHaveLength(1);
+    const former = document.querySelector(".former");
+    expect(former?.querySelector("s")?.textContent).toBe("Lines −2 to +2");
+    expect(former?.textContent).toContain("· def5678");
+    const send = screen.getByRole<HTMLButtonElement>("button", { name: "Start a review" });
+    expect(send.disabled).toBe(true);
+  });
+
+  it("keeps both drafts and explains when the clicked line is occupied", async () => {
+    const move = vi.mocked(moveUnsentText);
+    move.mockResolvedValueOnce({
+      status: "error",
+      error: {
+        kind: "conflict",
+        message: "That line already holds Unsent text or a comment being checked. Pick a different line.",
+      },
+    });
+    const number = nextNumber();
+    const saved: SavedUnsent = {
+      revision: 1,
+      state: { kind: "draft", body: "Stranded words", not_sent: false, needs_placement: true },
+    };
+    const files = await tab(number).shown(ready(rows.length, { unsent: [{ target: addedTarget, saved }] }));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+      expect(box()!.value).toBe("Stranded words");
+    });
+    // Editing the stranded text keeps it stranded, at the edit's new revision.
+    await fireEvent.input(box()!, { target: { value: "Stranded, edited" } });
+    await tick();
+    expect(files.stranded).toHaveLength(1);
+    expect(files.stranded[0]?.saved.revision).toBe(2);
+
+    await fireEvent.click(commentButton("11 Notes", 1)!);
+    await vi.waitFor(() => {
+      expect(
+        screen.getByText(
+          "That line already holds Unsent text or a comment being checked. Pick a different line.",
+        ),
+      ).toBeTruthy();
+    });
+    expect(move).toHaveBeenCalledWith(keyFor(number, addedTarget), keyFor(number, contextTarget), 2);
+    expect(files.composer).toBeUndefined();
+    expect(files.stranded).toHaveLength(1);
+    expect(box()!.value).toBe("Stranded, edited");
+  });
+
+  it("shows stranded text on a file no longer in the diff above the diff, and places it by clicking a line", async () => {
+    const move = vi.mocked(moveUnsentText);
+    move.mockResolvedValue(ok(2));
+    const number = nextNumber();
+    const goneTarget = {
+      kind: "line",
+      path: "gone.txt",
+      side: "RIGHT",
+      line: 9,
+      start: null,
+      head: "def5678",
+    } as const;
+    const saved: SavedUnsent = {
+      revision: 1,
+      state: { kind: "draft", body: "Recovered words", not_sent: false, needs_placement: true },
+    };
+    const files = await tab(number).shown(ready(rows.length, { unsent: [{ target: goneTarget, saved }] }));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+      expect(box()!.value).toBe("Recovered words");
+    });
+    expect(files.orphanStranded).toHaveLength(1);
+    const former = document.querySelector(".former");
+    expect(former?.querySelector("s")?.textContent).toBe("+9");
+    expect(former?.textContent).toContain("· def5678");
+
+    await fireEvent.click(commentButton("2+new line")!);
+    await vi.waitFor(() => expect(move).toHaveBeenCalledTimes(1));
+    expect(move).toHaveBeenCalledWith(keyFor(number, goneTarget), keyFor(number, addedTarget), 1);
+    await vi.waitFor(() => expect(files.composer?.target).toEqual(addedTarget));
+    expect(files.stranded).toHaveLength(0);
+    expect(box()!.value).toBe("Recovered words");
+  });
+
+  it("hides a stranded composer on a file no longer in the diff on Cancel", async () => {
+    const number = nextNumber();
+    const goneTarget = {
+      kind: "line",
+      path: "gone.txt",
+      side: "LEFT",
+      line: 9,
+      start: null,
+      head: "def5678",
+    } as const;
+    const saved: SavedUnsent = {
+      revision: 1,
+      state: { kind: "draft", body: "Recovered words", not_sent: false, needs_placement: true },
+    };
+    const files = await tab(number).shown(ready(rows.length, { unsent: [{ target: goneTarget, saved }] }));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+      expect(box()!.value).toBe("Recovered words");
+    });
+    expect(document.querySelector(".former s")?.textContent).toBe("−9");
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await tick();
+    expect(box()).toBeNull();
+    expect(files.orphanStranded).toHaveLength(0);
+  });
+
+  it("hides a stranded composer on Cancel, keeping its text saved for the next read", async () => {
+    const number = nextNumber();
+    const saved: SavedUnsent = {
+      revision: 1,
+      state: { kind: "draft", body: "Hidden words", not_sent: false, needs_placement: true },
+    };
+    const files = await tab(number).shown(ready(rows.length, { unsent: [{ target: addedTarget, saved }] }));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+      expect(box()!.value).toBe("Hidden words");
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await tick();
+    expect(box()).toBeNull();
+    expect(files.stranded).toHaveLength(0);
+  });
+
+  it("gives way without asking the Store when the stranded text was cleared", async () => {
+    const move = vi.mocked(moveUnsentText);
+    const number = nextNumber();
+    const saved: SavedUnsent = {
+      revision: 1,
+      state: { kind: "draft", body: "Cleared words", not_sent: false, needs_placement: true },
+    };
+    const files = await tab(number).shown(ready(rows.length, { unsent: [{ target: addedTarget, saved }] }));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+      expect(box()!.value).toBe("Cleared words");
+    });
+    await fireEvent.input(box()!, { target: { value: "" } });
+    await vi.waitFor(() => expect(files.stranded).toHaveLength(0));
+    await fireEvent.click(commentButton("2+new line")!);
+    await tick();
+
+    expect(move).not.toHaveBeenCalled();
+    expect(files.composer?.target).toEqual(addedTarget);
+  });
+
+  it("places stranded text only once for two quick clicks", async () => {
+    const move = vi.mocked(moveUnsentText);
+    let release!: (answer: { status: "ok"; data: number }) => void;
+    move.mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
+    const number = nextNumber();
+    const saved: SavedUnsent = {
+      revision: 1,
+      state: { kind: "draft", body: "Once words", not_sent: false, needs_placement: true },
+    };
+    const files = await tab(number).shown(ready(rows.length, { unsent: [{ target: addedTarget, saved }] }));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+      expect(box()!.value).toBe("Once words");
+    });
+    await fireEvent.click(commentButton("11 Notes", 1)!);
+    await fireEvent.click(commentButton("11 Notes", 1)!);
+    release({ status: "ok", data: 2 });
+    await vi.waitFor(() => expect(files.composer?.target).toEqual(contextTarget));
+
+    expect(move).toHaveBeenCalledTimes(1);
+  });
+
+  it("places stranded text when a drag ends on another line", async () => {
+    const move = vi.mocked(moveUnsentText);
+    const number = nextNumber();
+    const saved: SavedUnsent = {
+      revision: 1,
+      state: { kind: "draft", body: "Dragged words", not_sent: false, needs_placement: true },
+    };
+    const files = await tab(number).shown(ready(rows.length, { unsent: [{ target: addedTarget, saved }] }));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+      expect(box()!.value).toBe("Dragged words");
+    });
+    await fireEvent.pointerDown(commentButton("11 Notes", 1)!, { button: 0 });
+    await fireEvent.pointerOver(commentButton("2+new line")!);
+    await fireEvent.pointerUp(window);
+    await vi.waitFor(() => expect(move).toHaveBeenCalledTimes(1));
+    expect(move).toHaveBeenCalledWith(keyFor(number, addedTarget), keyFor(number, contextTarget), 1);
+    await vi.waitFor(() => expect(files.composer?.target).toEqual(contextTarget));
+    expect(box()!.value).toBe("Dragged words");
+  });
+
+  it("re-places stranded text side by side at the clicked side's line and the current head", async () => {
+    const move = vi.mocked(moveUnsentText);
+    const number = nextNumber();
+    const oldRight = {
+      kind: "line",
+      path: "a.py",
+      side: "RIGHT",
+      line: 2,
+      start: null,
+      head: "def5678",
+    } as const;
+    const saved: SavedUnsent = {
+      revision: 1,
+      state: { kind: "draft", body: "Side words", not_sent: false, needs_placement: true },
+    };
+    core.pullRequestRows.mockResolvedValue(ok(changed));
+    const files = (
+      await shownView(
+        ready(changed.length, { files: [changedFile], unsent: [{ target: oldRight, saved }] }),
+        sideBySide(),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        number,
+      )
+    ).files;
+    await vi.waitFor(() => {
+      expect(lines()[0]).toBe("▾a.py+2 −3");
+      expect(box()!.value).toBe("Side words");
+    });
+    expect(files.stranded).toHaveLength(1);
+    const block = document.querySelector<HTMLElement>(".composer-block");
+    expect(block?.classList.contains("right")).toBe(true);
+
+    // The added line's number sits on the right half side by side; clicking it places the text there.
+    await fireEvent.click(commentButton("2-b2+B", 1)!);
+    const placed = {
+      kind: "line",
+      path: "a.py",
+      side: "RIGHT",
+      line: 2,
+      start: null,
+      head: "abc",
+    } as const;
+    await vi.waitFor(() => expect(move).toHaveBeenCalledTimes(1));
+    expect(move).toHaveBeenCalledWith(keyFor(number, oldRight), keyFor(number, placed), 1);
+    await vi.waitFor(() => expect(files.composer?.target).toEqual(placed));
+    expect(files.stranded).toHaveLength(0);
+    expect(box()!.value).toBe("Side words");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Start a review" }).disabled).toBe(false);
+  });
+
+  it("shows a LEFT stranded composer in the left column side by side", async () => {
+    const number = nextNumber();
+    const oldLeft = {
+      kind: "line",
+      path: "a.py",
+      side: "LEFT",
+      line: 2,
+      start: null,
+      head: "def5678",
+    } as const;
+    const saved: SavedUnsent = {
+      revision: 1,
+      state: { kind: "draft", body: "Left words", not_sent: false, needs_placement: true },
+    };
+    core.pullRequestRows.mockResolvedValue(ok(changed));
+    const files = (
+      await shownView(
+        ready(changed.length, { files: [changedFile], unsent: [{ target: oldLeft, saved }] }),
+        sideBySide(),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        number,
+      )
+    ).files;
+    await vi.waitFor(() => {
+      expect(lines()[0]).toBe("▾a.py+2 −3");
+      expect(box()!.value).toBe("Left words");
+    });
+    expect(files.stranded).toHaveLength(1);
+    const block = document.querySelector<HTMLElement>(".composer-block");
+    expect(block?.classList.contains("left")).toBe(true);
+    expect(block?.classList.contains("right")).toBe(false);
   });
 
   it.each([
@@ -4895,7 +5242,7 @@ describe("the new review thread composer", () => {
     const readOnly = { read_only: ["token" as const], connection: "online" as const };
     const saved: SavedUnsent = {
       revision: 2,
-      state: { kind: "draft", body: "Saved note", not_sent: false },
+      state: { kind: "draft", body: "Saved note", not_sent: false, needs_placement: false },
     };
     const answer = ready(rows.length, { unsent: [{ target: addedTarget, saved }] });
     const number = nextNumber();
@@ -5097,7 +5444,7 @@ describe("the review thread reply composer", () => {
     cleanup();
     const saved: SavedUnsent = {
       revision: 2,
-      state: { kind: "draft", body: "Saved reply", not_sent: false },
+      state: { kind: "draft", body: "Saved reply", not_sent: false, needs_placement: false },
     };
     await show(
       nextNumber(),
@@ -5162,7 +5509,7 @@ describe("the review thread reply composer", () => {
     cleanup();
     const restored: SavedUnsent = {
       revision: 3,
-      state: { kind: "draft", body: "From store", not_sent: false },
+      state: { kind: "draft", body: "From store", not_sent: false, needs_placement: false },
     };
     await show(
       nextNumber(),
@@ -5354,7 +5701,7 @@ describe("editing a draft comment", () => {
     cleanup();
     const restored: SavedUnsent = {
       revision: 3,
-      state: { kind: "draft", body: "From store", not_sent: false },
+      state: { kind: "draft", body: "From store", not_sent: false, needs_placement: false },
     };
     await show(
       nextNumber(),
@@ -5719,7 +6066,7 @@ describe("editing a draft comment", () => {
     cleanup();
     const saved: SavedUnsent = {
       revision: 2,
-      state: { kind: "draft", body: "Saved edit", not_sent: false },
+      state: { kind: "draft", body: "Saved edit", not_sent: false, needs_placement: false },
     };
     await show(
       nextNumber(),

@@ -26,6 +26,32 @@ pub(crate) const CHANGED_LINES: &str = "These lines changed in the newer push.";
 /// Why Tsugiki can't tell whether a new review thread's line is still at its selected code.
 pub(crate) const UNCHECKED_LINE: &str = "Tsugiki couldn't check this line against the newer push.";
 
+/// Why a new review thread's placement can't be confirmed before sending (#420). Both confirmed changed
+/// lines and uncheckable lines use `Conflict`; only a changed selection strands the Unsent text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PrepareRefusal {
+    /// The selected code changed, was removed, or is no longer commentable at the newer head. The Unsent
+    /// text keeps its old anchor and waits for the user to place it again (#420).
+    Changed,
+    /// Tsugiki couldn't tell whether the selected code is still there. The text keeps its place (#401).
+    Unchecked,
+}
+
+impl PrepareRefusal {
+    /// The error this refusal answers with, `Conflict` either way.
+    pub(crate) fn error(self) -> Error {
+        match self {
+            Self::Changed => Error::new(ErrorKind::Conflict, CHANGED_LINES),
+            Self::Unchecked => Error::new(ErrorKind::Conflict, UNCHECKED_LINE),
+        }
+    }
+
+    /// Whether this refusal strands the Unsent text for re-placement (#420).
+    pub(crate) const fn strands(self) -> bool {
+        matches!(self, Self::Changed)
+    }
+}
+
 /// The line mapping a new review thread may need, from the PR's latest stored head and the Mirror.
 #[derive(Clone, Debug)]
 pub(crate) struct ReviewLines {
@@ -48,16 +74,6 @@ pub(crate) struct PreparedNewThread {
     pub(crate) target_branch: Option<String>,
 }
 
-/// The error for a selection that changed, was removed or is ambiguous at the newer head.
-pub(crate) fn changed_lines() -> Error {
-    Error::new(ErrorKind::Conflict, CHANGED_LINES)
-}
-
-/// The error for a selection the Mirror could not check at the newer head.
-pub(crate) fn unchecked_line() -> Error {
-    Error::new(ErrorKind::Conflict, UNCHECKED_LINE)
-}
-
 /// Maps `target` from its displayed head to the latest head the Store holds, and says which target to send.
 /// Whole-file targets need no mapping.
 pub(crate) fn prepare(
@@ -65,7 +81,7 @@ pub(crate) fn prepare(
     mirrors: &MirrorRequests,
     item: &Item,
     target: NewThreadTarget,
-) -> Result<PreparedNewThread, Error> {
+) -> Result<PreparedNewThread, PrepareRefusal> {
     let NewThreadTarget::Line {
         head: displayed, ..
     } = &target
@@ -76,13 +92,13 @@ pub(crate) fn prepare(
             target_branch: None,
         });
     };
-    let lines = lines.ok_or_else(unchecked_line)?;
+    let lines = lines.ok_or(PrepareRefusal::Unchecked)?;
     let stored = lines
         .reader
         .pull_request_head(&item.repository, item.number)
         .unwrap_or(None)
-        .ok_or_else(unchecked_line)?;
-    let latest = stored.head.ok_or_else(unchecked_line)?;
+        .ok_or(PrepareRefusal::Unchecked)?;
+    let latest = stored.head.ok_or(PrepareRefusal::Unchecked)?;
     if *displayed == latest {
         return Ok(PreparedNewThread {
             anchor: target.clone(),
@@ -90,20 +106,20 @@ pub(crate) fn prepare(
             target_branch: stored.target_branch,
         });
     }
-    let branch = stored.target_branch.ok_or_else(unchecked_line)?;
+    let branch = stored.target_branch.ok_or(PrepareRefusal::Unchecked)?;
     let mirror = lines
         .folders
         .as_ref()
         .map(|folders| folders.mirror(&item.repository))
         .filter(|mirror| mirror.exists())
-        .ok_or_else(unchecked_line)?;
+        .ok_or(PrepareRefusal::Unchecked)?;
     let head = PrHead {
         number: item.number,
         commit: latest.clone(),
         target_branch: branch.clone(),
     };
     if !mirrors.ensure_head(item.repository.clone(), head) {
-        return Err(unchecked_line());
+        return Err(PrepareRefusal::Unchecked);
     }
     match remap_new_thread(&mirror, &branch, &target, &latest) {
         Remap::Mapped(mapped) => Ok(PreparedNewThread {
@@ -111,8 +127,8 @@ pub(crate) fn prepare(
             target: mapped,
             target_branch: Some(branch),
         }),
-        Remap::Changed => Err(changed_lines()),
-        Remap::Unavailable => Err(unchecked_line()),
+        Remap::Changed => Err(PrepareRefusal::Changed),
+        Remap::Unavailable => Err(PrepareRefusal::Unchecked),
     }
 }
 
@@ -126,14 +142,14 @@ pub(crate) fn check_head(
     let NewThreadTarget::Line { head, .. } = target else {
         return Ok(());
     };
-    let lines = lines.ok_or_else(unchecked_line)?;
+    let lines = lines.ok_or_else(|| PrepareRefusal::Unchecked.error())?;
     let stored = lines
         .reader
         .pull_request_head(&item.repository, item.number)
         .unwrap_or(None);
     match stored.and_then(|stored| stored.head) {
         Some(latest) if latest == *head => Ok(()),
-        Some(_) | None => Err(unchecked_line()),
+        Some(_) | None => Err(PrepareRefusal::Unchecked.error()),
     }
 }
 

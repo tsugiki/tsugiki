@@ -545,6 +545,45 @@ it("stops listening, even when it stops before it started", async () => {
   expect(core.cloning).toHaveBeenCalledTimes(1);
 });
 
+it("names no stranded text before the first read", () => {
+  const files = new PrFilesState("python/cpython", 11, new PanesState());
+
+  expect(files.stranded).toEqual([]);
+  expect(files.orphanStranded).toEqual([]);
+});
+
+it("places nothing when the flush finds the stranded text cleared, and flushes only its own composer", async () => {
+  const target = { kind: "line", path: "NEWS", side: "RIGHT", line: 1, start: null, head: "abc" } as const;
+  const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
+  const files = await loaded(
+    readyFiles(1, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        {
+          target,
+          saved: {
+            revision: 1,
+            state: { kind: "draft", body: "Words", not_sent: false, needs_placement: true },
+          },
+        },
+      ],
+    }),
+  );
+  const staleFlush = vi.fn(async () => {});
+  const flush = vi.fn(async () => {
+    files.noteLineUnsent(target, { revision: 2, state: { kind: "empty" } });
+  });
+  const dropStale = files.registerStrandedFlush(target, staleFlush);
+  files.registerStrandedFlush(target, flush);
+  dropStale();
+
+  await files.placeStranded(files.stranded[0]!, elsewhere, 0);
+
+  expect(staleFlush).not.toHaveBeenCalled();
+  expect(flush).toHaveBeenCalledTimes(1);
+  expect(files.composer).toBeUndefined();
+});
+
 it("says why it can't listen", async () => {
   core.pullRequestFiles.mockResolvedValue(ok(null));
   core.cloning.mockRejectedValue(new Error("no core"));
@@ -988,8 +1027,14 @@ it("leaves a Viewed change alone when the view or file has no known mark", async
 
 it("knows whether its new review thread composers hold Unsent text", async () => {
   const target = { kind: "line", path: "NEWS", side: "RIGHT", line: 1, start: null, head: "abc" } as const;
-  const empty = { revision: 1, state: { kind: "draft", body: "", not_sent: false } } as const;
-  const draft = { revision: 2, state: { kind: "draft", body: "Waiting", not_sent: false } } as const;
+  const empty = {
+    revision: 1,
+    state: { kind: "draft", body: "", not_sent: false, needs_placement: false },
+  } as const;
+  const draft = {
+    revision: 2,
+    state: { kind: "draft", body: "Waiting", not_sent: false, needs_placement: false },
+  } as const;
   const checking = { revision: 3, state: { kind: "checking", body: "" } } as const;
   const fresh = new PrFilesState("python/cpython", 11, new PanesState(), timer());
   const files = await loaded(readyFiles(0));
@@ -1006,7 +1051,7 @@ it("knows whether its new review thread composers hold Unsent text", async () =>
       unsent: [
         {
           target,
-          saved: { revision: 4, state: { kind: "draft", body: "", not_sent: false } },
+          saved: { revision: 4, state: { kind: "draft", body: "", not_sent: false, needs_placement: false } },
         },
       ],
     }),
@@ -1029,8 +1074,14 @@ it("knows whether its new review thread composers hold Unsent text", async () =>
 });
 
 it("keeps reply Unsent text keyed by thread and counts it among the tab's Unsent text", async () => {
-  const draft = { revision: 2, state: { kind: "draft", body: "Reply", not_sent: false } } as const;
-  const empty = { revision: 3, state: { kind: "draft", body: "", not_sent: false } } as const;
+  const draft = {
+    revision: 2,
+    state: { kind: "draft", body: "Reply", not_sent: false, needs_placement: false },
+  } as const;
+  const empty = {
+    revision: 3,
+    state: { kind: "draft", body: "", not_sent: false, needs_placement: false },
+  } as const;
   const files = await loaded(readyFiles(0));
   expect(files.hasUnsentText).toBe(false);
 
@@ -1069,7 +1120,10 @@ it("offers Reply in a Read-only Repository only for a thread with saved reply Un
   files.closeReply();
   expect(files.replyThread).toBeUndefined();
 
-  const saved = { revision: 1, state: { kind: "draft", body: "Saved", not_sent: false } } as const;
+  const saved = {
+    revision: 1,
+    state: { kind: "draft", body: "Saved", not_sent: false, needs_placement: false },
+  } as const;
   const withReply = await loaded(readyFiles(0, { unsent_replies: [{ thread: "T1", saved }] }));
   expect(withReply.canOpenReply("T1", true)).toBe(true);
   withReply.openReply("T1", true);
@@ -1097,8 +1151,14 @@ const draftThread = (
 });
 
 it("keeps draft-edit Unsent text keyed by draft and counts it among the tab's Unsent text", async () => {
-  const draft = { revision: 2, state: { kind: "draft", body: "Edited draft", not_sent: false } } as const;
-  const empty = { revision: 3, state: { kind: "draft", body: "", not_sent: false } } as const;
+  const draft = {
+    revision: 2,
+    state: { kind: "draft", body: "Edited draft", not_sent: false, needs_placement: false },
+  } as const;
+  const empty = {
+    revision: 3,
+    state: { kind: "draft", body: "", not_sent: false, needs_placement: false },
+  } as const;
   const files = await loaded(readyFiles(0));
   expect(files.hasUnsentText).toBe(false);
 
@@ -1119,7 +1179,10 @@ it("keeps draft-edit Unsent text keyed by draft and counts it among the tab's Un
   remoteLater.noteEditUnsent("PRRC_1", draft);
   expect(remoteLater.unsentEdit("PRRC_1")).toEqual(empty);
 
-  const older = { revision: 1, state: { kind: "draft", body: "Older", not_sent: false } } as const;
+  const older = {
+    revision: 1,
+    state: { kind: "draft", body: "Older", not_sent: false, needs_placement: false },
+  } as const;
   const localLater = await loaded(readyFiles(0, { unsent_edits: [{ draft: "PRRC_1", saved: older }] }));
   localLater.noteEditUnsent("PRRC_1", draft);
   expect(localLater.unsentEdit("PRRC_1")).toEqual(draft);
@@ -1140,7 +1203,7 @@ it("normalizes draft Markdown as the shared cases say", () => {
 it("offers Edit in a Read-only Repository only for a draft with saved edit Unsent text", async () => {
   const answer = (saved?: {
     revision: number;
-    state: { kind: "draft"; body: string; not_sent: boolean };
+    state: { kind: "draft"; body: string; not_sent: boolean; needs_placement: boolean };
   }) => ({
     ...readyFiles(0),
     threads: { kind: "shown" as const, threads: [draftThread("T1", "PRRC_1", "Old draft")] },
@@ -1174,7 +1237,10 @@ it("offers Edit in a Read-only Repository only for a draft with saved edit Unsen
     where: { thread: "T1", at: 0 },
   });
 
-  const saved = { revision: 1, state: { kind: "draft" as const, body: "Saved edit", not_sent: false } };
+  const saved = {
+    revision: 1,
+    state: { kind: "draft" as const, body: "Saved edit", not_sent: false, needs_placement: false },
+  };
   const withEdit = await loaded(answer(saved));
   expect(withEdit.canOpenEdit("PRRC_1", true)).toBe(true);
   withEdit.openEdit("PRRC_1", "Old draft", true);

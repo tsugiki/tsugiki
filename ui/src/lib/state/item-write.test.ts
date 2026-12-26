@@ -4,6 +4,7 @@ import {
   closeItem,
   deleteReviewComment,
   discardReview,
+  moveUnsentText,
   postComment,
   postReviewThread,
   replyToReviewThread,
@@ -17,6 +18,7 @@ import {
 vi.mock("$lib/data/bindings", () => ({
   commands: {
     saveUnsentText: vi.fn(),
+    moveUnsentText: vi.fn(),
     postComment: vi.fn(),
     postReviewThread: vi.fn(),
     replyToReviewThread: vi.fn(),
@@ -39,6 +41,31 @@ it("saves Unsent text straight through the save command", async () => {
 
   expect(commands.saveUnsentText).toHaveBeenCalledExactlyOnceWith(key, "Draft", 3);
   expect(answer).toEqual({ status: "ok", data: null });
+});
+
+it("moves stranded Unsent text straight through the move command", async () => {
+  vi.mocked(commands.moveUnsentText).mockResolvedValueOnce({ status: "ok", data: 4 });
+  const target = (line: number) =>
+    ({
+      kind: "line" as const,
+      path: "Lib/ast.py",
+      side: "RIGHT" as const,
+      line,
+      start: null,
+      head: "abc",
+    }) as const;
+  const source = { repository: "owner/project", kind: "new_thread" as const, number: 42, target: target(12) };
+  const destination = {
+    repository: "owner/project",
+    kind: "new_thread" as const,
+    number: 42,
+    target: target(14),
+  };
+
+  const answer = await moveUnsentText(source, destination, 3);
+
+  expect(commands.moveUnsentText).toHaveBeenCalledExactlyOnceWith(source, destination, 3);
+  expect(answer).toEqual({ status: "ok", data: 4 });
 });
 
 it("keeps the message when the app loses the reply to a comment", async () => {

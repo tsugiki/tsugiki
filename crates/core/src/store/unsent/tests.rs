@@ -149,6 +149,7 @@ fn all_composer_places_and_repositories_stay_separate_across_restarts() {
                 state: UnsentState::Draft {
                     body: (*expected).to_owned(),
                     not_sent: false,
+                    needs_placement: false,
                 },
             })
         );
@@ -165,6 +166,7 @@ fn all_composer_places_and_repositories_stay_separate_across_restarts() {
         UnsentState::Draft {
             body: "cpython #42 conversation".to_owned(),
             not_sent: false,
+            needs_placement: false,
         }
     );
     open.close();
@@ -261,6 +263,7 @@ fn new_thread_unsent_lists_each_target_of_one_pr_with_its_state() {
                     state: UnsentState::Draft {
                         body: "First".to_owned(),
                         not_sent: false,
+                        needs_placement: false,
                     },
                 },
             },
@@ -292,6 +295,7 @@ fn new_thread_unsent_lists_each_target_of_one_pr_with_its_state() {
                 state: UnsentState::Draft {
                     body: "Other".to_owned(),
                     not_sent: false,
+                    needs_placement: false,
                 },
             },
         }]
@@ -454,6 +458,7 @@ fn draft_edits_list_each_edited_draft_of_one_pr_with_its_state() {
                     state: UnsentState::Draft {
                         body: "Second".to_owned(),
                         not_sent: false,
+                        needs_placement: false,
                     },
                 },
             },
@@ -464,6 +469,7 @@ fn draft_edits_list_each_edited_draft_of_one_pr_with_its_state() {
                     state: UnsentState::Draft {
                         body: "Reply".to_owned(),
                         not_sent: false,
+                        needs_placement: false,
                     },
                 },
             },
@@ -477,6 +483,10 @@ fn draft_edits_list_each_edited_draft_of_one_pr_with_its_state() {
     db.close();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn delayed_saves_cannot_overwrite_newer_edits_or_restore_cleared_text() {
     let db = OpenStore::new("unsent-revisions");
@@ -503,6 +513,7 @@ fn delayed_saves_cannot_overwrite_newer_edits_or_restore_cleared_text() {
             state: UnsentState::Draft {
                 body: "newer".to_owned(),
                 not_sent: false,
+                needs_placement: false,
             },
         })
     );
@@ -542,6 +553,7 @@ fn delayed_saves_cannot_overwrite_newer_edits_or_restore_cleared_text() {
             state: UnsentState::Draft {
                 body: "fresh".to_owned(),
                 not_sent: false,
+                needs_placement: false,
             },
         })
     );
@@ -618,6 +630,7 @@ fn accepted_comment_clears_matching_revision_and_keeps_newer_edit_intact() {
             state: UnsentState::Draft {
                 body: "Newer edit".to_owned(),
                 not_sent: false,
+                needs_placement: false,
             },
         })
     );
@@ -690,6 +703,7 @@ fn pending_checks_persist_and_unmatched_marks_not_sent() {
             state: UnsentState::Draft {
                 body: "Uncertain comment".to_owned(),
                 not_sent: true,
+                needs_placement: false,
             },
         })
     );
@@ -710,6 +724,7 @@ fn pending_checks_persist_and_unmatched_marks_not_sent() {
             state: UnsentState::Draft {
                 body: "Edited".to_owned(),
                 not_sent: false,
+                needs_placement: false,
             },
         })
     );
@@ -853,6 +868,7 @@ fn sending_record_clears_on_refusal_and_keeps_unsent_text() {
             state: UnsentState::Draft {
                 body: "Keep on refusal".to_owned(),
                 not_sent: false,
+                needs_placement: false,
             },
         })
     );
@@ -1009,5 +1025,439 @@ fn corrupt_pending_comment_close_rows_fail_to_read() {
         .unwrap();
     assert!(db.store.pending_comment_close(&cpython(), 1).is_err());
     assert!(db.store.pending_comment_close(&cpython(), 2).is_err());
+    db.close();
+}
+
+fn placement_keys() -> (UnsentKey, UnsentKey) {
+    let head = CommitSha::parse("0123abc").unwrap();
+    let target = |line| NewThreadTarget::Line {
+        path: "Lib/ast.py".to_owned(),
+        side: Side::Right,
+        line,
+        start: None,
+        head: head.clone(),
+    };
+    let source = UnsentKey::new_thread(cpython(), 42, target(45));
+    let destination = UnsentKey::new_thread(cpython(), 42, target(50));
+    (source, destination)
+}
+
+fn read_place(db: &OpenStore, key: &UnsentKey) -> Option<SavedUnsent> {
+    let repository = key.repository.clone();
+    let place = key.place.clone();
+    db.reader
+        .read_snapshot(&repository, move |snapshot| snapshot.unsent_text(&place))
+        .unwrap()
+}
+
+#[test]
+fn marking_needs_placement_persists_through_a_newer_save() {
+    let db = OpenStore::new("unsent-mark-placement");
+    let (source, _destination) = placement_keys();
+
+    db.store
+        .save_unsent_text(source.clone(), Some("Stranded".to_owned()), rev(1))
+        .unwrap();
+    assert_eq!(
+        read_place(&db, &source),
+        Some(SavedUnsent {
+            revision: rev(1),
+            state: UnsentState::Draft {
+                body: "Stranded".to_owned(),
+                not_sent: false,
+                needs_placement: false,
+            },
+        })
+    );
+
+    // Naming a stale revision marks nothing.
+    db.unsent_writer
+        .mark_needs_placement(source.clone(), rev(9))
+        .unwrap();
+    assert_eq!(
+        read_place(&db, &source),
+        Some(SavedUnsent {
+            revision: rev(1),
+            state: UnsentState::Draft {
+                body: "Stranded".to_owned(),
+                not_sent: false,
+                needs_placement: false,
+            },
+        })
+    );
+
+    db.unsent_writer
+        .mark_needs_placement(source.clone(), rev(1))
+        .unwrap();
+    assert_eq!(
+        read_place(&db, &source),
+        Some(SavedUnsent {
+            revision: rev(1),
+            state: UnsentState::Draft {
+                body: "Stranded".to_owned(),
+                not_sent: false,
+                needs_placement: true,
+            },
+        })
+    );
+
+    // A newer edit (another flush of the stranded composer) keeps the text and the mark, so the
+    // composer stays stranded at its old anchor until the user places it again.
+    db.store
+        .save_unsent_text(source.clone(), Some("Stranded, edited".to_owned()), rev(2))
+        .unwrap();
+    assert_eq!(
+        read_place(&db, &source),
+        Some(SavedUnsent {
+            revision: rev(2),
+            state: UnsentState::Draft {
+                body: "Stranded, edited".to_owned(),
+                not_sent: false,
+                needs_placement: true,
+            },
+        })
+    );
+    db.close();
+}
+
+#[test]
+fn moving_stranded_text_places_it_and_leaves_a_clearing_revision_behind() {
+    let db = OpenStore::new("unsent-move-placement");
+    let (source, destination) = placement_keys();
+
+    db.store
+        .save_unsent_text(source.clone(), Some("Stranded".to_owned()), rev(1))
+        .unwrap();
+    db.unsent_writer
+        .mark_needs_placement(source.clone(), rev(1))
+        .unwrap();
+
+    let landed = db
+        .unsent_writer
+        .move_unsent_text(source.clone(), destination.clone(), rev(1))
+        .unwrap()
+        .unwrap();
+    assert_eq!(landed, rev(2));
+    assert_eq!(
+        read_place(&db, &destination),
+        Some(SavedUnsent {
+            revision: rev(2),
+            state: UnsentState::Draft {
+                body: "Stranded".to_owned(),
+                not_sent: false,
+                needs_placement: false,
+            },
+        })
+    );
+    assert_eq!(
+        read_place(&db, &source),
+        Some(SavedUnsent {
+            revision: rev(2),
+            state: UnsentState::Empty,
+        })
+    );
+
+    // A save flushed from before the move can't recreate the old draft.
+    db.store
+        .save_unsent_text(source.clone(), Some("ghost".to_owned()), rev(1))
+        .unwrap();
+    assert_eq!(
+        read_place(&db, &source),
+        Some(SavedUnsent {
+            revision: rev(2),
+            state: UnsentState::Empty,
+        })
+    );
+
+    // A send from the stranded composer then clears only the destination revision.
+    db.store
+        .save_unsent_text(destination, None, rev(2))
+        .unwrap();
+    assert_eq!(
+        read_place(&db, &source),
+        Some(SavedUnsent {
+            revision: rev(2),
+            state: UnsentState::Empty,
+        })
+    );
+    db.close();
+}
+
+#[test]
+fn moving_onto_a_cleared_place_lands_above_its_tombstone() {
+    let db = OpenStore::new("unsent-move-tombstone");
+    let (source, destination) = placement_keys();
+
+    // The destination once held text, cleared at a revision far above the source's.
+    db.store
+        .save_unsent_text(destination.clone(), Some("Once here".to_owned()), rev(9))
+        .unwrap();
+    db.store
+        .save_unsent_text(destination.clone(), None, rev(10))
+        .unwrap();
+    db.store
+        .save_unsent_text(source.clone(), Some("Stranded".to_owned()), rev(1))
+        .unwrap();
+    db.unsent_writer
+        .mark_needs_placement(source.clone(), rev(1))
+        .unwrap();
+
+    assert_eq!(
+        db.unsent_writer
+            .move_unsent_text(source.clone(), destination.clone(), rev(1)),
+        Ok(Ok(rev(11)))
+    );
+    assert_eq!(
+        read_place(&db, &destination),
+        Some(SavedUnsent {
+            revision: rev(11),
+            state: UnsentState::Draft {
+                body: "Stranded".to_owned(),
+                not_sent: false,
+                needs_placement: false,
+            },
+        })
+    );
+    assert_eq!(
+        read_place(&db, &source),
+        Some(SavedUnsent {
+            revision: rev(2),
+            state: UnsentState::Empty,
+        })
+    );
+    db.close();
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario walks the source from nothing, to unstranded, to stranded, to stale"
+)]
+#[test]
+fn a_stale_or_unstranded_move_refuses_and_keeps_both_places() {
+    let db = OpenStore::new("unsent-move-stale");
+    let (source, destination) = placement_keys();
+
+    // Nothing waits at the source at all.
+    let problem = db
+        .unsent_writer
+        .move_unsent_text(source.clone(), destination.clone(), rev(1))
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(problem.kind, crate::error::ErrorKind::Conflict);
+    assert_eq!(
+        problem.message,
+        "This comment is no longer waiting to be placed."
+    );
+    assert_eq!(read_place(&db, &destination), None);
+
+    // Text that was never stranded can't move either.
+    db.store
+        .save_unsent_text(source.clone(), Some("Not stranded".to_owned()), rev(1))
+        .unwrap();
+    let problem = db
+        .unsent_writer
+        .move_unsent_text(source.clone(), destination.clone(), rev(1))
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(
+        problem.message,
+        "This comment is no longer waiting to be placed."
+    );
+
+    // A newer edit clears strandedness; asking with the pre-edit revision is stale.
+    db.unsent_writer
+        .mark_needs_placement(source.clone(), rev(1))
+        .unwrap();
+    db.store
+        .save_unsent_text(source.clone(), Some("Edited".to_owned()), rev(2))
+        .unwrap();
+    let problem = db
+        .unsent_writer
+        .move_unsent_text(source.clone(), destination.clone(), rev(1))
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(
+        problem.message,
+        "This comment was already placed or edited. Pick a line again."
+    );
+    assert_eq!(read_place(&db, &destination), None);
+
+    // Stranded again at revision 2, but the window asks with the old revision: stale, both intact.
+    db.unsent_writer
+        .mark_needs_placement(source.clone(), rev(2))
+        .unwrap();
+    let problem = db
+        .unsent_writer
+        .move_unsent_text(source.clone(), destination.clone(), rev(1))
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(
+        problem.message,
+        "This comment was already placed or edited. Pick a line again."
+    );
+    assert_eq!(
+        read_place(&db, &source),
+        Some(SavedUnsent {
+            revision: rev(2),
+            state: UnsentState::Draft {
+                body: "Edited".to_owned(),
+                not_sent: false,
+                needs_placement: true,
+            },
+        })
+    );
+    assert_eq!(read_place(&db, &destination), None);
+    db.close();
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "both occupiers, text and a pending check, refuse the same way in one scenario"
+)]
+#[test]
+fn an_occupied_destination_refuses_with_the_text_and_its_check_kept() {
+    let db = OpenStore::new("unsent-move-occupied");
+    let (source, destination) = placement_keys();
+
+    db.store
+        .save_unsent_text(source.clone(), Some("Stranded".to_owned()), rev(1))
+        .unwrap();
+    db.unsent_writer
+        .mark_needs_placement(source.clone(), rev(1))
+        .unwrap();
+    db.store
+        .save_unsent_text(destination.clone(), Some("Already here".to_owned()), rev(1))
+        .unwrap();
+
+    let problem = db
+        .unsent_writer
+        .move_unsent_text(source.clone(), destination.clone(), rev(1))
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(
+        problem.message,
+        "That line already holds Unsent text or a comment being checked. Pick a different line."
+    );
+    assert_eq!(
+        read_place(&db, &source),
+        Some(SavedUnsent {
+            revision: rev(1),
+            state: UnsentState::Draft {
+                body: "Stranded".to_owned(),
+                not_sent: false,
+                needs_placement: true,
+            },
+        })
+    );
+    assert_eq!(
+        read_place(&db, &destination),
+        Some(SavedUnsent {
+            revision: rev(1),
+            state: UnsentState::Draft {
+                body: "Already here".to_owned(),
+                not_sent: false,
+                needs_placement: false,
+            },
+        })
+    );
+
+    // A pending write at the destination occupies it even with no Unsent text of its own.
+    db.store
+        .save_unsent_text(destination.clone(), None, rev(2))
+        .unwrap();
+    let now = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
+    db.store
+        .save_pending_comment_check(&PendingCommentCheck {
+            key: destination.clone(),
+            revision: rev(3),
+            subject: NodeId::new("PRRT_9".to_owned()),
+            account: Some(Login::new("octocat")),
+            since: now,
+            sent_at: now,
+            body: "Being checked".to_owned(),
+            close: None,
+            target: PendingWriteTarget::Conversation,
+        })
+        .unwrap();
+    let problem = db
+        .unsent_writer
+        .move_unsent_text(source.clone(), destination.clone(), rev(1))
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(
+        problem.message,
+        "That line already holds Unsent text or a comment being checked. Pick a different line."
+    );
+    assert_eq!(
+        read_place(&db, &destination),
+        Some(SavedUnsent {
+            revision: rev(3),
+            state: UnsentState::Checking {
+                body: "Being checked".to_owned(),
+            },
+        })
+    );
+    db.close();
+}
+
+#[test]
+fn a_failed_transaction_keeps_the_stranded_text_at_its_source() {
+    let db = OpenStore::new("unsent-move-failed");
+    let (source, destination) = placement_keys();
+
+    db.store
+        .save_unsent_text(source.clone(), Some("Stranded".to_owned()), rev(1))
+        .unwrap();
+    db.unsent_writer
+        .mark_needs_placement(source.clone(), rev(1))
+        .unwrap();
+    crate::store::testing::refuse_unsent_text(&db.store);
+
+    let problem = db
+        .unsent_writer
+        .move_unsent_text(source.clone(), destination.clone(), rev(1))
+        .unwrap_err();
+    assert_eq!(problem.kind, crate::error::ErrorKind::Internal);
+    assert_eq!(problem.message, "Tsugiki can't write to its database");
+    assert_eq!(
+        read_place(&db, &source),
+        Some(SavedUnsent {
+            revision: rev(1),
+            state: UnsentState::Draft {
+                body: "Stranded".to_owned(),
+                not_sent: false,
+                needs_placement: true,
+            },
+        })
+    );
+    assert_eq!(read_place(&db, &destination), None);
+    db.close();
+}
+
+#[test]
+fn migration_65_starts_existing_drafts_unflagged() {
+    let (_, destination) = placement_keys();
+    let place = serde_json::to_string(&destination.place).unwrap();
+    let rows = format!(
+        "INSERT INTO unsent_text (repository, place, body, revision)
+         VALUES ('python/cpython', '{place}', 'Existing', 1);"
+    );
+    let (path, folder) = crate::store::testing::database_before(
+        "unsent-migration-65",
+        super::NEEDS_PLACEMENT,
+        &rows,
+    );
+    let db = OpenStore::of(path, folder);
+    assert_eq!(
+        read_place(&db, &destination),
+        Some(SavedUnsent {
+            revision: rev(1),
+            state: UnsentState::Draft {
+                body: "Existing".to_owned(),
+                not_sent: false,
+                needs_placement: false,
+            },
+        })
+    );
     db.close();
 }

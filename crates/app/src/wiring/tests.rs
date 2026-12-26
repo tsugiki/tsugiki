@@ -868,15 +868,15 @@ fn unsent_text_restores_per_conversation_and_repository_across_restart() {
         .unwrap();
     assert_eq!(
         cpython_issue["unsent"],
-        json!({ "revision": 1, "state": { "kind": "draft", "body": "cpython issue 7", "not_sent": false } })
+        json!({ "revision": 1, "state": { "kind": "draft", "body": "cpython issue 7", "not_sent": false, "needs_placement": false } })
     );
     assert_eq!(
         cpython_pr["unsent"],
-        json!({ "revision": 1, "state": { "kind": "draft", "body": "cpython pr 8", "not_sent": false } })
+        json!({ "revision": 1, "state": { "kind": "draft", "body": "cpython pr 8", "not_sent": false, "needs_placement": false } })
     );
     assert_eq!(
         gcmon_issue["unsent"],
-        json!({ "revision": 1, "state": { "kind": "draft", "body": "gcmon issue 7", "not_sent": false } })
+        json!({ "revision": 1, "state": { "kind": "draft", "body": "gcmon issue 7", "not_sent": false, "needs_placement": false } })
     );
 
     // Clearing the box and receiving a delayed older save leaves it empty.
@@ -891,6 +891,54 @@ fn unsent_text_restores_per_conversation_and_repository_across_restart() {
         json!({ "revision": 2, "state": { "kind": "empty" } })
     );
     assert_eq!(cleared["pending_close"], json!(null));
+}
+
+#[test]
+fn moving_unsent_text_refuses_a_place_that_was_never_stranded() {
+    let (folders, _root) = temp_folders("wired-move-unsent");
+    let wired = Wired::start(Ok(folders), no_network());
+    let target = |line: u32| {
+        json!({
+            "kind": "line", "path": "Lib/ast.py", "side": "RIGHT",
+            "line": line, "start": null, "head": "0123abc"
+        })
+    };
+    let key = |repository: &str, line: u32| json!({ "repository": repository, "kind": "new_thread", "number": 42, "target": target(line) });
+    drop(
+        wired
+            .ask(
+                "save_unsent_text",
+                json!({ "key": key(CPYTHON, 45), "body": "Keep me", "revision": 1 }),
+            )
+            .unwrap(),
+    );
+
+    // The text was never stranded, so the move refuses and keeps its place.
+    let refused = wired
+        .ask(
+            "move_unsent_text",
+            json!({ "source": key(CPYTHON, 45), "destination": key(CPYTHON, 50), "revision": 1 }),
+        )
+        .unwrap_err();
+    // A move across repositories is refused before the Store is asked.
+    let elsewhere = wired
+        .ask(
+            "move_unsent_text",
+            json!({
+                "source": key("some-maintainer/gcmon", 45),
+                "destination": key(CPYTHON, 50),
+                "revision": 1
+            }),
+        )
+        .unwrap_err();
+    drop(wired.stop());
+
+    assert_eq!(refused["kind"], "conflict");
+    assert_eq!(
+        refused["message"],
+        "This comment is no longer waiting to be placed."
+    );
+    assert_eq!(elsewhere["kind"], "query_refused");
 }
 
 #[test]

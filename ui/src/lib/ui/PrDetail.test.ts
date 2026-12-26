@@ -1048,7 +1048,10 @@ it("keeps the rail open when the Pending review goes while the PR has Unsent tex
   state.view = {
     ...state.view!,
     pending_review: null,
-    unsent: { revision: 1, state: { kind: "draft", body: "Still typing", not_sent: false } },
+    unsent: {
+      revision: 1,
+      state: { kind: "draft", body: "Still typing", not_sent: false, needs_placement: false },
+    },
   };
   await tick();
 
@@ -1065,7 +1068,10 @@ it("keeps the rail open while the Submit summary holds Unsent text, then closes 
     panes,
   );
   await tick();
-  state.noteSubmitUnsent({ revision: 1, state: { kind: "draft", body: "A summary", not_sent: false } });
+  state.noteSubmitUnsent({
+    revision: 1,
+    state: { kind: "draft", body: "A summary", not_sent: false, needs_placement: false },
+  });
 
   state.view = { ...state.view!, pending_review: null };
   await tick();
@@ -1088,7 +1094,10 @@ it("stops waiting to close the rail once the user closes it while Unsent text re
     panes,
   );
   await tick();
-  state.noteSubmitUnsent({ revision: 1, state: { kind: "draft", body: "A summary", not_sent: false } });
+  state.noteSubmitUnsent({
+    revision: 1,
+    state: { kind: "draft", body: "A summary", not_sent: false, needs_placement: false },
+  });
   state.view = { ...state.view!, pending_review: null };
   await tick();
 
@@ -1111,7 +1120,10 @@ it("keeps the rail open when the Pending review goes while a Files composer hold
       unsent_threads: [
         {
           target: { kind: "file", path: "Lib/ast.py" },
-          saved: { revision: 1, state: { kind: "draft", body: "A file draft", not_sent: false } },
+          saved: {
+            revision: 1,
+            state: { kind: "draft", body: "A file draft", not_sent: false, needs_placement: false },
+          },
         },
       ],
     },
@@ -1141,7 +1153,7 @@ it("keeps the rail open when the Pending review goes while a Files composer hold
 
   state.files.noteLineUnsent(
     { kind: "line", path: "Lib/ast.py", side: "RIGHT", line: 2, start: null, head: "abc" },
-    { revision: 1, state: { kind: "draft", body: "A new thread", not_sent: false } },
+    { revision: 1, state: { kind: "draft", body: "A new thread", not_sent: false, needs_placement: false } },
   );
   state.view = { ...state.view!, pending_review: null };
   await tick();

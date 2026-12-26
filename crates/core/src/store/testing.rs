@@ -305,6 +305,18 @@ pub(crate) fn refuse_bad_viewed_file(store: &Store) {
     refusing.unwrap().unwrap();
 }
 
+/// Has `store` refuse each Unsent text carrying a body, as a full disk would (#420).
+#[cfg(test)]
+pub(crate) fn refuse_unsent_text(store: &Store) {
+    let refusing = store.call(|connection| {
+        connection.execute_batch(
+            "CREATE TRIGGER refuse_unsent_text BEFORE INSERT ON unsent_text
+             WHEN NEW.body IS NOT NULL BEGIN SELECT RAISE(ABORT, 'full'); END;",
+        )
+    });
+    refusing.unwrap().unwrap();
+}
+
 /// Has `store` refuse each Pending review ID update, as a full disk would (#409).
 #[cfg(test)]
 pub(crate) fn refuse_pending_reviews(store: &Store) {

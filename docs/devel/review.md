@@ -151,7 +151,10 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   ([#407](https://github.com/tsugiki/tsugiki/issues/407)). The unified view may mix sides, from a removed
   line on the LEFT to an added or context line on the RIGHT; side by side a range stays on one side, and a
   drag on the LEFT stops before a context line. The composer stays in its target's column there, as a
-  thread does, and switching between the views keeps an open composer and its text.
+  thread does, and switching between the views keeps an open composer and its text. When a changed-lines
+  refusal strands a draft, its composer moves above its file's threads (above the diff when the file
+  is gone), with the former lines and short commit struck through and sending disabled until a click on
+  a line number places the text there again ([comments](comments.md))
 - Each file's header has a ▸/▾ chevron that collapses the file to its header or opens it, as on github.com.
   Generated files start collapsed and shown with line counts, and the rest start open. Whether a file is
   generated comes from `.gitattributes` on the PR's **Target branch**. Tsugiki saves nothing of a click and

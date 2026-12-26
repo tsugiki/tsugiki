@@ -27,7 +27,7 @@ use crate::facts::pull_requests::{
     HeadInMirror, NodeId, PrHead, ReviewedCommit, SubmitEvent, SubmitTarget,
 };
 pub use crate::facts::unsent::CloseAction;
-use crate::facts::unsent::{DraftId, UnsentRevision};
+use crate::facts::unsent::{DraftId, UnsentKey, UnsentRevision};
 use crate::filters::FilterQuery;
 use crate::folders::Folders;
 use crate::login::Login;
@@ -37,7 +37,7 @@ use crate::patch_ids::PatchReads;
 use crate::repository::RepositoryName;
 use crate::repository_settings::{RepositoryCheck, SettingsSave};
 use crate::status::{Announced, Change, ItemUnread};
-use crate::store::{StoreHandle, StoreReader};
+use crate::store::{StoreHandle, StoreReader, UnsentWriter};
 use crate::work::{Hiding, SeenMark, Unseen};
 use crate::workbench::Asked;
 
@@ -510,6 +510,7 @@ pub struct Fetching {
     mirrors: MirrorRequests,
     headless: Headless,
     review_lines: Option<ReviewLines>,
+    unsent_marker: Option<UnsentWriter>,
 }
 
 /// The reason the session's last read of a PR's Conversation since launch left the PR with no head.
@@ -563,6 +564,7 @@ impl Fetching {
             mirrors,
             headless,
             review_lines: None,
+            unsent_marker: None,
         }
     }
 
@@ -575,6 +577,26 @@ impl Fetching {
     ) -> Self {
         self.review_lines = Some(ReviewLines::new(folders, reader));
         self
+    }
+
+    /// Adds the Unsent writer that marks a changed line's text as waiting for placement (#420). Without
+    /// it a send that strands its text still refuses the same way, and nothing marks it.
+    pub(crate) fn with_unsent_marking(mut self, writer: UnsentWriter) -> Self {
+        self.unsent_marker = Some(writer);
+        self
+    }
+
+    /// Marks a new review thread's Unsent text at `revision` as waiting for placement (#420), when the
+    /// writer is wired. Best effort: the refusal stands either way, so a stopped store only loses the
+    /// stranded composer.
+    pub(crate) fn mark_stranded(&self, key: &UnsentKey, revision: UnsentRevision) {
+        if let Some(writer) = &self.unsent_marker {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "the refusal answers the send either way; a stopped store only loses the mark"
+            )]
+            let _ = writer.mark_needs_placement(key.clone(), revision);
+        }
     }
 
     /// The PRs whose Conversation the session read named no head, which the session adds to and takes from.
@@ -939,12 +961,23 @@ impl Fetching {
             repository: item.0.clone(),
             number: item.1,
         };
-        let prepared = review_lines::prepare(
+        let prepared = match review_lines::prepare(
             self.review_lines.as_ref(),
             &self.mirrors,
             &item_for_mapping,
-            target,
-        )?;
+            target.clone(),
+        ) {
+            Ok(prepared) => prepared,
+            Err(refusal) => {
+                if refusal.strands() {
+                    self.mark_stranded(
+                        &UnsentKey::new_thread(item.0.clone(), item.1, target),
+                        revision,
+                    );
+                }
+                return Err(refusal.error());
+            }
+        };
         self.write_item(
             item,
             (

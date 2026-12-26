@@ -103,8 +103,8 @@ export const ALLOWED: readonly Allowed[] = [
   },
   {
     files: ["crates/core/src/session/tests/review_thread.rs", "crates/core/src/session/tests/submit.rs"],
-    tokens: [65],
-    why: "Restart tests for a thread write and a Submit drive the same stall and recovery, and each checks its own write kind's record and verdict (#732, #402); a direct Comment checks its requests as a reply checks its own (#1308).",
+    tokens: [61, 65],
+    why: "Restart tests for a thread write and a Submit drive the same stall and recovery, and each checks its own write kind's record and verdict (#732, #402); a direct Comment checks its requests as a reply checks its own (#1308); a refused thread write and a refused Submit each keep their text and write marks (#420 grew both by the placement flag).",
   },
   {
     files: ["crates/core/src/session/tests/comment_now.rs", "crates/core/src/session/tests/submit.rs"],
@@ -113,7 +113,7 @@ export const ALLOWED: readonly Allowed[] = [
   },
   {
     files: ["crates/core/src/session/tests/comment_now.rs", "crates/core/src/session/tests/review_thread.rs"],
-    tokens: [60, 61, 62, 63, 64, 66, 67, 68, 71, 75, 86, 88, 93, 98, 103, 124, 157],
+    tokens: [60, 61, 62, 63, 66, 67, 68, 71, 75, 86, 88, 93, 98, 103, 124, 157],
     why: "A Comment now reply and a Pending review reply each seed the same submitted thread, draft the same reply and read back the same way (#419, #409); a stalled Comment now check and a stalled thread check each restart locked and resume without a second mutation (#419); a refused Comment now and a refused thread write each keep their text and write marks.",
   },
   {

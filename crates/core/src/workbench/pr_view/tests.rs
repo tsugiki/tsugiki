@@ -496,6 +496,7 @@ fn a_pr_shows_the_unsent_text_of_each_new_thread_composer() {
                 state: UnsentState::Draft {
                     body: "A draft".to_owned(),
                     not_sent: false,
+                    needs_placement: false,
                 },
             },
         }]
@@ -538,6 +539,7 @@ fn a_pr_shows_the_unsent_text_of_each_reply_composer() {
                 state: UnsentState::Draft {
                     body: "A reply".to_owned(),
                     not_sent: false,
+                    needs_placement: false,
                 },
             },
         }]
@@ -603,6 +605,7 @@ fn a_pr_shows_the_unsent_text_of_each_draft_edit() {
                 state: UnsentState::Draft {
                     body: "Edited draft".to_owned(),
                     not_sent: false,
+                    needs_placement: false,
                 },
             },
         }]
@@ -639,6 +642,7 @@ fn a_pr_shows_the_unsent_text_of_the_submit_summary() {
             state: UnsentState::Draft {
                 body: "Looks good".to_owned(),
                 not_sent: false,
+                needs_placement: false,
             },
         })
     );

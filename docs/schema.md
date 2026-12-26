@@ -433,6 +433,7 @@ erDiagram
         TEXT body "nullable"
         INTEGER revision
         INTEGER not_sent
+        INTEGER needs_placement
     }
     pending_comment_checks {
         TEXT repository PK

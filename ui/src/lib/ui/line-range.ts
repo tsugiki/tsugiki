@@ -2,7 +2,7 @@
 import type { NewThreadStart } from "$lib/state/pr-files.svelte";
 
 /** The sign of `side`'s line, as github.com writes a line on either side of the diff. */
-const sign = (side: NewThreadStart["side"]) => (side === "LEFT" ? "−" : "+");
+export const sign = (side: NewThreadStart["side"]) => (side === "LEFT" ? "−" : "+");
 
 /** The lines a range covers, as `−12 to +14` for a mixed range and `+12–14` on one side. */
 export function rangeWords(start: NewThreadStart, end: NewThreadStart): string {

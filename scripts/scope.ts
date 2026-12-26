@@ -40,6 +40,8 @@ const READ_BY_UI = new Set([
   "crates/app/tauri.conf.json",
   // The ui job's token-deps check reads it (scripts/token-deps.ts).
   "crates/token/Cargo.toml",
+  // ui/src/lib/state/unsent-text.test.ts pins the changed-lines refusal the stranded composer matches on.
+  "crates/core/src/fetching/review_lines.rs",
 ]);
 
 /** The Rust toolchain's files at the root of the repo. */

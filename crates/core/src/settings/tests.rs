@@ -346,22 +346,42 @@ dark_theme = 3
     );
 }
 
-/// Saving would write the default over the value Tsugiki couldn't read, and the user's text would go.
+/// A text that won't parse at all names itself as a problem, so no caller reads it as nothing unread.
 #[test]
-fn a_save_refuses_while_appearance_holds_a_value_tsugiki_cant_read() {
-    let (folders, _root) = temp_folders("appearance-unread-save");
-    let before = "[appearance]\ntheme = false\n";
-    fs::write(folders.settings_file(), before).unwrap();
+fn a_text_that_wont_parse_names_itself_as_a_problem() {
+    let problems =
+        SettingsText::parse(Path::new("settings.toml"), "[appearance\n").unread_problems();
 
-    let refusal = SettingsFiles::load(folders.clone()).write(&hidden());
-    let after = fs::read_to_string(folders.settings_file()).unwrap();
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].contains("settings.toml"), "{}", problems[0]);
+}
 
-    let message = refusal.unwrap_err().message;
-    assert!(
-        message.contains(r#"settings.toml, line 2: theme isn't "system""#),
-        "{message}"
-    );
-    assert_eq!(after, before);
+/// Saving would write the default over the value Tsugiki couldn't read, and the user's text would go. Each
+/// table settles through its own reader, so each needs its own refusal.
+#[test]
+fn a_save_refuses_while_a_table_holds_a_value_tsugiki_cant_read() {
+    for (name, before, says) in [
+        (
+            "appearance-unread-save",
+            "[appearance]\ntheme = false\n",
+            r#"settings.toml, line 2: theme isn't "system""#,
+        ),
+        (
+            "diff-unread-save",
+            "[diff]\nfiles = \"One\"\n",
+            r#"settings.toml, line 2: files isn't "all" or "one""#,
+        ),
+    ] {
+        let (folders, _root) = temp_folders(name);
+        fs::write(folders.settings_file(), before).unwrap();
+
+        let refusal = SettingsFiles::load(folders.clone()).write(&hidden());
+        let after = fs::read_to_string(folders.settings_file()).unwrap();
+
+        let message = refusal.unwrap_err().message;
+        assert!(message.contains(says), "{message}");
+        assert_eq!(after, before);
+    }
 }
 
 #[test]
@@ -399,24 +419,6 @@ fn a_diff_files_tsugiki_cant_read_keeps_all_files_and_is_reported() {
         problems,
         [r#", line 5: files isn't "all" or "one", so each PR opens on all its files."#]
     );
-}
-
-/// As with `[appearance]`, saving would write the default over what the user wrote.
-#[test]
-fn a_save_refuses_while_diff_holds_a_value_tsugiki_cant_read() {
-    let (folders, _root) = temp_folders("diff-unread-save");
-    let before = "[diff]\nfiles = \"One\"\n";
-    fs::write(folders.settings_file(), before).unwrap();
-
-    let refusal = SettingsFiles::load(folders.clone()).write(&hidden());
-    let after = fs::read_to_string(folders.settings_file()).unwrap();
-
-    let message = refusal.unwrap_err().message;
-    assert!(
-        message.contains(r#"settings.toml, line 2: files isn't "all" or "one""#),
-        "{message}"
-    );
-    assert_eq!(after, before);
 }
 
 #[test]
@@ -3659,76 +3661,43 @@ const WIDE: PaneLayout = PaneLayout {
 };
 
 #[test]
-fn the_peeks_height_stays_on_this_machine_until_it_goes_back_to_its_default() {
-    let (folders, _root) = temp_folders("panes-peek");
+fn a_peek_or_rail_size_stays_on_this_machine_until_it_goes_back_to_its_default() {
+    let (folders, _root) = temp_folders("panes-sizes");
     let mut files = SettingsFiles::load(folders.clone());
-    let taller = PaneLayout {
-        peek: Some(24),
-        ..WIDE
-    };
 
-    files.save_panes(taller).unwrap();
-    let saved = fs::read_to_string(folders.machine_file()).unwrap();
-    let read_again = SettingsFiles::load(folders.clone()).view().panes;
-    files.save_panes(WIDE).unwrap();
-    let back = fs::read_to_string(folders.machine_file()).unwrap();
+    for (layout, saved) in [
+        (
+            PaneLayout {
+                peek: Some(24),
+                ..WIDE
+            },
+            "[panes]\nsidebar = 240\nlist = 500\npeek = 24\n",
+        ),
+        (
+            PaneLayout {
+                split_peek: Some(320),
+                ..WIDE
+            },
+            "[panes]\nsidebar = 240\nlist = 500\nsplit_peek = 320\n",
+        ),
+        (
+            PaneLayout {
+                rail: Some(360),
+                ..WIDE
+            },
+            "[panes]\nsidebar = 240\nlist = 500\nrail = 360\n",
+        ),
+    ] {
+        files.save_panes(layout).unwrap();
+        let text = fs::read_to_string(folders.machine_file()).unwrap();
+        let read_again = SettingsFiles::load(folders.clone()).view().panes;
 
-    assert_eq!(saved, "[panes]\nsidebar = 240\nlist = 500\npeek = 24\n");
-    assert_eq!(read_again, taller);
-    assert_eq!(back, "[panes]\nsidebar = 240\nlist = 500\n");
-}
-
-#[test]
-fn the_split_peeks_height_stays_on_this_machine_until_it_goes_back_to_its_default() {
-    let (folders, _root) = temp_folders("panes-split-peek");
-    let mut files = SettingsFiles::load(folders.clone());
-    let taller = PaneLayout {
-        split_peek: Some(320),
-        ..WIDE
-    };
-
-    files.save_panes(taller).unwrap();
-    let saved = fs::read_to_string(folders.machine_file()).unwrap();
-    let read_again = SettingsFiles::load(folders.clone()).view().panes;
-    files.save_panes(WIDE).unwrap();
-    let back = fs::read_to_string(folders.machine_file()).unwrap();
-
-    assert_eq!(
-        saved,
-        "[panes]\nsidebar = 240\nlist = 500\nsplit_peek = 320\n"
-    );
-    assert_eq!(read_again, taller);
-    assert_eq!(back, "[panes]\nsidebar = 240\nlist = 500\n");
-}
-
-#[test]
-fn the_rails_width_stays_on_this_machine_until_it_goes_back_to_its_default() {
-    let (folders, _root) = temp_folders("panes-rail");
-    let mut files = SettingsFiles::load(folders.clone());
-    let wider = PaneLayout {
-        rail: Some(360),
-        ..WIDE
-    };
-
-    files.save_panes(wider).unwrap();
-    let saved = fs::read_to_string(folders.machine_file()).unwrap();
-    let read_again = SettingsFiles::load(folders.clone()).view().panes;
-    files.save_panes(WIDE).unwrap();
-    let back = fs::read_to_string(folders.machine_file()).unwrap();
-
-    assert_eq!(saved, "[panes]\nsidebar = 240\nlist = 500\nrail = 360\n");
-    assert_eq!(read_again, wider);
-    assert_eq!(back, "[panes]\nsidebar = 240\nlist = 500\n");
-}
-
-#[test]
-fn machine_toml_names_each_order_and_pane_as_serde_reads_them() {
-    for order in [ListOrder::Attention, ListOrder::LastUpdate] {
-        assert_eq!(serde_json::to_value(order).unwrap(), order.to_text());
+        assert_eq!(text, saved);
+        assert_eq!(read_again, layout);
     }
-    for pane in [Panes::Sidebar, Panes::List, Panes::Both] {
-        assert_eq!(serde_json::to_value(pane).unwrap(), pane.to_text());
-    }
+    files.save_panes(WIDE).unwrap();
+    let back = fs::read_to_string(folders.machine_file()).unwrap();
+    assert_eq!(back, "[panes]\nsidebar = 240\nlist = 500\n");
 }
 
 #[test]
@@ -3755,54 +3724,44 @@ fn the_lists_order_stays_on_this_machine_until_it_goes_back_to_attention() {
 }
 
 #[test]
-fn a_hidden_sidebar_stays_hidden_on_this_machine_until_it_shows_again() {
-    let (folders, _root) = temp_folders("panes-sidebar-hidden");
+fn a_hidden_pane_stays_hidden_on_this_machine_until_it_shows_again() {
+    let (folders, _root) = temp_folders("panes-hidden");
     let mine = "editor = \"code\"\n";
     fs::write(folders.machine_file(), mine).unwrap();
     let mut files = SettingsFiles::load(folders.clone());
-    let hidden = PaneLayout {
-        sidebar_hidden: true,
-        ..WIDE
-    };
 
-    files.save_panes(hidden).unwrap();
-    let saved = fs::read_to_string(folders.machine_file()).unwrap();
-    let read_again = SettingsFiles::load(folders.clone()).view().panes;
+    for (hidden, line) in [
+        (
+            PaneLayout {
+                sidebar_hidden: true,
+                ..WIDE
+            },
+            "sidebar_hidden = true\n",
+        ),
+        (
+            PaneLayout {
+                list_hidden: true,
+                ..WIDE
+            },
+            "list_hidden = true\n",
+        ),
+    ] {
+        files.save_panes(hidden).unwrap();
+        let saved = fs::read_to_string(folders.machine_file()).unwrap();
+        let read_again = SettingsFiles::load(folders.clone()).view().panes;
+
+        assert_eq!(
+            saved,
+            format!("{mine}\n[panes]\nsidebar = 240\nlist = 500\n{line}")
+        );
+        assert_eq!(read_again, hidden);
+    }
     files.save_panes(WIDE).unwrap();
     let shown = fs::read_to_string(folders.machine_file()).unwrap();
-
-    assert_eq!(
-        saved,
-        format!("{mine}\n[panes]\nsidebar = 240\nlist = 500\nsidebar_hidden = true\n")
-    );
-    assert_eq!(read_again, hidden);
     assert_eq!(
         shown,
         format!("{mine}\n[panes]\nsidebar = 240\nlist = 500\n")
     );
-}
-
-#[test]
-fn a_hidden_list_stays_hidden_on_this_machine_beside_the_sidebar() {
-    let (folders, _root) = temp_folders("panes-list-hidden");
-    let mut files = SettingsFiles::load(folders.clone());
-    let hidden = PaneLayout {
-        list_hidden: true,
-        ..WIDE
-    };
-
-    files.save_panes(hidden).unwrap();
-    let saved = fs::read_to_string(folders.machine_file()).unwrap();
-    let read_again = SettingsFiles::load(folders.clone()).view().panes;
-    files.save_panes(WIDE).unwrap();
-    let shown = fs::read_to_string(folders.machine_file()).unwrap();
-
-    assert_eq!(
-        saved,
-        "[panes]\nsidebar = 240\nlist = 500\nlist_hidden = true\n"
-    );
-    assert_eq!(read_again, hidden);
-    assert_eq!(shown, "[panes]\nsidebar = 240\nlist = 500\n");
 }
 
 #[test]

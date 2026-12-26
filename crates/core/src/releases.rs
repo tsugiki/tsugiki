@@ -73,9 +73,9 @@ impl ReleaseCheck {
     }
 }
 
-/// The version that runs. Cargo checks that `Cargo.toml`'s version is SemVer.
+/// The version that runs. Cargo checks that `Cargo.toml`'s version is SemVer, so the fallback never applies.
 fn running() -> Version {
-    Version::parse(env!("CARGO_PKG_VERSION")).expect("CARGO_PKG_VERSION is SemVer")
+    Version::parse(env!("CARGO_PKG_VERSION")).unwrap_or(Version::new(0, 0, 0))
 }
 
 /// The field of GitHub's answer about the latest release that the check reads.

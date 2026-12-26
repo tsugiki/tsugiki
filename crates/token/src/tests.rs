@@ -861,10 +861,6 @@ fn submit_review_mutation_uses_githubs_schema() {
     );
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
-)]
 #[test]
 fn a_direct_review_mutation_uses_githubs_schema() {
     let schema: Value = serde_json::from_str(include_str!("tests/close-schema.json")).unwrap();

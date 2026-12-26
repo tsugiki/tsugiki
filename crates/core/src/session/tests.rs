@@ -2275,6 +2275,51 @@ fn what_the_github_thread_saved_has_the_session_hand_over_the_wants_then_the_hea
     );
 }
 
+/// The store reads behind a save hands over log their failures (#1323): `work_facts` missing in
+/// `hand_over_saved` hands over nothing, and `reviewed_commits` missing in `hand_over_wants` hands over
+/// the heads with no reviewed commits to keep.
+#[test]
+fn a_save_whose_store_reads_go_missing_hands_over_only_what_it_could_read() {
+    let store = empty_store();
+    stores_issue_5_with_its_prs(&store);
+    let (mirrors, heard) = HeardRequests::new();
+    let keeper = Keeper::new(
+        mpsc::channel().1,
+        sending(mpsc::channel().0, mirrors),
+        Reads {
+            settings: listed(vec![plain_gcmon()]),
+            reader: unopened_reader(),
+        },
+        telling(&mut quiet_board()).0,
+    );
+    let open = SessionMessage::Sync {
+        repository: gcmon(),
+    };
+    assert!(keeper.take(&store, open).is_continue());
+
+    // Call 0 is the facts behind the wants; call 1 is the reviewed commits `hand_over_wants` reads.
+    let (lossy, _calls) = store.failing_at_call(Some(0));
+    let facts_lost = SessionMessage::Saved(Change {
+        repository: gcmon(),
+        items: vec![8],
+    });
+    assert!(keeper.take(&lossy, facts_lost).is_continue());
+    assert_eq!(heard.asked(), Vec::<String>::new());
+
+    let (lossy, _calls) = store.failing_at_call(Some(1));
+    let reviewed_lost = SessionMessage::Saved(Change {
+        repository: gcmon(),
+        items: vec![8],
+    });
+    assert!(keeper.take(&lossy, reviewed_lost).is_continue());
+    let handed = heard.asked();
+    assert_eq!(
+        handed.first().map(String::as_str),
+        Some(HEADS_OF_8),
+        "{handed:?}"
+    );
+}
+
 #[test]
 fn a_mark_that_moves_no_reach_follows_no_save() {
     let keeper = quiet_keeper(1, cpython_gcmon(), vec![cpython_saved()]);

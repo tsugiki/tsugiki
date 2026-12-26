@@ -665,6 +665,21 @@ fn removing_a_repository_stops_its_servers_cancels_the_lookup_on_one_and_leaves_
     assert!(!owner.prs.contains_key(&cpython()));
 }
 
+/// A highlight asked after the servers' thread stopped answers empty, as a lookup answers its stopped
+/// error: the thread is gone, so no answer can come back (#1323).
+#[test]
+fn a_highlight_asked_of_a_stopped_thread_answers_empty() {
+    let fixture = cpython_pr("definitions-highlight-stopped");
+    let definitions = Definitions::start(sources(Some(fixture.checkout.clone()), None));
+
+    definitions.stop(Duration::from_secs(10));
+
+    assert_eq!(
+        definitions.highlights(lookup(&fixture, DiffEnd::Head, 12, "eggs"), Ticket(1)),
+        Vec::new()
+    );
+}
+
 #[test]
 fn the_handle_removes_a_repository_once_its_ty_has_ended() {
     let fixture = cpython_pr("definitions-handle-remove");

@@ -676,6 +676,43 @@ impl Calls {
         self.unsent_writer.save_unsent_text(key, body, revision)
     }
 
+    /// Moves a stranded new review thread's Unsent text from `source` to `destination` (#420), returning
+    /// the destination revision once the Store confirms the move in one transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `revision` isn't positive (`QueryRefused`), when either place isn't a new
+    /// review thread on one PR (`QueryRefused`), when `destination` can't anchor a thread
+    /// (`QueryRefused`), when the source is stale or no longer stranded, or the destination is occupied
+    /// (`Conflict`), or when the store has stopped or can't save the text.
+    pub fn move_unsent_text(
+        &self,
+        source: UnsentKey,
+        destination: UnsentKey,
+        revision: UnsentRevision,
+    ) -> Result<UnsentRevision, Error> {
+        validate_revision(revision)?;
+        let target = match (&source.place, &destination.place) {
+            (
+                crate::facts::unsent::UnsentPlace::NewThread { number: from, .. },
+                crate::facts::unsent::UnsentPlace::NewThread {
+                    number: to,
+                    target:
+                        target @ crate::facts::pull_request_content::NewThreadTarget::Line { .. },
+                },
+            ) if from == to && source.repository == destination.repository => target,
+            _ => {
+                return Err(Error::new(
+                    ErrorKind::QueryRefused,
+                    "Only a new review thread's Unsent text can be re-placed.",
+                ));
+            }
+        };
+        validate_review_target(target)?;
+        self.unsent_writer
+            .move_unsent_text(source, destination, revision)?
+    }
+
     /// Posts a Conversation comment (with optional follow-up close for Comment and close) and waits until
     /// the Store has kept GitHub's answer.
     ///

@@ -188,6 +188,7 @@ fn wire_start(
         .with_review_lines(mirror_folders, reader.clone());
     fetching.hand_patch_ids_to_session();
     let (writer_to_open, unsent_writer) = store::writer();
+    let fetching = fetching.with_unsent_marking(unsent_writer.clone());
     let database = Database {
         folders,
         to_open,

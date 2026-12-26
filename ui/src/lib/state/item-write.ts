@@ -50,6 +50,12 @@ export function saveUnsentText(key: UnsentKey, body: string | null, revision: Un
   return ask(() => commands.saveUnsentText(key, body, revision));
 }
 
+/** Moves stranded Unsent text to the place the user clicked, straight on the Store thread (#420). Returns
+ * the destination revision the text landed at, or why it kept its place. */
+export function moveUnsentText(source: UnsentKey, destination: UnsentKey, revision: UnsentRevision) {
+  return ask(() => commands.moveUnsentText(source, destination, revision));
+}
+
 /** Posts the draft to the selected Issue or PR, recording any Comment and close action before transport and
  * returning its submission timestamp once kept. */
 export function postComment(

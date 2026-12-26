@@ -327,19 +327,28 @@ describe("IssueViewState", () => {
     state.noteUnsent({ revision: 1, state: { kind: "empty" } });
     await state.load();
 
-    state.noteUnsent({ revision: 3, state: { kind: "draft", body: "Local edit", not_sent: false } });
+    state.noteUnsent({
+      revision: 3,
+      state: { kind: "draft", body: "Local edit", not_sent: false, needs_placement: false },
+    });
     // An older local note is ignored.
-    state.noteUnsent({ revision: 2, state: { kind: "draft", body: "Stale note", not_sent: false } });
+    state.noteUnsent({
+      revision: 2,
+      state: { kind: "draft", body: "Stale note", not_sent: false, needs_placement: false },
+    });
     expect(state.view?.unsent).toEqual({
       revision: 3,
-      state: { kind: "draft", body: "Local edit", not_sent: false },
+      state: { kind: "draft", body: "Local edit", not_sent: false, needs_placement: false },
     });
 
     // A read returning an older revision preserves the newer local Unsent text.
     vi.mocked(commands.issue).mockResolvedValueOnce(
       ok({
         ...view("Updated"),
-        unsent: { revision: 2, state: { kind: "draft", body: "Older", not_sent: false } },
+        unsent: {
+          revision: 2,
+          state: { kind: "draft", body: "Older", not_sent: false, needs_placement: false },
+        },
       }),
     );
     send("python/cpython");
@@ -348,7 +357,7 @@ describe("IssueViewState", () => {
     });
     expect(state.view?.unsent).toEqual({
       revision: 3,
-      state: { kind: "draft", body: "Local edit", not_sent: false },
+      state: { kind: "draft", body: "Local edit", not_sent: false, needs_placement: false },
     });
 
     // A read returning a newer revision replaces it.

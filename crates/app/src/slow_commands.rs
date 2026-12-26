@@ -104,6 +104,19 @@ pub(crate) fn save_unsent_text(
     calls.save_unsent_text(key, body, revision)
 }
 
+/// Moves a stranded new review thread's Unsent text to the place the user clicked, straight on the Store
+/// thread (#420). Returns the destination revision the text landed at.
+#[tauri::command(async)]
+#[specta::specta]
+pub(crate) fn move_unsent_text(
+    source: UnsentKey,
+    destination: UnsentKey,
+    revision: UnsentRevision,
+    calls: State<'_, Calls>,
+) -> Result<UnsentRevision, Error> {
+    calls.move_unsent_text(source, destination, revision)
+}
+
 /// Posts a comment on an Issue or PR and waits for GitHub and the Store off the window's thread.
 /// Returns the local submission timestamp captured when the app accepted the action (#395).
 #[tauri::command]

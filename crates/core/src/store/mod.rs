@@ -2668,6 +2668,17 @@ impl UnsentWriter {
             "The original place already has Unsent text. Your deleted draft is available to copy."))
     }
 
+    /// Marks a new review thread's Unsent text at `revision` as waiting for placement (#420).
+    pub fn mark_needs_placement(
+        &self,
+        key: UnsentKey,
+        revision: UnsentRevision,
+    ) -> Result<(), Error> {
+        let marked =
+            self.call(move |connection| unsent::mark_needs_placement(connection, &key, revision))?;
+        marked.map_err(saying(CANT_WRITE))
+    }
+
     /// Saves or clears a composer's Unsent text at `revision` straight on the Store thread.
     pub fn save_unsent_text(
         &self,
@@ -2678,6 +2689,43 @@ impl UnsentWriter {
         let saved =
             self.call(move |connection| unsent::save(connection, &key, body.as_deref(), revision))?;
         saved.map_err(saying(CANT_WRITE))
+    }
+
+    /// Moves a stranded new review thread's Unsent text to `destination` (#420). Returns the destination
+    /// revision the text landed at, or why it kept its place.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store has stopped or the write fails.
+    pub fn move_unsent_text(
+        &self,
+        source: UnsentKey,
+        destination: UnsentKey,
+        revision: UnsentRevision,
+    ) -> Result<Result<UnsentRevision, Error>, Error> {
+        debug_assert_eq!(source.repository, destination.repository);
+        let key = unsent::MoveKey {
+            repository: source.repository.clone(),
+            source,
+            destination,
+            revision,
+        };
+        let moved = self.call(move |connection| unsent::move_new_thread(connection, &key))?;
+        match moved.map_err(saying(CANT_WRITE))? {
+            Ok(landed) => Ok(Ok(landed)),
+            Err(unsent::MoveRefusal::Stale) => Ok(Err(Error::new(
+                ErrorKind::Conflict,
+                "This comment was already placed or edited. Pick a line again.",
+            ))),
+            Err(unsent::MoveRefusal::NotStranded) => Ok(Err(Error::new(
+                ErrorKind::Conflict,
+                "This comment is no longer waiting to be placed.",
+            ))),
+            Err(unsent::MoveRefusal::Occupied) => Ok(Err(Error::new(
+                ErrorKind::Conflict,
+                "That line already holds Unsent text or a comment being checked. Pick a different line.",
+            ))),
+        }
     }
 
     fn call<T: Send + 'static>(

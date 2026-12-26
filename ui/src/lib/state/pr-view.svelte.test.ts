@@ -250,7 +250,10 @@ describe("PrViewState", () => {
     const before = state.hasUnsentText;
     state.view = {
       ...view,
-      unsent: { revision: 1, state: { kind: "draft", body: "Still typing", not_sent: false } },
+      unsent: {
+        revision: 1,
+        state: { kind: "draft", body: "Still typing", not_sent: false, needs_placement: false },
+      },
     };
     const conversation = state.hasUnsentText;
     state.view = {
@@ -258,7 +261,10 @@ describe("PrViewState", () => {
       unsent_threads: [
         {
           target: { kind: "file", path: "Lib/ast.py" },
-          saved: { revision: 1, state: { kind: "draft", body: "A thread", not_sent: false } },
+          saved: {
+            revision: 1,
+            state: { kind: "draft", body: "A thread", not_sent: false, needs_placement: false },
+          },
         },
       ],
     };
@@ -270,7 +276,10 @@ describe("PrViewState", () => {
         unsent_replies: [
           {
             thread: "T1",
-            saved: { revision: 1, state: { kind: "draft", body: "A reply", not_sent: false } },
+            saved: {
+              revision: 1,
+              state: { kind: "draft", body: "A reply", not_sent: false, needs_placement: false },
+            },
           },
         ],
       };
@@ -282,7 +291,10 @@ describe("PrViewState", () => {
       unsent_edits: [
         {
           draft: "PRRC_1",
-          saved: { revision: 1, state: { kind: "draft", body: "An edit", not_sent: false } },
+          saved: {
+            revision: 1,
+            state: { kind: "draft", body: "An edit", not_sent: false, needs_placement: false },
+          },
         },
       ],
     };
@@ -299,7 +311,7 @@ describe("PrViewState", () => {
     const state = new PrViewState("python/cpython", 11, undefined, new PanesState());
     const at = (revision: number, body: string): SavedUnsent => ({
       revision,
-      state: { kind: "draft", body, not_sent: false },
+      state: { kind: "draft", body, not_sent: false, needs_placement: false },
     });
     const remote = at(2, "From the read");
     state.view = { ...view, unsent_submit: remote };

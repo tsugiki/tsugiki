@@ -138,7 +138,14 @@ export class UnsentDraft {
       state:
         this.body === ""
           ? ({ kind: "empty" } as const)
-          : ({ kind: "draft", body: this.body, not_sent: false } as const),
+          : ({
+              kind: "draft",
+              body: this.body,
+              not_sent: false,
+              // A live edit of stranded text keeps it stranded (#420); any other composer isn't.
+              needs_placement:
+                this.saved?.state.kind === "draft" ? this.saved.state.needs_placement === true : false,
+            } as const),
     };
     this.saved = value;
     this.#onsaved?.(value);

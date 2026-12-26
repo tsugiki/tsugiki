@@ -17,9 +17,10 @@
   import { closedPrNote } from "$lib/state/pr-notes";
   import { newThreadKey, type NewThreadTarget, type PrFilesState } from "$lib/state/pr-files.svelte";
   import type { RepositoryState } from "$lib/state/repository-state.svelte";
+  import { CHANGED_LINES, needsPlacement } from "$lib/state/unsent-text";
   import { UnsentDraft } from "$lib/state/unsent-draft.svelte";
   import CommentForm from "./CommentForm.svelte";
-  import { rangeLabel } from "./line-range";
+  import { rangeLabel, sign } from "./line-range";
 
   /** The new review thread target, the thread a reply goes in (#409), or the draft comment an edit changes
    * (#417). */
@@ -84,8 +85,14 @@
   const draft = new UnsentDraft(id, key, untrack(saved), keep, original);
   const view = $derived(composerView(draft, repositoryState, diff.repository));
   const problem = $derived(target.kind === "edit" ? diff.editProblem(target.draft, original) : undefined);
+  // Stranded text waits for a new place (#420): its lines changed in a newer push. It keeps its text and
+  // its old anchor, names the former lines and commit struck through, and can't send until the user
+  // places it again by clicking a line number. The mark rides the saved state the composer already reads,
+  // so it survives reopening the tab and restarting.
+  const current = $derived(target.kind === "line" || target.kind === "file" ? saved() : undefined);
+  const stranded = $derived(needsPlacement(current));
   const actionLabel = $derived(
-    draft.status.kind === "refused"
+    draft.status.kind === "refused" && !stranded
       ? "Try again"
       : target.kind === "edit"
         ? "Save"
@@ -104,8 +111,38 @@
       : undefined,
   );
 
+  const struck = untrack(() =>
+    initial.kind !== "line"
+      ? ""
+      : initial.start
+        ? rangeLabel(initial.start, { side: initial.side, line: initial.line })
+        : `${sign(initial.side)}${String(initial.line)}`,
+  );
+  const struckHead = untrack(() => (initial.kind === "line" ? initial.head.slice(0, 7) : ""));
+
   let alive = true;
   const stopDraft = useUnsentDraft(draft, saved);
+  // The new-thread target this composer is for, when it is one (#420). Stranded text only ever sits
+  // on one, so the flush below can register under it without re-narrowing the live target.
+  const home = untrack(() => (initial.kind === "line" || initial.kind === "file" ? initial : undefined));
+  // A click on a commentable line places this stranded text there (#420): register the flush that saves
+  // the latest edit before the Store moves the text.
+  $effect(() => {
+    if (!stranded) return undefined;
+    return diff.registerStrandedFlush(home as NewThreadTarget, () => draft.flushSave());
+  });
+  // A changed-lines refusal strands the text at once, without waiting for a read (#420): keep the text,
+  // flag it locally, and give the inline composer up so the stranded one takes its place above the
+  // file's threads. Other refusals keep the Try again they have today. It reads the live status through
+  // the send itself rather than an effect, so it never chases the state stranding writes.
+  function strandIfChanged(): void {
+    if (target.kind === "reply" || target.kind === "edit") return;
+    if (draft.status.kind !== "refused" || draft.status.message !== CHANGED_LINES) return;
+    diff.strandLocally(target, {
+      revision: draft.revision,
+      state: { kind: "draft", body: draft.body, not_sent: false, needs_placement: true },
+    });
+  }
   onDestroy(() => {
     alive = false;
     stopDraft();
@@ -114,36 +151,39 @@
   async function send(mode: SendMode = { kind: "pending_review" }) {
     // Pending review is the core's default, so only Comment now names its mode.
     const chosen = mode.kind === "comment_now" ? { mode } : {};
-    const data = await draft.send(!view.cannotSend && problem === undefined, (body, revision, onChecking) =>
-      target.kind === "reply"
-        ? replyToReviewThread(
-            {
-              repository: diff.repository,
-              number: diff.number,
-              thread: target.thread,
-              body,
-              revision,
-              ...chosen,
-            },
-            onChecking,
-          )
-        : target.kind === "edit"
-          ? updateReviewComment(
+    const data = await draft.send(
+      !view.cannotSend && problem === undefined && !stranded,
+      (body, revision, onChecking) =>
+        target.kind === "reply"
+          ? replyToReviewThread(
               {
                 repository: diff.repository,
                 number: diff.number,
-                draft: target.draft,
-                original_body: original,
+                thread: target.thread,
                 body,
                 revision,
+                ...chosen,
               },
               onChecking,
             )
-          : postReviewThread(
-              { repository: diff.repository, number: diff.number, target, body, revision, ...chosen },
-              onChecking,
-            ),
+          : target.kind === "edit"
+            ? updateReviewComment(
+                {
+                  repository: diff.repository,
+                  number: diff.number,
+                  draft: target.draft,
+                  original_body: original,
+                  body,
+                  revision,
+                },
+                onChecking,
+              )
+            : postReviewThread(
+                { repository: diff.repository, number: diff.number, target, body, revision, ...chosen },
+                onChecking,
+              ),
     );
+    if (data === null && alive) strandIfChanged();
     if (data !== null && alive) onclose();
   }
 
@@ -155,6 +195,8 @@
   function cancel() {
     if (draft.status.kind === "sending" || draft.status.kind === "checking") return;
     void draft.flushSave();
+    // Cancelling a stranded composer hides it for this tab; its text stays saved (#420).
+    if (stranded) diff.dismissStranded(target as NewThreadTarget);
     onclose();
   }
 
@@ -191,16 +233,42 @@
   note={closedNote}
   uncertainStatus
   {actionLabel}
-  reason={problem}
-  submitDisabled={problem === undefined ? undefined : true}
+  reason={stranded
+    ? "These lines changed in the newer push. Click a line number to place it again."
+    : problem}
+  submitDisabled={stranded || problem !== undefined ? true : undefined}
   pendingHint={target.kind === "edit"
     ? undefined
     : diff.pendingReview
       ? "joins your Pending review"
       : undefined}
   onsend={() => void send()}
-  secondActionLabel={commentNow ? "Comment now" : undefined}
+  secondActionLabel={commentNow && !stranded ? "Comment now" : undefined}
   onsecond={sendCommentNow}
   oncancel={cancel}
   oncleared={onclose}
-/>
+>
+  {#if stranded}
+    <p class="former">
+      <s>{struck}</s>
+      <span>{"· " + struckHead}</span>
+    </p>
+    {#if diff.placementProblem !== undefined}
+      <p class="why" role="alert">{diff.placementProblem}</p>
+    {/if}
+  {/if}
+</CommentForm>
+
+<style>
+  .former {
+    margin: 0;
+    font-size: 12px;
+    color: var(--fg-muted);
+  }
+
+  .why {
+    margin: 0;
+    color: var(--fg-muted);
+    overflow-wrap: anywhere;
+  }
+</style>

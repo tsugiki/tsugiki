@@ -131,7 +131,7 @@ it("debounces saves at 500 ms and flushes pending edits on blur and window close
 it("restores saved text from the view model and ignores delayed reads with older revisions", async () => {
   const initial: SavedUnsent = {
     revision: 3,
-    state: { kind: "draft", body: "Restored draft", not_sent: false },
+    state: { kind: "draft", body: "Restored draft", not_sent: false, needs_placement: false },
   };
   const { rerender } = render(ConversationComposer, { ...issue, number: 62, unsent: initial });
   const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
@@ -141,19 +141,30 @@ it("restores saved text from the view model and ignores delayed reads with older
   await fireEvent.input(box, { target: { value: "Newer local edit" } });
   // A delayed read arrives with revision 3; it must not clobber revision 4.
   await rerender({
-    unsent: { revision: 3, state: { kind: "draft", body: "Restored draft", not_sent: false } },
+    unsent: {
+      revision: 3,
+      state: { kind: "draft", body: "Restored draft", not_sent: false, needs_placement: false },
+    },
   });
   expect(box.value).toBe("Newer local edit");
 
   // User clears the box to revision 5; a delayed read with revision 4 must not restore text.
   await fireEvent.input(box, { target: { value: "" } });
   await rerender({
-    unsent: { revision: 4, state: { kind: "draft", body: "Newer local edit", not_sent: false } },
+    unsent: {
+      revision: 4,
+      state: { kind: "draft", body: "Newer local edit", not_sent: false, needs_placement: false },
+    },
   });
   expect(box.value).toBe("");
 
   // A newer revision from the Store (e.g. revision 6) is applied.
-  await rerender({ unsent: { revision: 6, state: { kind: "draft", body: "From store", not_sent: false } } });
+  await rerender({
+    unsent: {
+      revision: 6,
+      state: { kind: "draft", body: "From store", not_sent: false, needs_placement: false },
+    },
+  });
   expect(box.value).toBe("From store");
 });
 
@@ -178,7 +189,10 @@ it("restores a persisted uncertain check locked after restart and updates when r
 
   // Recovery finds no match -> unlocks, keeps text, and shows "Not sent".
   await rerender({
-    unsent: { revision: 5, state: { kind: "draft", body: "Pending after restart", not_sent: true } },
+    unsent: {
+      revision: 5,
+      state: { kind: "draft", body: "Pending after restart", not_sent: true, needs_placement: false },
+    },
   });
   expect(box.readOnly).toBe(false);
   expect(send.disabled).toBe(false);
@@ -358,7 +372,10 @@ it("keeps the comment and skips closing when read-back reports the comment was r
   await tick();
   render(ConversationComposer, {
     ...props,
-    unsent: { revision: 1, state: { kind: "draft", body: "  Thanks\n", not_sent: true } },
+    unsent: {
+      revision: 1,
+      state: { kind: "draft", body: "  Thanks\n", not_sent: true, needs_placement: false },
+    },
   });
   expect((await screen.findByRole("alert")).textContent?.trim()).toBe("Not sent");
   expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" }).value).toBe("  Thanks\n");
@@ -461,7 +478,10 @@ it("clears the composer on remount when a send finished while away, and when the
   // Remounting after acceptance clears even if the view still hands back the old revision.
   const remounted = render(ConversationComposer, {
     ...propsA,
-    unsent: { revision: 1, state: { kind: "draft", body: "  Thanks\n", not_sent: false } },
+    unsent: {
+      revision: 1,
+      state: { kind: "draft", body: "  Thanks\n", not_sent: false, needs_placement: false },
+    },
   });
   expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" }).value).toBe("");
   remounted.unmount();
@@ -472,7 +492,10 @@ it("clears the composer on remount when a send finished while away, and when the
   const propsB = { ...issue, number: 65 };
   const second = render(ConversationComposer, {
     ...propsB,
-    unsent: { revision: 4, state: { kind: "draft", body: "Racing", not_sent: false } },
+    unsent: {
+      revision: 4,
+      state: { kind: "draft", body: "Racing", not_sent: false, needs_placement: false },
+    },
   });
   const boxB = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
   await fireEvent.click(button("Send"));
@@ -500,7 +523,10 @@ it("clears the composer on remount when a send finished while away, and when the
   await tick();
   render(ConversationComposer, {
     ...propsC,
-    unsent: { revision: 4, state: { kind: "draft", body: "Later edit", not_sent: false } },
+    unsent: {
+      revision: 4,
+      state: { kind: "draft", body: "Later edit", not_sent: false, needs_placement: false },
+    },
   });
   expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" }).value).toBe("Later edit");
 });
@@ -566,7 +592,10 @@ it("hides the empty composer in a Read-only Repository and opens restored Unsent
 
   // Existing Unsent text restored after restart opens with Read-only reason, Copy and open, and Discard.
   await rerender({
-    unsent: { revision: 3, state: { kind: "draft", body: "  Restored text\n", not_sent: false } },
+    unsent: {
+      revision: 3,
+      state: { kind: "draft", body: "  Restored text\n", not_sent: false, needs_placement: false },
+    },
   });
   const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
   expect(box.value).toBe("  Restored text\n");
@@ -688,7 +717,12 @@ it("keeps a persisted read-back check locked in a Read-only Repository until rec
   await rerender({
     unsent: {
       revision: 2,
-      state: { kind: "draft", body: "In flight before settings change", not_sent: true },
+      state: {
+        kind: "draft",
+        body: "In flight before settings change",
+        not_sent: true,
+        needs_placement: false,
+      },
     },
   });
   expect(screen.getByText("Read-only: you chose it in this Repository's settings")).toBeTruthy();

@@ -25,6 +25,8 @@
   import {
     COMPOSER_ID,
     EXPAND,
+    newThreadKey,
+    strandedId,
     type DiffFile,
     type HiddenLines,
     type NewsEntry,
@@ -375,7 +377,7 @@
      (#406). `picked` is the half the number sits in side by side, which says the target's side. -->
 {#snippet commentNumber(index: number, line: number, picked?: Column)}
   {@const lines = diff.lineTarget(index, picked)}
-  {#if lines?.kind === "line" && (!readOnly || diff.canOpenLine(index, readOnly))}
+  {#if lines?.kind === "line" && (!readOnly || diff.canOpenLine(index, readOnly) || diff.stranded.length > 0)}
     <button
       type="button"
       class="number"
@@ -765,6 +767,27 @@
               {repositoryState}
               state={prState}
               onclose={() => diff.closeComposer()}
+            />
+          {/key}
+        </div>
+      {:else if block.kind === "stranded"}
+        <!-- The stranded composer above its file's threads (#420): same form, measuring under its own id. -->
+        {@const strandedSide = sideBySide && block.target.kind === "line" ? block.target.side : undefined}
+        <div
+          class={[
+            "composer-block sans",
+            strandedSide === "LEFT" ? "left" : strandedSide === "RIGHT" ? "right" : undefined,
+          ]}
+          style:top={`${String(placed.shown * ROW)}px`}
+          {@attach measure(strandedId(newThreadKey(block.target)))}
+        >
+          {#key block.target}
+            <ReviewComposer
+              {diff}
+              target={block.target}
+              {repositoryState}
+              state={prState}
+              onclose={() => diff.dismissStranded(block.target)}
             />
           {/key}
         </div>

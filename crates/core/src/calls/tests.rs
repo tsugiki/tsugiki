@@ -1032,8 +1032,153 @@ fn saving_unsent_text_goes_straight_to_the_store_without_using_the_session_threa
             state: UnsentState::Draft {
                 body: "Direct to Store".to_owned(),
                 not_sent: false,
+                needs_placement: false,
             },
         })
+    );
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
+#[test]
+fn moving_stranded_text_refuses_bad_places_and_places_good_ones() {
+    use crate::facts::pull_request_content::{NewThreadTarget, Side};
+    use crate::facts::unsent::{SavedUnsent, UnsentKey, UnsentRevision, UnsentState};
+
+    let root = temp_path("calls-move-unsent");
+    fs::create_dir_all(&root).unwrap();
+    let folders = one_folder(&root);
+    let settings = SettingsOwner::start(Ok(SettingsFiles::load(folders.clone())));
+    let (fetching, _session, _heard, _headless) = handle_with_headless();
+    let db = OpenStore::new("calls-move-unsent-store");
+    let (_status, copy) = shown(Account::Offline);
+    let parts = CallParts {
+        folders: Ok(folders),
+        settings,
+        definitions: no_servers(),
+    };
+    let calls = Calls::launched(
+        fetching,
+        (db.reader.clone(), db.unsent_writer.clone()),
+        copy,
+        parts,
+    );
+
+    let head = crate::facts::CommitSha::parse("0123abc").unwrap();
+    let line_target = |number: u32| NewThreadTarget::Line {
+        path: "Lib/ast.py".to_owned(),
+        side: Side::Right,
+        line: number,
+        start: None,
+        head: head.clone(),
+    };
+    let source = UnsentKey::new_thread(cpython(), 42, line_target(45));
+    let destination = UnsentKey::new_thread(cpython(), 42, line_target(50));
+    let refused = |from: UnsentKey, to: UnsentKey, revision: UnsentRevision| {
+        calls.move_unsent_text(from, to, revision).unwrap_err().kind
+    };
+
+    // A non-positive revision, a source on another Repository or PR, a source that isn't a new
+    // review thread, a destination no thread can anchor to, and a whole-file destination all
+    // refuse before the Store is asked: stranded text lands on a single line, never elsewhere.
+    let elsewhere = UnsentKey::new_thread(
+        RepositoryName::parse("some-maintainer/gcmon").unwrap(),
+        42,
+        line_target(45),
+    );
+    let conversation = UnsentKey::conversation(cpython(), 42);
+    let other_pr = UnsentKey::new_thread(cpython(), 43, line_target(50));
+    let unanchored = UnsentKey::new_thread(
+        cpython(),
+        42,
+        NewThreadTarget::Line {
+            path: String::new(),
+            side: Side::Right,
+            line: 50,
+            start: None,
+            head: head.clone(),
+        },
+    );
+    let whole_file = UnsentKey::new_thread(
+        cpython(),
+        42,
+        NewThreadTarget::File {
+            path: "Lib/ast.py".to_owned(),
+        },
+    );
+    let refusals = [
+        refused(source.clone(), destination.clone(), UnsentRevision::new(0)),
+        refused(elsewhere, destination.clone(), UnsentRevision::new(1)),
+        refused(conversation, destination.clone(), UnsentRevision::new(1)),
+        refused(source.clone(), other_pr, UnsentRevision::new(1)),
+        refused(source.clone(), unanchored, UnsentRevision::new(1)),
+        refused(source.clone(), whole_file, UnsentRevision::new(1)),
+    ];
+    assert_eq!(refusals, [ErrorKind::QueryRefused; 6]);
+
+    // Text that was never stranded keeps its place.
+    calls
+        .save_unsent_text(
+            source.clone(),
+            Some("Keep me".to_owned()),
+            UnsentRevision::new(1),
+        )
+        .unwrap();
+    assert_eq!(
+        calls
+            .move_unsent_text(source.clone(), destination.clone(), UnsentRevision::new(1))
+            .unwrap_err()
+            .message,
+        "This comment is no longer waiting to be placed."
+    );
+
+    // Stranded text moves: the destination reports the revision it landed at, and the
+    // source keeps a newer cleared revision so a late save can't recreate it.
+    db.unsent_writer
+        .mark_needs_placement(source.clone(), UnsentRevision::new(1))
+        .unwrap();
+    assert_eq!(
+        calls
+            .move_unsent_text(source.clone(), destination.clone(), UnsentRevision::new(1))
+            .unwrap(),
+        UnsentRevision::new(2)
+    );
+    let read = |key: &UnsentKey| {
+        let (repository, place) = (key.repository.clone(), key.place.clone());
+        db.reader
+            .read_snapshot(&repository, move |snapshot| snapshot.unsent_text(&place))
+            .unwrap()
+    };
+    assert_eq!(
+        read(&destination),
+        Some(SavedUnsent {
+            revision: UnsentRevision::new(2),
+            state: UnsentState::Draft {
+                body: "Keep me".to_owned(),
+                not_sent: false,
+                needs_placement: false,
+            },
+        })
+    );
+    assert_eq!(
+        read(&source),
+        Some(SavedUnsent {
+            revision: UnsentRevision::new(2),
+            state: UnsentState::Empty,
+        })
+    );
+    db.close();
+
+    // With the store stopped, the move can't be asked at all.
+    let stopped = calls
+        .move_unsent_text(source, destination, UnsentRevision::new(2))
+        .unwrap_err();
+    assert_eq!(stopped.kind, ErrorKind::Internal);
+    assert_eq!(
+        stopped.message,
+        "Tsugiki's database stopped working. Restart Tsugiki to open it again."
     );
 }
 
@@ -1108,6 +1253,7 @@ fn post_comment_enforces_the_utf8_byte_limit_while_unsent_text_keeps_oversized_d
             state: UnsentState::Draft {
                 body: over_multibyte,
                 not_sent: false,
+                needs_placement: false,
             },
         })
     );

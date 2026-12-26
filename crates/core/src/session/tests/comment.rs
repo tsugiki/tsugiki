@@ -543,6 +543,7 @@ fn direct_accept_and_read_back_clear_matching_revision_and_keep_refused_and_newe
             state: UnsentState::Draft {
                 body: "First".to_owned(),
                 not_sent: false,
+                needs_placement: false,
             },
         })
     );
@@ -609,6 +610,7 @@ fn direct_accept_and_read_back_clear_matching_revision_and_keep_refused_and_newe
             state: UnsentState::Draft {
                 body: "Newer edit".to_owned(),
                 not_sent: false,
+                needs_placement: false,
             },
         })
     );
@@ -835,6 +837,7 @@ fn restart_while_uncertain_comment_waits_on_rate_limit_marks_not_sent_when_unmat
             state: UnsentState::Draft {
                 body: "Lost post".to_owned(),
                 not_sent: true,
+                needs_placement: false,
             },
         })
     );
@@ -1033,6 +1036,7 @@ fn assert_gcmon_blocked_and_cpython_writable(session: &Session, asked: &Receiver
             state: UnsentState::Draft {
                 body: "Unsent comment".to_owned(),
                 not_sent: false,
+                needs_placement: false,
             },
         })
     );

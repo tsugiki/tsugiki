@@ -61,6 +61,11 @@ pub(super) const SENDING_RECOVERY: &str = "
 pub(super) const REVIEW_TARGETS: &str =
     "ALTER TABLE pending_comment_checks ADD COLUMN target TEXT;";
 
+/// Migration 65: new-thread Unsent text whose lines changed in a newer push waits for the user to place it
+/// again (#420). Existing drafts start unflagged, in the state they are in today.
+pub(super) const NEEDS_PLACEMENT: &str =
+    "ALTER TABLE unsent_text ADD COLUMN needs_placement INTEGER NOT NULL DEFAULT 0;";
+
 /// Saves or clears Unsent text for `key` at `revision`. An empty string clears the text. A delayed save whose
 /// revision is not newer than what is stored changes nothing.
 pub(super) fn save(
@@ -73,17 +78,194 @@ pub(super) fn save(
     let place = PlaceColumn(key.place.clone());
     connection
         .execute(
-            "INSERT INTO unsent_text (repository, place, body, revision, not_sent)
-             VALUES (:repository, :place, :body, :revision, 0)
+            "INSERT INTO unsent_text (repository, place, body, revision, not_sent, needs_placement)
+             VALUES (:repository, :place, :body, :revision, 0, 0)
              ON CONFLICT (repository, place) DO UPDATE SET
                  body = excluded.body,
                  revision = excluded.revision,
-                 not_sent = 0
+                 not_sent = 0,
+                 needs_placement = unsent_text.needs_placement
              WHERE excluded.revision > unsent_text.revision",
             named_params! {
                 ":repository": key.repository,
                 ":place": place,
                 ":body": body,
+                ":revision": revision,
+            },
+        )
+        .map(drop)
+}
+
+/// Why a new review thread's Unsent text can't move to a new place (#420): the source no longer holds the
+/// revision the window flushed, the source isn't waiting for placement, or the destination is occupied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MoveRefusal {
+    /// The source place holds another revision than the one the window asked to move.
+    Stale,
+    /// The source place holds no text waiting for placement.
+    NotStranded,
+    /// The destination place holds Unsent text or an uncertain check.
+    Occupied,
+}
+
+/// Moves the Unsent text at `source` to `destination` when `source` still holds `revision` waiting for
+/// placement and the destination is free (#420). In one transaction: check the source revision and that
+/// the destination has no text or pending write, write the destination, and leave a newer cleared revision
+/// at the source, so a late save from before the move can't recreate the old draft. A refusal changes
+/// nothing at either place.
+pub(super) fn move_new_thread(
+    connection: &mut Connection,
+    key: &MoveKey,
+) -> rusqlite::Result<Result<UnsentRevision, MoveRefusal>> {
+    let transaction = connection.transaction()?;
+    let source_place = PlaceColumn(key.source.place.clone());
+    let destination_place = PlaceColumn(key.destination.place.clone());
+    let held: Option<(Option<String>, UnsentRevision, bool)> = transaction
+        .query_row(
+            "SELECT body, revision, needs_placement FROM unsent_text
+             WHERE repository = :repository AND place = :place",
+            named_params! { ":repository": key.repository, ":place": source_place },
+            |row| {
+                Ok((
+                    row.get("body")?,
+                    row.get("revision")?,
+                    row.get("needs_placement")?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((Some(body), held_revision, true)) = held else {
+        return Ok(Err(match held {
+            Some((_, held_revision, _)) if held_revision != key.revision => MoveRefusal::Stale,
+            _ => MoveRefusal::NotStranded,
+        }));
+    };
+    if held_revision != key.revision {
+        return Ok(Err(MoveRefusal::Stale));
+    }
+    let Some(occupied_revision) =
+        destination_revision(&transaction, &key.repository, &destination_place)?
+    else {
+        return Ok(Err(MoveRefusal::Occupied));
+    };
+    let landed = UnsentRevision::new(
+        key.revision
+            .get()
+            .max(occupied_revision.get())
+            .saturating_add(1),
+    );
+    write_moved(
+        &transaction,
+        key,
+        &(source_place, destination_place, landed),
+        &body,
+    )?;
+    transaction.commit()?;
+    Ok(Ok(landed))
+}
+
+/// What `move_new_thread` moves: the Unsent text at `source` in `repository`, still at `revision`, to
+/// `destination` (#420).
+pub(super) struct MoveKey {
+    pub(super) repository: RepositoryName,
+    pub(super) source: UnsentKey,
+    pub(super) destination: UnsentKey,
+    pub(super) revision: UnsentRevision,
+}
+
+/// Reads the existence flag `destination_revision` asked for (#420).
+fn occupied_at(row: &rusqlite::Row<'_>) -> rusqlite::Result<bool> {
+    row.get(0)
+}
+
+/// The revision `place` in `repository` holds, or `None` when the place is occupied by Unsent text or an
+/// uncertain check (#420). A cleared tombstone still reports its revision, so the moved text lands above
+/// it instead of under it.
+fn destination_revision(
+    transaction: &Transaction<'_>,
+    repository: &RepositoryName,
+    place: &PlaceColumn,
+) -> rusqlite::Result<Option<UnsentRevision>> {
+    let mut asked = transaction.prepare(
+        "SELECT EXISTS (
+             SELECT 1 FROM unsent_text
+             WHERE repository = :repository AND place = :place AND body IS NOT NULL
+        ) OR EXISTS (
+             SELECT 1 FROM pending_comment_checks
+             WHERE repository = :repository AND place = :place
+        )",
+    )?;
+    let params = named_params! { ":repository": repository, ":place": place };
+    let occupied: bool = asked.query_row(params, occupied_at)?;
+    if occupied {
+        return Ok(None);
+    }
+    let held: Option<UnsentRevision> = transaction
+        .query_row(
+            "SELECT revision FROM unsent_text WHERE repository = :repository AND place = :place",
+            named_params! { ":repository": repository, ":place": place },
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(Some(held.unwrap_or_else(|| UnsentRevision::new(0))))
+}
+
+/// Writes the moved text at the destination and the cleared tombstone at the source (#420).
+fn write_moved(
+    transaction: &Transaction<'_>,
+    key: &MoveKey,
+    places: &(PlaceColumn, PlaceColumn, UnsentRevision),
+    body: &str,
+) -> rusqlite::Result<()> {
+    let (source_place, destination_place, destination_revision) = places;
+    let written = transaction.execute(
+        "INSERT INTO unsent_text (repository, place, body, revision, not_sent, needs_placement)
+         VALUES (:repository, :place, :body, :revision, 0, 0)
+         ON CONFLICT (repository, place) DO UPDATE SET
+             body = excluded.body,
+             revision = excluded.revision,
+             not_sent = 0,
+             needs_placement = 0
+         WHERE excluded.revision >= unsent_text.revision
+           AND unsent_text.body IS NULL",
+        named_params! {
+            ":repository": key.repository,
+            ":place": destination_place,
+            ":body": body,
+            ":revision": destination_revision,
+        },
+    )?;
+    debug_assert_eq!(written, 1, "the moved text must land at its destination");
+    transaction
+        .execute(
+            "UPDATE unsent_text
+             SET body = NULL, revision = revision + 1, not_sent = 0, needs_placement = 0
+             WHERE repository = :repository AND place = :place AND revision = :revision",
+            named_params! {
+                ":repository": key.repository,
+                ":place": source_place,
+                ":revision": key.revision,
+            },
+        )
+        .map(drop)
+}
+
+/// Marks the Unsent text at `place` in `repository` as waiting for placement (#420), when it still holds
+/// `revision`. A changed line refuses; an uncheckable one doesn't reach here.
+pub(super) fn mark_needs_placement(
+    connection: &Connection,
+    key: &UnsentKey,
+    revision: UnsentRevision,
+) -> rusqlite::Result<()> {
+    let (repository, place) = (&key.repository, &key.place);
+    connection
+        .execute(
+            "UPDATE unsent_text
+             SET needs_placement = 1
+             WHERE repository = :repository AND place = :place AND revision = :revision",
+            named_params! {
+                ":repository": repository,
+                ":place": PlaceColumn(place.clone()),
                 ":revision": revision,
             },
         )
@@ -98,12 +280,19 @@ pub(super) fn read(
 ) -> rusqlite::Result<Option<SavedUnsent>> {
     let place = PlaceColumn(place.clone());
     let params = named_params! { ":repository": repository, ":place": place };
-    let saved: Option<(Option<String>, UnsentRevision, bool)> = connection
+    let saved: Option<(Option<String>, UnsentRevision, bool, bool)> = connection
         .query_row(
-            "SELECT body, revision, not_sent FROM unsent_text
+            "SELECT body, revision, not_sent, needs_placement FROM unsent_text
              WHERE repository = :repository AND place = :place",
             params,
-            |row| Ok((row.get("body")?, row.get("revision")?, row.get("not_sent")?)),
+            |row| {
+                Ok((
+                    row.get("body")?,
+                    row.get("revision")?,
+                    row.get("not_sent")?,
+                    row.get("needs_placement")?,
+                ))
+            },
         )
         .optional()?;
     let pending: Option<(String, UnsentRevision)> = connection
@@ -115,7 +304,7 @@ pub(super) fn read(
         )
         .optional()?;
     if let Some((body, check_revision)) = pending {
-        let revision = saved.map_or(check_revision, |(_, saved_rev, _)| {
+        let revision = saved.map_or(check_revision, |(_, saved_rev, _, _)| {
             saved_rev.max(check_revision)
         });
         return Ok(Some(SavedUnsent {
@@ -123,13 +312,19 @@ pub(super) fn read(
             state: UnsentState::Checking { body },
         }));
     }
-    Ok(saved.map(|(body, revision, not_sent)| SavedUnsent {
-        revision,
-        state: match body {
-            Some(body) => UnsentState::Draft { body, not_sent },
-            None => UnsentState::Empty,
-        },
-    }))
+    Ok(
+        saved.map(|(body, revision, not_sent, needs_placement)| SavedUnsent {
+            revision,
+            state: match body {
+                Some(body) => UnsentState::Draft {
+                    body,
+                    not_sent,
+                    needs_placement,
+                },
+                None => UnsentState::Empty,
+            },
+        }),
+    )
 }
 
 /// Reads the saved Unsent text or active uncertain check for each new review thread target of PR `number`
@@ -295,7 +490,7 @@ pub(super) fn clear_accepted(
     transaction
         .execute(
             "UPDATE unsent_text
-             SET body = NULL, revision = revision + 1, not_sent = 0
+             SET body = NULL, revision = revision + 1, not_sent = 0, needs_placement = 0
              WHERE repository = :repository AND place = :place AND revision = :revision",
             params,
         )
@@ -352,10 +547,20 @@ pub(super) fn save_pending_check(
     if matches!(check.target, PendingWriteTarget::DraftDelete { .. }) {
         return transaction.commit();
     }
+    save_check_text(&transaction, check, &place)?;
+    transaction.commit()
+}
+
+/// Keeps the check's text as the place's Unsent text, at the newest revision (#394, #420).
+fn save_check_text(
+    transaction: &Transaction<'_>,
+    check: &PendingCommentCheck,
+    place: &PlaceColumn,
+) -> rusqlite::Result<()> {
     transaction
         .execute(
-            "INSERT INTO unsent_text (repository, place, body, revision, not_sent)
-             VALUES (:repository, :place, :body, :revision, 0)
+            "INSERT INTO unsent_text (repository, place, body, revision, not_sent, needs_placement)
+             VALUES (:repository, :place, :body, :revision, 0, 0)
              ON CONFLICT (repository, place) DO UPDATE SET
                  body = CASE
                      WHEN excluded.revision > unsent_text.revision THEN excluded.body
@@ -365,6 +570,10 @@ pub(super) fn save_pending_check(
                  not_sent = CASE
                      WHEN excluded.revision >= unsent_text.revision THEN 0
                      ELSE unsent_text.not_sent
+                 END,
+                 needs_placement = CASE
+                     WHEN excluded.revision > unsent_text.revision THEN 0
+                     ELSE unsent_text.needs_placement
                  END",
             named_params! {
                 ":repository": check.key.repository,
@@ -373,8 +582,7 @@ pub(super) fn save_pending_check(
                 ":revision": check.revision,
             },
         )
-        .map(drop)?;
-    transaction.commit()
+        .map(drop)
 }
 
 /// Clears a Sending record after a known refusal while keeping the Unsent text intact (#397).

@@ -150,11 +150,15 @@ export class DetailState<
 
   /** Whether a posted comment edit of this item holds Unsent text (#1327). */
   get hasPostedEditText(): boolean {
-    const keys = new Set([
-      ...(this.view?.unsent_posted_edits ?? []).map((entry) => entry.comment),
-      ...this.#postedEdits.keys(),
-    ]);
-    return [...keys].some((comment) => hasText(this.#postedAt(comment)));
+    const edited: { comment: string }[] = [
+      ...(this.view?.unsent_posted_edits ?? []),
+      ...this.#postedEdits.values(),
+    ];
+    return edited.some(
+      (entry, at) =>
+        edited.findIndex((one) => one.comment === entry.comment) === at &&
+        hasText(this.#postedAt(entry.comment)),
+    );
   }
 
   /** Keeps what it holds, and stops asking the core until `show`, which stops reading it from GitHub. */

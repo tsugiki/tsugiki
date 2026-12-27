@@ -163,7 +163,7 @@ export const ALLOWED: readonly Allowed[] = [
   },
   {
     files: ["crates/core/src/session/tests/draft.rs", "crates/core/src/session/tests/posted.rs"],
-    tokens: [66, 68, 71, 79, 91, 109, 137, 166],
+    tokens: [66, 67, 68, 71, 79, 80, 91, 97, 109, 137, 166],
     why: "A posted or submitted edit and a draft edit each seed the comment, send once, and check the saved write, its requests and the read-back the same way (#1327, #417); each unknown outcome reads back by node ID and each refusal keeps its text the same way.",
   },
   {
@@ -180,9 +180,34 @@ export const ALLOWED: readonly Allowed[] = [
     why: "Each test file builds a thread whose first comment says “Why?”; the new posted field pushed both literals over the threshold (#1327).",
   },
   {
+    files: ["crates/core/src/session/tests/posted.rs", "crates/core/src/session/tests/review_thread.rs"],
+    tokens: [65],
+    why: "Each test installs a store refusal over seeded facts, starts a write session, sends once, and checks the kept Checking text and the requests (#1327).",
+  },
+  {
     files: ["ui/src/lib/ui/PostedCommentComposer.svelte", "ui/src/lib/ui/ReviewComposer.svelte"],
     tokens: [59],
     why: "Each composer wires Ctrl+Enter to its own send and Escape to its own cancel; the two sends differ (#1327, #417).",
+  },
+  {
+    files: ["ui/src/lib/state/pr-view.svelte.test.ts", "ui/src/lib/ui/PrDetail.test.ts"],
+    tokens: [58],
+    why: "Each test builds a thread whose opening comment says “Old text”; the new posted field pushed the state test's literal over the threshold (#1327).",
+  },
+  {
+    files: ["ui/src/lib/ui/Conversation.test.ts", "ui/src/lib/ui/IssueDetail.test.ts"],
+    tokens: [54],
+    why: "Each test opens Edit on the viewer's own posted comment and types a new body; each checks its own number and mock (#1327).",
+  },
+  {
+    files: ["ui/src/lib/ui/Conversation.test.ts", "ui/src/lib/ui/PrDetail.test.ts"],
+    tokens: [62, 64, 70, 77],
+    why: "Each test opens Edit on the viewer's own submitted comment and types a new body; each checks its own mock (#1327).",
+  },
+  {
+    files: ["ui/src/lib/ui/IssueDetail.test.ts", "ui/src/lib/ui/PrDetail.test.ts"],
+    tokens: [90],
+    why: "Each test opens Edit on the viewer's own posted comment and types a new body; each checks its own number and mock (#1327).",
   },
 ];
 

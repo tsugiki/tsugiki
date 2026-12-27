@@ -11,7 +11,7 @@ use crate::facts::pull_requests::NodeId;
 use crate::facts::unsent::{
     PendingCommentCheck, PendingWriteTarget, PostedId, UnsentKey, UnsentPlace, UnsentState,
 };
-use crate::github::testing::written_comment;
+use crate::github::testing::{erring, written_comment};
 use crate::github::{Reply, Unreachable};
 /// The change Issue #7's write announced.
 fn expect_posted_change(changes: &Receiver<crate::status::Change>) {
@@ -767,6 +767,592 @@ fn a_stored_submitted_edit_check_reads_back_and_never_sends_the_mutation_again()
         "the recovery reads the comment back and sends no mutation"
     );
     session.stop(PLENTY);
+}
+
+#[test]
+fn a_submitted_edit_refuses_before_transport_when_the_cached_comment_is_only_pending() {
+    let (folders, _folder) = seeded_pr_named(
+        "submitted-pending",
+        vec![],
+        vec![{
+            let mut line = thread_line("PRRT_pending", Submission::Pending);
+            line.comments[0].posted = Some(PostedId::new(SUBMITTED));
+            line.comments[0].body = ORIGINAL.to_owned();
+            line
+        }],
+        Some("PRR_1"),
+    );
+    let (session, _changes, asked) = write_session(folders, vec![signed_in()]);
+
+    let problem =
+        send_submitted_edit(&session, SUBMITTED, ORIGINAL, EDITED, 1, hours_ago(2)).unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::Conflict);
+    assert_eq!(
+        problem.message,
+        "This comment is no longer submitted. Reopen the PR to see its state."
+    );
+    assert_eq!(asked_operations(&asked), ["Viewer"]);
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_submitted_edit_answer_that_confirms_nothing_reads_the_comment_back() {
+    let (folders, _folder) = seeded_submitted("submitted-unconfirmed");
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    submitted_text(&folders, SUBMITTED, EDITED, 1);
+    let (session, changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            updated_submitted_answer("PRRC_other", EDITED),
+            read_back_submitted_answer(SUBMITTED, EDITED),
+        ],
+    );
+
+    send_submitted_edit(&session, SUBMITTED, ORIGINAL, EDITED, 1, sent_at).unwrap();
+
+    expect_written_change(&changes);
+    let read = session
+        .reader()
+        .pull_request_content(&gcmon(), 8)
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.reviews[0].threads[0].comments[0].body, EDITED);
+    assert_eq!(
+        asked_operations(&asked),
+        [
+            "Viewer",
+            "UpdatePullRequestReviewComment",
+            "ReadBackSubmittedComment"
+        ],
+        "one mutation, then the read-back"
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_posted_edit_the_store_cannot_save_reports_unknown_and_keeps_its_checking_text() {
+    let (folders, _folder) = seeded_posted("posted-save-failed");
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    posted_text(&folders, POSTED, EDITED, 1);
+    let store = Store::open(&folders.database()).unwrap();
+    crate::store::testing::refuse_comment_updates(&store);
+    store.close();
+    let (session, changes, asked) = write_session(
+        folders,
+        vec![signed_in(), updated_issue_answer(POSTED, EDITED)],
+    );
+    let place = posted_place(POSTED);
+
+    let problem = send_posted_edit(&session, POSTED, ORIGINAL, EDITED, 1, sent_at).unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
+    assert_eq!(
+        problem.message,
+        "GitHub accepted the edit, but Tsugiki couldn't save it. Tsugiki can't write to its database"
+    );
+    let saved = saved_text(&session, &place).unwrap();
+    assert_eq!(
+        (saved.revision, saved.state),
+        (
+            UnsentRevision::new(1),
+            UnsentState::Checking {
+                body: EDITED.to_owned()
+            }
+        )
+    );
+    assert!(changes.try_recv().is_err());
+    assert_eq!(asked_operations(&asked), ["Viewer", "UpdateIssueComment"]);
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_submitted_edit_the_store_cannot_save_reports_unknown_and_keeps_its_checking_text() {
+    let (folders, _folder) = seeded_submitted("submitted-save-failed");
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    submitted_text(&folders, SUBMITTED, EDITED, 1);
+    let store = Store::open(&folders.database()).unwrap();
+    crate::store::testing::refuse_review_writes(&store);
+    store.close();
+    let (session, changes, asked) = write_session(
+        folders,
+        vec![signed_in(), updated_submitted_answer(SUBMITTED, EDITED)],
+    );
+    let place = submitted_place(SUBMITTED);
+
+    let problem =
+        send_submitted_edit(&session, SUBMITTED, ORIGINAL, EDITED, 1, sent_at).unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
+    assert!(problem.message.starts_with("GitHub accepted"));
+    let saved = saved_text(&session, &place).unwrap();
+    assert_eq!(
+        (saved.revision, saved.state),
+        (
+            UnsentRevision::new(1),
+            UnsentState::Checking {
+                body: EDITED.to_owned()
+            }
+        )
+    );
+    assert!(changes.try_recv().is_err());
+    assert_eq!(
+        asked_operations(&asked),
+        ["Viewer", "UpdatePullRequestReviewComment"]
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_posted_edit_read_back_that_answers_for_another_comment_keeps_the_check() {
+    let (folders, _folder) = seeded_posted("posted-readback-final");
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    posted_text(&folders, POSTED, EDITED, 1);
+    let (session, _changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            Err(Unreachable::WriteOutcomeUnknown),
+            read_back_issue_answer("IC_other", EDITED),
+        ],
+    );
+    let place = posted_place(POSTED);
+
+    let problem = send_posted_edit(&session, POSTED, ORIGINAL, EDITED, 1, sent_at).unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::QueryRefused);
+    assert_eq!(problem.message, "GitHub returned another comment.");
+    assert_eq!(
+        saved_text(&session, &place).unwrap().state,
+        UnsentState::Checking {
+            body: EDITED.to_owned()
+        }
+    );
+    assert_eq!(
+        asked_operations(&asked),
+        ["Viewer", "UpdateIssueComment", "ReadBackIssueComment"]
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_posted_edit_read_back_that_fails_transiently_keeps_the_check() {
+    let (folders, _folder) = seeded_posted("posted-readback-transient");
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    posted_text(&folders, POSTED, EDITED, 1);
+    let place = posted_place(POSTED);
+    let RefusedReadBackWrite {
+        session,
+        asked,
+        waiting,
+        changes: _changes,
+        send,
+    } = refused_read_back_write(folders, move |fetching, checking| {
+        fetching.edit_posted_comment(
+            (gcmon(), 7),
+            (
+                PostedId::new(POSTED),
+                ORIGINAL.to_owned(),
+                EDITED.to_owned(),
+                UnsentRevision::new(1),
+                sent_at,
+            ),
+            Some(Box::new(move || checking.send(()).unwrap())),
+        )
+    });
+    waiting
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+
+    let mut operations = Vec::new();
+    while !operations
+        .iter()
+        .any(|operation: &String| operation == "ReadBackIssueComment")
+    {
+        let (operation, _) = asked
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        operations.push(operation);
+    }
+    assert_eq!(
+        operations,
+        ["Viewer", "UpdateIssueComment", "ReadBackIssueComment"]
+    );
+    assert_eq!(
+        saved_text(&session, &place).unwrap().state,
+        UnsentState::Checking {
+            body: EDITED.to_owned(),
+        }
+    );
+    session.stop(PLENTY);
+    let problem = send.join().unwrap().unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
+}
+
+#[test]
+fn a_submitted_edit_read_back_that_answers_for_another_comment_keeps_the_check() {
+    let (folders, _folder) = seeded_submitted("submitted-readback-final");
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    submitted_text(&folders, SUBMITTED, EDITED, 1);
+    let (session, _changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            Err(Unreachable::WriteOutcomeUnknown),
+            read_back_submitted_answer("PRRC_other", EDITED),
+        ],
+    );
+    let place = submitted_place(SUBMITTED);
+
+    let problem =
+        send_submitted_edit(&session, SUBMITTED, ORIGINAL, EDITED, 1, sent_at).unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::QueryRefused);
+    assert_eq!(problem.message, "GitHub returned another review comment.");
+    assert_eq!(
+        saved_text(&session, &place).unwrap().state,
+        UnsentState::Checking {
+            body: EDITED.to_owned()
+        }
+    );
+    assert_eq!(
+        asked_operations(&asked),
+        [
+            "Viewer",
+            "UpdatePullRequestReviewComment",
+            "ReadBackSubmittedComment"
+        ]
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_submitted_edit_read_back_that_fails_transiently_keeps_the_check() {
+    let (folders, _folder) = seeded_submitted("submitted-readback-transient");
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    submitted_text(&folders, SUBMITTED, EDITED, 1);
+    let place = submitted_place(SUBMITTED);
+    let RefusedReadBackWrite {
+        session,
+        asked,
+        waiting,
+        changes: _changes,
+        send,
+    } = refused_read_back_write(folders, move |fetching, checking| {
+        fetching.edit_submitted_comment(
+            (gcmon(), 8),
+            (
+                PostedId::new(SUBMITTED),
+                ORIGINAL.to_owned(),
+                EDITED.to_owned(),
+                UnsentRevision::new(1),
+                sent_at,
+            ),
+            Some(Box::new(move || checking.send(()).unwrap())),
+        )
+    });
+    waiting
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+
+    let mut operations = Vec::new();
+    while !operations
+        .iter()
+        .any(|operation: &String| operation == "ReadBackSubmittedComment")
+    {
+        let (operation, _) = asked
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        operations.push(operation);
+    }
+    assert_eq!(
+        operations,
+        [
+            "Viewer",
+            "UpdatePullRequestReviewComment",
+            "ReadBackSubmittedComment"
+        ]
+    );
+    assert_eq!(
+        saved_text(&session, &place).unwrap().state,
+        UnsentState::Checking {
+            body: EDITED.to_owned(),
+        }
+    );
+    session.stop(PLENTY);
+    let problem = send.join().unwrap().unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
+}
+
+#[test]
+fn a_posted_edit_read_back_the_store_cannot_save_keeps_the_checking_text() {
+    let (folders, _folder) = seeded_posted("posted-readback-save-failed");
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    posted_text(&folders, POSTED, EDITED, 1);
+    let store = Store::open(&folders.database()).unwrap();
+    crate::store::testing::refuse_comment_updates(&store);
+    store.close();
+    let (session, _changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            Err(Unreachable::WriteOutcomeUnknown),
+            read_back_issue_answer(POSTED, EDITED),
+        ],
+    );
+    let place = posted_place(POSTED);
+
+    let problem = send_posted_edit(&session, POSTED, ORIGINAL, EDITED, 1, sent_at).unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
+    assert!(
+        problem.message.starts_with("GitHub accepted the edit"),
+        "{}",
+        problem.message
+    );
+    assert_eq!(
+        saved_text(&session, &place).unwrap().state,
+        UnsentState::Checking {
+            body: EDITED.to_owned()
+        }
+    );
+    assert_eq!(
+        asked_operations(&asked),
+        ["Viewer", "UpdateIssueComment", "ReadBackIssueComment"]
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_not_found_posted_edit_reads_the_item_again_and_keeps_the_unsent_text() {
+    let (folders, _folder) = seeded_posted("posted-not-found");
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    posted_text(&folders, POSTED, EDITED, 1);
+    let gone = || {
+        erring(
+            json!({ "updateIssueComment": { "issueComment": Value::Null } }),
+            ("NOT_FOUND", "Could not find issueComment"),
+            json!(["updateIssueComment", "issueComment"]),
+        )
+    };
+    let (session, changes, asked) =
+        write_session(folders, vec![signed_in(), gone(), issue_content_reply()]);
+    let place = posted_place(POSTED);
+
+    let problem = send_posted_edit(&session, POSTED, ORIGINAL, EDITED, 1, sent_at).unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::NotFound);
+    assert_eq!(
+        problem.message,
+        "This comment is no longer in the Conversation. Your edit was not saved."
+    );
+    expect_posted_change(&changes);
+    let saved = saved_text(&session, &place).unwrap();
+    assert_eq!(
+        (saved.revision, saved.state),
+        (
+            UnsentRevision::new(1),
+            UnsentState::Draft {
+                body: EDITED.to_owned(),
+                not_sent: false,
+                needs_placement: false,
+            }
+        ),
+        "the edit stays editable"
+    );
+    let operations = asked_operations(&asked);
+    assert_eq!(
+        operations,
+        ["Viewer", "UpdateIssueComment", "FetchIssueContent"],
+        "the item is read again"
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_not_found_submitted_edit_reads_the_pr_again_and_keeps_the_unsent_text() {
+    let (folders, _folder) = seeded_submitted("submitted-not-found");
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    submitted_text(&folders, SUBMITTED, EDITED, 1);
+    let gone = || {
+        erring(
+            json!({ "updatePullRequestReviewComment": { "pullRequestReviewComment": Value::Null } }),
+            ("NOT_FOUND", "Could not find pullRequestReviewComment"),
+            json!(["updatePullRequestReviewComment", "pullRequestReviewComment"]),
+        )
+    };
+    let (session, changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            gone(),
+            pull_request_answer(pr_content(&json!({})), RATE_LIMIT),
+        ],
+    );
+    let place = submitted_place(SUBMITTED);
+
+    let problem =
+        send_submitted_edit(&session, SUBMITTED, ORIGINAL, EDITED, 1, sent_at).unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::NotFound);
+    assert_eq!(
+        problem.message,
+        "This comment is no longer in the PR. Your edit was not saved."
+    );
+    expect_written_change(&changes);
+    let saved = saved_text(&session, &place).unwrap();
+    assert_eq!(
+        (saved.revision, saved.state),
+        (
+            UnsentRevision::new(1),
+            UnsentState::Draft {
+                body: EDITED.to_owned(),
+                not_sent: false,
+                needs_placement: false,
+            }
+        ),
+        "the edit stays editable"
+    );
+    let operations = asked_operations(&asked);
+    assert_eq!(
+        operations,
+        [
+            "Viewer",
+            "UpdatePullRequestReviewComment",
+            "FetchPullRequestContent"
+        ],
+        "the PR is read again"
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_refused_posted_edit_keeps_the_unsent_text_editable() {
+    let (folders, _folder) = seeded_posted("posted-refused");
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    posted_text(&folders, POSTED, EDITED, 1);
+    let (session, _changes, asked) =
+        write_session(folders, vec![signed_in(), replied(403, "Forbidden")]);
+    let place = posted_place(POSTED);
+
+    let problem = send_posted_edit(&session, POSTED, ORIGINAL, EDITED, 1, sent_at).unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::WriteRefused);
+    let saved = saved_text(&session, &place).unwrap();
+    assert_eq!(
+        (saved.revision, saved.state),
+        (
+            UnsentRevision::new(1),
+            UnsentState::Draft {
+                body: EDITED.to_owned(),
+                not_sent: false,
+                needs_placement: false,
+            }
+        ),
+        "the edit stays editable"
+    );
+    assert_eq!(asked_operations(&asked), ["Viewer", "UpdateIssueComment"]);
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_refused_submitted_edit_keeps_the_unsent_text_editable() {
+    let (folders, _folder) = seeded_submitted("submitted-refused");
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    submitted_text(&folders, SUBMITTED, EDITED, 1);
+    let (session, _changes, asked) =
+        write_session(folders, vec![signed_in(), replied(403, "Forbidden")]);
+    let place = submitted_place(SUBMITTED);
+
+    let problem =
+        send_submitted_edit(&session, SUBMITTED, ORIGINAL, EDITED, 1, sent_at).unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::WriteRefused);
+    let saved = saved_text(&session, &place).unwrap();
+    assert_eq!(
+        (saved.revision, saved.state),
+        (
+            UnsentRevision::new(1),
+            UnsentState::Draft {
+                body: EDITED.to_owned(),
+                not_sent: false,
+                needs_placement: false,
+            }
+        ),
+        "the edit stays editable"
+    );
+    assert_eq!(
+        asked_operations(&asked),
+        ["Viewer", "UpdatePullRequestReviewComment"]
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_second_posted_edit_of_one_comment_while_its_check_is_stalled_is_unknown() {
+    let (folders, _folder) = seeded_posted("posted-stalled-duplicate");
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    posted_text(&folders, POSTED, EDITED, 1);
+    let stalled = stalled_write(folders, move |fetching, checking| {
+        fetching.edit_posted_comment(
+            (gcmon(), 7),
+            (
+                PostedId::new(POSTED),
+                ORIGINAL.to_owned(),
+                EDITED.to_owned(),
+                UnsentRevision::new(1),
+                sent_at,
+            ),
+            Some(Box::new(move || checking.send(()).unwrap())),
+        )
+    });
+
+    stalled
+        .waiting
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+    assert!(!stalled.send.is_finished());
+    let duplicate = send_posted_edit(&stalled.session, POSTED, ORIGINAL, EDITED, 1, sent_at);
+    assert_eq!(duplicate.unwrap_err().kind, ErrorKind::WriteOutcomeUnknown);
+    stalled.session.stop(PLENTY);
+    assert_eq!(
+        stalled.send.join().unwrap().unwrap_err().kind,
+        ErrorKind::WriteOutcomeUnknown
+    );
+}
+
+#[test]
+fn a_second_submitted_edit_of_one_comment_while_its_check_is_stalled_is_unknown() {
+    let (folders, _folder) = seeded_submitted("submitted-stalled-duplicate");
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    submitted_text(&folders, SUBMITTED, EDITED, 1);
+    let stalled = stalled_write(folders, move |fetching, checking| {
+        fetching.edit_submitted_comment(
+            (gcmon(), 8),
+            (
+                PostedId::new(SUBMITTED),
+                ORIGINAL.to_owned(),
+                EDITED.to_owned(),
+                UnsentRevision::new(1),
+                sent_at,
+            ),
+            Some(Box::new(move || checking.send(()).unwrap())),
+        )
+    });
+
+    stalled
+        .waiting
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+    assert!(!stalled.send.is_finished());
+    let duplicate = send_submitted_edit(&stalled.session, SUBMITTED, ORIGINAL, EDITED, 1, sent_at);
+    assert_eq!(duplicate.unwrap_err().kind, ErrorKind::WriteOutcomeUnknown);
+    stalled.session.stop(PLENTY);
+    assert_eq!(
+        stalled.send.join().unwrap().unwrap_err().kind,
+        ErrorKind::WriteOutcomeUnknown
+    );
 }
 
 #[test]

@@ -456,6 +456,21 @@ fn place_submitted_review(
     content.reviews.sort_by_key(|review| review.submitted_at);
 }
 
+/// Folds an accepted edit of `thread`'s opening comment into the thread's opening, when the edited
+/// comment at `position` is that opening (#1327, #417).
+fn fold_opening(thread: &mut ThreadLine, position: usize, comment: &ThreadComment) {
+    if position != 0 {
+        return;
+    }
+    thread.opening = match comment.comment.hidden {
+        Some(reason) => Opening::Hidden { reason },
+        None => Opening::Words {
+            words: comment.words.clone(),
+        },
+    };
+    thread.opening_comment = Some(comment.clone());
+}
+
 /// Applies GitHub's accepted reply `comment` to `thread`, replacing the cached comment with its GitHub
 /// identity or keeping the first 100 cached comments and counting a submitted reply once.
 fn apply_reply(thread: &mut ThreadLine, comment: &ThreadComment) {
@@ -835,15 +850,7 @@ pub(super) fn save_accepted_review(
                         return false;
                     };
                     *kept = comment.clone();
-                    if position == 0 {
-                        thread.opening = match comment.comment.hidden {
-                            Some(reason) => Opening::Hidden { reason },
-                            None => Opening::Words {
-                                words: comment.words.clone(),
-                            },
-                        };
-                        thread.opening_comment = Some(comment.clone());
-                    }
+                    fold_opening(thread, position, comment);
                     true
                 });
             if !found {
@@ -870,15 +877,7 @@ pub(super) fn save_accepted_review(
                         return false;
                     };
                     *kept = comment.clone();
-                    if position == 0 {
-                        thread.opening = match comment.comment.hidden {
-                            Some(reason) => Opening::Hidden { reason },
-                            None => Opening::Words {
-                                words: comment.words.clone(),
-                            },
-                        };
-                        thread.opening_comment = Some(comment.clone());
-                    }
+                    fold_opening(thread, position, comment);
                     true
                 });
             if !found {

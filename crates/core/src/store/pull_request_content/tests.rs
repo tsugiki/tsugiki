@@ -1517,6 +1517,150 @@ fn an_accepted_submitted_edit_folds_the_comment_in_place_and_clears_its_revision
 }
 
 #[test]
+fn an_accepted_submitted_edit_that_github_hid_folds_the_opening_comment() {
+    use crate::facts::issue_content::HiddenReason;
+
+    let db = OpenStore::new("accepted-submitted-edit-hidden");
+    let mut opening = returned_comment(91, Submission::Submitted, "Old text");
+    opening.posted = Some(crate::facts::unsent::PostedId::new("PRRC_91"));
+    let mut seeded = thread("T1", Resolution::Open, ThreadPermissions::default());
+    seeded.comments = vec![opening.clone()];
+    seeded.opening = Opening::Words {
+        words: "Old text".to_owned(),
+    };
+    seeded.opening_comment = Some(opening);
+    let content = with_threads(vec![seeded], vec![]);
+    db.store
+        .save_pull_request_content(&cpython(), 1, (content, at_second(0)))
+        .unwrap();
+    let place = UnsentPlace::SubmittedEdit {
+        comment: crate::facts::unsent::PostedId::new("PRRC_91"),
+    };
+
+    let mut edited = returned_comment(91, Submission::Submitted, "New text");
+    edited.posted = Some(crate::facts::unsent::PostedId::new("PRRC_91"));
+    edited.comment.hidden = Some(HiddenReason::Spam);
+    db.store
+        .save_accepted_review_write(
+            (&cpython(), 1),
+            AcceptedReviewWrite::SubmittedEdit { comment: edited },
+            (&place, rev(1), at_second(60)),
+        )
+        .map(|_| ())
+        .unwrap();
+
+    let read = db
+        .reader
+        .pull_request_content(&cpython(), 1)
+        .unwrap()
+        .unwrap();
+    let kept = &read.reviews[0].threads[0];
+    assert_eq!(kept.comments[0].body, "New text");
+    assert_eq!(
+        kept.opening,
+        Opening::Hidden {
+            reason: HiddenReason::Spam
+        }
+    );
+    assert_eq!(
+        kept.opening_comment.as_ref().map(|comment| &comment.body),
+        Some(&"New text".to_owned())
+    );
+    db.close();
+}
+
+#[test]
+fn an_accepted_submitted_edit_of_a_reply_leaves_the_thread_opening_alone() {
+    let db = OpenStore::new("accepted-submitted-edit-reply");
+    let mut opening = returned_comment(91, Submission::Submitted, "Old text");
+    opening.posted = Some(crate::facts::unsent::PostedId::new("PRRC_91"));
+    let mut reply = returned_comment(92, Submission::Submitted, "Old reply");
+    reply.posted = Some(crate::facts::unsent::PostedId::new("PRRC_92"));
+    let mut seeded = thread("T1", Resolution::Open, ThreadPermissions::default());
+    seeded.comments = vec![opening.clone(), reply];
+    seeded.opening = Opening::Words {
+        words: "Old text".to_owned(),
+    };
+    seeded.opening_comment = Some(opening);
+    let content = with_threads(vec![seeded], vec![]);
+    db.store
+        .save_pull_request_content(&cpython(), 1, (content, at_second(0)))
+        .unwrap();
+
+    let mut edited = returned_comment(92, Submission::Submitted, "New reply");
+    edited.posted = Some(crate::facts::unsent::PostedId::new("PRRC_92"));
+    let place = UnsentPlace::SubmittedEdit {
+        comment: crate::facts::unsent::PostedId::new("PRRC_92"),
+    };
+    db.store
+        .save_accepted_review_write(
+            (&cpython(), 1),
+            AcceptedReviewWrite::SubmittedEdit { comment: edited },
+            (&place, rev(1), at_second(60)),
+        )
+        .map(|_| ())
+        .unwrap();
+
+    let read = db
+        .reader
+        .pull_request_content(&cpython(), 1)
+        .unwrap()
+        .unwrap();
+    let kept = &read.reviews[0].threads[0];
+    assert_eq!(kept.comments[1].body, "New reply");
+    assert_eq!(
+        kept.opening,
+        Opening::Words {
+            words: "Old text".to_owned()
+        }
+    );
+    assert_eq!(
+        kept.opening_comment.as_ref().map(|comment| &comment.body),
+        Some(&"Old text".to_owned())
+    );
+    db.close();
+}
+
+#[test]
+fn a_reply_to_a_thread_with_no_comments_yet_becomes_its_opening_comment() {
+    let db = OpenStore::new("accepted-reply-empty-thread");
+    let mut empty = thread("T1", Resolution::Open, ThreadPermissions::default());
+    empty.comments = vec![];
+    empty.opening_comment = None;
+    let content = with_threads(vec![empty], vec![]);
+    db.store
+        .save_pull_request_content(&cpython(), 1, (content, at_second(0)))
+        .unwrap();
+    let place = UnsentPlace::Reply {
+        number: 1,
+        thread: ThreadId::new("T1"),
+    };
+
+    db.store
+        .save_accepted_review_write(
+            (&cpython(), 1),
+            accepted_reply("T1", 94, Submission::Submitted, ReviewState::Commented),
+            (&place, rev(1), at_second(60)),
+        )
+        .map(|_| ())
+        .unwrap();
+
+    let read = db
+        .reader
+        .pull_request_content(&cpython(), 1)
+        .unwrap()
+        .unwrap();
+    let kept = &read.reviews[0].threads[0];
+    assert_eq!(kept.comments.len(), 1);
+    assert_eq!(kept.comments[0].body, "Thanks");
+    assert_eq!(
+        kept.opening_comment.as_ref().map(|comment| &comment.body),
+        Some(&"Thanks".to_owned())
+    );
+    db.close();
+}
+
+#[test]
 fn a_pending_reply_to_a_pending_thread_keeps_it_in_the_pending_review() {
     let db = OpenStore::new("accepted-pending-reply-to-pending");
     let mut content = with_reviews(vec![]);

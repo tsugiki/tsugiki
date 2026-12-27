@@ -486,15 +486,12 @@ pub(super) fn read_posted_edits(
              WHERE c.repository = :repository AND c.number = :number
                AND c.node_id = json_extract(u.place, '$.comment')",
         },
-        |place| match place {
-            UnsentPlace::PostedEdit { comment } => Some(comment.clone()),
-            UnsentPlace::Conversation { .. }
-            | UnsentPlace::Reply { .. }
-            | UnsentPlace::NewThread { .. }
-            | UnsentPlace::DraftEdit { .. }
-            | UnsentPlace::SubmittedEdit { .. }
-            | UnsentPlace::DraftDelete { .. }
-            | UnsentPlace::SubmitSummary { .. } => None,
+        |place, comments| {
+            if let UnsentPlace::PostedEdit { comment } = place
+                && !comments.contains(comment)
+            {
+                comments.push(comment.clone());
+            }
         },
         |comment| UnsentPlace::PostedEdit { comment },
     )
@@ -517,15 +514,12 @@ pub(super) fn read_submitted_edits(
              WHERE c.repository = :repository AND c.number = :number
                AND c.posted_id = json_extract(u.place, '$.comment')",
         },
-        |place| match place {
-            UnsentPlace::SubmittedEdit { comment } => Some(comment.clone()),
-            UnsentPlace::Conversation { .. }
-            | UnsentPlace::Reply { .. }
-            | UnsentPlace::NewThread { .. }
-            | UnsentPlace::DraftEdit { .. }
-            | UnsentPlace::PostedEdit { .. }
-            | UnsentPlace::DraftDelete { .. }
-            | UnsentPlace::SubmitSummary { .. } => None,
+        |place, comments| {
+            if let UnsentPlace::SubmittedEdit { comment } = place
+                && !comments.contains(comment)
+            {
+                comments.push(comment.clone());
+            }
         },
         |comment| UnsentPlace::SubmittedEdit { comment },
     )
@@ -544,7 +538,7 @@ struct PostedKind<'kind> {
 /// The saved entries for one posted-edit place kind.
 fn read_posted_kind(
     asked: PostedKind<'_>,
-    of_place: impl Fn(&UnsentPlace) -> Option<PostedId>,
+    collect: impl Fn(&UnsentPlace, &mut Vec<PostedId>),
     place_of: impl Fn(PostedId) -> UnsentPlace,
 ) -> rusqlite::Result<Vec<SavedPostedUnsent>> {
     let PostedKind {
@@ -570,11 +564,7 @@ fn read_posted_kind(
         let rows = statement.query_map(asked, place_in)?;
         for row in rows {
             let PlaceColumn(place) = row?;
-            if let Some(comment) = of_place(&place)
-                && !comments.contains(&comment)
-            {
-                comments.push(comment);
-            }
+            collect(&place, &mut comments);
         }
     }
     let mut saved = Vec::new();

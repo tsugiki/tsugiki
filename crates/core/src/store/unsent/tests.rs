@@ -8,8 +8,9 @@ use crate::facts::pull_request_content::{
 };
 use crate::facts::pull_requests::{NodeId, ReviewState};
 use crate::facts::unsent::{
-    DraftId, PendingCommentCheck, PendingWriteTarget, SavedDraftUnsent, SavedThreadUnsent,
-    SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision, UnsentState,
+    DraftId, PendingCommentCheck, PendingWriteTarget, PostedId, SavedDraftUnsent,
+    SavedPostedUnsent, SavedThreadUnsent, SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision,
+    UnsentState,
 };
 use crate::login::Login;
 use crate::repository::RepositoryName;
@@ -481,6 +482,240 @@ fn draft_edits_list_each_edited_draft_of_one_pr_with_its_state() {
     );
     assert_eq!(
         db.reader.draft_edit_unsent(&cpython(), 43).unwrap().len(),
+        0
+    );
+    db.close();
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
+#[test]
+fn posted_and_submitted_edits_list_each_kept_comment_of_one_item_with_its_state() {
+    use crate::facts::issue_content::IssueContent;
+    use crate::facts::pull_request_content::{PullRequestContent, Review};
+
+    let db = OpenStore::new("unsent-posted-edits");
+    let at = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
+    let posted_comment = |id: u64, node: &str, body: &str| IssueComment {
+        id: Some(CommentId::new(id)),
+        comment: Comment {
+            author: Some(Login::new("octocat")),
+            created_at: at,
+            body_html: format!("<p>{body}</p>"),
+            hidden: None,
+        },
+        body: body.to_owned(),
+        node: Some(PostedId::new(node)),
+    };
+    db.store
+        .save_issue_content(
+            &cpython(),
+            7,
+            IssueContent {
+                id: Some(NodeId::new("I_7".to_owned())),
+                body_html: "<p>Issue</p>".to_owned(),
+                comments: vec![
+                    posted_comment(1, "IC_1", "First"),
+                    posted_comment(2, "IC_2", "Second"),
+                ],
+                earlier_comments: 0,
+                events: vec![],
+                earlier_events: 0,
+                opened_at: None,
+            },
+        )
+        .unwrap();
+    let submitted = |id: u64, posted: &str, body: &str| ThreadComment {
+        id: Some(crate::facts::pull_request_content::ThreadCommentId::new(id)),
+        comment: Comment {
+            author: Some(Login::new("octocat")),
+            created_at: at,
+            body_html: format!("<p>{body}</p>"),
+            hidden: None,
+        },
+        submission: Submission::Submitted,
+        body: body.to_owned(),
+        draft: None,
+        posted: Some(PostedId::new(posted)),
+        words: body.to_owned(),
+    };
+    let thread = |id: &str, comments: Vec<ThreadComment>| ThreadLine {
+        id: ThreadId::new(id),
+        path: "Lib/ast.py".to_owned(),
+        opening: Opening::Words {
+            words: "Note".to_owned(),
+        },
+        opening_comment: comments.first().cloned(),
+        replies: 0,
+        resolution: Resolution::Open,
+        anchor: Anchor::Current,
+        action: None,
+        permissions: ThreadPermissions::default(),
+        subject: Subject::File,
+        comments,
+        hunk: None,
+        line_check: None,
+    };
+    db.store
+        .save_pull_request_content(
+            &cpython(),
+            8,
+            (
+                PullRequestContent {
+                    conversation: IssueContent {
+                        id: Some(NodeId::new("PR_8".to_owned())),
+                        body_html: String::new(),
+                        comments: vec![],
+                        earlier_comments: 0,
+                        events: vec![],
+                        earlier_events: 0,
+                        opened_at: None,
+                    },
+                    reviews: vec![Review {
+                        id: None,
+                        author: Some(Login::new("some-reviewer")),
+                        state: ReviewState::Commented,
+                        commit: None,
+                        submitted_at: at,
+                        body_html: String::new(),
+                        hidden: None,
+                        threads: vec![thread(
+                            "T1",
+                            vec![
+                                submitted(91, "PRRC_91", "First"),
+                                submitted(92, "PRRC_92", "Second"),
+                            ],
+                        )],
+                    }],
+                    earlier_reviews: 0,
+                    head: None,
+                    pending: vec![],
+                    pending_review_id: None,
+                },
+                at,
+            ),
+        )
+        .unwrap();
+    let posted_key = |comment: &str| UnsentKey {
+        repository: cpython(),
+        place: UnsentPlace::PostedEdit {
+            comment: PostedId::new(comment),
+        },
+    };
+    let submitted_key = |comment: &str| UnsentKey {
+        repository: cpython(),
+        place: UnsentPlace::SubmittedEdit {
+            comment: PostedId::new(comment),
+        },
+    };
+    db.store
+        .save_unsent_text(posted_key("IC_1"), Some("First edit".to_owned()), rev(2))
+        .unwrap();
+    db.store
+        .save_unsent_text(posted_key("IC_2"), Some("Second edit".to_owned()), rev(1))
+        .unwrap();
+    db.store
+        .save_unsent_text(posted_key("IC_gone"), Some("Gone".to_owned()), rev(1))
+        .unwrap();
+    db.store
+        .save_unsent_text(
+            submitted_key("PRRC_91"),
+            Some("Submitted edit".to_owned()),
+            rev(3),
+        )
+        .unwrap();
+    db.store
+        .save_pending_comment_check(&PendingCommentCheck {
+            key: posted_key("IC_2"),
+            revision: rev(4),
+            subject: NodeId::new("I_7".to_owned()),
+            account: Some(Login::new("octocat")),
+            since: at,
+            sent_at: at,
+            body: "Second, sent".to_owned(),
+            close: None,
+            target: PendingWriteTarget::PostedEdit {
+                comment: PostedId::new("IC_2"),
+            },
+        })
+        .unwrap();
+    db.store
+        .save_pending_comment_check(&PendingCommentCheck {
+            key: submitted_key("PRRC_92"),
+            revision: rev(2),
+            subject: NodeId::new("PR_8".to_owned()),
+            account: Some(Login::new("octocat")),
+            since: at,
+            sent_at: at,
+            body: "Second, sent".to_owned(),
+            close: None,
+            target: PendingWriteTarget::SubmittedEdit {
+                comment: PostedId::new("PRRC_92"),
+            },
+        })
+        .unwrap();
+
+    assert_eq!(
+        db.reader
+            .read_snapshot(&cpython(), |snapshot| snapshot.posted_edit_unsent(7))
+            .unwrap(),
+        [
+            SavedPostedUnsent {
+                comment: PostedId::new("IC_1"),
+                saved: SavedUnsent {
+                    revision: rev(2),
+                    state: UnsentState::Draft {
+                        body: "First edit".to_owned(),
+                        not_sent: false,
+                        needs_placement: false,
+                    },
+                },
+            },
+            SavedPostedUnsent {
+                comment: PostedId::new("IC_2"),
+                saved: SavedUnsent {
+                    revision: rev(4),
+                    state: UnsentState::Checking {
+                        body: "Second, sent".to_owned(),
+                    },
+                },
+            },
+        ],
+        "each kept posted comment is listed once, with its own saved state"
+    );
+    assert_eq!(
+        db.reader.submitted_edit_unsent(&cpython(), 8).unwrap(),
+        [
+            SavedPostedUnsent {
+                comment: PostedId::new("PRRC_91"),
+                saved: SavedUnsent {
+                    revision: rev(3),
+                    state: UnsentState::Draft {
+                        body: "Submitted edit".to_owned(),
+                        not_sent: false,
+                        needs_placement: false,
+                    },
+                },
+            },
+            SavedPostedUnsent {
+                comment: PostedId::new("PRRC_92"),
+                saved: SavedUnsent {
+                    revision: rev(2),
+                    state: UnsentState::Checking {
+                        body: "Second, sent".to_owned(),
+                    },
+                },
+            },
+        ],
+        "each kept submitted comment is listed once, with its own saved state"
+    );
+    assert_eq!(
+        db.reader
+            .read_snapshot(&cpython(), |snapshot| snapshot.posted_edit_unsent(9))
+            .unwrap()
+            .len(),
         0
     );
     db.close();

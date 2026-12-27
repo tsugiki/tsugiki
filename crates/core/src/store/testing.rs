@@ -348,6 +348,33 @@ pub(crate) fn refuse_check_delete(store: &Store) {
     refusing.unwrap().unwrap();
 }
 
+/// Has `store` refuse each update of a kept Conversation comment, as a full disk would (#1327).
+#[cfg(test)]
+pub(crate) fn refuse_comment_updates(store: &Store) {
+    let refusing = store.call(|connection| {
+        connection.execute_batch(
+            "CREATE TRIGGER refuse_comment_update BEFORE UPDATE ON issue_comments
+             BEGIN SELECT RAISE(ABORT, 'full'); END;",
+        )
+    });
+    refusing.unwrap().unwrap();
+}
+
+/// Has `store` lose the table that finds an item by its posted comment's node ID (#1327).
+#[cfg(test)]
+pub(crate) fn refuse_posted_lookup(store: &Store) {
+    let damaged = store.call(|connection| connection.execute_batch("DROP TABLE issue_comments"));
+    damaged.unwrap().unwrap();
+}
+
+/// Has `store` lose the table that finds an item by its submitted comment's node ID (#1327).
+#[cfg(test)]
+pub(crate) fn refuse_submitted_lookup(store: &Store) {
+    let damaged =
+        store.call(|connection| connection.execute_batch("DROP TABLE review_thread_comments"));
+    damaged.unwrap().unwrap();
+}
+
 /// Has `store` refuse each Viewed mark update, as a full disk would (#583).
 #[cfg(test)]
 pub(crate) fn refuse_viewed_updates(store: &Store) {

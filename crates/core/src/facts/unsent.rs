@@ -162,6 +162,10 @@ pub enum UnsentPlace {
     PostedEdit { comment: PostedId },
     /// An edit in progress on a submitted comment in a review thread (#1327).
     SubmittedEdit { comment: PostedId },
+    /// An edit in progress on item `number`'s title (#1328).
+    ItemTitle { number: u32 },
+    /// An edit in progress on item `number`'s description (#1328).
+    ItemBody { number: u32 },
     /// A delete waiting for its exact draft and review to be read back.
     DraftDelete { number: u32, draft: DraftId },
     /// The Pending review's Submit summary on a PR.
@@ -302,6 +306,15 @@ pub enum PendingWriteTarget {
     /// comment back by node ID and requires it still submitted.
     SubmittedEdit {
         comment: PostedId,
+    },
+    /// An edit of the title and description of `PendingCommentCheck::subject`, naming the item by
+    /// node ID (#1328). One editor sends both fields in one mutation; `title` and `body` carry the
+    /// submitted pair so read-back compares both, and each revision clears its own place.
+    ItemEdit {
+        title: String,
+        body: String,
+        title_revision: UnsentRevision,
+        body_revision: UnsentRevision,
     },
 }
 

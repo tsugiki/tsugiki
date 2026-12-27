@@ -265,7 +265,13 @@ pub(super) fn save(
 ) -> rusqlite::Result<ConversationSaved> {
     let transaction = connection.transaction()?;
     let reviewed_before = reviewed_commit(&transaction, repository, number)?;
-    issue_content::save_in(&transaction, repository, number, &content.conversation)?;
+    let saved = issue_content::save_in(
+        &transaction,
+        repository,
+        number,
+        (&content.conversation, Some(updated_at)),
+    );
+    saved?;
     let pending_review_id = content.pending_review_id.as_ref();
     issue_content::save_pending_review_id(&transaction, repository, number, pending_review_id)?;
     save_reviews_in(&transaction, repository, number, content)?;

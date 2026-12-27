@@ -215,6 +215,13 @@ the same queue sends one `addPullRequestReview` with the event and optional summ
 the confirmed save is the same, and an unknown outcome reads back a matching Review after the
 baseline the Sending record kept, with no second mutation.
 
+Editing an item's title and description uses the same write queue, with one Sending record keyed by the
+description's place and carrying both submitted parts and their Unsent revisions. The mutation names the
+item by node ID and carries each part only when it changed; the Store then saves the title and description
+GitHub returned, recomputes a PR's links, bumps the item's `updatedAt` so a stale sync cannot restore the
+old title, and clears both revisions and the Sending record in one transaction. An unknown outcome reads
+the exact item back by node ID and confirms it on a matching title and description.
+
 Discarding a **Pending review** uses the same write queue and names the review by node ID. A confirmed
 answer clears that review's drafts and kept ID through the shared save path, leaves a replacement
 Pending review's drafts open and the PR's Unsent text alone, and advances Last seen. An unknown outcome

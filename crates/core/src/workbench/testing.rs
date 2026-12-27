@@ -13,6 +13,7 @@ use crate::facts::activity::{ActivityFacts, ItemKey, PutAway};
 use crate::facts::issues::IssueFacts;
 use crate::facts::patch_ids::ReviewFacts;
 use crate::facts::pull_requests::{OffDefault, PrState, PullRequestFacts};
+use crate::facts::unsent::{UnsentKey, UnsentPlace, UnsentRevision, UnsentState};
 use crate::facts::{CommitSha, WorkFacts};
 use crate::login::Login;
 use crate::repository_settings::RepositorySettings;
@@ -207,6 +208,46 @@ impl ViewWorld {
         let store = &self.db.store;
         store.save_pull_requests(&cpython(), pull_requests).unwrap();
         store.save_issues(&cpython(), issues).unwrap();
+    }
+
+    /// Unsent title and description edits of item `number`, as its composers would save them (#1328).
+    pub(crate) fn has_item_edit_text(&self, number: u32) {
+        for (place, text) in [
+            (UnsentPlace::ItemTitle { number }, "An unsent title"),
+            (UnsentPlace::ItemBody { number }, "An unsent description"),
+        ] {
+            self.db
+                .store
+                .save_unsent_text(
+                    UnsentKey {
+                        repository: Self::settings().name.clone(),
+                        place,
+                    },
+                    Some(text.to_owned()),
+                    UnsentRevision::new(1),
+                )
+                .unwrap();
+        }
+    }
+
+    /// Checks a view shows the item-edit text `has_item_edit_text` saved (#1328).
+    pub(crate) fn assert_item_edit_text(
+        unsent_title: Option<crate::facts::unsent::SavedUnsent>,
+        unsent_body: Option<crate::facts::unsent::SavedUnsent>,
+    ) {
+        let draft = |body: &str| UnsentState::Draft {
+            body: body.to_owned(),
+            not_sent: false,
+            needs_placement: false,
+        };
+        assert_eq!(
+            unsent_title.map(|saved| (saved.revision, saved.state)),
+            Some((UnsentRevision::new(1), draft("An unsent title")))
+        );
+        assert_eq!(
+            unsent_body.map(|saved| (saved.revision, saved.state)),
+            Some((UnsentRevision::new(1), draft("An unsent description")))
+        );
     }
 
     /// Mute on Issue `number`, whose tree holds `numbers`, from now.

@@ -1460,3 +1460,118 @@ fn the_edit_draft_recorder_reports_a_missing_draft_and_a_refused_write() {
     let result = record_fixture_edit_draft(&github(refused), &folder.join("refused.db"));
     assert_eq!(result.unwrap_err().kind, ErrorKind::WriteRefused);
 }
+
+const FIXTURE_NODE: &str = "PR_kwDOVfKsgM8AAAABSrOHKQ";
+
+/// GitHub's answer to `updatePullRequest` for the fixture PR with `title` and `body`.
+fn fixture_updated(title: &str, body: &str) -> Result<Reply, Unreachable> {
+    answer(
+        json!({ "updatePullRequest": { "pullRequest": {
+            "id": FIXTURE_NODE,
+            "title": title,
+            "body": body,
+            "bodyHTML": format!("<p>{body}</p>"),
+            "updatedAt": "2026-11-04T11:00:00Z",
+            "viewerCanUpdate": true,
+        } } }),
+        RATE_LIMIT,
+    )
+}
+
+#[test]
+fn the_recording_path_edits_a_fixture_prs_title_and_description_and_restores_them() {
+    let folder = crate::testing::temp_path("record-fixture-edit-item");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (edit_transport, edited) = Scripted::new(vec![
+        pull_request_answer(
+            pr_content(&json!({
+                "id": FIXTURE_NODE,
+                "body": "Fixture original description.",
+            })),
+            RATE_LIMIT,
+        ),
+        fixture_updated(
+            "Permanent GitHub write fixture for tests (edited)",
+            "Fixture edited description.",
+        ),
+    ]);
+    let (restore_transport, restored) = Scripted::new(vec![fixture_updated(
+        "Permanent GitHub write fixture for tests",
+        "Fixture original description.",
+    )]);
+
+    record_fixture_edit_item(
+        &github(edit_transport),
+        &github(restore_transport),
+        &folder.join("store.db"),
+    )
+    .unwrap();
+
+    let (read, variables) = edited.recv().unwrap();
+    assert_eq!(read, "FetchPullRequestContent");
+    assert_eq!(variables["number"], 1173);
+    let (write, variables) = edited.recv().unwrap();
+    assert_eq!(write, "UpdatePullRequest");
+    assert_eq!(
+        variables,
+        json!({ "input": {
+            "pullRequestId": FIXTURE_NODE,
+            "title": "Permanent GitHub write fixture for tests (edited)",
+            "body": "Fixture edited description.",
+        } })
+    );
+    let (write, variables) = restored.recv().unwrap();
+    assert_eq!(write, "UpdatePullRequest");
+    assert_eq!(
+        variables,
+        json!({ "input": {
+            "pullRequestId": FIXTURE_NODE,
+            "title": "Permanent GitHub write fixture for tests",
+            "body": "Fixture original description.",
+        } })
+    );
+}
+
+#[test]
+fn the_edit_item_recorder_reports_a_refused_write() {
+    let folder = crate::testing::temp_path("record-fixture-edit-item-problems");
+    std::fs::create_dir_all(&folder).unwrap();
+    let read = || {
+        pull_request_answer(
+            pr_content(&json!({
+                "id": FIXTURE_NODE,
+                "body": "Fixture original description.",
+            })),
+            RATE_LIMIT,
+        )
+    };
+    let (edit_transport, _) = Scripted::new(vec![read(), replied(403, "Forbidden")]);
+    let (restore_transport, _) = Scripted::new(vec![]);
+
+    let problem = record_fixture_edit_item(
+        &github(edit_transport),
+        &github(restore_transport),
+        &folder.join("refused.db"),
+    )
+    .unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::WriteRefused);
+
+    let (edit_transport, _) = Scripted::new(vec![
+        read(),
+        fixture_updated(
+            "Permanent GitHub write fixture for tests (edited)",
+            "Fixture edited description.",
+        ),
+    ]);
+    let (restore_transport, _) = Scripted::new(vec![replied(403, "Forbidden")]);
+
+    let problem = record_fixture_edit_item(
+        &github(edit_transport),
+        &github(restore_transport),
+        &folder.join("restore-refused.db"),
+    )
+    .unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::WriteRefused);
+}

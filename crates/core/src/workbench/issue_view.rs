@@ -14,7 +14,7 @@ use crate::facts::issue_content::IssueContent;
 use crate::facts::issues::IssueFacts;
 use crate::facts::labels::Label;
 use crate::facts::pull_requests::PrState;
-use crate::facts::unsent::{SavedCommentClose, SavedPostedUnsent, SavedUnsent};
+use crate::facts::unsent::{SavedCommentClose, SavedPostedUnsent, SavedUnsent, UnsentPlace};
 use crate::login::Login;
 use crate::repository_settings::RepositorySettings;
 use crate::store::{Snapshot, StoreReader};
@@ -47,6 +47,10 @@ pub struct IssueView {
     pub unsent: Option<SavedUnsent>,
     /// Persisted Unsent text or active uncertain check for each posted comment edit of this Issue (#1327).
     pub unsent_posted_edits: Vec<SavedPostedUnsent>,
+    /// Persisted Unsent text or active uncertain check for an edit of this Issue's title (#1328).
+    pub unsent_title: Option<SavedUnsent>,
+    /// Persisted Unsent text or active uncertain check for an edit of this Issue's description (#1328).
+    pub unsent_body: Option<SavedUnsent>,
     /// The signed-in user, whose own posted comments carry Edit (#1327).
     pub viewer: Option<Login>,
     /// Persisted follow-up close state from Comment and close after the comment was confirmed (#397).
@@ -90,6 +94,8 @@ impl IssueView {
                 snapshot.filter_results()?,
                 snapshot.issue_content(number)?,
                 snapshot.posted_edit_unsent(number)?,
+                snapshot.unsent_text(&UnsentPlace::ItemTitle { number })?,
+                snapshot.unsent_text(&UnsentPlace::ItemBody { number })?,
             ))
         };
         let Some(read) = ItemRead::read(reader, (repository, number), trees_of, more)? else {
@@ -100,7 +106,7 @@ impl IssueView {
             links,
             unsent,
             pending_close,
-            more: (filters, content, unsent_posted_edits),
+            more: (filters, content, unsent_posted_edits, unsent_title, unsent_body),
         } = read;
         let viewer = facts.viewer.clone();
         let held = facts.issues.iter().find(|issue| issue.number == number);
@@ -136,6 +142,8 @@ impl IssueView {
                     matched: &matched,
                     unsent,
                     unsent_posted_edits,
+                    unsent_title,
+                    unsent_body,
                     viewer,
                     pending_close,
                 },
@@ -153,6 +161,8 @@ struct IssueSeen<'a> {
     matched: &'a BTreeSet<u32>,
     unsent: Option<SavedUnsent>,
     unsent_posted_edits: Vec<SavedPostedUnsent>,
+    unsent_title: Option<SavedUnsent>,
+    unsent_body: Option<SavedUnsent>,
     viewer: Option<Login>,
     pending_close: Option<SavedCommentClose>,
 }
@@ -175,6 +185,8 @@ fn viewed(
         matched,
         unsent,
         unsent_posted_edits,
+        unsent_title,
+        unsent_body,
         viewer,
         pending_close,
     } = seen;
@@ -201,6 +213,8 @@ fn viewed(
         hidden,
         unsent: unsent.clone(),
         unsent_posted_edits: unsent_posted_edits.clone(),
+        unsent_title: unsent_title.clone(),
+        unsent_body: unsent_body.clone(),
         viewer: viewer.clone(),
         pending_close: pending_close.clone(),
     }

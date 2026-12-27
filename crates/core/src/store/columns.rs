@@ -252,7 +252,8 @@ impl ToSql for PendingTargetColumn {
             | PendingWriteTarget::CommentNowThread { .. }
             | PendingWriteTarget::CommentNowReply { .. }
             | PendingWriteTarget::PostedEdit { .. }
-            | PendingWriteTarget::SubmittedEdit { .. } => serde_json::to_string(&self.0)
+            | PendingWriteTarget::SubmittedEdit { .. }
+            | PendingWriteTarget::ItemEdit { .. } => serde_json::to_string(&self.0)
                 .map(ToSqlOutput::from)
                 .map_err(Cause::from)
                 .map_err(rusqlite::Error::ToSqlConversionFailure),

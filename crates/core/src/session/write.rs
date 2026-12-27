@@ -21,7 +21,8 @@ use crate::fetching::Item;
 use crate::github::close::{Close, CloseAnswer, CloseFacts};
 use crate::github::in_flight::Asking;
 use crate::github::issue_content::{
-    ADDED_COMMENT, AddedComment, UPDATED_ISSUE_COMMENT, UpdatedIssueCommentAnswer,
+    ADDED_COMMENT, AcceptedItemEdit, AddedComment, UPDATED_ISSUE, UPDATED_ISSUE_COMMENT,
+    UPDATED_PULL_REQUEST, UpdatedIssueAnswer, UpdatedIssueCommentAnswer, UpdatedPullRequestAnswer,
 };
 use crate::github::pull_request_content::{
     ADDED_REVIEW_REPLY, ADDED_REVIEW_THREAD, AddedReviewReplyAnswer, AddedReviewThreadAnswer,
@@ -37,7 +38,9 @@ use crate::repository::RepositoryName;
 use crate::repository_settings::RepositorySettings;
 use crate::settings::SettingsView;
 use crate::status::StatusBoard;
-use crate::store::{ConversationSaved, Snapshot, Store, StoreReader};
+use crate::store::{
+    AcceptedItemEdit as StoredItemEdit, ConversationSaved, Snapshot, Store, StoreReader,
+};
 
 use super::read_only::{ThreadParts, mark_token_read_only};
 
@@ -189,7 +192,9 @@ fn reject_closed(
         | ToItem::DeleteReview { .. }
         | ToItem::DeleteReviewComment { .. }
         | ToItem::UpdateReviewComment { .. }
-        | ToItem::UpdateIssueComment { .. } => return Ok(()),
+        | ToItem::UpdateIssueComment { .. }
+        | ToItem::UpdateIssue { .. }
+        | ToItem::UpdatePullRequest { .. } => return Ok(()),
         ToItem::CloseIssue(_) => CloseTargetKind::Issue,
         ToItem::ClosePullRequest => CloseTargetKind::PullRequest,
     };
@@ -822,6 +827,181 @@ pub(super) fn update_submitted_review_comment(
                 problem.message
             );
             unconfirmed
+        })
+}
+
+/// Checks that the cached item `item` still holds `original_title` and `original_body`, or why Tsugiki
+/// refuses the edit before transport (#1328). Both parts compare under the normalization of #732.
+pub(super) fn item_title_body(
+    reader: &StoreReader,
+    item: &Item,
+    original_title: &str,
+    original_body: &str,
+) -> Result<(), Error> {
+    let (repository, number) = (item.repository.clone(), item.number);
+    let read = move |snapshot: &Snapshot<'_>| {
+        let held_title = snapshot
+            .pull_requests_numbered(&BTreeSet::from([number]))?
+            .first()
+            .map(|held| held.title.clone());
+        let held_title = match held_title {
+            Some(title) => Some(title),
+            None => snapshot
+                .issues_numbered(&BTreeSet::from([number]))?
+                .first()
+                .map(|held| held.title.clone()),
+        };
+        let body = snapshot.issue_content(number)?.map(|content| content.body);
+        Ok((held_title, body))
+    };
+    let (held_title, held_body) = reader.read_snapshot(&repository, read)?;
+    let Some(held_body) = held_body else {
+        return Err(Error::new(
+            ErrorKind::Conflict,
+            "Tsugiki hasn't read this item from GitHub yet. Open it again, and try once it has.",
+        ));
+    };
+    let Some(held_title) = held_title else {
+        return Err(Error::new(
+            ErrorKind::Conflict,
+            "Tsugiki no longer holds this item. Reopen it to read it again.",
+        ));
+    };
+    if normalized_markdown(&held_title) != normalized_markdown(original_title)
+        || normalized_markdown(&held_body) != normalized_markdown(original_body)
+    {
+        return Err(Error::new(
+            ErrorKind::Conflict,
+            "This item has changed on GitHub since you opened it. Reopen it to see the change.",
+        ));
+    }
+    Ok(())
+}
+
+/// Sends an edit of item `item`'s title and body, each part only when it changed, and gives GitHub's
+/// accepted edit once it confirms the edit (#1328). An answer that doesn't confirm the edit is
+/// unconfirmed, so the caller reads the item back by its node ID. `wants` is the submitted pair the
+/// answer must confirm.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "one edit, its changed parts, the pair to confirm and the transport hooks: splitting it would scatter one send"
+)]
+pub(super) fn update_item_with(
+    env: &mut WriteEnv<'_>,
+    (item, title, body): (&Item, Option<&str>, Option<&str>),
+    wants: (&str, &str),
+    before_send: impl FnOnce(&NodeId, OffsetDateTime) -> Result<(), Error>,
+    mut on_refused: impl FnMut(&mut StatusBoard, &Error),
+) -> Result<AcceptedItemEdit, SendFailure> {
+    enum Sent {
+        Issue(UpdatedIssueAnswer, NodeId, OffsetDateTime),
+        PullRequest(UpdatedPullRequestAnswer, NodeId, OffsetDateTime),
+    }
+    let number = item.number;
+    let read = move |snapshot: &Snapshot<'_>| {
+        Ok(!snapshot
+            .pull_requests_numbered(&BTreeSet::from([number]))?
+            .is_empty())
+    };
+    let is_pull_request = env
+        .reader
+        .read_snapshot(&item.repository, read)
+        .map_err(SendFailure::BeforeSend)?;
+    let sent = if is_pull_request {
+        let item_write = ItemWrite {
+            repository: item.repository.clone(),
+            number: item.number,
+            write: ToItem::UpdatePullRequest {
+                title: title.map(str::to_owned),
+                body: body.map(str::to_owned),
+            },
+            selection: UPDATED_PULL_REQUEST,
+        };
+        let asked = Asking::Thread {
+            repository: item.repository.clone(),
+            number: item.number,
+        };
+        let sent = env.github.asking(asked, || {
+            send_with::<UpdatedPullRequestAnswer>(env, item_write, before_send, &mut on_refused)
+        })?;
+        Sent::PullRequest(sent.answer, sent.subject, sent.began)
+    } else {
+        let item_write = ItemWrite {
+            repository: item.repository.clone(),
+            number: item.number,
+            write: ToItem::UpdateIssue {
+                title: title.map(str::to_owned),
+                body: body.map(str::to_owned),
+            },
+            selection: UPDATED_ISSUE,
+        };
+        let asked = Asking::Comment {
+            repository: item.repository.clone(),
+            number: item.number,
+        };
+        let sent = env.github.asking(asked, || {
+            send_with::<UpdatedIssueAnswer>(env, item_write, before_send, &mut on_refused)
+        })?;
+        Sent::Issue(sent.answer, sent.subject, sent.began)
+    };
+    let (subject, began, confirmed) = match sent {
+        Sent::Issue(answer, subject, began) => {
+            let confirmed = answer.accepted((&subject, wants.0, wants.1));
+            (subject, began, confirmed)
+        }
+        Sent::PullRequest(answer, subject, began) => {
+            let confirmed = answer.accepted((&subject, wants.0, wants.1));
+            (subject, began, confirmed)
+        }
+    };
+    confirmed.map_err(|problem| {
+        log::warn!(
+            "GitHub's item edit answer confirmed nothing: {}",
+            problem.message
+        );
+        SendFailure::Unconfirmed { subject, began }
+    })
+}
+
+/// Saves GitHub's accepted edit of item `item`'s title and description, clears the submitted title and
+/// body Unsent revisions and advances Last seen to `seen_at` (#1328).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one accepted edit, its two places with their revisions and the seen time: splitting it would scatter one save"
+)]
+pub(super) fn save_item_edit(
+    store: &Store,
+    item: &Item,
+    edit: AcceptedItemEdit,
+    title_place: &UnsentPlace,
+    title_revision: UnsentRevision,
+    body_place: &UnsentPlace,
+    body_revision: UnsentRevision,
+    seen_at: OffsetDateTime,
+) -> Result<(), Error> {
+    store
+        .save_accepted_item_edit(
+            (&item.repository, item.number),
+            StoredItemEdit {
+                title: edit.title,
+                body: edit.body,
+                body_html: edit.body_html,
+                can_edit: edit.can_edit,
+                updated_at: edit.updated_at,
+            },
+            (title_place, title_revision),
+            (body_place, body_revision),
+            seen_at,
+        )
+        .map_err(|problem| {
+            Error::new(
+                ErrorKind::WriteOutcomeUnknown,
+                &format!(
+                    "GitHub accepted the edit, but Tsugiki couldn't save it. {}",
+                    problem.message
+                ),
+            )
         })
 }
 
@@ -1975,6 +2155,126 @@ pub fn record_fixture_edit_draft(github: &GitHub, path: &std::path::Path) -> Res
             (&place, UnsentRevision::new(1), OffsetDateTime::now_utc()),
         )
         .map(|_| ())
+    });
+    open.close();
+    store.close();
+    result
+}
+
+/// Records an edit of the fixture PR's title and description through the live write path (#1328): it
+/// changes both, records that answer, then changes them back, so the fixture PR reads as it did. The
+/// restoring edit goes through `restore`, which the recording caller gives a transport that records
+/// nothing, since one recording is kept per operation.
+///
+/// # Errors
+///
+/// Returns an error when GitHub or the store fails while editing and saving the title and description.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the recording is one end-to-end scenario: read the PR, edit both parts, save, restore \
+              them, kept together so the order reads in one place"
+)]
+#[cfg(any(test, feature = "testing"))]
+pub fn record_fixture_edit_item(
+    github: &GitHub,
+    restore: &GitHub,
+    path: &std::path::Path,
+) -> Result<(), Error> {
+    const FIXTURE_PR: u32 = 1173;
+    const EDITED_TITLE: &str = "Permanent GitHub write fixture for tests (edited)";
+    const EDITED_BODY: &str = "Fixture edited description.";
+    let repository = RepositoryName::parse("tsugiki/tsugiki")?;
+    let item = Item {
+        repository,
+        number: FIXTURE_PR,
+    };
+    let read = github.pull_request_content(&item.repository, item.number)?;
+    let original_body = read.content.conversation.body.clone();
+    let store = Store::open(path)?;
+    let (to_open, reader) = crate::store::reader();
+    let open = to_open.open(path)?;
+    let settings = crate::testing::listed(Vec::new());
+    let mut board = StatusBoard::quiet();
+    let saved = store
+        .save_pull_request_read(
+            &item.repository,
+            item.number,
+            (read.content, read.updated_at, read.merge),
+        )
+        .map(|_| ());
+    let result = saved.and_then(|()| {
+        let saved_facts = store.save_pull_requests(
+            &item.repository,
+            vec![crate::facts::pull_requests::PullRequestFacts {
+                title: "Permanent GitHub write fixture for tests".to_owned(),
+                ..crate::testing::pr_facts(FIXTURE_PR)
+            }],
+        );
+        saved_facts?;
+        let title_place = UnsentPlace::ItemTitle {
+            number: item.number,
+        };
+        let body_place = UnsentPlace::ItemBody {
+            number: item.number,
+        };
+        let mut env = WriteEnv {
+            github,
+            settings: &settings,
+            store: &store,
+            reader: &reader,
+            board: &mut board,
+        };
+        let accepted = update_item_with(
+            &mut env,
+            (&item, Some(EDITED_TITLE), Some(EDITED_BODY)),
+            (EDITED_TITLE, EDITED_BODY),
+            |_, _| Ok(()),
+            |_, _| {},
+        )
+        .map_err(SendFailure::problem)?;
+        let saved_edit = save_item_edit(
+            &store,
+            &item,
+            accepted,
+            &title_place,
+            UnsentRevision::new(1),
+            &body_place,
+            UnsentRevision::new(1),
+            OffsetDateTime::now_utc(),
+        );
+        saved_edit?;
+        let mut env = WriteEnv {
+            github: restore,
+            settings: &settings,
+            store: &store,
+            reader: &reader,
+            board: &mut board,
+        };
+        let restored = update_item_with(
+            &mut env,
+            (
+                &item,
+                Some("Permanent GitHub write fixture for tests"),
+                Some(original_body.as_str()),
+            ),
+            (
+                "Permanent GitHub write fixture for tests",
+                original_body.as_str(),
+            ),
+            |_, _| Ok(()),
+            |_, _| {},
+        )
+        .map_err(SendFailure::problem)?;
+        save_item_edit(
+            &store,
+            &item,
+            restored,
+            &title_place,
+            UnsentRevision::new(2),
+            &body_place,
+            UnsentRevision::new(2),
+            OffsetDateTime::now_utc(),
+        )
     });
     open.close();
     store.close();

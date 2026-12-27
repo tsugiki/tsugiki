@@ -85,6 +85,11 @@ fn main() {
         println!("Recorded to {}", fixtures.display());
         return;
     }
+    if writes.as_deref() == Some("edit-item") {
+        record_edit_item(&fixtures, &scout);
+        println!("Recorded to {}", fixtures.display());
+        return;
+    }
     if writes.as_deref() == Some("comment-now") {
         record_comment_now(&fixtures, &scout);
         println!("Recorded to {}", fixtures.display());
@@ -367,6 +372,31 @@ fn record_edit_draft(fixtures: &Path, scout: &GitHub) {
                 problem.message
             );
         }
+    }
+}
+
+/// Records an edit of the fixture PR's title and description (#1328), changing both and putting them
+/// back, so the fixture PR reads as it did.
+fn record_edit_item(fixtures: &Path, scout: &GitHub) {
+    let viewer = scout.viewer().expect("ask GitHub who the user is");
+    let recorder = Recorder::writes_only(
+        Box::new(Https::new()),
+        fixtures.join("pr-1173").join("edit-item"),
+        viewer.login.as_str(),
+    );
+    let github = GitHub::new(
+        Box::new(recorder),
+        read_token(TokenFrom::LIVE).expect("read the token"),
+    );
+    let scratch = tsugiki_test_git::temp_path("scratchpad/record-edit-item");
+    std::fs::create_dir_all(&scratch).expect("create the recording scratch folder");
+    match tsugiki_core::session::write::record_fixture_edit_item(
+        &github,
+        scout,
+        &scratch.join("tsugiki.db"),
+    ) {
+        Ok(()) => println!("Recorded edit-item"),
+        Err(problem) => println!("Skipped edit-item: {}.", problem.message),
     }
 }
 

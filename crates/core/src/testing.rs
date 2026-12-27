@@ -176,6 +176,8 @@ pub fn issue_facts(number: u32) -> IssueFacts {
 pub fn empty_conversation() -> IssueContent {
     IssueContent {
         id: None,
+        body: String::new(),
+        can_edit: false,
         body_html: String::new(),
         comments: vec![],
         earlier_comments: 0,

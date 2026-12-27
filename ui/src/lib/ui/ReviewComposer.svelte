@@ -6,7 +6,7 @@
   import { onDestroy, untrack } from "svelte";
   import type { PrState } from "$lib/state/workbench.svelte";
   import { composerView } from "$lib/state/composer-view";
-  import { useUnsentDraft } from "$lib/state/draft-lifecycle.svelte";
+  import { composerKeydown, useUnsentDraft } from "$lib/state/draft-lifecycle.svelte";
   import {
     postReviewThread,
     replyToReviewThread,
@@ -243,19 +243,7 @@
     onclose();
   }
 
-  function keydown(event: KeyboardEvent) {
-    if (event.key === "Enter" && event.shiftKey && (event.ctrlKey || event.metaKey)) {
-      event.preventDefault();
-      sendCommentNow();
-    } else if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
-      event.preventDefault();
-      void send();
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      cancel();
-    }
-  }
+  const keydown = composerKeydown({ send: () => void send(), cancel, commentNow: sendCommentNow });
 </script>
 
 <CommentForm

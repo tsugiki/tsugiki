@@ -241,6 +241,7 @@ fn an_assignment_to_a_closed_issue_asks_nothing() {
 
     world.has_issues(vec![IssueFacts {
         state: Some(crate::facts::issues::IssueState::Closed),
+        updated_at: hours_ago(1),
         ..assigned_issue(5)
     }]);
     world.happened(5, vec![assigned(hours_ago(1))]);

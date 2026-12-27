@@ -17,6 +17,7 @@
   import type { RepositoryState } from "$lib/state/repository-state.svelte";
   import { REASONS } from "./hidden";
   import { followLink, linkTitle } from "./link-tooltip";
+  import ItemEditComposer from "./ItemEditComposer.svelte";
   import PersonLink from "./PersonLink.svelte";
   import PostedCommentComposer from "./PostedCommentComposer.svelte";
   import RenderedHtml from "./RenderedHtml.svelte";
@@ -44,6 +45,16 @@
     postedEditUnsent,
     submittedEditUnsent,
     notePostedEditUnsent,
+    itemTitle,
+    itemUnsentTitle,
+    itemUnsentBody,
+    noteItemTitleUnsent,
+    noteItemBodyUnsent,
+    itemEditing,
+    itemOriginalTitle,
+    itemOriginalBody,
+    onOpenItemEdit,
+    onCloseItemEdit,
     diff,
     prState = "OPEN",
   }: {
@@ -67,6 +78,24 @@
     /** Keeps the saved state a posted-edit composer handed over (#1327). Submitted edits ride on
      * `diff`, whose composer hands their text to the Files tab's state (#1327). */
     notePostedEditUnsent?: ((comment: string, saved: SavedUnsent) => void) | undefined;
+    /** The item's title as last read, which an item edit captures and compares against (#1328). */
+    itemTitle?: string | undefined;
+    /** The saved title edit state, as the view holds it (#1328). */
+    itemUnsentTitle?: SavedUnsent | null | undefined;
+    /** The saved description edit state, as the view holds it (#1328). */
+    itemUnsentBody?: SavedUnsent | null | undefined;
+    /** Keeps the saved state a title-edit composer handed over (#1328). */
+    noteItemTitleUnsent?: ((saved: SavedUnsent) => void) | undefined;
+    /** Keeps the saved state a description-edit composer handed over (#1328). */
+    noteItemBodyUnsent?: ((saved: SavedUnsent) => void) | undefined;
+    /** The open edit composer, held by the detail pane so title and body share one (#1328). */
+    itemEditing?: "title" | "body" | undefined;
+    /** The title when the edit began, held by the detail pane so a later refresh refuses the save (#1328). */
+    itemOriginalTitle?: string | undefined;
+    /** The description when the edit began, held the same way. */
+    itemOriginalBody?: string | undefined;
+    onOpenItemEdit?: ((mode: "title" | "body") => void) | undefined;
+    onCloseItemEdit?: (() => void) | undefined;
     /** The Files tab's state, whose submitted-edit composer this Conversation shares (#1327). */
     diff?: import("$lib/state/pr-files.svelte").PrFilesState | undefined;
     prState?: "OPEN" | "CLOSED" | "MERGED";
@@ -150,6 +179,16 @@
     diff?.closeSubmittedEdit();
     editingPosted = { comment, original };
   }
+
+  // The description edit's originals come from the pane's session, captured when the edit first
+  // opened (#1328), so a refresh between opening on the title and switching here still refuses the
+  // save instead of quietly moving the target.
+  /** Whether an item edit may open here: GitHub lets the user edit, or saved text remains under
+   * Read-only (#1328). */
+  const canEditItem = $derived(
+    content.can_edit === true || (readOnly && (hasText(itemUnsentTitle) || hasText(itemUnsentBody))),
+  );
+  const hasItemText = $derived(hasText(itemUnsentTitle) || hasText(itemUnsentBody));
 
   /** The open posted edit when no shown entry holds its comment, so this renders it itself: a refresh
    * that drops the comment keeps the composer, with Save refused, instead of losing it (#1327). */
@@ -330,14 +369,50 @@
       {/key}
     </div>
   {/if}
-  <h3>Description</h3>
-  <div class="post">
-    {#if content.body_html === ""}
-      <p class="muted">No description.</p>
-    {:else}
-      <RenderedHtml html={content.body_html} {onlink} />
+  <h3>
+    Description
+    {#if itemEditing !== "body" && canEditItem && !readOnly}
+      <button type="button" class="link edit-open" onclick={() => onOpenItemEdit?.("body")}>Edit</button>
+    {:else if itemEditing !== "body" && readOnly && hasItemText}
+      <button type="button" class="link edit-open" onclick={() => onOpenItemEdit?.("body")}>Edit</button>
+    {:else if itemEditing !== "body" && readOnly && canEditItem}
+      <button
+        type="button"
+        class="link edit-open"
+        onclick={() =>
+          repository !== undefined &&
+          number !== undefined &&
+          kind !== undefined &&
+          openGitHubItem(repository, kind, number)}>Open on GitHub to edit</button
+      >
     {/if}
-  </div>
+  </h3>
+  {#if itemEditing === "body" && itemOriginalTitle !== undefined && itemOriginalBody !== undefined && repository !== undefined && number !== undefined && kind !== undefined && itemTitle !== undefined}
+    <ItemEditComposer
+      {repository}
+      {number}
+      {kind}
+      mode="body"
+      currentTitle={itemTitle}
+      currentBody={content.body}
+      originalTitle={itemOriginalTitle}
+      originalBody={itemOriginalBody}
+      {repositoryState}
+      unsentTitle={itemUnsentTitle ?? null}
+      unsentBody={itemUnsentBody ?? null}
+      onunsentTitle={(saved) => noteItemTitleUnsent?.(saved)}
+      onunsentBody={(saved) => noteItemBodyUnsent?.(saved)}
+      onclose={() => onCloseItemEdit?.()}
+    />
+  {:else}
+    <div class="post">
+      {#if content.body_html === ""}
+        <p class="muted">No description.</p>
+      {:else}
+        <RenderedHtml html={content.body_html} {onlink} />
+      {/if}
+    </div>
+  {/if}
   {#if content.earlier_comments > 0}
     <p class="by">{earlierComments(content.earlier_comments)}</p>
   {/if}

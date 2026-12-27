@@ -112,9 +112,11 @@ impl Thread {
     }
 }
 
-/// The fields an Issue and a PR share: its ID, which a write names it by, the description, when it was
-/// opened, and the last 30 comments.
-pub(super) const CONVERSATION_FIELDS: &str = "id bodyHTML createdAt comments(last: 30) { totalCount \
+/// The fields an Issue and a PR share: its ID, which a write names it by, the description's raw Markdown
+/// and whether the user may edit it, which an edit of its title or body opens and the view gates on
+/// (#1328), the rendering, when it was opened, and the last 30 comments.
+pub(super) const CONVERSATION_FIELDS: &str = "id body viewerCanUpdate bodyHTML createdAt \
+                                              comments(last: 30) { totalCount \
                                               nodes { ...ConversationComment } }";
 
 const COMMENT_FRAGMENT: &str = "fragment ConversationComment on IssueComment { id fullDatabaseId \
@@ -129,6 +131,18 @@ pub(crate) const ADDED_COMMENT: Selection<'_> = Selection {
 pub(crate) const UPDATED_ISSUE_COMMENT: Selection<'_> = Selection {
     payload: "{ issueComment { ...ConversationComment } }",
     fragments: COMMENT_FRAGMENT,
+};
+
+/// The payload of a mutation that edits an Issue's title or body (#1328).
+pub(crate) const UPDATED_ISSUE: Selection<'_> = Selection {
+    payload: "{ issue { id title body bodyHTML updatedAt viewerCanUpdate } }",
+    fragments: "",
+};
+
+/// The payload of a mutation that edits a PR's title or body (#1328).
+pub(crate) const UPDATED_PULL_REQUEST: Selection<'_> = Selection {
+    payload: "{ pullRequest { id title body bodyHTML updatedAt viewerCanUpdate } }",
+    fragments: "",
 };
 
 /// GitHub can answer the mutation with a null payload, edge or node.
@@ -195,6 +209,120 @@ impl UpdatedIssueCommentAnswer {
             return Err(unconfirmed());
         }
         Ok(IssueComment::from(wire))
+    }
+}
+
+/// One item of an accepted title or body edit, or of its read-back (#1328).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ItemWire {
+    id: NodeId,
+    title: String,
+    #[serde(default)]
+    body: String,
+    #[serde(rename = "bodyHTML")]
+    body_html: String,
+    #[serde(with = "time::serde::rfc3339")]
+    updated_at: OffsetDateTime,
+    #[serde(default)]
+    viewer_can_update: bool,
+}
+
+/// The accepted edit of an item's title and body, as [`crate::store::AcceptedItemEdit`] keeps it (#1328).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AcceptedItemEdit {
+    pub(crate) title: String,
+    pub(crate) body: String,
+    pub(crate) body_html: String,
+    pub(crate) can_edit: bool,
+    pub(crate) updated_at: OffsetDateTime,
+}
+
+impl From<ItemWire> for AcceptedItemEdit {
+    fn from(wire: ItemWire) -> Self {
+        Self {
+            title: wire.title,
+            body: wire.body,
+            body_html: wire.body_html,
+            can_edit: wire.viewer_can_update,
+            updated_at: wire.updated_at,
+        }
+    }
+}
+
+/// The item an accepted edit names, or nothing when GitHub returned a different or no item.
+fn confirm_item(
+    wire: Option<ItemWire>,
+    (subject, title, body): (&NodeId, &str, &str),
+) -> Result<AcceptedItemEdit, Error> {
+    let unconfirmed = || {
+        Error::new(
+            ErrorKind::WriteOutcomeUnknown,
+            "GitHub returned an item that doesn't confirm the edit.",
+        )
+    };
+    let wire = wire.ok_or_else(unconfirmed)?;
+    if wire.id != *subject
+        || super::pull_request_content::normalized_markdown(&wire.title)
+            != super::pull_request_content::normalized_markdown(title)
+        || super::pull_request_content::normalized_markdown(&wire.body)
+            != super::pull_request_content::normalized_markdown(body)
+    {
+        return Err(unconfirmed());
+    }
+    Ok(AcceptedItemEdit::from(wire))
+}
+
+/// GitHub's answer to a mutation that edits an Issue's title or body (#1328).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct UpdatedIssueAnswer {
+    update_issue: Option<UpdatedIssuePayload>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdatedIssuePayload {
+    issue: Option<ItemWire>,
+}
+
+impl UpdatedIssueAnswer {
+    /// The accepted edit of `subject` to `title` and `body`, or why GitHub's answer confirms nothing.
+    pub(crate) fn accepted(
+        self,
+        (subject, title, body): (&NodeId, &str, &str),
+    ) -> Result<AcceptedItemEdit, Error> {
+        confirm_item(
+            self.update_issue.and_then(|payload| payload.issue),
+            (subject, title, body),
+        )
+    }
+}
+
+/// GitHub's answer to a mutation that edits a PR's title or body (#1328).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct UpdatedPullRequestAnswer {
+    update_pull_request: Option<UpdatedPullRequestPayload>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdatedPullRequestPayload {
+    pull_request: Option<ItemWire>,
+}
+
+impl UpdatedPullRequestAnswer {
+    /// The accepted edit of `subject` to `title` and `body`, or why GitHub's answer confirms nothing.
+    pub(crate) fn accepted(
+        self,
+        (subject, title, body): (&NodeId, &str, &str),
+    ) -> Result<AcceptedItemEdit, Error> {
+        confirm_item(
+            self.update_pull_request
+                .and_then(|payload| payload.pull_request),
+            (subject, title, body),
+        )
     }
 }
 
@@ -589,6 +717,13 @@ struct EventsWire {
 #[derive(Deserialize)]
 pub(super) struct IssueWire {
     id: NodeId,
+    /// The description's raw Markdown, which an edit opens (#1328). Absent in answers recorded before
+    /// Tsugiki asked for it, until the next read.
+    #[serde(default)]
+    body: String,
+    /// Whether GitHub lets the user edit this item's title and description (#1328).
+    #[serde(default)]
+    viewer_can_update: bool,
     #[serde(rename = "bodyHTML")]
     body_html: String,
     #[serde(rename = "createdAt", with = "time::serde::rfc3339")]
@@ -622,6 +757,8 @@ impl From<IssueWire> for IssueContent {
         let held_events = u32::try_from(fetched_events).unwrap_or(u32::MAX);
         Self {
             id: Some(wire.id),
+            body: wire.body,
+            can_edit: wire.viewer_can_update,
             body_html: wire.body_html,
             comments,
             earlier_comments: wire.comments.total_count.saturating_sub(held),
@@ -768,6 +905,50 @@ impl GitHub {
                     ));
                 }
                 Ok(Some(IssueComment::from(wire)))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Reads item `subject` back by its node ID after a title or body edit whose outcome was unknown
+    /// (#1328). Gives nothing when GitHub no longer returns that item, and refuses an answer that names
+    /// another item.
+    pub(crate) fn read_back_item(
+        &self,
+        subject: &NodeId,
+    ) -> Result<Option<AcceptedItemEdit>, Error> {
+        #[derive(Deserialize)]
+        struct Data {
+            node: Option<ItemNode>,
+        }
+        #[derive(Deserialize)]
+        #[serde(tag = "__typename")]
+        enum ItemNode {
+            Issue(Box<ItemWire>),
+            PullRequest(Box<ItemWire>),
+            #[serde(other)]
+            Other,
+        }
+        let fields = "id title body bodyHTML updatedAt viewerCanUpdate";
+        let query = format!(
+            "query ReadBackItem($id: ID!) {{ node(id: $id) {{ __typename ... on Issue {{ {fields} }} \
+             ... on PullRequest {{ {fields} }} }} {RATE_LIMIT_FIELDS} }}"
+        );
+        let Data { node } = self.query(&Request {
+            operation: "ReadBackItem",
+            query: query.as_str().into(),
+            variables: json!({ "id": subject }),
+        })?;
+        match node {
+            Some(ItemNode::Issue(wire) | ItemNode::PullRequest(wire)) => {
+                let wire = *wire;
+                if wire.id != *subject {
+                    return Err(Error::new(
+                        ErrorKind::QueryRefused,
+                        "GitHub returned another item.",
+                    ));
+                }
+                Ok(Some(AcceptedItemEdit::from(wire)))
             }
             _ => Ok(None),
         }

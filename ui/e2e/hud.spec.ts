@@ -152,6 +152,8 @@ test("the HUD times an Issue whose text comes from GitHub", async ({ page }) => 
   await expect(value(page, "Issue #7 from GitHub")).toHaveText("waiting");
 
   const content = {
+    body: "",
+    can_edit: false,
     body_html: "<p>It crashes</p>",
     comments: [],
     earlier_comments: 0,

@@ -699,6 +699,9 @@ fn no_token_write(action: &WriteAction) -> &'static str {
         WriteAction::EditPosted { .. } | WriteAction::EditSubmitted { .. } => {
             "Tsugiki needs a GitHub token to edit a comment."
         }
+        WriteAction::EditItem { .. } => {
+            "Tsugiki needs a GitHub token to edit an item's title or description."
+        }
     }
 }
 
@@ -931,6 +934,14 @@ enum ReadBack {
         comment: PostedId,
         body: String,
     },
+    /// An edit of an item's title and body whose mutation may have reached GitHub (#1328). The
+    /// read-back reads the item back by its node ID and compares both fields.
+    ItemEdit {
+        title_revision: UnsentRevision,
+        body_revision: UnsentRevision,
+        title: String,
+        body: String,
+    },
     /// A Comment now thread whose mutation may have reached GitHub (#419). The read-back matches the
     /// mapped anchor in a submitted Review after `baseline`; the mutation goes out once.
     CommentNowThread {
@@ -1079,6 +1090,15 @@ impl PendingWrite {
                 comment,
                 body,
             } => self.check_submitted_edit(active, (revision, comment, body.as_str())),
+            ReadBack::ItemEdit {
+                title_revision,
+                body_revision,
+                title,
+                body,
+            } => self.check_item_edit(
+                active,
+                (title_revision, body_revision, title.as_str(), body.as_str()),
+            ),
             ReadBack::Submit {
                 revision,
                 review,
@@ -2180,6 +2200,122 @@ impl PendingWrite {
         }
     }
 
+    /// Settles a recovered `ItemEdit` write's read-back (#1328).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the read-back, its refusal settlement for both places, and the verdict against the sent pair are one check; splitting would thread the store, board, and places through new parameters"
+    )]
+    fn check_item_edit(
+        &self,
+        active: ActiveWrite<'_>,
+        (title_revision, body_revision, title, body): (
+            &UnsentRevision,
+            &UnsentRevision,
+            &str,
+            &str,
+        ),
+    ) -> Result<CheckOutcome, Error> {
+        let ThreadParts {
+            board,
+            store,
+            github,
+        } = active.parts;
+        let context = active.context;
+        let reader = active.reader;
+        let item = &self.item;
+        let title_place = UnsentPlace::ItemTitle {
+            number: item.number,
+        };
+        let body_place = UnsentPlace::ItemBody {
+            number: item.number,
+        };
+        let number = item.number;
+        let read = move |snapshot: &Snapshot<'_>| snapshot.issue_content(number);
+        let subject = reader.read_snapshot(&item.repository, read)?;
+        let Some(subject) = subject.and_then(|content| content.id) else {
+            let settled = store.finish_unmatched_item_edit(
+                &item.repository,
+                &title_place,
+                *title_revision,
+                &body_place,
+                *body_revision,
+            );
+            if let Err(problem) = settled {
+                board.problem(problem);
+            }
+            return Ok(CheckOutcome::Done {
+                result: Err(Error::new(
+                    ErrorKind::WriteRefused,
+                    "This item is no longer in Tsugiki. Your edit was not saved.",
+                )),
+                follow_up: None,
+            });
+        };
+        let found = github.asking(comment_request(item), || github.read_back_item(&subject));
+        let verdict = match found {
+            Ok(verdict) => verdict,
+            Err(problem) if final_read_back(&problem) => {
+                return Ok(CheckOutcome::Done {
+                    result: Err(problem),
+                    follow_up: None,
+                });
+            }
+            Err(problem) => return Err(problem),
+        };
+        let refuse = |board: &mut StatusBoard, message: &str| {
+            report_store_error(
+                board,
+                store.finish_unmatched_item_edit(
+                    &item.repository,
+                    &title_place,
+                    *title_revision,
+                    &body_place,
+                    *body_revision,
+                ),
+            );
+            refresh_item(&context.refreshes.fetching, reader, item);
+            board.changed(&written_item(item));
+            Ok(CheckOutcome::Done {
+                result: Err(Error::new(ErrorKind::WriteRefused, message)),
+                follow_up: None,
+            })
+        };
+        match verdict {
+            Some(edited)
+                if normalized_markdown(&edited.title) == normalized_markdown(title)
+                    && normalized_markdown(&edited.body) == normalized_markdown(body) =>
+            {
+                let saved = write::save_item_edit(
+                    store,
+                    item,
+                    edited,
+                    &title_place,
+                    *title_revision,
+                    &body_place,
+                    *body_revision,
+                    self.sent_at,
+                );
+                if let Err(problem) = &saved {
+                    board.problem(problem.clone());
+                } else {
+                    board.changed(&written_item(item));
+                }
+                Ok(CheckOutcome::Done {
+                    result: saved,
+                    follow_up: None,
+                })
+            }
+            Some(_) => refuse(
+                board,
+                "GitHub has a different title or description for this item. Your edit was not saved.",
+            ),
+            None => refuse(
+                board,
+                "This item is no longer on GitHub. Your edit was not saved.",
+            ),
+        }
+    }
+
     /// Settles a recovered `Submit` write's read-back.
     fn check_submitted(
         &self,
@@ -2608,6 +2744,23 @@ fn restored_write(
             ))
         }
         (
+            PendingWriteTarget::ItemEdit {
+                title,
+                body,
+                title_revision,
+                body_revision,
+            },
+            UnsentPlace::ItemBody { number },
+        ) => Some((
+            *number,
+            ReadBack::ItemEdit {
+                title_revision: *title_revision,
+                body_revision: *body_revision,
+                title: title.clone(),
+                body: body.clone(),
+            },
+        )),
+        (
             PendingWriteTarget::DraftEdit { draft, review },
             UnsentPlace::DraftEdit { draft: place_draft },
         ) if draft == place_draft => {
@@ -2718,12 +2871,18 @@ impl ReadBackQueue {
                     | WriteAction::DeleteDraft { .. }
                     | WriteAction::EditDraft { .. }
                     | WriteAction::EditPosted { .. }
-                    | WriteAction::EditSubmitted { .. },
+                    | WriteAction::EditSubmitted { .. }
+                    | WriteAction::EditItem { .. },
                 )
                 | (
-                    ReadBack::PostedEdit { .. } | ReadBack::SubmittedEdit { .. },
+                    ReadBack::PostedEdit { .. }
+                    | ReadBack::SubmittedEdit { .. }
+                    | ReadBack::ItemEdit { .. },
                     WriteAction::Submit { .. } | WriteAction::Discard { .. },
-                ) => check.item.is(&ask.item),
+                )
+                | (ReadBack::ItemEdit { .. }, WriteAction::EditItem { .. }) => {
+                    check.item.is(&ask.item)
+                }
                 (
                     ReadBack::Thread {
                         thread: pending, ..
@@ -4892,6 +5051,129 @@ fn send_edit_submitted(
     }
 }
 
+/// Sends an edit of item `item`'s title and body at once (#1328). The cached item must still hold the
+/// text the edit began with; otherwise nothing goes and the edit stays Unsent. Each part goes only when
+/// it changed. An answer whose outcome GitHub leaves unknown reads the item back by its node ID instead
+/// of sending again.
+#[expect(
+    clippy::too_many_lines,
+    reason = "checking the cached item, committing its sending record, posting the edit, and settling its outcome are one send"
+)]
+fn send_edit_item(
+    ThreadParts {
+        board,
+        store,
+        github,
+    }: ThreadParts<'_>,
+    context: &WriteContext<'_>,
+    reader: &StoreReader,
+    (item, original_title, original_body, title, body, title_revision, body_revision, sent_at): (
+        &Item,
+        String,
+        String,
+        String,
+        String,
+        UnsentRevision,
+        UnsentRevision,
+        OffsetDateTime,
+    ),
+) -> Result<Option<ReadBack>, Error> {
+    write::item_title_body(reader, item, &original_title, &original_body)?;
+    let account = sending_account(board, store);
+    let github_sent_at = github.clock().at(sent_at);
+    let title_place = UnsentPlace::ItemTitle {
+        number: item.number,
+    };
+    let body_place = UnsentPlace::ItemBody {
+        number: item.number,
+    };
+    let key = UnsentKey {
+        repository: item.repository.clone(),
+        place: body_place.clone(),
+    };
+    let (title_for_sending, body_for_sending) = (title.clone(), body.clone());
+    let mut env = write::WriteEnv {
+        github,
+        settings: &context.refreshes.settings,
+        store,
+        reader,
+        board,
+    };
+    let before_send = |subject: &NodeId, began: OffsetDateTime| {
+        let sending = PendingCommentCheck {
+            key: key.clone(),
+            revision: body_revision,
+            subject: subject.clone(),
+            account: account.clone(),
+            since: whole_second_since(began, github_sent_at),
+            sent_at,
+            body: body_for_sending.clone(),
+            close: None,
+            target: PendingWriteTarget::ItemEdit {
+                title: title_for_sending.clone(),
+                body: body_for_sending.clone(),
+                title_revision,
+                body_revision,
+            },
+        };
+        store.save_pending_comment_check(&sending)
+    };
+    let on_refused = |board: &mut StatusBoard, _: &Error| {
+        report_store_error(
+            board,
+            store.clear_sending_comment(key.clone(), body_revision),
+        );
+    };
+    let changed_title = (title != original_title).then_some(title.as_str());
+    let changed_body = if normalized_markdown(&body) == normalized_markdown(&original_body) {
+        None
+    } else {
+        Some(body.as_str())
+    };
+    match write::update_item_with(
+        &mut env,
+        (item, changed_title, changed_body),
+        (title.as_str(), body.as_str()),
+        before_send,
+        on_refused,
+    ) {
+        Ok(accepted) => write::save_item_edit(
+            env.store,
+            item,
+            accepted,
+            &title_place,
+            title_revision,
+            &body_place,
+            body_revision,
+            sent_at,
+        )
+        .inspect_err(|problem| env.board.problem(problem.clone()))
+        .map(|()| {
+            env.board.changed(&written_item(item));
+            None
+        }),
+        Err(write::SendFailure::Unconfirmed { .. }) => {
+            env.board.changed(&written_item(item));
+            Ok(Some(ReadBack::ItemEdit {
+                title_revision,
+                body_revision,
+                title,
+                body,
+            }))
+        }
+        Err(write::SendFailure::Refused(problem)) if problem.kind == ErrorKind::NotFound => {
+            refresh_item(&context.refreshes.fetching, reader, item);
+            Err(Error::new(
+                ErrorKind::NotFound,
+                "This item is no longer on GitHub. Your edit was not saved.",
+            ))
+        }
+        Err(write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem)) => {
+            Err(problem)
+        }
+    }
+}
+
 fn send_thread(
     ThreadParts {
         board,
@@ -5435,6 +5717,32 @@ fn send_write(
             &context,
             reader,
             (&item, comment, original_body, body, revision, sent_at),
+        ),
+        WriteAction::EditItem {
+            original_title,
+            original_body,
+            title,
+            body,
+            title_revision,
+            body_revision,
+        } => send_edit_item(
+            ThreadParts {
+                board,
+                store,
+                github,
+            },
+            &context,
+            reader,
+            (
+                &item,
+                original_title,
+                original_body,
+                title,
+                body,
+                title_revision,
+                body_revision,
+                sent_at,
+            ),
         ),
         WriteAction::EditSubmitted {
             comment,

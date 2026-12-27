@@ -77,6 +77,8 @@ These are the writes Tsugiki may send:
 | `DeletePullRequestReviewComment` | [`deletePullRequestReviewComment`](https://docs.github.com/en/graphql/reference/mutations#deletepullrequestreviewcomment) | Deletes a review comment, such as a draft in the user's Pending review. Deleting the last draft removes the Pending review. |
 | `UpdatePullRequestReviewComment` | [`updatePullRequestReviewComment`](https://docs.github.com/en/graphql/reference/mutations#updatepullrequestreviewcomment) | Changes the text of a review comment, such as a draft in the user's Pending review or a submitted comment in a thread. |
 | `UpdateIssueComment` | [`updateIssueComment`](https://docs.github.com/en/graphql/reference/mutations#updateissuecomment) | Changes the text of a comment on an Issue or in a PR's Conversation. |
+| `UpdateIssue` | [`updateIssue`](https://docs.github.com/en/graphql/reference/mutations#updateissue) | Changes an Issue's title, its body or both. |
+| `UpdatePullRequest` | [`updatePullRequest`](https://docs.github.com/en/graphql/reference/mutations#updatepullrequest) | Changes a PR's title, its body or both. |
 
 ## What Tsugiki asks without a token
 

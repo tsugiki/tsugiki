@@ -162,6 +162,18 @@ fn pr_row(view: &IssueView) -> &WorkbenchRow {
 }
 
 #[test]
+fn an_issue_shows_the_unsent_title_and_description_edits_of_its_composers() {
+    let world = ViewWorld::new("issue-view-unsent-item-edit");
+    world.has(vec![], vec![issue(1)]);
+    world.has_item_edit_text(1);
+
+    let view = view(&world, 1).unwrap();
+
+    ViewWorld::assert_item_edit_text(view.unsent_title, view.unsent_body);
+    world.finish();
+}
+
+#[test]
 fn the_view_says_whether_the_issue_is_archived() {
     let world = ViewWorld::new("issue-view-archived");
     world.has(vec![fixing(10, 1)], vec![issue(1)]);
@@ -324,6 +336,8 @@ fn an_issue_nobody_has_to_act_on_still_has_a_view_with_what_was_last_read() {
     world.has(vec![], vec![issue(1)]);
     let content = IssueContent {
         id: None,
+        body: String::new(),
+        can_edit: false,
         body_html: "<p>It crashes</p>".to_owned(),
         comments: vec![IssueComment {
             id: Some(CommentId::new(6_065_108_504)),

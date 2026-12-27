@@ -12,8 +12,10 @@
   import type { PrTab, PrView, PrViewState } from "$lib/state/pr-view.svelte";
   import { RAIL_TABS, type RailTab, railTabLabel, type RailTabId } from "$lib/state/rail.svelte";
   import type { RepositoryState } from "$lib/state/repository-state.svelte";
+  import { ItemEditSession } from "$lib/state/item-edit-session.svelte";
   import ChangeCounts from "./ChangeCounts.svelte";
   import CloseItem from "./CloseItem.svelte";
+  import TitleEdit from "./TitleEdit.svelte";
   import Conversation from "./Conversation.svelte";
   import ConversationComposer from "./ConversationComposer.svelte";
   import FilesTab from "./FilesTab.svelte";
@@ -88,6 +90,18 @@
   ];
 
   const links = new LinkOpener();
+  /** The item's title and description edit (#1328). */
+  const itemEdit = new ItemEditSession();
+  const readOnlyRepository = $derived(ItemEditSession.readOnly(repositoryState?.read_only.length ?? 0));
+  const canEditTitle = $derived(itemEdit.canEditTitle(pr.view, readOnlyRepository, pr.hasItemEditText));
+  const canOpenTitleGitHub = $derived(
+    readOnlyRepository && pr.view?.content?.can_edit === true && !pr.hasItemEditText,
+  );
+  const openItemEdit = (mode: "title" | "body") => {
+    itemEdit.open(mode, pr.view);
+    if (mode === "body") pr.tab = "conversation";
+  };
+  const closeItemEdit = () => itemEdit.close();
   // Svelte sets each to null as its element goes.
   let section = $state<HTMLElement | null>(null);
   let panel = $state<HTMLElement | null>(null);
@@ -267,6 +281,23 @@
       >
         {headline(view)}
       </button>
+      <TitleEdit
+        {repository}
+        number={pr.number}
+        kind="pull_request"
+        canEdit={canEditTitle}
+        canOpenGitHub={canOpenTitleGitHub}
+        {itemEdit}
+        currentTitle={view.title}
+        currentBody={view.content?.body ?? ""}
+        {repositoryState}
+        unsentTitle={pr.itemTitleUnsent() ?? null}
+        unsentBody={pr.itemBodyUnsent() ?? null}
+        onunsentTitle={(saved) => pr.noteItemTitleUnsent(saved)}
+        onunsentBody={(saved) => pr.noteItemBodyUnsent(saved)}
+        onopen={() => openItemEdit("title")}
+        onclose={closeItemEdit}
+      />
     </h2>
     <p class="byline">
       <b
@@ -413,6 +444,16 @@
               number={pr.number}
               kind="pull_request"
               viewer={view.viewer ?? null}
+              itemTitle={view.title}
+              itemUnsentTitle={pr.itemTitleUnsent() ?? null}
+              itemUnsentBody={pr.itemBodyUnsent() ?? null}
+              noteItemTitleUnsent={(saved) => pr.noteItemTitleUnsent(saved)}
+              noteItemBodyUnsent={(saved) => pr.noteItemBodyUnsent(saved)}
+              itemEditing={itemEdit.editing}
+              itemOriginalTitle={itemEdit.titleOriginal}
+              itemOriginalBody={itemEdit.bodyOriginal}
+              onOpenItemEdit={openItemEdit}
+              onCloseItemEdit={closeItemEdit}
               {repositoryState}
               postedEditUnsent={(comment) => pr.postedEditUnsent(comment)}
               notePostedEditUnsent={(comment, saved) => pr.notePostedEditUnsent(comment, saved)}

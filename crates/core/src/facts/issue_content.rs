@@ -158,6 +158,11 @@ pub struct IssueContent {
     #[serde(skip)]
     #[specta(skip)]
     pub id: Option<NodeId>,
+    /// The description's raw Markdown, which an edit opens (#1328). Empty for a read kept from before
+    /// Tsugiki kept it, until the next read.
+    pub body: String,
+    /// Whether GitHub lets the user edit this item's title and description (`viewerCanUpdate`, #1328).
+    pub can_edit: bool,
     /// GitHub's rendering, written by a stranger. The webview's content security policy holds it (ADR 0005).
     pub body_html: String,
     /// The most recent comments, oldest first.

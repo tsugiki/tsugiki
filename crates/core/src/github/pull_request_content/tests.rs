@@ -2855,6 +2855,33 @@ fn the_edit_draft_recording_replays_as_an_accepted_edit() {
 }
 
 #[test]
+fn the_edit_item_recording_replays_as_an_accepted_edit() {
+    use crate::github::issue_content::{UPDATED_PULL_REQUEST, UpdatedPullRequestAnswer};
+
+    let subject = tsugiki_token::NodeId::new("PR_kwDOVfKsgM8AAAABSrOHKQ".to_owned());
+    let write = crate::github::Write::UpdatePullRequest {
+        pull_request: subject.clone(),
+        title: Some("Permanent GitHub write fixture for tests (edited)".to_owned()),
+        body: Some("Fixture edited description.".to_owned()),
+    };
+    let data = replay_review_write("edit-item", &write, UPDATED_PULL_REQUEST);
+    let answer: UpdatedPullRequestAnswer = serde_json::from_value(data).unwrap();
+    let accepted = answer
+        .accepted((
+            &subject,
+            "Permanent GitHub write fixture for tests (edited)",
+            "Fixture edited description.",
+        ))
+        .unwrap();
+    assert_eq!(
+        accepted.title,
+        "Permanent GitHub write fixture for tests (edited)"
+    );
+    assert_eq!(accepted.body, "Fixture edited description.");
+    assert!(accepted.can_edit);
+}
+
+#[test]
 fn recorded_deletions_show_whether_the_pending_review_survived() {
     let subject = NodeId::new("PR_kwDOVfKsgM8AAAABSrOHKQ".to_owned());
     let review = NodeId::new("PRR_kwDOVfKsgM8AAAABgPFLZw".to_owned());

@@ -213,6 +213,14 @@ fn each_recorded_request_passes_the_token_crates_check_for_its_operation() {
             },
             UPDATED_REVIEW_COMMENT,
         ),
+        (
+            Write::UpdatePullRequest {
+                pull_request: TokenNodeId::new("PR_1".to_owned()),
+                title: Some("A title".to_owned()),
+                body: Some(body.clone()),
+            },
+            crate::github::issue_content::UPDATED_PULL_REQUEST,
+        ),
     ]
     .map(|(write, selection)| {
         (

@@ -108,6 +108,8 @@ fn with_reviews(reviews: Vec<Review>) -> PullRequestContent {
     PullRequestContent {
         conversation: IssueContent {
             id: None,
+            body: String::new(),
+            can_edit: false,
             body_html: "<p>Fixes the crash</p>".to_owned(),
             comments: vec![],
             earlier_comments: 0,

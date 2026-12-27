@@ -585,6 +585,25 @@ fn place_in(row: &Row<'_>) -> rusqlite::Result<PlaceColumn> {
     row.get("place")
 }
 
+/// The saved Unsent text and uncertain checks for editing item `number`'s title and description, in
+/// either order (#1328). Each is its own place, so each reads back through its place.
+pub(super) fn read_item_edits(
+    connection: &Connection,
+    repository: &RepositoryName,
+    number: u32,
+) -> rusqlite::Result<Vec<(UnsentPlace, SavedUnsent)>> {
+    let mut saved = Vec::new();
+    for place in [
+        UnsentPlace::ItemTitle { number },
+        UnsentPlace::ItemBody { number },
+    ] {
+        if let Some(entry) = read(connection, repository, &place)? {
+            saved.push((place, entry));
+        }
+    }
+    Ok(saved)
+}
+
 /// Clears saved Unsent text and any pending read-back for `place` in `transaction` when their stored revision
 /// matches `revision`, bumping the tombstone revision so stale reads do not restore the sent text.
 pub(super) fn clear_accepted(
@@ -756,6 +775,50 @@ fn pending_check_in(row: &Row<'_>) -> rusqlite::Result<PendingCommentCheck> {
         close,
         target,
     })
+}
+
+/// Completes a pending item edit check that found no matching title and body on GitHub: deletes the check
+/// and marks both submitted Unsent revisions as not sent while keeping their text (#1328).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one unmatched edit's two places with their revisions: splitting it would scatter one completion"
+)]
+pub(super) fn finish_unmatched_item_edit(
+    connection: &mut Connection,
+    repository: &RepositoryName,
+    title_place: &UnsentPlace,
+    title_revision: UnsentRevision,
+    body_place: &UnsentPlace,
+    body_revision: UnsentRevision,
+) -> rusqlite::Result<()> {
+    let transaction = connection.transaction()?;
+    for (place, revision) in [(title_place, title_revision), (body_place, body_revision)] {
+        let place = PlaceColumn(place.clone());
+        let params = named_params! {
+            ":repository": repository,
+            ":place": place,
+            ":revision": revision,
+        };
+        transaction
+            .execute(
+                "DELETE FROM pending_comment_checks
+                 WHERE repository = :repository AND place = :place AND revision = :revision",
+                params,
+            )
+            .map(drop)?;
+        transaction
+            .execute(
+                "UPDATE unsent_text
+                 SET not_sent = 1
+                 WHERE repository = :repository
+                   AND place = :place
+                   AND revision = :revision
+                   AND body IS NOT NULL",
+                params,
+            )
+            .map(drop)?;
+    }
+    transaction.commit()
 }
 
 /// Completes a pending comment check that found no matching comment on GitHub: deletes the check and marks

@@ -62,6 +62,8 @@ const view = (bodyHtml: string, commentHtml = "<p>Which build?</p>"): IssueView 
   hidden: null,
   unsent: null,
   unsent_posted_edits: [],
+  unsent_title: null,
+  unsent_body: null,
   viewer: null,
   pending_close: null,
   seen: { mark: { numbers: [7, 10], up_to: null, findings: [] }, state: "seen" },
@@ -76,6 +78,8 @@ const view = (bodyHtml: string, commentHtml = "<p>Which build?</p>"): IssueView 
   merged: [],
   merged_count: 0,
   content: {
+    body: "",
+    can_edit: false,
     body_html: bodyHtml,
     comments: [
       {
@@ -155,6 +159,8 @@ test("an Issue's events show between the comments, naming what they point at", a
   const withEvents: IssueView = {
     ...view("<p>It crashes</p>"),
     content: {
+      body: "",
+      can_edit: false,
       body_html: "<p>It crashes</p>",
       comments: [
         {

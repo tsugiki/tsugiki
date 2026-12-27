@@ -13,6 +13,7 @@ const core = vi.hoisted(() => ({
   saveUnsentText: vi.fn(),
   postComment: vi.fn(),
   updatePostedComment: vi.fn(),
+  updateItem: vi.fn(),
   closeOnGithub: vi.fn(),
   openIssue: vi.fn(),
   openOnGithub: vi.fn(),
@@ -28,6 +29,7 @@ vi.mock("$lib/data/bindings", async () => {
       saveUnsentText: core.saveUnsentText,
       postComment: core.postComment,
       updatePostedComment: core.updatePostedComment,
+      updateItem: core.updateItem,
       closeOnGithub: core.closeOnGithub,
       openIssue: core.openIssue,
       ...itemMoves(),
@@ -69,6 +71,8 @@ const view: IssueView = {
   hidden: null,
   unsent: null,
   unsent_posted_edits: [],
+  unsent_title: null,
+  unsent_body: null,
   viewer: null,
   pending_close: null,
   pull_requests: [
@@ -90,6 +94,8 @@ const view: IssueView = {
     state: "seen",
   },
   content: {
+    body: "",
+    can_edit: false,
     body_html: "<p>The description</p>",
     comments: [
       {
@@ -117,6 +123,8 @@ const view: IssueView = {
 };
 
 const content = (body_html: string, earlier_comments: number) => ({
+  body: "",
+  can_edit: false,
   body_html,
   comments: [],
   earlier_comments,
@@ -866,6 +874,222 @@ it("says atop the view why a Repository is Read-only, with a link for the user's
   expect(chosen?.textContent).toBe("Read-only: you chose it in this Repository's settings");
   await fireEvent.click(within(pane).getByRole("button", { name: "this Repository's settings" }));
   expect(settingsAsk.take()).toEqual({ repository: "python/cpython" });
+});
+
+/** An Issue view whose item the viewer may edit, with the raw description `body`. */
+const editableView = (body: string): IssueView => ({
+  ...view,
+  content: { ...view.content!, body, can_edit: true },
+});
+
+it("offers Edit beside the title only when the viewer may edit the Issue, and saves the new title", async () => {
+  core.updateItem.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
+  core.saveUnsentText.mockResolvedValue(done);
+  await shown(editableView("The raw description"));
+
+  expect(screen.queryByRole("form", { name: "Edit title" })).toBeNull();
+  const heading = screen.getByRole("heading", { level: 2 });
+  await fireEvent.click(within(heading).getByRole("button", { name: "Edit" }));
+
+  const form = await screen.findByRole("form", { name: "Edit title" });
+  const box = within(form).getByRole("textbox", { name: "Title" }) as HTMLInputElement;
+  expect(box.type).toBe("text");
+  expect(box.value).toBe("It crashes");
+  await fireEvent.input(box, { target: { value: "It crashes on Tuesdays" } });
+  // Typing hands the saved text to the pane as it goes.
+  const description = within(form).getByRole("textbox", { name: "Description" }) as HTMLTextAreaElement;
+  await fireEvent.input(description, { target: { value: "A new description" } });
+  await fireEvent.blur(description);
+  await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  await waitFor(() =>
+    expect(core.updateItem).toHaveBeenCalledWith(
+      {
+        repository: "python/cpython",
+        number: 7,
+        original_title: "It crashes",
+        original_body: "The raw description",
+        title: "It crashes on Tuesdays",
+        body: "A new description",
+        title_revision: 2,
+        body_revision: 2,
+      },
+      expect.anything(),
+    ),
+  );
+});
+
+it("offers Edit beside the description, and saves Unsent text through the pane as it is typed", async () => {
+  core.updateItem.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
+  core.saveUnsentText.mockResolvedValue(done);
+  await shown(editableView("The raw description"));
+
+  const heading = screen.getByRole("heading", { name: "Description Edit" });
+  await fireEvent.click(within(heading).getByRole("button", { name: "Edit" }));
+
+  const form = await screen.findByRole("form", { name: "Edit description" });
+  const box = within(form).getByRole("textbox", { name: "Description" }) as HTMLTextAreaElement;
+  expect(box.value).toBe("The raw description");
+  await fireEvent.input(box, { target: { value: "A new description" } });
+  const title = within(form).getByRole("textbox", { name: "Title" }) as HTMLInputElement;
+  await fireEvent.input(title, { target: { value: "It crashes on Tuesdays" } });
+  await fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+
+  await waitFor(() =>
+    expect(core.updateItem).toHaveBeenCalledWith(
+      {
+        repository: "python/cpython",
+        number: 7,
+        original_title: "It crashes",
+        original_body: "The raw description",
+        title: "It crashes on Tuesdays",
+        body: "A new description",
+        title_revision: 2,
+        body_revision: 2,
+      },
+      expect.anything(),
+    ),
+  );
+});
+
+it("keeps the title edit open, over an empty description, when a refresh brings no content", async () => {
+  core.updateItem.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
+  core.saveUnsentText.mockResolvedValue(done);
+  const state = await shown(editableView("The raw description"));
+
+  const heading = screen.getByRole("heading", { level: 2 });
+  await fireEvent.click(within(heading).getByRole("button", { name: "Edit" }));
+  const form = await screen.findByRole("form", { name: "Edit title" });
+  expect(within(form).getByRole("textbox", { name: "Title" })).toBeTruthy();
+
+  // A refresh that holds no content yet keeps the composer, reading the description as empty.
+  core.issue.mockResolvedValue(ok({ ...editableView(""), content: null }));
+  await state.open();
+  await waitFor(() => expect(state.view?.content).toBeNull());
+  expect(await screen.findByRole("form", { name: "Edit title" })).toBeTruthy();
+});
+
+it("offers no title Edit on an Issue another author opened that the viewer may not edit", async () => {
+  await shown(view);
+
+  const heading = screen.getByRole("heading", { level: 2 });
+  expect(within(heading).queryByRole("button", { name: "Edit" })).toBeNull();
+});
+
+it("keeps Save disabled with a reason while the title is empty, and saves Unsent text offline", async () => {
+  core.saveUnsentText.mockResolvedValue(done);
+  const state = new IssueViewState("python/cpython", 7);
+  core.issue.mockResolvedValue(ok(editableView("The raw description")));
+  await state.load();
+  const { rerender } = render(IssueDetail, {
+    repository: "python/cpython",
+    issue: state,
+    now: NOW,
+    onopenpr: vi.fn(),
+    onmark: vi.fn(),
+    onarchive: vi.fn(),
+    onmute: vi.fn(),
+    onmuteauthor: vi.fn(),
+    onpin: vi.fn(),
+    repositoryState: { read_only: [], connection: "offline" },
+  });
+  state.stop();
+
+  await fireEvent.click(
+    within(screen.getByRole("heading", { level: 2 })).getByRole("button", { name: "Edit" }),
+  );
+  const form = await screen.findByRole("form", { name: "Edit title" });
+  const box = within(form).getByRole("textbox", { name: "Title" }) as HTMLInputElement;
+  expect(within(form).getByText("Offline · send it once the connection is back")).toBeTruthy();
+  expect(within(form).getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
+
+  await rerender({
+    repository: "python/cpython",
+    issue: state,
+    now: NOW,
+    onopenpr: vi.fn(),
+    onmark: vi.fn(),
+    onarchive: vi.fn(),
+    onmute: vi.fn(),
+    onmuteauthor: vi.fn(),
+    onpin: vi.fn(),
+    repositoryState: { read_only: [], connection: "online" },
+  } as never);
+  await fireEvent.input(box, { target: { value: "   " } });
+  await fireEvent.blur(box);
+  expect(within(form).getByText("Write a title before saving.")).toBeTruthy();
+  expect(within(form).getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
+  expect(core.updateItem).not.toHaveBeenCalled();
+});
+
+it("shows no title or description Edit on a Read-only Repository, and opens saved text with Copy and Discard", async () => {
+  core.saveUnsentText.mockResolvedValue(done);
+  const state = new IssueViewState("python/cpython", 7);
+  core.issue.mockResolvedValue(
+    ok({
+      ...editableView("The raw description"),
+      unsent_title: {
+        revision: 1,
+        state: { kind: "draft", body: "Saved title", not_sent: false, needs_placement: false },
+      },
+    }),
+  );
+  await state.load();
+  render(IssueDetail, {
+    repository: "python/cpython",
+    issue: state,
+    now: NOW,
+    onopenpr: vi.fn(),
+    onmark: vi.fn(),
+    onarchive: vi.fn(),
+    onmute: vi.fn(),
+    onmuteauthor: vi.fn(),
+    onpin: vi.fn(),
+    repositoryState: { read_only: ["token"], connection: "online" },
+  });
+  state.stop();
+
+  const heading = screen.getByRole("heading", { level: 2 });
+  await fireEvent.click(within(heading).getByRole("button", { name: "Edit" }));
+  const form = await screen.findByRole("form", { name: "Edit title" });
+  const box = within(form).getByRole("textbox", { name: "Title" }) as HTMLInputElement;
+  expect(box.value).toBe("Saved title");
+  expect(box.readOnly).toBe(true);
+  expect(screen.getByRole("button", { name: "Copy and open on GitHub" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Discard" })).toBeTruthy();
+
+  // The read-only fields reject input and keep what they hold.
+  const description = within(form).getByRole("textbox", { name: "Description" }) as HTMLTextAreaElement;
+  await fireEvent.input(box, { target: { value: "Typed over" } });
+  expect(box.value).toBe("Saved title");
+  await fireEvent.input(description, { target: { value: "Typed over" } });
+  expect(description.value).toBe("The raw description");
+});
+
+it("links the title to GitHub on a Read-only Repository with no saved edit text", async () => {
+  core.saveUnsentText.mockResolvedValue(done);
+  const state = new IssueViewState("python/cpython", 7);
+  core.issue.mockResolvedValue(ok(editableView("The raw description")));
+  await state.load();
+  render(IssueDetail, {
+    repository: "python/cpython",
+    issue: state,
+    now: NOW,
+    onopenpr: vi.fn(),
+    onmark: vi.fn(),
+    onarchive: vi.fn(),
+    onmute: vi.fn(),
+    onmuteauthor: vi.fn(),
+    onpin: vi.fn(),
+    repositoryState: { read_only: ["token"], connection: "online" },
+  });
+  state.stop();
+
+  const heading = screen.getByRole("heading", { level: 2 });
+  expect(within(heading).queryByRole("button", { name: "Edit" })).toBeNull();
+  const link = within(heading).getByRole("button", { name: "Open on GitHub to edit" });
+  await fireEvent.click(link);
+  expect(core.openOnGithub).toHaveBeenCalledWith("python/cpython", { kind: "issue", number: 7 });
 });
 
 it("shows an accessible merge-conflicts warning on open PR tree rows and folded backports only", async () => {

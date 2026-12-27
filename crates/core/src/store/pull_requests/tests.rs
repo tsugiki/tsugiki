@@ -1328,6 +1328,8 @@ fn pr_content_with_head(
     crate::facts::pull_request_content::PullRequestContent {
         conversation: crate::facts::issue_content::IssueContent {
             id: None,
+            body: String::new(),
+            can_edit: false,
             body_html: String::new(),
             comments: vec![],
             earlier_comments: 0,

@@ -1,0 +1,19 @@
+{
+  "body": {
+    "data": {
+      "updatePullRequest": {
+        "pullRequest": {
+          "body": "Fixture edited description.",
+          "bodyHTML": "<p dir=\"auto\">Fixture edited description.</p>",
+          "id": "PR_kwDOVfKsgM8AAAABSrOHKQ",
+          "title": "Permanent GitHub write fixture for tests (edited)",
+          "updatedAt": "2026-12-27T12:03:21Z",
+          "viewerCanUpdate": true
+        }
+      }
+    }
+  },
+  "query": "mutation UpdatePullRequest($input: UpdatePullRequestInput!) { updatePullRequest(input: $input) { pullRequest { id title body bodyHTML updatedAt viewerCanUpdate } } }",
+  "reset": 1798373960,
+  "status": 200
+}

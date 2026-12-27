@@ -76,6 +76,8 @@ export const issueView: IssueView = {
   needs_attention: [],
   unsent: null,
   unsent_posted_edits: [],
+  unsent_title: null,
+  unsent_body: null,
   viewer: null,
   pending_close: null,
 };
@@ -85,6 +87,8 @@ export const issueView: IssueView = {
 export const prView = (reviews: Review[] = []): PrView =>
   prViewOf(row, {
     content: {
+      body: "The fix",
+      can_edit: false,
       body_html: "<p>The fix</p>",
       comments: [],
       earlier_comments: 0,

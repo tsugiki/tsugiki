@@ -360,6 +360,43 @@ pub(crate) fn refuse_comment_updates(store: &Store) {
     refusing.unwrap().unwrap();
 }
 
+/// Has `store` refuse each update of a kept item's title and description, as a full disk would (#1328).
+#[cfg(test)]
+pub(crate) fn refuse_item_updates(store: &Store) {
+    let refusing = store.call(|connection| {
+        connection.execute_batch(
+            "CREATE TRIGGER refuse_item_update BEFORE UPDATE ON issue_content
+             BEGIN SELECT RAISE(ABORT, 'full'); END;",
+        )
+    });
+    refusing.unwrap().unwrap();
+}
+
+/// Removes item `number`'s held content from `store`, as a store that no longer holds it would (#1328).
+#[cfg(test)]
+pub(crate) fn drop_item_content(store: &Store, repository: &RepositoryName, number: u32) {
+    let repository = repository.clone();
+    let dropped = store.call(move |connection| {
+        connection.execute(
+            "DELETE FROM issue_content WHERE repository = :repository AND number = :number",
+            named_params! { ":repository": &repository, ":number": number },
+        )
+    });
+    let _ = dropped.unwrap().unwrap();
+}
+
+/// Has `store` refuse each update of a saved item edit's Unsent text, as a full disk would (#1328).
+#[cfg(test)]
+pub(crate) fn refuse_item_edit_text(store: &Store) {
+    let refusing = store.call(|connection| {
+        connection.execute_batch(
+            "CREATE TRIGGER refuse_item_edit_text BEFORE UPDATE ON unsent_text
+             WHEN NEW.place LIKE '%item%' BEGIN SELECT RAISE(ABORT, 'full'); END;",
+        )
+    });
+    refusing.unwrap().unwrap();
+}
+
 /// Has `store` lose the table that finds an item by its posted comment's node ID (#1327).
 #[cfg(test)]
 pub(crate) fn refuse_posted_lookup(store: &Store) {

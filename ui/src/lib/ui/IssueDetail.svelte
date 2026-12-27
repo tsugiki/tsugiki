@@ -6,7 +6,9 @@
   import { LinkOpener } from "$lib/state/link-opener.svelte";
   import type { RepositoryState } from "$lib/state/repository-state.svelte";
   import { isMuted, treeRows, type TreeEntry } from "$lib/state/workbench.svelte";
+  import { ItemEditSession } from "$lib/state/item-edit-session.svelte";
   import CloseItem from "./CloseItem.svelte";
+  import TitleEdit from "./TitleEdit.svelte";
   import Conversation from "./Conversation.svelte";
   import ConversationComposer from "./ConversationComposer.svelte";
   import HideButtons from "./HideButtons.svelte";
@@ -145,6 +147,15 @@
     `${shown ? "Hide" : "Show"} ${counted(count, "merged PR", "merged PRs")}`;
 
   const hasView = $derived(issue.view != null);
+  /** The item's title and description edit (#1328). */
+  const itemEdit = new ItemEditSession();
+  const readOnlyRepository = $derived(ItemEditSession.readOnly(repositoryState?.read_only.length ?? 0));
+  const canEditTitle = $derived(itemEdit.canEditTitle(issue.view, readOnlyRepository, issue.hasItemEditText));
+  const canOpenTitleGitHub = $derived(
+    readOnlyRepository && issue.view?.content?.can_edit === true && !issue.hasItemEditText,
+  );
+  const openItemEdit = (mode: "title" | "body") => itemEdit.open(mode, issue.view);
+  const closeItemEdit = () => itemEdit.close();
 </script>
 
 <section
@@ -188,6 +199,23 @@
         >
           {headline(view)}
         </button>
+        <TitleEdit
+          {repository}
+          number={issue.number}
+          kind="issue"
+          canEdit={canEditTitle}
+          canOpenGitHub={canOpenTitleGitHub}
+          {itemEdit}
+          currentTitle={view.title}
+          currentBody={view.content?.body ?? ""}
+          {repositoryState}
+          unsentTitle={issue.itemTitleUnsent() ?? null}
+          unsentBody={issue.itemBodyUnsent() ?? null}
+          onunsentTitle={(saved) => issue.noteItemTitleUnsent(saved)}
+          onunsentBody={(saved) => issue.noteItemBodyUnsent(saved)}
+          onopen={() => openItemEdit("title")}
+          onclose={closeItemEdit}
+        />
       </h2>
       <p class="byline">
         <span title={by.title}
@@ -315,6 +343,16 @@
           number={issue.number}
           kind="issue"
           viewer={view.viewer ?? null}
+          itemTitle={view.title}
+          itemUnsentTitle={issue.itemTitleUnsent() ?? null}
+          itemUnsentBody={issue.itemBodyUnsent() ?? null}
+          noteItemTitleUnsent={(saved) => issue.noteItemTitleUnsent(saved)}
+          noteItemBodyUnsent={(saved) => issue.noteItemBodyUnsent(saved)}
+          itemEditing={itemEdit.editing}
+          itemOriginalTitle={itemEdit.titleOriginal}
+          itemOriginalBody={itemEdit.bodyOriginal}
+          onOpenItemEdit={openItemEdit}
+          onCloseItemEdit={closeItemEdit}
           {repositoryState}
           postedEditUnsent={(comment) => issue.postedEditUnsent(comment)}
           notePostedEditUnsent={(comment, saved) => issue.notePostedEditUnsent(comment, saved)}

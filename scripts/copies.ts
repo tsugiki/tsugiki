@@ -185,19 +185,24 @@ export const ALLOWED: readonly Allowed[] = [
     why: "Each test installs a store refusal over seeded facts, starts a write session, sends once, and checks the kept Checking text and the requests (#1327).",
   },
   {
-    files: ["ui/src/lib/ui/PostedCommentComposer.svelte", "ui/src/lib/ui/ReviewComposer.svelte"],
-    tokens: [59],
-    why: "Each composer wires Ctrl+Enter to its own send and Escape to its own cancel; the two sends differ (#1327, #417).",
+    files: ["ui/src/lib/ui/Conversation.test.ts", "ui/src/lib/ui/IssueDetail.test.ts"],
+    tokens: [54, 71],
+    why: "Each test opens Edit on the viewer's own posted comment and types a new body; each checks its own number and mock (#1327); each test opens an item edit, types both fields and checks the save's arguments (#1328).",
+  },
+  {
+    files: ["ui/src/lib/ui/Conversation.test.ts", "ui/src/lib/ui/ItemEditComposer.test.ts"],
+    tokens: [54, 55],
+    why: "Each test opens the description edit and types a new description; each drives its own subject (#1328).",
+  },
+  {
+    files: ["ui/src/lib/ui/IssueDetail.test.ts", "ui/src/lib/ui/PrDetail.test.ts"],
+    tokens: [57, 74, 90, 119, 142],
+    why: "Each test opens Edit beside the title of an editable item, types a new title and checks its own mock; each drives its own number and fixture (#1328).",
   },
   {
     files: ["ui/src/lib/state/pr-view.svelte.test.ts", "ui/src/lib/ui/PrDetail.test.ts"],
     tokens: [58],
     why: "Each test builds a thread whose opening comment says “Old text”; the new posted field pushed the state test's literal over the threshold (#1327).",
-  },
-  {
-    files: ["ui/src/lib/ui/Conversation.test.ts", "ui/src/lib/ui/IssueDetail.test.ts"],
-    tokens: [54],
-    why: "Each test opens Edit on the viewer's own posted comment and types a new body; each checks its own number and mock (#1327).",
   },
   {
     files: ["ui/src/lib/ui/Conversation.test.ts", "ui/src/lib/ui/PrDetail.test.ts"],

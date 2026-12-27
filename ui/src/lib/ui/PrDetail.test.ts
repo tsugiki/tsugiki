@@ -23,7 +23,7 @@ import {
   treedFiles,
   workbenchRow,
 } from "$lib/testing/fixtures";
-import { headerButtons } from "$lib/testing/helpers";
+import { headerButtons, openOnGitHubFrom } from "$lib/testing/helpers";
 import { stampOf } from "./time";
 import PrDetail from "./PrDetail.svelte";
 
@@ -33,6 +33,7 @@ const core = vi.hoisted(() => ({
   postComment: vi.fn(),
   updatePostedComment: vi.fn(),
   updateSubmittedComment: vi.fn(),
+  updateItem: vi.fn(),
   openPullRequest: vi.fn(),
   openOnGithub: vi.fn(),
   openLink: vi.fn(),
@@ -56,6 +57,7 @@ vi.mock("$lib/data/bindings", async () => {
       postComment: core.postComment,
       updatePostedComment: core.updatePostedComment,
       updateSubmittedComment: core.updateSubmittedComment,
+      updateItem: core.updateItem,
       openPullRequest: core.openPullRequest,
       ...itemMoves(),
       openOnGithub: core.openOnGithub,
@@ -80,6 +82,8 @@ const view: PrView = prViewOf(
   }),
   {
     content: {
+      body: "",
+      can_edit: false,
       body_html: "<p>The description</p>",
       comments: [
         {
@@ -118,6 +122,120 @@ const view: PrView = prViewOf(
 
 const NOW = new Date("2026-11-04T11:00:00Z");
 const UPDATED = "2026-11-04T10:00:00Z";
+
+/** A PR view whose item the viewer may edit, with the raw description `body`. */
+const editablePrView = (body: string): PrView => ({
+  ...view,
+  content: { ...view.content!, body, can_edit: true },
+});
+
+it("offers Edit beside the PR title only when the viewer may edit it, and saves the new title", async () => {
+  core.updateItem.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
+  core.saveUnsentText.mockResolvedValue(done);
+  await shown(editablePrView("The raw description"), undefined);
+
+  expect(screen.queryByRole("form", { name: "Edit title" })).toBeNull();
+  const heading = screen.getByRole("heading", { level: 2 });
+  await fireEvent.click(within(heading).getByRole("button", { name: "Edit" }));
+
+  const form = await screen.findByRole("form", { name: "Edit title" });
+  const box = within(form).getByRole("textbox", { name: "Title" }) as HTMLInputElement;
+  expect(box.type).toBe("text");
+  expect(box.value).toBe("gh-10: Fix the crash");
+  await fireEvent.input(box, { target: { value: "gh-10: Fix the crash better" } });
+  // Typing in the Description beside it hands the saved text to the pane as it goes.
+  const description = within(form).getByRole("textbox", { name: "Description" }) as HTMLTextAreaElement;
+  await fireEvent.input(description, { target: { value: "A new description" } });
+  await fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+
+  await tick();
+  expect(core.updateItem).toHaveBeenCalledWith(
+    {
+      repository: "python/cpython",
+      number: 11,
+      original_title: "gh-10: Fix the crash",
+      original_body: "The raw description",
+      title: "gh-10: Fix the crash better",
+      body: "A new description",
+      title_revision: 2,
+      body_revision: 2,
+    },
+    expect.anything(),
+  );
+});
+
+it("keeps the PR title edit open, over an empty description, when a refresh brings no content", async () => {
+  core.updateItem.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
+  core.saveUnsentText.mockResolvedValue(done);
+  await shown(editablePrView("The raw description"), undefined);
+
+  const heading = screen.getByRole("heading", { level: 2 });
+  await fireEvent.click(within(heading).getByRole("button", { name: "Edit" }));
+  const form = await screen.findByRole("form", { name: "Edit title" });
+  expect(within(form).getByRole("textbox", { name: "Title" })).toBeTruthy();
+
+  core.pullRequest.mockResolvedValue(ok({ ...editablePrView(""), content: null }));
+  await onShow!.open();
+  await tick();
+  expect(onShow!.view?.content).toBeNull();
+  expect(await screen.findByRole("form", { name: "Edit title" })).toBeTruthy();
+});
+
+it("offers no title Edit on a PR the viewer may not edit", async () => {
+  await shown(view, undefined);
+
+  const heading = screen.getByRole("heading", { level: 2 });
+  expect(within(heading).queryByRole("button", { name: "Edit" })).toBeNull();
+});
+
+it("links the PR title to GitHub on a Read-only Repository with no saved edit text", async () => {
+  const readOnly: RepositoryState = { read_only: ["token"], connection: "online" };
+  await shown(editablePrView("The raw description"), undefined, vi.fn(), vi.fn(), new PanesState(), {
+    repositoryState: readOnly,
+  });
+
+  const heading = screen.getByRole("heading", { level: 2 });
+  await openOnGitHubFrom(heading);
+  expect(core.openOnGithub).toHaveBeenCalledWith("python/cpython", { kind: "pull_request", number: 11 });
+});
+
+it("offers Edit beside the PR description when the viewer may edit it, and saves both fields", async () => {
+  core.updateItem.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
+  core.saveUnsentText.mockResolvedValue(done);
+  await shown(editablePrView("The raw description"), undefined);
+
+  const heading = screen.getByRole("heading", { name: "Description Edit" });
+  await fireEvent.click(within(heading).getByRole("button", { name: "Edit" }));
+
+  const form = await screen.findByRole("form", { name: "Edit description" });
+  const box = within(form).getByRole("textbox", { name: "Description" }) as HTMLTextAreaElement;
+  expect(box.value).toBe("The raw description");
+  await fireEvent.input(box, { target: { value: "A new description" } });
+  // Typing in the Title beside it hands the saved text to the pane as it goes.
+  const title = within(form).getByRole("textbox", { name: "Title" }) as HTMLInputElement;
+  await fireEvent.input(title, { target: { value: "gh-10: Fix the crash better" } });
+  await fireEvent.blur(title);
+  await fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+
+  await tick();
+  expect(core.updateItem).toHaveBeenCalledWith(
+    {
+      repository: "python/cpython",
+      number: 11,
+      original_title: "gh-10: Fix the crash",
+      original_body: "The raw description",
+      title: "gh-10: Fix the crash better",
+      body: "A new description",
+      title_revision: 2,
+      body_revision: 2,
+    },
+    expect.anything(),
+  );
+
+  // The title's Edit button stays offered while the description composer is open.
+  const titleHeading = screen.getByRole("heading", { level: 2 });
+  expect(within(titleHeading).getByRole("button", { name: "Edit" })).toBeTruthy();
+});
 
 it("gives the header's update its date and time in a tooltip", async () => {
   await shown(view, undefined);

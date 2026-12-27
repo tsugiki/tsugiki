@@ -333,6 +333,8 @@ fn an_issue_nobody_has_to_act_on_still_has_a_view_with_what_was_last_read() {
                 body_html: "<p>Which build?</p>".to_owned(),
                 hidden: None,
             },
+            body: String::new(),
+            node: None,
         }],
         earlier_comments: 0,
         events: vec![],

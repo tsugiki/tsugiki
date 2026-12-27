@@ -75,6 +75,8 @@ export const issueView: IssueView = {
   content: null,
   needs_attention: [],
   unsent: null,
+  unsent_posted_edits: [],
+  viewer: null,
   pending_close: null,
 };
 

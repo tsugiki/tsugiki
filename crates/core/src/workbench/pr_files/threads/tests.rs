@@ -55,6 +55,7 @@ fn comment(hidden: Option<HiddenReason>) -> ThreadComment {
         submission: Submission::Submitted,
         body: String::new(),
         draft: None,
+        posted: None,
         words: String::new(),
     }
 }
@@ -67,6 +68,7 @@ fn thread(id: &str, path: &str, side: Side, line: u32) -> ThreadLine {
         opening: Opening::Words {
             words: "Why?".to_owned(),
         },
+        opening_comment: None,
         replies: 0,
         resolution: Resolution::Open,
         anchor: Anchor::Current,

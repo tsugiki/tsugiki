@@ -1,7 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import type { IssueView_Serialize as IssueView } from "../src/lib/data/bindings.ts";
 import { done, listedIssue, loadedSettings, ok, workbenchPage } from "../src/lib/testing/fixtures.ts";
-import { home, repository } from "./fixtures.ts";
+import { home, issueView, repository } from "./fixtures.ts";
 import { changeAnswer, type CoreAnswers, emitFromCore, mockCore } from "./mock-core.ts";
 
 const core: CoreAnswers = {
@@ -135,18 +135,7 @@ test("the recording button stays put when a line about a long frame shows", asyn
 
 test("the HUD times an Issue whose text comes from GitHub", async ({ page }) => {
   const listed = listedIssue(7, { people: ["issue-author"] });
-  const unread: IssueView = {
-    ...listed,
-    merged: [],
-    merged_count: 0,
-    author: "issue-author",
-    assignees: [],
-    labels: [],
-    content: null,
-    needs_attention: [],
-    unsent: null,
-    pending_close: null,
-  };
+  const unread: IssueView = issueView;
   await mockCore(page, {
     ...core,
     workbench: workbenchPage([listed]),

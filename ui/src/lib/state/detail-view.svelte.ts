@@ -2,7 +2,14 @@
 // Repository changed (ADR 0008). The core reads it from GitHub again about once a minute while the user can
 // see it (ADR 0015), so the view tells the core when it hides, shows again and closes.
 // An Issue view stays hidden while a PR from its tree is on show, and asks the core nothing until it shows.
-import { commands, events, type ReadFailure, type SavedUnsent } from "$lib/data/bindings";
+import {
+  commands,
+  events,
+  type ReadFailure,
+  type SavedPostedUnsent,
+  type SavedUnsent,
+} from "$lib/data/bindings";
+import { hasText } from "./unsent-text";
 import { ask, problemIn } from "./answer";
 import { hud, type ItemKind } from "./hud.svelte";
 
@@ -20,7 +27,14 @@ export type DetailCommands<View> = {
   read: (repository: string, number: number) => Promise<Result<View | null, { message: string }>>;
 };
 
-export class DetailState<View extends { content: unknown; unsent?: SavedUnsent | null }> {
+export class DetailState<
+  View extends {
+    content: unknown;
+    unsent?: SavedUnsent | null;
+    unsent_posted_edits?: SavedPostedUnsent[];
+    unsent_submitted_edits?: SavedPostedUnsent[];
+  },
+> {
   /** Undefined until the core answers, and null if Tsugiki doesn't hold this item. */
   view = $state<View | null>();
   error = $state<string>();
@@ -102,6 +116,73 @@ export class DetailState<View extends { content: unknown; unsent?: SavedUnsent |
     const problem = await opening;
     if (problem !== undefined) this.error = problem;
     await asking;
+  }
+
+  /** The posted-comment edit the composer of `comment` last handed over, kept until a read brings it
+   * back (#1327). One entry per edited comment. */
+  #postedEdits = $state.raw(new Map<string, SavedPostedUnsent>());
+  /** The submitted-comment edit the composer of `comment` last handed over (#1327). One entry per edited
+   * comment. */
+  #submittedEdits = $state.raw(new Map<string, SavedPostedUnsent>());
+
+  /** The saved state of the edit of posted `comment`, as the view last read or a composer last saved it
+   * (#1327). */
+  postedEditUnsent(comment: string): SavedUnsent | undefined {
+    return this.#postedAt(comment);
+  }
+
+  /** The saved state of the edit of posted `comment`, with a newer read winning over what a composer
+   * saved before it (#1327). */
+  #postedAt(comment: string): SavedUnsent | undefined {
+    const local = this.#postedEdits.get(comment)?.saved;
+    const remote = this.view?.unsent_posted_edits?.find((entry) => entry.comment === comment)?.saved;
+    if (local === undefined) return remote;
+    if (remote === undefined || local.revision >= remote.revision) return local;
+    return remote;
+  }
+
+  /** Keeps the saved state a posted-edit composer handed over before a read brings it back (#1327). */
+  notePostedEditUnsent(comment: string, saved: SavedUnsent) {
+    const held = this.#postedEdits.get(comment);
+    if (held !== undefined && saved.revision < held.saved.revision) return;
+    const next = new Map(this.#postedEdits);
+    next.set(comment, { comment, saved });
+    this.#postedEdits = next;
+  }
+
+  /** The saved state of the edit of submitted `comment`, as the view last read or a composer last saved
+   * it (#1327). */
+  submittedEditUnsent(comment: string): SavedUnsent | undefined {
+    return this.#submittedAt(comment);
+  }
+
+  /** The saved state of the edit of submitted `comment`, with a newer read winning over what a composer
+   * saved before it (#1327). */
+  #submittedAt(comment: string): SavedUnsent | undefined {
+    const local = this.#submittedEdits.get(comment)?.saved;
+    const remote = this.view?.unsent_submitted_edits?.find((entry) => entry.comment === comment)?.saved;
+    if (local === undefined) return remote;
+    if (remote === undefined || local.revision >= remote.revision) return local;
+    return remote;
+  }
+
+  /** Keeps the saved state a submitted-edit composer handed over before a read brings it back (#1327). */
+  noteSubmittedEditUnsent(comment: string, saved: SavedUnsent) {
+    const held = this.#submittedEdits.get(comment);
+    if (held !== undefined && saved.revision < held.saved.revision) return;
+    const next = new Map(this.#submittedEdits);
+    next.set(comment, { comment, saved });
+    this.#submittedEdits = next;
+  }
+
+  /** Whether a posted or submitted comment edit of this item holds Unsent text (#1327). */
+  get hasPostedEditText(): boolean {
+    return (
+      [...(this.view?.unsent_posted_edits ?? [])].some((entry) => hasText(entry.saved)) ||
+      [...this.#postedEdits.values()].some((entry) => hasText(entry.saved)) ||
+      [...(this.view?.unsent_submitted_edits ?? [])].some((entry) => hasText(entry.saved)) ||
+      [...this.#submittedEdits.values()].some((entry) => hasText(entry.saved))
+    );
   }
 
   /** Keeps what it holds, and stops asking the core until `show`, which stops reading it from GitHub. */

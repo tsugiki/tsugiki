@@ -462,6 +462,8 @@ fn content() -> IssueContent {
                     body_html: paragraph.repeat(3),
                     hidden: None,
                 },
+                body: String::new(),
+                node: None,
             })
             .collect(),
         earlier_comments: 40,

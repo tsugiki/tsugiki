@@ -1799,6 +1799,8 @@ fn post_accepted_comments(
                 body_html: "<p>Replied</p>".to_owned(),
                 hidden: None,
             },
+            body: String::new(),
+            node: None,
         };
         world
             .db

@@ -29,6 +29,7 @@ fn thread_line(
         opening: Opening::Words {
             words: "Why?".to_owned(),
         },
+        opening_comment: None,
         replies: 0,
         resolution,
         anchor: Anchor::Current,
@@ -55,6 +56,7 @@ fn thread_line(
             },
             body: String::new(),
             draft: None,
+            posted: None,
             words: String::new(),
         }],
         hunk: None,

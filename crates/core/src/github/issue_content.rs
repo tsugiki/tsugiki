@@ -18,6 +18,7 @@ use crate::facts::issue_content::{
     IssueEventKind, Reference,
 };
 use crate::facts::pull_requests::NodeId;
+use crate::facts::unsent::PostedId;
 use crate::login::Login;
 use crate::repository::RepositoryName;
 
@@ -116,11 +117,17 @@ impl Thread {
 pub(super) const CONVERSATION_FIELDS: &str = "id bodyHTML createdAt comments(last: 30) { totalCount \
                                               nodes { ...ConversationComment } }";
 
-const COMMENT_FRAGMENT: &str = "fragment ConversationComment on IssueComment { fullDatabaseId \
-    author { login } createdAt bodyHTML isMinimized minimizedReason }";
+const COMMENT_FRAGMENT: &str = "fragment ConversationComment on IssueComment { id fullDatabaseId \
+    body author { login } createdAt bodyHTML isMinimized minimizedReason }";
 
 pub(crate) const ADDED_COMMENT: Selection<'_> = Selection {
     payload: "{ commentEdge { node { ...ConversationComment } } }",
+    fragments: COMMENT_FRAGMENT,
+};
+
+/// The payload and fragment of a mutation that edits a posted Conversation comment (#1327).
+pub(crate) const UPDATED_ISSUE_COMMENT: Selection<'_> = Selection {
+    payload: "{ issueComment { ...ConversationComment } }",
     fragments: COMMENT_FRAGMENT,
 };
 
@@ -149,6 +156,45 @@ impl AddedComment {
             .and_then(|edge| edge.node)
             .map(IssueComment::from)
             .ok_or_else(|| Error::new(ErrorKind::QueryRefused, "GitHub returned no comment."))
+    }
+}
+
+/// GitHub's answer to a mutation that edits a posted Conversation comment (#1327).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct UpdatedIssueCommentAnswer {
+    update_issue_comment: Option<UpdatedIssueCommentPayload>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdatedIssueCommentPayload {
+    issue_comment: Option<CommentWire>,
+}
+
+impl UpdatedIssueCommentAnswer {
+    /// The accepted edit of `comment` to `body`, or why GitHub's answer confirms nothing.
+    pub(crate) fn accepted(
+        self,
+        (comment, body): (&PostedId, &str),
+    ) -> Result<IssueComment, Error> {
+        let unconfirmed = || {
+            Error::new(
+                ErrorKind::WriteOutcomeUnknown,
+                "GitHub returned a comment that doesn't confirm the edit.",
+            )
+        };
+        let wire = self
+            .update_issue_comment
+            .and_then(|payload| payload.issue_comment)
+            .ok_or_else(unconfirmed)?;
+        if wire.id.as_ref() != Some(comment)
+            || super::pull_request_content::normalized_markdown(&wire.body)
+                != super::pull_request_content::normalized_markdown(body)
+        {
+            return Err(unconfirmed());
+        }
+        Ok(IssueComment::from(wire))
     }
 }
 
@@ -229,8 +275,12 @@ impl MinimizedWire {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CommentWire {
+    #[serde(default)]
+    id: Option<PostedId>,
     #[serde(default, deserialize_with = "big_int")]
     full_database_id: Option<u64>,
+    #[serde(default)]
+    body: String,
     author: Option<Person>,
     #[serde(with = "time::serde::rfc3339")]
     created_at: OffsetDateTime,
@@ -250,6 +300,8 @@ impl From<CommentWire> for IssueComment {
                 body_html: wire.body_html,
                 hidden: wire.minimized.reason(),
             },
+            body: wire.body,
+            node: wire.id,
         }
     }
 }
@@ -585,7 +637,6 @@ impl From<IssueWire> for IssueContent {
 struct ReadBackComment {
     #[serde(flatten)]
     comment: CommentWire,
-    body: String,
     viewer_did_author: bool,
 }
 
@@ -663,7 +714,7 @@ impl GitHub {
                         .is_some_and(|author| &author.login == login),
                     None => candidate.viewer_did_author,
                 };
-                if authored && candidate.body == expected.body {
+                if authored && candidate.comment.body == expected.body {
                     return Ok(Some(candidate.comment.into()));
                 }
             }
@@ -678,6 +729,47 @@ impl GitHub {
                 ));
             }
             before = cursor;
+        }
+    }
+
+    /// Reads posted Conversation comment `comment` back by its node ID after an edit whose outcome was
+    /// unknown (#1327). Gives nothing when GitHub no longer returns that comment.
+    pub(crate) fn read_back_issue_comment(
+        &self,
+        comment: &PostedId,
+    ) -> Result<Option<IssueComment>, Error> {
+        #[derive(Deserialize)]
+        struct Data {
+            node: Option<CommentNode>,
+        }
+        #[derive(Deserialize)]
+        #[serde(tag = "__typename")]
+        enum CommentNode {
+            IssueComment(Box<CommentWire>),
+            #[serde(other)]
+            Other,
+        }
+        let query = format!(
+            "query ReadBackIssueComment($id: ID!) {{ node(id: $id) {{ __typename ... on \
+             IssueComment {{ ...ConversationComment }} }} {RATE_LIMIT_FIELDS} }} {COMMENT_FRAGMENT}"
+        );
+        let Data { node } = self.query(&Request {
+            operation: "ReadBackIssueComment",
+            query: query.as_str().into(),
+            variables: json!({ "id": comment.node() }),
+        })?;
+        match node {
+            Some(CommentNode::IssueComment(wire)) => {
+                let wire = *wire;
+                if wire.id.as_ref() != Some(comment) {
+                    return Err(Error::new(
+                        ErrorKind::QueryRefused,
+                        "GitHub returned another comment.",
+                    ));
+                }
+                Ok(Some(IssueComment::from(wire)))
+            }
+            _ => Ok(None),
         }
     }
 

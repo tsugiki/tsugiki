@@ -56,6 +56,43 @@ impl DraftId {
     }
 }
 
+/// GitHub's node ID of a posted comment: a Conversation comment, or a submitted comment in a review
+/// thread, which an edit names it by (#1327). It comes from GitHub's answer or the Store, and only
+/// tests build one from text.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(transparent)]
+pub struct PostedId(NodeId);
+
+impl Type for PostedId {
+    fn definition(types: &mut specta::Types) -> specta::datatype::DataType {
+        <String as Type>::definition(types)
+    }
+}
+
+impl PostedId {
+    /// The posted comment whose node ID is `node`.
+    pub fn from_node(node: NodeId) -> Self {
+        Self(node)
+    }
+
+    /// GitHub's node ID of the posted comment, which an edit names it by.
+    pub fn node(&self) -> &NodeId {
+        &self.0
+    }
+
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+#[cfg(any(test, feature = "testing"))]
+impl PostedId {
+    /// The posted comment whose ID GitHub spells `id`.
+    pub fn new(id: &str) -> Self {
+        Self(NodeId::new(id.to_owned()))
+    }
+}
+
 /// Monotonic edit revision for one Unsent text place (#394). Higher revisions win over delayed saves,
 /// and an accepted comment clears only the revision it sent. The window receives it as a JS number,
 /// which represents integers up to 2^53.
@@ -121,6 +158,10 @@ pub enum UnsentPlace {
     },
     /// An edit in progress on a draft comment in the user's Pending review.
     DraftEdit { draft: DraftId },
+    /// An edit in progress on a posted Conversation comment (#1327).
+    PostedEdit { comment: PostedId },
+    /// An edit in progress on a submitted comment in a review thread (#1327).
+    SubmittedEdit { comment: PostedId },
     /// A delete waiting for its exact draft and review to be read back.
     DraftDelete { number: u32, draft: DraftId },
     /// The Pending review's Submit summary on a PR.
@@ -161,6 +202,15 @@ pub struct SavedDraftUnsent {
     /// The draft comment the edit changes.
     pub draft: DraftId,
     /// The saved text or active check for that draft.
+    pub saved: SavedUnsent,
+}
+
+/// Saved Unsent text or an active uncertain check for editing a posted comment (#1327).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct SavedPostedUnsent {
+    /// The posted comment the edit changes, by its GitHub node ID.
+    pub comment: PostedId,
+    /// The saved text or active check for that comment.
     pub saved: SavedUnsent,
 }
 
@@ -242,6 +292,16 @@ pub enum PendingWriteTarget {
     /// reply joined meanwhile still confirms, and the caller says where it went.
     CommentNowReply {
         thread: ThreadId,
+    },
+    /// An edit of posted Conversation comment `comment` (#1327). The read-back reads that exact
+    /// comment back by node ID.
+    PostedEdit {
+        comment: PostedId,
+    },
+    /// An edit of submitted review comment `comment` (#1327). The read-back reads that exact
+    /// comment back by node ID and requires it still submitted.
+    SubmittedEdit {
+        comment: PostedId,
     },
 }
 

@@ -56,6 +56,7 @@ fn reply_with_draft(id: &str, draft: &str, body: &str) -> ThreadLine {
         submission: Submission::Pending,
         body: body.to_owned(),
         draft: Some(DraftId::new(draft)),
+        posted: None,
         words: body.to_owned(),
     });
     line

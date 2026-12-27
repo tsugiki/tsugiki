@@ -300,6 +300,20 @@ fn view_statements(connection: &mut Connection) -> Vec<String> {
             opening: Opening::Words {
                 words: "Why?".to_owned(),
             },
+            opening_comment: Some(ThreadComment {
+                id: Some(ThreadCommentId::new(4_224_108_382)),
+                comment: Comment {
+                    author: None,
+                    created_at: saved_at,
+                    body_html: "<p>Why?</p>".to_owned(),
+                    hidden: None,
+                },
+                submission: Submission::Submitted,
+                body: String::new(),
+                draft: None,
+                posted: None,
+                words: String::new(),
+            }),
             replies: 0,
             resolution: Resolution::Open,
             anchor: Anchor::Current,
@@ -317,6 +331,7 @@ fn view_statements(connection: &mut Connection) -> Vec<String> {
                 submission: Submission::Submitted,
                 body: String::new(),
                 draft: None,
+                posted: None,
                 words: String::new(),
             }],
             hunk: None,
@@ -330,6 +345,20 @@ fn view_statements(connection: &mut Connection) -> Vec<String> {
         opening: Opening::Words {
             words: "A draft".to_owned(),
         },
+        opening_comment: Some(ThreadComment {
+            id: None,
+            comment: Comment {
+                author: Some(Login::new("the-user")),
+                created_at: saved_at,
+                body_html: "<p>A draft</p>".to_owned(),
+                hidden: None,
+            },
+            submission: Submission::Pending,
+            body: "A draft".to_owned(),
+            draft: None,
+            posted: None,
+            words: String::new(),
+        }),
         replies: 0,
         resolution: Resolution::Open,
         anchor: Anchor::Current,
@@ -352,6 +381,7 @@ fn view_statements(connection: &mut Connection) -> Vec<String> {
             submission: Submission::Pending,
             body: "A draft".to_owned(),
             draft: None,
+            posted: None,
             words: String::new(),
         }],
         hunk: DiffHunk::parse("@@ -1,2 +1,2 @@\n x\n+y"),
@@ -569,12 +599,12 @@ fn a_row_for_an_item_the_store_doesnt_hold_is_refused() {
             "INSERT INTO issue_assignees VALUES ('python/cpython', 7, 'someone')",
             "INSERT INTO issue_labels VALUES ('python/cpython', 7, 'type-bug')",
             "INSERT INTO pull_request_labels VALUES ('python/cpython', 1, 'skip news')",
-            "INSERT INTO issue_comments VALUES ('python/cpython', 7, 0, 'someone', 0, '<p>Hi</p>', NULL, 1)",
+            "INSERT INTO issue_comments VALUES ('python/cpython', 7, 0, 'someone', 0, '<p>Hi</p>', NULL, 1, NULL, '')",
             "INSERT INTO pr_reviews VALUES ('python/cpython', 1, 0, 'someone', 'APPROVED', NULL, 0, '', NULL, 1)",
             "INSERT INTO review_threads VALUES ('python/cpython', 1, 0, 0, 'T1', 'a.py', 1, 'RIGHT', 1, 'Hm', NULL, 0,
                                                 'open', 'current', NULL, 0, 0, NULL, NULL, NULL)",
             "INSERT INTO review_thread_comments VALUES ('python/cpython', 1, 0, 0, 0, 'someone', 0, '<p>Hm</p>', NULL,
-                                                        'submitted', 1, 'Hm', NULL, '')",
+                                                        'submitted', 1, 'Hm', NULL, '', NULL)",
         ];
     let refused = orphans.map(|sql| {
         let refusal = connection.execute(sql, []).err();

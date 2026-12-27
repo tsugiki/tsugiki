@@ -153,6 +153,9 @@ export const prViewOf = (row: WorkbenchRow, overrides: Partial<PrView> = {}): Pr
     unsent_replies: [],
     unsent_edits: [],
     unsent_submit: null,
+    unsent_posted_edits: [],
+    unsent_submitted_edits: [],
+    viewer: null,
     own: false,
     pending_close: null,
     ...overrides,
@@ -257,6 +260,7 @@ export const readyFiles = (rows: number, more: Partial<Omit<ReadyFiles, "state">
   unsent: [],
   unsent_replies: [],
   unsent_edits: [],
+  unsent_submitted_edits: [],
   pending_review: false,
   ...more,
 });

@@ -47,6 +47,9 @@ const view: PrView = {
     mark: { numbers: [11], up_to: null, findings: [] },
   },
   unsent: null,
+  unsent_posted_edits: [],
+  unsent_submitted_edits: [],
+  viewer: null,
   pending_close: null,
 };
 

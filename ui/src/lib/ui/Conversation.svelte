@@ -1,6 +1,9 @@
 <script lang="ts">
   import { SvelteSet } from "svelte/reactivity";
   import { counted } from "$lib/state/counted";
+  import { openOnGitHub } from "$lib/state/browser";
+  import { hasText } from "$lib/state/unsent-text";
+  import type { SavedUnsent } from "$lib/state/item-write";
   import type {
     CommitReference,
     HiddenReason,
@@ -14,14 +17,18 @@
   import { REASONS } from "./hidden";
   import { followLink, linkTitle } from "./link-tooltip";
   import PersonLink from "./PersonLink.svelte";
+  import PostedCommentComposer from "./PostedCommentComposer.svelte";
   import RenderedHtml from "./RenderedHtml.svelte";
+  import ReviewComposer from "./ReviewComposer.svelte";
   import ThreadAction from "./ThreadAction.svelte";
   import { threadPlace } from "./thread-place";
   import { stampOf } from "./time";
   import { ago } from "./workbench-row";
 
   // An Issue's or a PR's description, then its recent comments and events and a PR's Reviews in time order
-  // (#156, #1067). A thread's place opens the thread in Files, given `onthread` (#184).
+  // (#156, #1067). A thread's place opens the thread in Files, given `onthread` (#184). The viewer's own
+  // posted comment carries Edit, and an own submitted comment in a Review's thread carries it too
+  // (#1327).
   let {
     content,
     now,
@@ -31,6 +38,14 @@
     repository,
     number,
     repositoryState,
+    viewer,
+    kind,
+    postedEditUnsent,
+    submittedEditUnsent,
+    notePostedEditUnsent,
+    noteSubmittedEditUnsent,
+    diff,
+    prState = "OPEN",
   }: {
     content: IssueContent | PullRequestContent;
     now: Date;
@@ -41,6 +56,21 @@
     repository?: string | undefined;
     number?: number | undefined;
     repositoryState?: RepositoryState | undefined;
+    /** The signed-in user, whose own posted comments carry Edit (#1327). */
+    viewer?: string | null | undefined;
+    /** The item's kind, for the Read-only fallback's link (#1327). */
+    kind?: "issue" | "pull_request" | undefined;
+    /** The saved edit state of posted comment `comment`, as the view holds it (#1327). */
+    postedEditUnsent?: ((comment: string) => SavedUnsent | undefined) | undefined;
+    /** The saved edit state of submitted comment `comment`, as the view holds it (#1327). */
+    submittedEditUnsent?: ((comment: string) => SavedUnsent | undefined) | undefined;
+    /** Keeps the saved state a posted-edit composer handed over (#1327). */
+    notePostedEditUnsent?: ((comment: string, saved: SavedUnsent) => void) | undefined;
+    /** Keeps the saved state a submitted-edit composer handed over (#1327). */
+    noteSubmittedEditUnsent?: ((comment: string, saved: SavedUnsent) => void) | undefined;
+    /** The Files tab's state, whose submitted-edit composer this Conversation shares (#1327). */
+    diff?: import("$lib/state/pr-files.svelte").PrFilesState | undefined;
+    prState?: "OPEN" | "CLOSED" | "MERGED";
   } = $props();
 
   // `key` is unique on this screen. `id` names the comment or Review through a read that brings more, which
@@ -82,6 +112,40 @@
   const toggle = (id: string) => {
     if (!opened.delete(id)) opened.add(id);
   };
+
+  /** The posted comment whose edit composer is open, with its text when editing began (#1327). */
+  let editingPosted = $state<{ comment: string; original: string }>();
+  const readOnly = $derived((repositoryState?.read_only.length ?? 0) > 0);
+  /** Whether `author` is the signed-in user (#1327). */
+  const own = (author: string | null) =>
+    viewer != null && author !== null && author.toLowerCase() === viewer.toLowerCase();
+  function openGitHubItem() {
+    if (repository === undefined || number === undefined || kind === undefined) return;
+    void openOnGitHub(repository, { kind, number });
+  }
+  /** The submitted opening comment whose edit composer is open here, in a Review's thread (#1327). */
+  let editingSubmitted = $state<{ comment: string; original: string }>();
+
+  /** The open posted edit when no shown entry holds its comment, so this renders it itself: a refresh
+   * that drops the comment keeps the composer, with Save refused, instead of losing it (#1327). */
+  const orphanPostedEdit = $derived.by(() => {
+    if (editingPosted === undefined) return undefined;
+    const shown = entries.some(
+      (entry) => entry.kind === "comment" && entry.comment.node === editingPosted?.comment,
+    );
+    return shown ? undefined : editingPosted;
+  });
+  /** The open submitted edit here when no shown thread holds its comment, as the Files tab's orphan is
+   * (#1327). */
+  const orphanSubmittedEdit = $derived.by(() => {
+    if (editingSubmitted === undefined) return undefined;
+    const shown = entries.some(
+      (entry) =>
+        entry.kind === "review" &&
+        entry.review.threads.some((thread) => thread.opening_comment?.posted === editingSubmitted?.comment),
+    );
+    return shown ? undefined : editingSubmitted;
+  });
 
   /** A count of what only GitHub holds yet, in words: "1 earlier comment is on GitHub." */
   const earlierWords = (count: number, one: string, many: string) =>
@@ -190,6 +254,45 @@
 {/snippet}
 
 <div class="conversation">
+  {#if orphanPostedEdit !== undefined && repository !== undefined && number !== undefined && kind !== undefined}
+    <div class="edit orphan" style="padding: 4px 12px">
+      {#key orphanPostedEdit.comment}
+        <PostedCommentComposer
+          {repository}
+          {number}
+          {kind}
+          comment={orphanPostedEdit.comment}
+          original={orphanPostedEdit.original}
+          commentBody={undefined}
+          {repositoryState}
+          unsent={postedEditUnsent?.(orphanPostedEdit.comment)}
+          onunsent={(comment, saved) => notePostedEditUnsent?.(comment, saved)}
+          onclose={() => {
+            editingPosted = undefined;
+          }}
+        />
+      {/key}
+    </div>
+  {/if}
+  {#if orphanSubmittedEdit !== undefined && diff !== undefined}
+    <div class="orphan-submitted">
+      {#key orphanSubmittedEdit.comment}
+        <ReviewComposer
+          {diff}
+          target={{
+            kind: "submitted_edit" as const,
+            comment: orphanSubmittedEdit.comment,
+            original: orphanSubmittedEdit.original,
+          }}
+          {repositoryState}
+          state={prState}
+          onclose={() => {
+            editingSubmitted = undefined;
+          }}
+        />
+      {/key}
+    </div>
+  {/if}
   <h3>Description</h3>
   <div class="post">
     {#if content.body_html === ""}
@@ -210,6 +313,11 @@
   {/if}
   {#each entries as entry (entry.key)}
     {#if entry.kind === "comment"}
+      {@const editingHere =
+        editingPosted !== undefined &&
+        entry.comment.node !== null &&
+        entry.comment.node !== undefined &&
+        editingPosted.comment === entry.comment.node}
       <article>
         <header>
           <b
@@ -221,7 +329,52 @@
             >{` · ${ago(entry.comment.created_at, now)}`}</span
           >
         </header>
-        <div class="body">{@render body(entry.id, entry.comment.body_html, entry.comment.hidden)}</div>
+        {#if editingHere && editingPosted !== undefined && repository !== undefined && number !== undefined && kind !== undefined && entry.comment.node != null}
+          <div class="edit" style="padding: 4px 12px">
+            <PostedCommentComposer
+              {repository}
+              {number}
+              {kind}
+              comment={entry.comment.node}
+              original={editingPosted.original}
+              commentBody={entry.comment.body}
+              {repositoryState}
+              unsent={postedEditUnsent?.(entry.comment.node)}
+              onunsent={(comment, saved) => notePostedEditUnsent?.(comment, saved)}
+              onclose={() => {
+                editingPosted = undefined;
+              }}
+            />
+          </div>
+        {:else}
+          <div class="body">{@render body(entry.id, entry.comment.body_html, entry.comment.hidden)}</div>
+          {#if own(entry.comment.author) && entry.comment.node != null && repository !== undefined && number !== undefined && kind !== undefined}
+            <div class="post-actions">
+              {#if readOnly}
+                {#if hasText(postedEditUnsent?.(entry.comment.node))}
+                  <button
+                    type="button"
+                    class="link edit-open"
+                    onclick={() => {
+                      editingPosted = { comment: entry.comment.node as string, original: entry.comment.body };
+                    }}>Edit</button
+                  >
+                {/if}
+                <button type="button" class="link edit-open" onclick={() => openGitHubItem()}
+                  >Open on GitHub to edit</button
+                >
+              {:else}
+                <button
+                  type="button"
+                  class="link edit-open"
+                  onclick={() => {
+                    editingPosted = { comment: entry.comment.node as string, original: entry.comment.body };
+                  }}>Edit</button
+                >
+              {/if}
+            </div>
+          {/if}
+        {/if}
       </article>
     {:else if entry.kind === "event"}
       <p class="event">{@render eventLine(entry.event)}</p>
@@ -264,6 +417,56 @@
                 {repositoryState}
               />
             </li>
+            {#if editingSubmitted !== undefined && thread.opening_comment?.posted === editingSubmitted.comment && diff !== undefined}
+              <li class="edit-row">
+                <ReviewComposer
+                  {diff}
+                  target={{
+                    kind: "submitted_edit" as const,
+                    comment: editingSubmitted.comment,
+                    original: editingSubmitted.original,
+                  }}
+                  {repositoryState}
+                  state={prState}
+                  onclose={() => {
+                    editingSubmitted = undefined;
+                  }}
+                />
+              </li>
+            {/if}
+            {#if thread.opening_comment !== undefined && thread.opening_comment !== null && thread.opening_comment.posted != null && diff !== undefined && diff.isOwnSubmitted(thread.opening_comment)}
+              {@const opening = thread.opening_comment}
+              <li class="post-actions-row">
+                {#if readOnly}
+                  {#if hasText(submittedEditUnsent?.(opening.posted ?? ""))}
+                    <button
+                      type="button"
+                      class="link edit-open"
+                      onclick={() => {
+                        editingSubmitted = {
+                          comment: opening.posted as string,
+                          original: opening.body,
+                        };
+                      }}>Edit</button
+                    >
+                  {/if}
+                  <button type="button" class="link edit-open" onclick={() => openGitHubItem()}
+                    >Open on GitHub to edit</button
+                  >
+                {:else if editingSubmitted?.comment !== opening.posted}
+                  <button
+                    type="button"
+                    class="link edit-open"
+                    onclick={() => {
+                      editingSubmitted = {
+                        comment: opening.posted as string,
+                        original: opening.body,
+                      };
+                    }}>Edit</button
+                  >
+                {/if}
+              </li>
+            {/if}
           {/each}
         </ul>
       </article>
@@ -275,6 +478,11 @@
   /* Lines stay short enough to read in a wide window. */
   .conversation {
     max-width: 860px;
+  }
+
+  /* An orphaned edit composer above the Conversation, where no entry holds its comment (#1327). */
+  .orphan-submitted {
+    margin: 0 12px;
   }
 
   h3 {
@@ -391,5 +599,37 @@
 
   button.place:focus-visible {
     outline: 1px solid currentColor;
+  }
+
+  /* The viewer's own posted comment's Edit, at the foot of its box (#1327). */
+  .post-actions {
+    display: flex;
+    gap: 8px;
+    padding: 4px 12px 8px;
+    font-size: 12px;
+  }
+
+  /* The composer that replaces a comment while it is edited, at the comment's place (#1327). */
+  .edit {
+    padding: 4px 12px;
+  }
+
+  /* A submitted comment's edit composer in a Review's thread row, and its Edit row (#1327). */
+  .threads li.edit-row {
+    display: block;
+    white-space: normal;
+    overflow: visible;
+    padding: 4px 0;
+  }
+
+  .threads li.post-actions-row {
+    white-space: normal;
+    overflow: visible;
+    padding-bottom: 4px;
+    font-size: 12px;
+  }
+
+  .edit-open {
+    font-size: 12px;
   }
 </style>

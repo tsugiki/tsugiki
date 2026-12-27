@@ -11,10 +11,25 @@ use crate::login::Login;
 
 /// A thread on `line`, whose one comment GitHub numbers `number`, as `reviewed` builds it.
 fn thread(line: Option<u32>, number: u64, opening: Opening) -> ThreadLine {
+    let comment = ThreadComment {
+        id: Some(ThreadCommentId::new(number)),
+        comment: Comment {
+            author: Some(Login::new("some-reviewer")),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            body_html: "<p>Why?</p>".to_owned(),
+            hidden: line.is_none().then_some(HiddenReason::Abuse),
+        },
+        submission: Submission::Submitted,
+        body: String::new(),
+        draft: None,
+        posted: None,
+        words: "Why not a set?".to_owned(),
+    };
     ThreadLine {
         id: ThreadId::new(&format!("T{line:?}")),
         path: "Lib/ast.py".to_owned(),
         opening,
+        opening_comment: Some(comment.clone()),
         replies: 1,
         resolution: Resolution::Open,
         anchor: if line.is_none() {
@@ -30,25 +45,17 @@ fn thread(line: Option<u32>, number: u64, opening: Opening) -> ThreadLine {
             original: Some(7),
             start: None,
         },
-        comments: vec![ThreadComment {
-            id: Some(ThreadCommentId::new(number)),
-            comment: Comment {
-                author: Some(Login::new("some-reviewer")),
-                created_at: OffsetDateTime::UNIX_EPOCH,
-                body_html: "<p>Why?</p>".to_owned(),
-                hidden: line.is_none().then_some(HiddenReason::Abuse),
-            },
-            submission: Submission::Submitted,
-            body: String::new(),
-            draft: None,
-            words: "Why not a set?".to_owned(),
-        }],
+        comments: vec![comment],
         hunk: DiffHunk::parse("@@ -6,2 +6,2 @@\n x = 1\n-y = 2\n+y = 3"),
         line_check: None,
     }
 }
 
 /// A PR's Conversation with two Reviews, oldest first, one of them hidden and with two threads.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the Conversation, its two Reviews, and their threads are one fixture read end to end"
+)]
 pub(crate) fn reviewed() -> PullRequestContent {
     PullRequestContent {
         conversation: IssueContent {
@@ -62,6 +69,8 @@ pub(crate) fn reviewed() -> PullRequestContent {
                     body_html: "<p>Looks good</p>".to_owned(),
                     hidden: Some(HiddenReason::OffTopic),
                 },
+                body: String::new(),
+                node: None,
             }],
             earlier_comments: 2,
             events: vec![],

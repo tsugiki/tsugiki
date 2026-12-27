@@ -30,6 +30,8 @@ fn comment(id: u64, html: &str) -> IssueComment {
             body_html: html.to_owned(),
             hidden: None,
         },
+        body: String::new(),
+        node: None,
     }
 }
 
@@ -321,6 +323,7 @@ fn draft_edits_list_each_edited_draft_of_one_pr_with_its_state() {
         opening: Opening::Words {
             words: "Draft".to_owned(),
         },
+        opening_comment: None,
         replies: 0,
         resolution: Resolution::Open,
         anchor: Anchor::Current,

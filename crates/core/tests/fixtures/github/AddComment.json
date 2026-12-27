@@ -17,7 +17,7 @@
       }
     }
   },
-  "query": "mutation AddComment($input: AddCommentInput!) { addComment(input: $input) { commentEdge { node { ...ConversationComment } } } } fragment ConversationComment on IssueComment { fullDatabaseId author { login } createdAt bodyHTML isMinimized minimizedReason }",
+  "query": "mutation AddComment($input: AddCommentInput!) { addComment(input: $input) { commentEdge { node { ...ConversationComment } } } } fragment ConversationComment on IssueComment { id fullDatabaseId body author { login } createdAt bodyHTML isMinimized minimizedReason }",
   "reset": 1795935732,
   "status": 200
 }

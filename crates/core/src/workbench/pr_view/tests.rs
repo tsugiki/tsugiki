@@ -301,6 +301,7 @@ fn a_pr_shows_its_pending_review_and_each_draft_in_its_threads() {
         submission,
         body: words.to_owned(),
         draft: (submission == Submission::Pending).then(|| DraftId::new(&format!("PRRC_{id}"))),
+        posted: None,
         words: words.to_owned(),
     };
     let mut pending = content.reviews[0].threads[0].clone();
@@ -424,6 +425,7 @@ fn a_draft_without_its_own_words_shows_its_threads_opening() {
             submission: Submission::Pending,
             body: "Old draft".to_owned(),
             draft: Some(DraftId::new(&format!("PRRC_{id}"))),
+            posted: None,
             words: String::new(),
         }],
         ..template.clone()
@@ -548,6 +550,10 @@ fn a_pr_shows_the_unsent_text_of_each_reply_composer() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 fn a_pr_shows_the_unsent_text_of_each_draft_edit() {
     let world = ViewWorld::new("pr-view-unsent-edits");
     world.has(
@@ -571,6 +577,7 @@ fn a_pr_shows_the_unsent_text_of_each_draft_edit() {
         submission: Submission::Pending,
         body: "A draft".to_owned(),
         draft: Some(DraftId::new("PRRC_77")),
+        posted: None,
         words: "A draft".to_owned(),
     }];
     content.pending = vec![pending];

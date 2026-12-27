@@ -25,8 +25,8 @@ use crate::facts::pull_request_content::{
 };
 use crate::facts::pull_requests::{HeadInMirror, NodeId, SubmitEvent, SubmitTarget};
 use crate::facts::unsent::{
-    COMMENT_BODY_MAX_BYTES, DraftId, SavedDraftUnsent, SavedReplyUnsent, SavedThreadUnsent,
-    UnsentKey, UnsentRevision,
+    COMMENT_BODY_MAX_BYTES, DraftId, PostedId, SavedDraftUnsent, SavedPostedUnsent,
+    SavedReplyUnsent, SavedThreadUnsent, UnsentKey, UnsentRevision,
 };
 pub use crate::fetching::{
     CloseAction, ItemFetch, ItemUnfetched, Queued, SubmittedAt, UndoOutcome,
@@ -944,6 +944,68 @@ impl Calls {
         )
     }
 
+    /// Edits posted Conversation comment `comment` from `original_body` to `body`, and waits until the
+    /// Store has kept GitHub's answer (#1327).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the body is empty or over GitHub's 262,144-byte limit, when `revision`
+    /// isn't positive (`QueryRefused`), when the store doesn't hold the posted comment or it changed
+    /// (`Conflict`), when Tsugiki isn't connected or has no token, when the Repository is Read-only or
+    /// the item hasn't been read, when GitHub refuses the write or its outcome is unknown, or when the
+    /// store can't read or save it.
+    pub fn update_posted_comment(
+        &self,
+        item: (RepositoryName, u32),
+        (comment, original_body, body, revision, submitted_at): (
+            PostedId,
+            String,
+            String,
+            UnsentRevision,
+            SubmittedAt,
+        ),
+        checking: Option<Box<dyn FnOnce() + Send>>,
+    ) -> Result<(), Error> {
+        validate_comment_body(&body)?;
+        validate_revision(revision)?;
+        self.fetching.edit_posted_comment(
+            item,
+            (comment, original_body, body, revision, submitted_at.at()),
+            checking,
+        )
+    }
+
+    /// Edits submitted review comment `comment` from `original_body` to `body`, and waits until the Store
+    /// has kept GitHub's answer (#1327).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the body is empty or over GitHub's 262,144-byte limit, when `revision`
+    /// isn't positive (`QueryRefused`), when the store doesn't hold the submitted comment or it changed
+    /// (`Conflict`), when Tsugiki isn't connected or has no token, when the Repository is Read-only or
+    /// the PR hasn't been read, when GitHub refuses the write or its outcome is unknown, or when the
+    /// store can't read or save it.
+    pub fn update_submitted_comment(
+        &self,
+        item: (RepositoryName, u32),
+        (comment, original_body, body, revision, submitted_at): (
+            PostedId,
+            String,
+            String,
+            UnsentRevision,
+            SubmittedAt,
+        ),
+        checking: Option<Box<dyn FnOnce() + Send>>,
+    ) -> Result<(), Error> {
+        validate_comment_body(&body)?;
+        validate_revision(revision)?;
+        self.fetching.edit_submitted_comment(
+            item,
+            (comment, original_body, body, revision, submitted_at.at()),
+            checking,
+        )
+    }
+
     /// Closes an Issue or PR and waits until the Store has kept GitHub's answer.
     ///
     /// # Errors
@@ -1311,6 +1373,8 @@ pub enum PrFiles {
         unsent_replies: Vec<SavedReplyUnsent>,
         /// Saved Unsent text or active uncertain check for each draft edit (#417).
         unsent_edits: Vec<SavedDraftUnsent>,
+        /// Saved Unsent text or active uncertain check for each submitted review comment edit (#1327).
+        unsent_submitted_edits: Vec<SavedPostedUnsent>,
         /// Whether the user's Pending review has a draft comment on the PR or is open with none (#404,
         /// #409).
         pending_review: bool,
@@ -1453,6 +1517,10 @@ impl PullRequestWork<'_> {
                         .sources()?
                         .reader
                         .draft_edit_unsent(repository, number)?,
+                    unsent_submitted_edits: self
+                        .sources()?
+                        .reader
+                        .submitted_edit_unsent(repository, number)?,
                     pending_review: self.sources()?.reader.pending_review(repository, number)?,
                 }
             }
@@ -1475,6 +1543,10 @@ impl PullRequestWork<'_> {
                         .sources()?
                         .reader
                         .draft_edit_unsent(repository, number)?,
+                    unsent_submitted_edits: self
+                        .sources()?
+                        .reader
+                        .submitted_edit_unsent(repository, number)?,
                     pending_review: self.sources()?.reader.pending_review(repository, number)?,
                 }
             }

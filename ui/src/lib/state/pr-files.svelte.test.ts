@@ -1278,6 +1278,98 @@ it("reports a draft gone, submitted or changed elsewhere before an edit saves", 
   expect(files.editProblem("PRRC_1", original)).toBeUndefined();
 });
 
+it("offers Edit on the viewer's own submitted comment, in a writable Repository or with saved edit text", async () => {
+  const own = reviewComment({ author: "octocat", posted: "PRRC_9", body: "Old text" });
+  const other = reviewComment({ author: "some-reviewer", posted: "PRRC_10", body: "Not yours" });
+  const files = await loaded({
+    ...readyFiles(0),
+    threads: {
+      kind: "shown",
+      threads: [{ ...diffThread("T1", 4), comments: [own, other] }],
+    },
+  });
+  files.viewer = "OctoCat";
+  expect(files.isOwnSubmitted(own)).toBe(true);
+  expect(files.isOwnSubmitted(other)).toBe(false);
+  expect(files.isOwnSubmitted({ ...own, submission: "pending" })).toBe(false);
+  files.viewer = null;
+  expect(files.isOwnSubmitted(own)).toBe(false);
+  files.viewer = "octocat";
+
+  expect(files.canOpenSubmittedEdit("PRRC_9", false)).toBe(true);
+  expect(files.canOpenSubmittedEdit("PRRC_9", true)).toBe(false);
+  files.openSubmittedEdit("PRRC_9", "Old text", true);
+  expect(files.editSubmitted).toBeUndefined();
+  files.openSubmittedEdit("PRRC_9", "Old text");
+  expect(files.editSubmitted).toEqual({ comment: "PRRC_9", original: "Old text" });
+  expect(files.orphanSubmittedEdit).toBeUndefined();
+  files.openSubmittedEdit("PRRC_9", "Changed text");
+  expect(files.editSubmitted).toEqual({ comment: "PRRC_9", original: "Old text" });
+  files.closeSubmittedEdit();
+  expect(files.editSubmitted).toBeUndefined();
+
+  const saved = {
+    revision: 1,
+    state: { kind: "draft" as const, body: "Saved edit", not_sent: false, needs_placement: false },
+  };
+  const readOnly = await loaded({
+    ...readyFiles(0),
+    unsent_submitted_edits: [{ comment: "PRRC_9", saved }],
+    threads: { kind: "shown", threads: [{ ...diffThread("T1", 4), comments: [own] }] },
+  });
+  expect(readOnly.canOpenSubmittedEdit("PRRC_9", true)).toBe(true);
+  readOnly.openSubmittedEdit("PRRC_9", "Old text", true);
+  expect(readOnly.editSubmitted).toEqual({ comment: "PRRC_9", original: "Old text" });
+
+  const shown = await loaded({
+    ...readyFiles(0),
+    threads: {
+      kind: "shown",
+      threads: [{ ...diffThread("T1", 4), comments: [own] }, diffThread("T2", 8)],
+    },
+  });
+  shown.openSubmittedEdit("PRRC_9", "Old text");
+  shown.openReply("T2");
+  expect(shown.editSubmitted).toBeUndefined();
+  shown.openSubmittedEdit("PRRC_9", "Old text");
+  shown.openEdit("PRRC_1", "Old draft");
+  expect(shown.editSubmitted).toBeUndefined();
+});
+
+it("reports a submitted comment gone or changed elsewhere before its edit saves", async () => {
+  const own = reviewComment({ author: "octocat", posted: "PRRC_9", body: "Line\nNext" });
+  const files = await loaded({
+    ...readyFiles(0),
+    threads: { kind: "shown", threads: [{ ...diffThread("T1", 4), comments: [own] }] },
+  });
+  expect(files.submittedEditProblem("PRRC_9", "Line\r\nNext  ")).toBeUndefined();
+  expect(files.submittedEditProblem("PRRC_2", "Line\nNext")).toBe(
+    "This comment is no longer in the PR. Your edit is kept; reopen the PR to see it.",
+  );
+  const changed = await loaded({
+    ...readyFiles(0),
+    threads: {
+      kind: "shown",
+      threads: [{ ...diffThread("T1", 4), comments: [{ ...own, body: "Other" }] }],
+    },
+  });
+  expect(changed.submittedEditProblem("PRRC_9", "Line\nNext")).toBe(
+    "This comment has changed on GitHub since you opened it. Your edit is kept; reopen the PR to see the change.",
+  );
+  const pending = await loaded({
+    ...readyFiles(0),
+    threads: {
+      kind: "shown",
+      threads: [{ ...diffThread("T1", 4), comments: [{ ...own, submission: "pending" }] }],
+    },
+  });
+  expect(pending.submittedEditProblem("PRRC_9", "Line\nNext")).toBe(
+    "This comment is no longer in the PR. Your edit is kept; reopen the PR to see it.",
+  );
+  files.view = { state: "fetching" };
+  expect(files.submittedEditProblem("PRRC_9", "Line\nNext")).toBeUndefined();
+});
+
 it("keeps one composer open at a time between a reply and a draft edit", async () => {
   const files = await loaded({
     ...readyFiles(0),

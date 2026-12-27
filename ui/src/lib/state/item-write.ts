@@ -18,7 +18,10 @@ import {
   type UnsentKey_Deserialize as UnsentKey,
   type UnsentRevision,
   type UnsentState,
+  type UpdatePostedCommentInput,
   type UpdateReviewCommentInput,
+  type UpdateSubmittedCommentInput,
+  type SavedPostedUnsent,
   type ViewedAction,
 } from "$lib/data/bindings";
 import { Channel } from "$lib/data/channel";
@@ -106,6 +109,20 @@ export function discardReview(input: DiscardReviewInput, onChecking: () => void)
 export function updateReviewComment(input: UpdateReviewCommentInput, onChecking: () => void) {
   return withWriteCheck((checking) => commands.updateReviewComment(input, checking), onChecking);
 }
+
+/** Edits a posted Conversation comment, keeping the checking callback informed while a read-back waits
+ * (#1327). */
+export function updatePostedComment(input: UpdatePostedCommentInput, onChecking: () => void) {
+  return withWriteCheck((checking) => commands.updatePostedComment(input, checking), onChecking);
+}
+
+/** Edits a submitted review comment, keeping the checking callback informed while a read-back waits
+ * (#1327). */
+export function updateSubmittedComment(input: UpdateSubmittedCommentInput, onChecking: () => void) {
+  return withWriteCheck((checking) => commands.updateSubmittedComment(input, checking), onChecking);
+}
+
+export type { SavedPostedUnsent, UpdatePostedCommentInput, UpdateSubmittedCommentInput };
 
 /** Deletes one draft and waits until its absence has been confirmed. */
 export function deleteReviewComment(

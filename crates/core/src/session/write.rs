@@ -16,11 +16,13 @@ use crate::facts::pull_request_content::{
     ThreadId, ThreadState, Viewed, ViewedAction,
 };
 use crate::facts::pull_requests::{NodeId, PrState, SubmitEvent, SubmitTarget};
-use crate::facts::unsent::{CloseAction, DraftId, UnsentPlace, UnsentRevision};
+use crate::facts::unsent::{CloseAction, DraftId, PostedId, UnsentPlace, UnsentRevision};
 use crate::fetching::Item;
 use crate::github::close::{Close, CloseAnswer, CloseFacts};
 use crate::github::in_flight::Asking;
-use crate::github::issue_content::{ADDED_COMMENT, AddedComment};
+use crate::github::issue_content::{
+    ADDED_COMMENT, AddedComment, UPDATED_ISSUE_COMMENT, UpdatedIssueCommentAnswer,
+};
 use crate::github::pull_request_content::{
     ADDED_REVIEW_REPLY, ADDED_REVIEW_THREAD, AddedReviewReplyAnswer, AddedReviewThreadAnswer,
     COMMENTED_REVIEW_PAYLOAD, CommentNowAnswer, DELETED_REVIEW, DeletedReviewAnswer, FILE_VIEWED,
@@ -186,7 +188,8 @@ fn reject_closed(
         | ToItem::SubmitNewReview { .. }
         | ToItem::DeleteReview { .. }
         | ToItem::DeleteReviewComment { .. }
-        | ToItem::UpdateReviewComment { .. } => return Ok(()),
+        | ToItem::UpdateReviewComment { .. }
+        | ToItem::UpdateIssueComment { .. } => return Ok(()),
         ToItem::CloseIssue(_) => CloseTargetKind::Issue,
         ToItem::ClosePullRequest => CloseTargetKind::PullRequest,
     };
@@ -654,6 +657,197 @@ pub(super) fn pending_draft(
         ));
     }
     Ok(review)
+}
+
+/// Checks that the cached posted Conversation comment `comment` still holds `original_body`, or why
+/// Tsugiki refuses the edit before transport (#1327).
+pub(super) fn posted_comment(
+    reader: &StoreReader,
+    item: &Item,
+    comment: &PostedId,
+    original_body: &str,
+) -> Result<(), Error> {
+    let (repository, number) = (item.repository.clone(), item.number);
+    let read = move |snapshot: &Snapshot<'_>| snapshot.issue_content(number);
+    let content = reader.read_snapshot(&repository, read)?;
+    let Some(content) = content else {
+        return Err(Error::new(
+            ErrorKind::Conflict,
+            "Tsugiki hasn't read this item's comments from GitHub yet. Open it again, and try once it \
+             has.",
+        ));
+    };
+    let Some(held) = content
+        .comments
+        .iter()
+        .find(|held| held.node.as_ref() == Some(comment))
+    else {
+        return Err(Error::new(
+            ErrorKind::Conflict,
+            "This comment is no longer in the Conversation Tsugiki holds. Reopen the item to see it.",
+        ));
+    };
+    if normalized_markdown(&held.body) != normalized_markdown(original_body) {
+        return Err(Error::new(
+            ErrorKind::Conflict,
+            "This comment has changed on GitHub since you opened it. Reopen the item to see the change.",
+        ));
+    }
+    Ok(())
+}
+
+/// Checks that the cached submitted review comment `comment` still holds `original_body`, or why Tsugiki
+/// refuses the edit before transport (#1327).
+pub(super) fn submitted_comment(
+    reader: &StoreReader,
+    item: &Item,
+    comment: &PostedId,
+    original_body: &str,
+) -> Result<(), Error> {
+    let (repository, number) = (item.repository.clone(), item.number);
+    let read = move |snapshot: &Snapshot<'_>| snapshot.pull_request_content(number);
+    let content = reader.read_snapshot(&repository, read)?;
+    let Some(content) = content else {
+        return Err(Error::new(
+            ErrorKind::Conflict,
+            "Tsugiki hasn't read this PR's reviews from GitHub yet. Open the PR again, and try once it \
+             has.",
+        ));
+    };
+    let found = content
+        .pending
+        .iter()
+        .flat_map(|thread| &thread.comments)
+        .chain(
+            content
+                .reviews
+                .iter()
+                .flat_map(|review| &review.threads)
+                .flat_map(|thread| &thread.comments),
+        )
+        .find(|held| held.posted.as_ref() == Some(comment));
+    let Some(held) = found else {
+        return Err(Error::new(
+            ErrorKind::Conflict,
+            "This comment is no longer in the PR Tsugiki holds. Reopen the PR to see it.",
+        ));
+    };
+    if held.submission != Submission::Submitted {
+        return Err(Error::new(
+            ErrorKind::Conflict,
+            "This comment is no longer submitted. Reopen the PR to see its state.",
+        ));
+    }
+    if normalized_markdown(&held.body) != normalized_markdown(original_body) {
+        return Err(Error::new(
+            ErrorKind::Conflict,
+            "This comment has changed on GitHub since you opened it. Reopen the PR to see the change.",
+        ));
+    }
+    Ok(())
+}
+
+/// Sends an edit of posted Conversation comment `comment` to `body`, and gives GitHub's accepted comment
+/// once it confirms the edit. An answer that doesn't confirm the edit is unconfirmed, so the caller reads
+/// the exact comment back (#1327).
+pub(super) fn update_issue_comment(
+    env: &mut WriteEnv<'_>,
+    (item, comment, body): (&Item, &PostedId, &str),
+    before_send: impl FnOnce(&NodeId, OffsetDateTime) -> Result<(), Error>,
+    mut on_refused: impl FnMut(&mut StatusBoard, &Error),
+) -> Result<IssueComment, SendFailure> {
+    let item_write = ItemWrite {
+        repository: item.repository.clone(),
+        number: item.number,
+        write: ToItem::UpdateIssueComment {
+            comment: comment.node().clone(),
+            body: body.to_owned(),
+        },
+        selection: UPDATED_ISSUE_COMMENT,
+    };
+    let asked = Asking::Thread {
+        repository: item.repository.clone(),
+        number: item.number,
+    };
+    let sent = env.github.asking(asked, || {
+        send_with::<UpdatedIssueCommentAnswer>(env, item_write, before_send, &mut on_refused)
+    })?;
+    let unconfirmed = SendFailure::Unconfirmed {
+        subject: sent.subject,
+        began: sent.began,
+    };
+    sent.answer.accepted((comment, body)).map_err(|problem| {
+        log::warn!(
+            "GitHub's UpdateIssueComment answer confirmed nothing: {}",
+            problem.message
+        );
+        unconfirmed
+    })
+}
+
+/// Sends an edit of submitted review comment `comment` to `body`, and gives GitHub's accepted write once
+/// it confirms the edit. An answer that doesn't confirm the edit is unconfirmed, so the caller reads the
+/// exact comment back (#1327).
+pub(super) fn update_submitted_review_comment(
+    env: &mut WriteEnv<'_>,
+    (item, comment, body): (&Item, &PostedId, &str),
+    before_send: impl FnOnce(&NodeId, OffsetDateTime) -> Result<(), Error>,
+    mut on_refused: impl FnMut(&mut StatusBoard, &Error),
+) -> Result<AcceptedReviewWrite, SendFailure> {
+    let item_write = ItemWrite {
+        repository: item.repository.clone(),
+        number: item.number,
+        write: ToItem::UpdateReviewComment {
+            comment: comment.node().clone(),
+            body: body.to_owned(),
+        },
+        selection: UPDATED_REVIEW_COMMENT,
+    };
+    let asked = Asking::Thread {
+        repository: item.repository.clone(),
+        number: item.number,
+    };
+    let sent = env.github.asking(asked, || {
+        send_with::<UpdatedReviewCommentAnswer>(env, item_write, before_send, &mut on_refused)
+    })?;
+    let unconfirmed = SendFailure::Unconfirmed {
+        subject: sent.subject,
+        began: sent.began,
+    };
+    sent.answer
+        .accepted_submitted((comment, body))
+        .map_err(|problem| {
+            log::warn!(
+                "GitHub's UpdatePullRequestReviewComment answer confirmed nothing: {}",
+                problem.message
+            );
+            unconfirmed
+        })
+}
+
+/// Saves GitHub's accepted edit of a posted Conversation comment, clears the matching Unsent revision and
+/// advances Last seen to `seen_at` (#1327).
+pub(super) fn save_posted_edit(
+    store: &Store,
+    item: &Item,
+    comment: IssueComment,
+    (place, revision, seen_at): (&UnsentPlace, UnsentRevision, OffsetDateTime),
+) -> Result<(), Error> {
+    store
+        .save_accepted_posted_edit(
+            (&item.repository, item.number),
+            comment,
+            (place, revision, seen_at),
+        )
+        .map_err(|problem| {
+            Error::new(
+                ErrorKind::WriteOutcomeUnknown,
+                &format!(
+                    "GitHub accepted the edit, but Tsugiki couldn't save it. {}",
+                    problem.message
+                ),
+            )
+        })
 }
 
 /// Sends an edit of draft comment `draft` in Pending review `review` to `body`, and gives GitHub's accepted

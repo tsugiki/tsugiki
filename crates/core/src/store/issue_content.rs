@@ -7,14 +7,14 @@ use time::OffsetDateTime;
 
 use super::Connection;
 use super::activity;
-use super::columns::{EventColumn, NodeColumn, UnixTime};
+use super::columns::{EventColumn, NodeColumn, PostedColumn, UnixTime};
 use super::unsent;
 use crate::facts::CommitSha;
 use crate::facts::activity::{Activity, ActivityKind};
 use crate::facts::issue_content::{Comment, IssueComment, IssueContent, IssueEvent};
 use crate::facts::pull_requests::NodeId;
 use crate::facts::unsent::{
-    CloseAction, PendingClosePhase, PendingCommentClose, UnsentPlace, UnsentRevision,
+    CloseAction, PendingClosePhase, PendingCommentClose, PostedId, UnsentPlace, UnsentRevision,
 };
 use crate::repository::RepositoryName;
 
@@ -45,6 +45,13 @@ pub(super) const OPENED: &str = "ALTER TABLE issue_content ADD COLUMN opened_at 
 /// Adds GitHub's ID of each Issue and PR, which a write names it by. A read kept from before this step lacks
 /// it until the next read (#914).
 pub(super) const NODE_IDS: &str = "ALTER TABLE issue_content ADD COLUMN node_id TEXT;";
+
+/// Adds GitHub's node ID and raw Markdown of each Conversation comment, which an edit names it by and opens
+/// (#1327). A comment read before this step has neither until the next read.
+pub(super) const POSTED_COMMENT: &str = "
+    ALTER TABLE issue_comments ADD COLUMN node_id TEXT;
+    ALTER TABLE issue_comments ADD COLUMN body TEXT NOT NULL DEFAULT '';
+";
 
 /// Adds GitHub's ID of the user's Pending review on each PR, which Submit names (#402). A read kept from
 /// before this step lacks it until the next read.
@@ -149,6 +156,42 @@ pub(super) fn save_accepted_comment(
     }
     activity::seen_by_write_in(&transaction, repository, number, seen_at)?;
     transaction.commit()
+}
+
+/// Replaces the kept Conversation comment `node` with GitHub's accepted edit, clears the matching Posted
+/// edit Unsent revision and advances Last seen in one transaction (#1327). Nothing when the comment isn't
+/// kept.
+pub(super) fn save_accepted_posted_edit(
+    connection: &mut Connection,
+    (repository, number): (&RepositoryName, u32),
+    comment: &IssueComment,
+    (place, revision, seen_at): (&UnsentPlace, UnsentRevision, OffsetDateTime),
+) -> rusqlite::Result<bool> {
+    let transaction = connection.transaction()?;
+    let node = comment.node.clone();
+    let updated = transaction.execute(
+        "UPDATE issue_comments
+             SET body_html = :body_html, hidden = :hidden, body = :body, author = :author,
+                 created_at = :created_at
+             WHERE repository = :repository AND number = :number AND node_id = :node_id",
+        named_params! {
+            ":repository": repository,
+            ":number": number,
+            ":node_id": PostedColumn(node.clone()),
+            ":body_html": comment.comment.body_html,
+            ":hidden": comment.comment.hidden,
+            ":body": comment.body,
+            ":author": comment.comment.author,
+            ":created_at": comment.comment.created_at.unix_timestamp(),
+        },
+    )?;
+    if updated == 0 {
+        return Ok(false);
+    }
+    unsent::clear_accepted(&transaction, repository, place, revision)?;
+    activity::seen_by_write_in(&transaction, repository, number, seen_at)?;
+    transaction.commit()?;
+    Ok(true)
 }
 
 fn save_body(
@@ -324,14 +367,20 @@ fn save_comment(
     connection: &Connection,
     repository: &RepositoryName,
     (number, position): (u32, u32),
-    IssueComment { id, comment }: &IssueComment,
+    IssueComment {
+        id,
+        comment,
+        body,
+        node,
+    }: &IssueComment,
 ) -> rusqlite::Result<()> {
     connection
         .execute(
             "INSERT INTO issue_comments
-                 (repository, number, position, database_id, author, created_at, body_html, hidden)
+                 (repository, number, position, database_id, author, created_at, body_html, hidden,
+                  node_id, body)
              VALUES (:repository, :number, :position, :database_id, :author, :created_at, :body_html,
-                     :hidden)",
+                     :hidden, :node_id, :body)",
             named_params! {
                 ":repository": repository,
                 ":number": number,
@@ -341,6 +390,8 @@ fn save_comment(
                 ":created_at": comment.created_at.unix_timestamp(),
                 ":body_html": comment.body_html,
                 ":hidden": comment.hidden,
+                ":node_id": PostedColumn(node.clone()),
+                ":body": body,
             },
         )
         .map(drop)
@@ -348,6 +399,7 @@ fn save_comment(
 
 fn comment_in(row: &Row<'_>) -> rusqlite::Result<IssueComment> {
     let UnixTime(created_at) = row.get("created_at")?;
+    let PostedColumn(node) = row.get("node_id")?;
     Ok(IssueComment {
         id: row.get("database_id")?,
         comment: Comment {
@@ -356,6 +408,8 @@ fn comment_in(row: &Row<'_>) -> rusqlite::Result<IssueComment> {
             body_html: row.get("body_html")?,
             hidden: row.get("hidden")?,
         },
+        body: row.get("body")?,
+        node,
     })
 }
 
@@ -368,7 +422,7 @@ const SELECT_BODY: &str =
      pending_review_id
      FROM issue_content WHERE repository = :repository AND number = :number";
 const SELECT_COMMENTS: &str =
-    "SELECT database_id, author, created_at, body_html, hidden FROM issue_comments
+    "SELECT database_id, author, created_at, body_html, hidden, node_id, body FROM issue_comments
      WHERE repository = :repository AND number = :number ORDER BY position";
 const SELECT_EVENTS: &str = "SELECT event FROM issue_events
                              WHERE repository = :repository AND number = :number ORDER BY position";
@@ -501,6 +555,26 @@ pub(super) fn number_for_node(
         .query_row(
             "SELECT number FROM issue_content WHERE repository = :repository AND node_id = :node_id",
             named_params! { ":repository": repository, ":node_id": NodeColumn(node.clone()) },
+            |row| row.get(0),
+        )
+        .optional()
+}
+
+/// The number of the item of `repository` whose kept Conversation comment has node ID `comment`.
+/// Nothing when no kept comment names it (#1327).
+pub(super) fn number_for_posted(
+    connection: &Connection,
+    repository: &RepositoryName,
+    comment: &PostedId,
+) -> rusqlite::Result<Option<u32>> {
+    connection
+        .query_row(
+            "SELECT number FROM issue_comments
+             WHERE repository = :repository AND node_id = :node_id ORDER BY number LIMIT 1",
+            named_params! {
+                ":repository": repository,
+                ":node_id": PostedColumn(Some(comment.clone())),
+            },
             |row| row.get(0),
         )
         .optional()

@@ -12,7 +12,7 @@ import {
   workbenchPage,
   workbenchRow,
 } from "../src/lib/testing/fixtures.ts";
-import { grabEdge, home, own, repository } from "./fixtures.ts";
+import { grabEdge, home, issueView, own, repository } from "./fixtures.ts";
 import { changeAnswer, callsOf, emitFromCore, mockCore } from "./mock-core.ts";
 import { themes } from "./themes.ts";
 
@@ -177,6 +177,9 @@ test("an item with nothing waiting sits in the one list below what does, and Alt
     unsent_replies: [],
     unsent_edits: [],
     unsent_submit: null,
+    unsent_posted_edits: [],
+    unsent_submitted_edits: [],
+    viewer: null,
     own: true,
     pending_close: null,
   };
@@ -184,18 +187,7 @@ test("an item with nothing waiting sits in the one list below what does, and Alt
     home,
     workbench: workbenchPage([review, own]),
     openIssue: done,
-    issue: ok({
-      ...review,
-      merged: [],
-      merged_count: 0,
-      author: "issue-author",
-      assignees: [],
-      labels: [],
-      content: null,
-      needs_attention: [],
-      unsent: null,
-      pending_close: null,
-    }),
+    issue: ok(issueView),
     openPullRequest: done,
     pullRequest: ok(ownView),
   });

@@ -784,6 +784,29 @@ fn update_review_comment_mutation_uses_githubs_schema() {
     );
 }
 
+#[test]
+fn update_issue_comment_mutation_uses_githubs_schema() {
+    let comment = NodeId::new("IC_1".to_owned());
+    let write = Write::UpdateIssueComment {
+        comment: comment.clone(),
+        body: "Changed text".to_owned(),
+    };
+    assert_eq!(write.operation(), "UpdateIssueComment");
+    assert_eq!(
+        write.variables(),
+        serde_json::json!({ "input": { "id": comment, "body": "Changed text" } })
+    );
+    let selection = Selection {
+        payload: "{ issueComment { id } }",
+        fragments: "",
+    };
+    assert_eq!(
+        write.query(selection).unwrap(),
+        "mutation UpdateIssueComment($input: UpdateIssueCommentInput!) \
+         { updateIssueComment(input: $input) { issueComment { id } } }"
+    );
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "the scenario runs end to end, so its setup, steps, and checks stay together"

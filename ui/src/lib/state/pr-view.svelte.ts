@@ -87,6 +87,7 @@ export class PrViewState extends DetailState<PrView> {
    * (#387). */
   protected override heard(view: PrView | null) {
     this.files.followReview(view?.your_review);
+    this.files.viewer = view?.viewer ?? null;
   }
 
   get tab(): PrTab {
@@ -189,6 +190,7 @@ export class PrViewState extends DetailState<PrView> {
       (view?.unsent_threads.some((entry) => hasText(entry.saved)) ?? false) ||
       (view?.unsent_replies.some((entry) => hasText(entry.saved)) ?? false) ||
       (view?.unsent_edits.some((entry) => hasText(entry.saved)) ?? false) ||
+      this.hasPostedEditText ||
       hasText(this.submitUnsent) ||
       this.files.hasUnsentText
     );

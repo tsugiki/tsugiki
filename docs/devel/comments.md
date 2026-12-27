@@ -211,6 +211,31 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   on the PR and with another edit of the same draft while its check waits. On a **Read-only** Repository,
   drafts show no Edit and offer “Open on GitHub to submit or edit”; saved Unsent edit text can reopen the
   composer with the Read-only reason, “Copy and open on GitHub”, and “Discard”.
+- Edit on the user's own posted comment opens the composer at the comment's place, filled with its raw
+  Markdown, and captures that text as the edit began: a Conversation comment on an Issue or a PR, and a
+  submitted review comment in a thread. Save sends `updateIssueComment` for a Conversation comment and
+  `updatePullRequestReviewComment` for a submitted review comment, each named by the comment's GitHub node
+  ID, and `Ctrl+Enter` sends too. Another author's comment shows no Edit. Unsent text for the edit is keyed
+  by the Repository and the comment's node ID, restores after closing the composer, navigation or reload,
+  and keeps newer local edits. The answer saves through the accepted path: the comment GitHub returned
+  replaces the kept copy, the thread's opening words follow it for a review comment, **Last seen** on that
+  item alone advances to the original submission time and clears **Marked unseen**, and the matching Unsent
+  revision and Sending record clear in the same commit while a newer revision stays. Before transport,
+  Tsugiki refuses an edit whose cached item content is missing, whose comment is gone or, for a review
+  comment, no longer submitted, or whose body differs from the text captured when the edit began after the
+  same line-ending and trailing-space normalization; the refusal keeps the text editable and sends nothing.
+  A refresh that changes the body before Save keeps the open edit with the reason and disables Save.
+- An edit with an unknown outcome, or a stored Sending record at startup, reads the exact comment back by
+  node ID instead of sending again, and counts the edit as sent when the complete answer finds the comment
+  still submitted with the submitted raw Markdown after normalization. The match saves through the accepted
+  path above and clears only the submitted Unsent revision. A comment with different text, or one GitHub no
+  longer returns, keeps the submitted text editable with “Not sent”, refreshes the item, and sends no
+  automatic retry. An edit conflicts with Submit and Discard on the PR and with another edit of the same
+  comment while its check waits. On a **Read-only** Repository, submitted comments show no Edit and offer
+  “Open on GitHub to edit”; saved Unsent edit text can reopen the composer with the Read-only reason, “Copy
+  and open on GitHub”, and “Discard”. While **Offline**, the composer stays editable and saves Unsent text as
+  usual, and Save stays disabled with “Offline · send it once the connection is back”. The edit shares the
+  Conversation comment's body limit above, and shortening back below it removes the size block.
 - Delete removes a draft without asking. Tsugiki checks the original comment and review IDs before
   showing “Deleted · Undo”. Deleting the last draft also removes its Pending review. If the connection
   drops, Tsugiki resumes the check when it can read GitHub again. A submitted comment stays visible.

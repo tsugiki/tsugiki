@@ -2,7 +2,7 @@ use super::*;
 use crate::facts::activity::{Activity, ItemActivity};
 use crate::facts::issue_content::Comment;
 use crate::facts::pull_request_content::{Submission, ThreadComment, ThreadCommentId};
-use crate::facts::unsent::DraftId;
+use crate::facts::unsent::{DraftId, PostedId};
 use crate::links::LinkRule;
 use crate::testing::{TempPath, cpython, gcmon};
 use rusqlite::trace::{TraceEvent, TraceEventCodes};
@@ -390,6 +390,7 @@ pub(super) fn draft_comment(id: &str, body: &str, submission: Submission) -> Thr
         submission,
         body: body.to_owned(),
         draft: (submission == Submission::Pending).then(|| DraftId::new(id)),
+        posted: (submission == Submission::Submitted).then(|| PostedId::new(id)),
         words: body.to_owned(),
     }
 }

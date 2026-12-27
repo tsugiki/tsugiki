@@ -83,6 +83,7 @@ const view: PrView = prViewOf(
           author: "some-reviewer",
           created_at: "2026-11-04T09:00:00Z",
           body_html: '<p><a href="https://github.com/python/cpython/pull/1">A link</a></p>',
+          body: "A link",
           hidden: null,
         },
       ],

@@ -79,6 +79,7 @@ fn placed(path: &str, side: Side, line: u32) -> ThreadLine {
         opening: Opening::Words {
             words: "Looks good".to_owned(),
         },
+        opening_comment: None,
         replies: 0,
         resolution: Resolution::Open,
         anchor: Anchor::Current,

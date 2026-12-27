@@ -128,6 +128,11 @@ pub enum ToItem {
         comment: NodeId,
         body: String,
     },
+    /// Changes Conversation comment `comment`'s text to `body` (#1327).
+    UpdateIssueComment {
+        comment: NodeId,
+        body: String,
+    },
 }
 
 impl ToItem {
@@ -211,6 +216,9 @@ impl ToItem {
             }
             Self::UpdateReviewComment { comment, body } => {
                 Write::UpdatePullRequestReviewComment { comment, body }
+            }
+            Self::UpdateIssueComment { comment, body } => {
+                Write::UpdateIssueComment { comment, body }
             }
         }
     }

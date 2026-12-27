@@ -26,6 +26,7 @@
     label = "Comment",
     rows = 4,
     submitDisabled,
+    showDiscard = false,
     reason,
     actionLabel,
     secondActionLabel,
@@ -53,6 +54,8 @@
     label?: string;
     rows?: number;
     submitDisabled?: boolean | undefined;
+    /** A Discard beside Save, for an edit the composer refuses to send (#1327). */
+    showDiscard?: boolean | undefined;
     reason?: string | undefined;
     actionLabel: string;
     /** A second send beside the first (#419), shown only outside the Read-only fallback. */
@@ -203,6 +206,9 @@
           <span class="aside">{pendingHint}</span>
         {/if}
         {#if uncertainStatus && view.status.kind === "uncertain"}
+          <button type="button" onclick={() => void clearDraft()}>Discard</button>
+        {/if}
+        {#if showDiscard}
           <button type="button" onclick={() => void clearDraft()}>Discard</button>
         {/if}
         {#if oncancel !== undefined}

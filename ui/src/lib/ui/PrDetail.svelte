@@ -411,7 +411,15 @@
               {onperson}
               {repository}
               number={pr.number}
+              kind="pull_request"
+              viewer={view.viewer ?? null}
               {repositoryState}
+              postedEditUnsent={(comment) => pr.postedEditUnsent(comment)}
+              notePostedEditUnsent={(comment, saved) => pr.notePostedEditUnsent(comment, saved)}
+              submittedEditUnsent={(comment) => pr.submittedEditUnsent(comment)}
+              noteSubmittedEditUnsent={(comment, saved) => pr.noteSubmittedEditUnsent(comment, saved)}
+              diff={pr.files}
+              prState={view.state}
               onlink={(address) => void links.openLink(address)}
               onthread={(id) => {
                 pr.openThread(id);

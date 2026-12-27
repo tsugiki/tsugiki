@@ -66,9 +66,9 @@ use crate::facts::pull_requests::{
     MergeObservation, NodeId, PrLinks, PrState, PullRequestFacts, ReviewedCommit,
 };
 use crate::facts::unsent::{
-    CloseAction, DraftId, PendingCommentCheck, PendingCommentClose, SavedCommentClose,
-    SavedDraftUnsent, SavedReplyUnsent, SavedThreadUnsent, SavedUnsent, UnsentKey, UnsentPlace,
-    UnsentRevision,
+    CloseAction, DraftId, PendingCommentCheck, PendingCommentClose, PostedId, SavedCommentClose,
+    SavedDraftUnsent, SavedPostedUnsent, SavedReplyUnsent, SavedThreadUnsent, SavedUnsent,
+    UnsentKey, UnsentPlace, UnsentRevision,
 };
 use crate::facts::{CommitSha, WorkFacts};
 use crate::filters::FilterQuery;
@@ -842,6 +842,35 @@ impl Store {
             )
         };
         self.call(save)?.map_err(saying(CANT_WRITE))
+    }
+
+    /// Keeps GitHub's accepted edit of a posted Conversation comment, clears the matching Posted edit
+    /// Unsent revision and advances Last seen in one transaction (#1327).
+    pub(crate) fn save_accepted_posted_edit(
+        &self,
+        (repository, number): (&RepositoryName, u32),
+        comment: IssueComment,
+        (place, revision, seen_at): (&UnsentPlace, UnsentRevision, OffsetDateTime),
+    ) -> Result<(), Error> {
+        let repository = repository.clone();
+        let place = place.clone();
+        let save = move |connection: &mut Connection| {
+            issue_content::save_accepted_posted_edit(
+                connection,
+                (&repository, number),
+                &comment,
+                (&place, revision, seen_at),
+            )
+        };
+        let saved = self.call(save)?.map_err(saying(CANT_WRITE))?;
+        if saved {
+            Ok(())
+        } else {
+            Err(Error::new(
+                ErrorKind::Conflict,
+                "Tsugiki no longer holds this comment. Reopen the item to read it again.",
+            ))
+        }
     }
 
     /// Keeps a closed or read-back Issue or PR, updates any persisted Comment and close row as `close_row`
@@ -2304,6 +2333,27 @@ impl Snapshot<'_> {
     pub fn draft_edit_unsent(&self, number: u32) -> Result<Vec<SavedDraftUnsent>, Error> {
         unsent::read_edits(&self.transaction, &self.repository, number).map_err(saying(CANT_READ))
     }
+
+    /// Saved Unsent text or active uncertain check for each posted comment edit of item `number` (#1327).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the read fails or stored data is malformed.
+    pub fn posted_edit_unsent(&self, number: u32) -> Result<Vec<SavedPostedUnsent>, Error> {
+        unsent::read_posted_edits(&self.transaction, &self.repository, number)
+            .map_err(saying(CANT_READ))
+    }
+
+    /// Saved Unsent text or active uncertain check for each submitted review comment edit of PR
+    /// `number` (#1327).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the read fails or stored data is malformed.
+    pub fn submitted_edit_unsent(&self, number: u32) -> Result<Vec<SavedPostedUnsent>, Error> {
+        unsent::read_submitted_edits(&self.transaction, &self.repository, number)
+            .map_err(saying(CANT_READ))
+    }
 }
 
 /// Asks the read-only connection, from any thread. A question asked before the database opens waits for it.
@@ -2412,6 +2462,21 @@ impl StoreReader {
         let repository = repository.clone();
         let read =
             move |connection: &mut Connection| unsent::read_edits(connection, &repository, number);
+        let read = self.call(read)?;
+        read.map_err(saying(CANT_READ))
+    }
+
+    /// Saved Unsent text or active uncertain check for each submitted review comment edit of PR
+    /// `number` (#1327).
+    pub fn submitted_edit_unsent(
+        &self,
+        repository: &RepositoryName,
+        number: u32,
+    ) -> Result<Vec<SavedPostedUnsent>, Error> {
+        let repository = repository.clone();
+        let read = move |connection: &mut Connection| {
+            unsent::read_submitted_edits(connection, &repository, number)
+        };
         let read = self.call(read)?;
         read.map_err(saying(CANT_READ))
     }
@@ -2589,6 +2654,36 @@ impl Store {
         let (repository, node) = (repository.clone(), node.clone());
         let read = move |connection: &mut Connection| {
             issue_content::number_for_node(connection, &repository, &node)
+        };
+        let read = self.call(read)?;
+        read.map_err(saying(CANT_READ))
+    }
+
+    /// The item number in `repository` whose kept Conversation comment has node ID `comment` (#1327).
+    /// Nothing when no kept comment names it.
+    pub(crate) fn number_for_posted(
+        &self,
+        repository: &RepositoryName,
+        comment: PostedId,
+    ) -> Result<Option<u32>, Error> {
+        let repository = repository.clone();
+        let read = move |connection: &mut Connection| {
+            issue_content::number_for_posted(connection, &repository, &comment)
+        };
+        let read = self.call(read)?;
+        read.map_err(saying(CANT_READ))
+    }
+
+    /// The item number in `repository` whose kept submitted review comment has node ID `comment`
+    /// (#1327). Nothing when no kept comment names it.
+    pub(crate) fn number_for_submitted(
+        &self,
+        repository: &RepositoryName,
+        comment: PostedId,
+    ) -> Result<Option<u32>, Error> {
+        let repository = repository.clone();
+        let read = move |connection: &mut Connection| {
+            pull_request_content::number_for_submitted(connection, &repository, &comment)
         };
         let read = self.call(read)?;
         read.map_err(saying(CANT_READ))

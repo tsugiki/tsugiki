@@ -63,6 +63,7 @@
   };
   const os = currentOs();
   const orphanEdit = $derived(files.orphanEdit);
+  const orphanSubmittedEdit = $derived(files.orphanSubmittedEdit);
   const orphanStranded = $derived(files.orphanStranded);
   /** The bar's words for `page`: where its file comes among the files, and its path, or what it shows. */
   const pageWords = (page: Page) => {
@@ -215,6 +216,23 @@
                 {repositoryState}
                 state={prState}
                 onclose={() => files.closeEdit()}
+              />
+            {/key}
+          </div>
+        {/if}
+        {#if orphanSubmittedEdit !== undefined}
+          <div class="orphan-edit">
+            {#key orphanSubmittedEdit.comment}
+              <ReviewComposer
+                diff={files}
+                target={{
+                  kind: "submitted_edit" as const,
+                  comment: orphanSubmittedEdit.comment,
+                  original: orphanSubmittedEdit.original,
+                }}
+                {repositoryState}
+                state={prState}
+                onclose={() => files.closeSubmittedEdit()}
               />
             {/key}
           </div>

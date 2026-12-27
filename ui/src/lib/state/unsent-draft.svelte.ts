@@ -56,6 +56,8 @@ export class UnsentDraft {
     const initialUnsent = untrack(() => unsent);
     this.saved = initialUnsent;
     this.revision = Math.max(initialUnsent?.revision ?? 0, activeSends.get(id)?.revision ?? 0);
+    // A seeded edit starts at revision 1, so saving it untouched sends a positive revision (#1327).
+    if (this.revision === 0 && seed !== "") this.revision = 1;
     const initialLive = this.live;
     this.body =
       initialLive &&

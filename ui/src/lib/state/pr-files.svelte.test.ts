@@ -552,6 +552,17 @@ it("names no stranded text before the first read", () => {
   expect(files.orphanStranded).toEqual([]);
 });
 
+it("skips a locally noted stranded text with no target in the read or a local stranding", async () => {
+  const target = { kind: "line", path: "NEWS", side: "RIGHT", line: 1, start: null, head: "abc" } as const;
+  const files = await loaded(readyFiles(1, { files: [diffFile("NEWS", 0)] }));
+  files.noteLineUnsent(target, {
+    revision: 1,
+    state: { kind: "draft", body: "Words", not_sent: false, needs_placement: true },
+  });
+
+  expect(files.stranded).toEqual([]);
+});
+
 it("places nothing when the flush finds the stranded text cleared, and flushes only its own composer", async () => {
   const target = { kind: "line", path: "NEWS", side: "RIGHT", line: 1, start: null, head: "abc" } as const;
   const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
@@ -1194,6 +1205,69 @@ it("keeps draft-edit Unsent text keyed by draft and counts it among the tab's Un
   expect(offline.unsentEdit("PRRC_1")).toEqual(draft);
 });
 
+it("keeps submitted-edit Unsent text keyed by comment and counts it among the tab's Unsent text", async () => {
+  const draft = {
+    revision: 2,
+    state: { kind: "draft", body: "Edited comment", not_sent: false, needs_placement: false },
+  } as const;
+  const empty = {
+    revision: 3,
+    state: { kind: "draft", body: "", not_sent: false, needs_placement: false },
+  } as const;
+  const files = await loaded(readyFiles(0));
+  expect(files.hasUnsentText).toBe(false);
+
+  files.noteSubmittedUnsent("PRRC_9", draft);
+  expect(files.unsentSubmitted("PRRC_9")).toEqual(draft);
+  expect(files.unsentSubmitted("PRRC_10")).toBeUndefined();
+  expect(files.hasUnsentText).toBe(true);
+
+  const remote = async (
+    saved: typeof draft | { revision: number; state: { kind: "checking"; body: string } },
+  ) =>
+    (await loaded(readyFiles(0, { unsent_submitted_edits: [{ comment: "PRRC_9", saved }] }))).hasUnsentText;
+  expect(await remote(draft)).toBe(true);
+  expect(await remote({ revision: 2, state: { kind: "checking", body: "" } })).toBe(true);
+  files.noteSubmittedUnsent("PRRC_9", empty);
+  expect(files.hasUnsentText).toBe(false);
+
+  const remoteLater = await loaded(
+    readyFiles(0, { unsent_submitted_edits: [{ comment: "PRRC_9", saved: empty }] }),
+  );
+  remoteLater.noteSubmittedUnsent("PRRC_9", draft);
+  expect(remoteLater.unsentSubmitted("PRRC_9")).toEqual(empty);
+
+  const localLater = await loaded(
+    readyFiles(0, {
+      unsent_submitted_edits: [
+        {
+          comment: "PRRC_9",
+          saved: {
+            revision: 1,
+            state: { kind: "draft", body: "Older", not_sent: false, needs_placement: false },
+          },
+        },
+      ],
+    }),
+  );
+  localLater.noteSubmittedUnsent("PRRC_9", draft);
+  expect(localLater.unsentSubmitted("PRRC_9")).toEqual(draft);
+
+  const offline = await loaded(
+    readyFiles(0, { unsent_submitted_edits: [{ comment: "PRRC_9", saved: empty }] }),
+  );
+  offline.view = { state: "fetching" };
+  expect(offline.unsentSubmitted("PRRC_9")).toBeUndefined();
+  offline.noteSubmittedUnsent("PRRC_9", draft);
+  expect(offline.unsentSubmitted("PRRC_9")).toEqual(draft);
+  // An older note loses to the one held here, as on the PR view.
+  offline.noteSubmittedUnsent("PRRC_9", {
+    revision: 1,
+    state: { kind: "draft", body: "Stale", not_sent: false, needs_placement: false },
+  });
+  expect(offline.unsentSubmitted("PRRC_9")).toEqual(draft);
+});
+
 it("normalizes draft Markdown as the shared cases say", () => {
   for (const [text, expected] of normalizationCases as [string, string][]) {
     expect(normalizedDraft(text)).toBe(expected);
@@ -1276,6 +1350,108 @@ it("reports a draft gone, submitted or changed elsewhere before an edit saves", 
   );
   files.view = { state: "fetching" };
   expect(files.editProblem("PRRC_1", original)).toBeUndefined();
+  const held = await loaded({
+    ...readyFiles(0),
+    threads: { kind: "held_back", newer: "def", count: 0 },
+  });
+  expect(held.editProblem("PRRC_1", original)).toBeUndefined();
+});
+
+it("offers Edit on the viewer's own submitted comment, in a writable Repository or with saved edit text", async () => {
+  const own = reviewComment({ author: "octocat", posted: "PRRC_9", body: "Old text" });
+  const other = reviewComment({ author: "some-reviewer", posted: "PRRC_10", body: "Not yours" });
+  const files = await loaded({
+    ...readyFiles(0),
+    threads: {
+      kind: "shown",
+      threads: [{ ...diffThread("T1", 4), comments: [own, other] }],
+    },
+  });
+  files.viewer = "OctoCat";
+  expect(files.isOwnSubmitted(own)).toBe(true);
+  expect(files.isOwnSubmitted(other)).toBe(false);
+  expect(files.isOwnSubmitted({ ...own, submission: "pending" })).toBe(false);
+  files.viewer = null;
+  expect(files.isOwnSubmitted(own)).toBe(false);
+  files.viewer = "octocat";
+
+  expect(files.canOpenSubmittedEdit("PRRC_9", false)).toBe(true);
+  expect(files.canOpenSubmittedEdit("PRRC_9", true)).toBe(false);
+  files.openSubmittedEdit("PRRC_9", "Old text", true);
+  expect(files.editSubmitted).toBeUndefined();
+  files.openSubmittedEdit("PRRC_9", "Old text");
+  expect(files.editSubmitted).toEqual({ comment: "PRRC_9", original: "Old text" });
+  expect(files.orphanSubmittedEdit).toBeUndefined();
+  files.openSubmittedEdit("PRRC_9", "Changed text");
+  expect(files.editSubmitted).toEqual({ comment: "PRRC_9", original: "Old text" });
+  files.closeSubmittedEdit();
+  expect(files.editSubmitted).toBeUndefined();
+
+  const saved = {
+    revision: 1,
+    state: { kind: "draft" as const, body: "Saved edit", not_sent: false, needs_placement: false },
+  };
+  const readOnly = await loaded({
+    ...readyFiles(0),
+    unsent_submitted_edits: [{ comment: "PRRC_9", saved }],
+    threads: { kind: "shown", threads: [{ ...diffThread("T1", 4), comments: [own] }] },
+  });
+  expect(readOnly.canOpenSubmittedEdit("PRRC_9", true)).toBe(true);
+  readOnly.openSubmittedEdit("PRRC_9", "Old text", true);
+  expect(readOnly.editSubmitted).toEqual({ comment: "PRRC_9", original: "Old text" });
+
+  const shown = await loaded({
+    ...readyFiles(0),
+    threads: {
+      kind: "shown",
+      threads: [{ ...diffThread("T1", 4), comments: [own] }, diffThread("T2", 8)],
+    },
+  });
+  shown.openSubmittedEdit("PRRC_9", "Old text");
+  shown.openReply("T2");
+  expect(shown.editSubmitted).toBeUndefined();
+  shown.openSubmittedEdit("PRRC_9", "Old text");
+  shown.openEdit("PRRC_1", "Old draft");
+  expect(shown.editSubmitted).toBeUndefined();
+});
+
+it("reports a submitted comment gone or changed elsewhere before its edit saves", async () => {
+  const own = reviewComment({ author: "octocat", posted: "PRRC_9", body: "Line\nNext" });
+  const files = await loaded({
+    ...readyFiles(0),
+    threads: { kind: "shown", threads: [{ ...diffThread("T1", 4), comments: [own] }] },
+  });
+  expect(files.submittedEditProblem("PRRC_9", "Line\r\nNext  ")).toBeUndefined();
+  expect(files.submittedEditProblem("PRRC_2", "Line\nNext")).toBe(
+    "This comment is no longer in the PR. Your edit is kept; reopen the PR to see it.",
+  );
+  const changed = await loaded({
+    ...readyFiles(0),
+    threads: {
+      kind: "shown",
+      threads: [{ ...diffThread("T1", 4), comments: [{ ...own, body: "Other" }] }],
+    },
+  });
+  expect(changed.submittedEditProblem("PRRC_9", "Line\nNext")).toBe(
+    "This comment has changed on GitHub since you opened it. Your edit is kept; reopen the PR to see the change.",
+  );
+  const pending = await loaded({
+    ...readyFiles(0),
+    threads: {
+      kind: "shown",
+      threads: [{ ...diffThread("T1", 4), comments: [{ ...own, submission: "pending" }] }],
+    },
+  });
+  expect(pending.submittedEditProblem("PRRC_9", "Line\nNext")).toBe(
+    "This comment is no longer in the PR. Your edit is kept; reopen the PR to see it.",
+  );
+  files.view = { state: "fetching" };
+  expect(files.submittedEditProblem("PRRC_9", "Line\nNext")).toBeUndefined();
+  const held = await loaded({
+    ...readyFiles(0),
+    threads: { kind: "held_back", newer: "def", count: 0 },
+  });
+  expect(held.submittedEditProblem("PRRC_9", "Line\nNext")).toBeUndefined();
 });
 
 it("keeps one composer open at a time between a reply and a draft edit", async () => {

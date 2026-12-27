@@ -72,6 +72,7 @@ mod draft;
 mod held;
 mod in_flight;
 mod no_token;
+mod posted;
 mod rate_limit;
 mod recovery;
 mod resolution;

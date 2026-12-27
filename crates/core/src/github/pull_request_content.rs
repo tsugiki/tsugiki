@@ -25,7 +25,7 @@ use crate::facts::pull_request_content::{
 use crate::facts::pull_requests::{
     LatestReview, MergeObservation, MergeableState, NodeId, ReviewState, SubmitEvent,
 };
-use crate::facts::unsent::DraftId;
+use crate::facts::unsent::{DraftId, PostedId};
 use crate::login::Login;
 use crate::repository::RepositoryName;
 
@@ -994,8 +994,12 @@ fn comment_from_wire(comment: ThreadCommentWire, pending: Option<&ReviewNodeId>)
         }
     };
     let draft = (submission == Submission::Pending)
-        .then_some(comment.id)
+        .then_some(comment.id.clone())
         .flatten();
+    let posted = (submission == Submission::Submitted)
+        .then_some(comment.id.clone())
+        .flatten()
+        .map(|draft| PostedId::from_node(draft.node().clone()));
     ThreadComment {
         id: comment.full_database_id.map(ThreadCommentId::new),
         comment: Comment {
@@ -1007,6 +1011,7 @@ fn comment_from_wire(comment: ThreadCommentWire, pending: Option<&ReviewNodeId>)
         submission,
         body: comment.body,
         draft,
+        posted,
         words,
     }
 }
@@ -1075,10 +1080,12 @@ impl ThreadWire {
             .filter(|comment| comment.submission == Submission::Pending);
         let drafts = u32::try_from(drafts.count()).unwrap_or(u32::MAX);
         let replies = total.saturating_sub(1).saturating_sub(drafts);
+        let opening_comment = comments.first().cloned();
         let thread = ThreadLine {
             id,
             path,
             opening,
+            opening_comment,
             replies,
             resolution,
             anchor,
@@ -1297,6 +1304,49 @@ impl GitHub {
                 });
                 let comment = comment_from_wire(wire, None);
                 Ok(Some(ReadBackReviewComment { comment, review }))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Reads submitted comment `comment` back by its node ID after an edit whose outcome was unknown
+    /// (#1327). Gives nothing when GitHub no longer returns that comment.
+    pub(crate) fn read_back_submitted_comment(
+        &self,
+        comment: &PostedId,
+    ) -> Result<Option<ThreadComment>, Error> {
+        #[derive(Deserialize)]
+        struct Data {
+            node: Option<CommentNode>,
+        }
+        #[derive(Deserialize)]
+        #[serde(tag = "__typename")]
+        enum CommentNode {
+            PullRequestReviewComment(Box<ThreadCommentWire>),
+            #[serde(other)]
+            Other,
+        }
+        let query = format!(
+            "query ReadBackSubmittedComment($id: ID!) {{ node(id: $id) {{ __typename ... on \
+             PullRequestReviewComment {{ ...WrittenReviewComment viewerDidAuthor }} }} \
+             {RATE_LIMIT_FIELDS} }} {WRITTEN_COMMENT_FRAGMENT}"
+        );
+        let Data { node } = self.query(&Request {
+            operation: "ReadBackSubmittedComment",
+            query: query.as_str().into(),
+            variables: json!({ "id": comment.node() }),
+        })?;
+        match node {
+            Some(CommentNode::PullRequestReviewComment(wire)) => {
+                let wire = *wire;
+                let wire_id = wire.id.as_ref().map(|draft| draft.node().clone());
+                if wire_id.as_ref() != Some(comment.node()) {
+                    return Err(Error::new(
+                        ErrorKind::QueryRefused,
+                        "GitHub returned another review comment.",
+                    ));
+                }
+                Ok(Some(comment_from_wire(wire, None)))
             }
             _ => Ok(None),
         }
@@ -1671,6 +1721,36 @@ impl UpdatedReviewCommentAnswer {
             },
         })
     }
+
+    /// The accepted edit of submitted comment `comment` to `body`, or why GitHub's answer confirms
+    /// nothing (#1327).
+    pub(crate) fn accepted_submitted(
+        self,
+        (expected, body): (&PostedId, &str),
+    ) -> Result<AcceptedReviewWrite, Error> {
+        let unconfirmed = || {
+            Error::new(
+                ErrorKind::WriteOutcomeUnknown,
+                "GitHub returned a comment that doesn't confirm the edit.",
+            )
+        };
+        let wire = self
+            .update_pull_request_review_comment
+            .and_then(|payload| payload.pull_request_review_comment)
+            .ok_or_else(unconfirmed)?;
+        let wire_id = wire.id.as_ref().map(|draft| draft.node().clone());
+        if wire_id.as_ref() != Some(expected.node())
+            || normalized_markdown(&wire.body) != normalized_markdown(body)
+        {
+            return Err(unconfirmed());
+        }
+        let comment = comment_from_wire(wire, None);
+        if comment.submission != Submission::Submitted || comment.posted.as_ref() != Some(expected)
+        {
+            return Err(unconfirmed());
+        }
+        Ok(AcceptedReviewWrite::SubmittedEdit { comment })
+    }
 }
 
 /// A draft comment read back by its node ID after an edit whose outcome was unknown (#417).
@@ -1944,6 +2024,7 @@ impl CommentNowCommentWire {
             id: ThreadId::from_comment(comment_id),
             path: self.path,
             opening,
+            opening_comment: Some(parsed.clone()),
             replies: 0,
             resolution: Resolution::Open,
             anchor: Anchor::Current,

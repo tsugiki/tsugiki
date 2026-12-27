@@ -31,6 +31,8 @@ const view = (title: string): IssueView => ({
   needs_attention: [],
   hidden: null,
   unsent: null,
+  unsent_posted_edits: [],
+  viewer: null,
   pending_close: null,
   content: null,
   seen: { mark: { numbers: [7], up_to: null, findings: [] }, state: "seen" },
@@ -369,6 +371,52 @@ describe("IssueViewState", () => {
       expect(state.view?.title).toBe("Cleared");
     });
     expect(state.view?.unsent).toEqual({ revision: 4, state: { kind: "empty" } });
+    state.stop();
+  });
+
+  it("holds a posted edit's Unsent text over the read, latest revision winning", async () => {
+    catchChanged();
+    const state = new IssueViewState("python/cpython", 7);
+    await state.load();
+
+    const draft = (revision: number, body: string) =>
+      ({
+        revision,
+        state: { kind: "draft", body, not_sent: false, needs_placement: false },
+      }) as const;
+    state.notePostedEditUnsent("IC_1", draft(2, "Local edit"));
+    expect(state.postedEditUnsent("IC_1")).toEqual(draft(2, "Local edit"));
+    // An older note is ignored; the same revision replaces.
+    state.notePostedEditUnsent("IC_1", draft(1, "Stale note"));
+    expect(state.postedEditUnsent("IC_1")).toEqual(draft(2, "Local edit"));
+    state.notePostedEditUnsent("IC_1", draft(2, "Same revision"));
+    expect(state.postedEditUnsent("IC_1")).toEqual(draft(2, "Same revision"));
+    expect(state.hasPostedEditText).toBe(true);
+
+    // A read carrying a newer revision wins over the local note.
+    state.view = {
+      ...state.view!,
+      unsent_posted_edits: [{ comment: "IC_1", saved: draft(3, "From the read") }],
+    };
+    expect(state.postedEditUnsent("IC_1")).toEqual(draft(3, "From the read"));
+    // An older local note still loses to the read; a newer one wins again.
+    state.notePostedEditUnsent("IC_1", draft(2, "Older"));
+    expect(state.postedEditUnsent("IC_1")).toEqual(draft(3, "From the read"));
+    state.notePostedEditUnsent("IC_1", draft(4, "Newer local"));
+    expect(state.postedEditUnsent("IC_1")).toEqual(draft(4, "Newer local"));
+    expect(state.postedEditUnsent("IC_other")).toBeUndefined();
+
+    // Without the view's remote entry, the local note alone counts.
+    state.view = { ...state.view!, unsent_posted_edits: [] };
+    expect(state.hasPostedEditText).toBe(true);
+    // A discarded edit clears the count even while a read still carries the earlier revision.
+    state.view = {
+      ...state.view!,
+      unsent_posted_edits: [{ comment: "IC_1", saved: draft(3, "From the read") }],
+    };
+    state.notePostedEditUnsent("IC_1", { revision: 5, state: { kind: "empty" } });
+    expect(state.postedEditUnsent("IC_1")).toEqual({ revision: 5, state: { kind: "empty" } });
+    expect(state.hasPostedEditText).toBe(false);
     state.stop();
   });
 });

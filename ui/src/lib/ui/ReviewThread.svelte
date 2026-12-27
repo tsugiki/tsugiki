@@ -3,8 +3,8 @@
      on a click. A thread on the whole file, an Outdated one, one on a line no hunk shows and one on a file no
      longer in the diff say so, and an Outdated one shows the last lines of the code it was written against,
      or the whole hunk on "Show more". A draft from the user's Pending review is marked as theirs (#185),
-     and Edit opens the composer at its place (#417). On a Read-only Repository, drafts link to GitHub
-     instead. -->
+     and Edit opens the composer at its place (#417); the viewer's own submitted comment carries Edit
+     too (#1327). On a Read-only Repository, drafts and submitted comments link to GitHub instead. -->
 <script lang="ts">
   import { getContext } from "svelte";
   import { ActionNotice } from "$lib/state/action-notice.svelte";
@@ -129,8 +129,8 @@
     void openOnGitHub(target.repository, { kind: "pull_request", number: target.number });
   }
 
-  /** Whether the comment at `at` shows the edit composer: the draft's own comment, or its last place
-   * after a refresh drops the draft from Pending (#417). */
+  /** Whether the comment at `at` shows the draft edit composer: the draft's own comment, or its last place
+   * after a refresh drops the draft from Pending (#417), unless another comment shifted into that place. */
   function editingComment(comment: DiffThread["comments"][number], at: number) {
     const edit = diff?.editDraft;
     if (edit === undefined) return false;
@@ -138,6 +138,19 @@
       (one) => one.submission === "pending" && one.draft === edit.draft,
     );
     if (draftAt !== -1) return draftAt === at;
+    if (comment.submission !== "pending") return false;
+    if (comment.draft !== null) return false;
+    return edit.where?.thread === thread.id && edit.where.at === at;
+  }
+
+  /** Whether the comment at `at` shows the submitted edit composer (#1327): the comment whose node ID
+   * the edit names, or the place it opened at once a refresh drops it, unless another submitted
+   * comment shifted into that place. */
+  function editingSubmitted(comment: DiffThread["comments"][number], at: number) {
+    const edit = diff?.editSubmitted;
+    if (edit === undefined) return false;
+    if (comment.posted !== undefined && comment.posted !== null) return comment.posted === edit.comment;
+    if (comment.submission !== "submitted") return false;
     return edit.where?.thread === thread.id && edit.where.at === at;
   }
 
@@ -145,9 +158,29 @@
   const editShown = $derived(
     diff?.editDraft !== undefined && thread.comments.some((comment, at) => editingComment(comment, at)),
   );
+  const submittedHere = $derived(diff?.editSubmitted?.where?.thread === thread.id);
+  const submittedShown = $derived(
+    diff?.editSubmitted !== undefined && thread.comments.some((comment, at) => editingSubmitted(comment, at)),
+  );
 
   function openEditAt(target: PrFilesState, draft: string, original: string, readOnly: boolean, at: number) {
     target.openEdit(draft, original, readOnly, { thread: thread.id, at });
+  }
+
+  function openSubmittedAt(
+    target: PrFilesState,
+    comment: string,
+    original: string,
+    readOnly: boolean,
+    at: number,
+  ) {
+    target.openSubmittedEdit(comment, original, readOnly, { thread: thread.id, at });
+  }
+
+  /** The key a submitted comment's edit rides on (#1327): GitHub's node ID of the comment, which the
+   * comment carries. Read only where `own` held, so `posted` is set there (#1327). */
+  function submittedId(comment: DiffThread["comments"][number]) {
+    return comment.posted!;
   }
 </script>
 
@@ -192,6 +225,9 @@
   {#each thread.comments as comment, at (at)}
     {@const pending = comment.submission === "pending"}
     {@const draft = pending ? comment.draft : null}
+    {@const own = diff !== undefined && comment.posted != null && diff.isOwnSubmitted(comment)}
+    {@const submittedEdit = diff?.editSubmitted}
+    {@const editingSubmittedHere = editingSubmitted(comment, at)}
     {@const edit = diff?.editDraft}
     {@const editing = editingComment(comment, at)}
     <article>
@@ -214,6 +250,22 @@
               {repositoryState}
               state={prState}
               onclose={() => diff.closeEdit()}
+            />
+          {/key}
+        </div>
+      {:else if editingSubmittedHere && submittedEdit !== undefined && diff !== undefined}
+        <div class="edit">
+          {#key submittedEdit.comment}
+            <ReviewComposer
+              {diff}
+              target={{
+                kind: "submitted_edit" as const,
+                comment: submittedEdit.comment,
+                original: submittedEdit.original,
+              }}
+              {repositoryState}
+              state={prState}
+              onclose={() => diff.closeSubmittedEdit()}
             />
           {/key}
         </div>
@@ -266,6 +318,33 @@
             >
           {/if}
         </div>
+      {:else if own && diff !== undefined && !editingSubmittedHere}
+        <div class="draft-actions">
+          {#if readOnly}
+            {#if diff.canOpenSubmittedEdit(submittedId(comment), true)}
+              <button
+                type="button"
+                class="link edit-open"
+                onclick={() => {
+                  openSubmittedAt(diff, submittedId(comment), comment.body, true, at);
+                }}>Edit</button
+              >
+            {/if}
+            {#if link !== undefined}
+              <button type="button" class="link edit-open" onclick={() => openOnGitHubPage(link)}
+                >Open on GitHub to edit</button
+              >
+            {/if}
+          {:else}
+            <button
+              type="button"
+              class="link edit-open"
+              onclick={() => {
+                openSubmittedAt(diff, submittedId(comment), comment.body, false, at);
+              }}>Edit</button
+            >
+          {/if}
+        </div>
       {/if}
     </article>
   {/each}
@@ -288,10 +367,29 @@
       </div>
     </article>
   {/if}
+  {#if submittedHere && !submittedShown && diff !== undefined && diff.editSubmitted !== undefined}
+    <article>
+      <div class="edit">
+        {#key diff.editSubmitted.comment}
+          <ReviewComposer
+            {diff}
+            target={{
+              kind: "submitted_edit" as const,
+              comment: diff.editSubmitted.comment,
+              original: diff.editSubmitted.original,
+            }}
+            {repositoryState}
+            state={prState}
+            onclose={() => diff.closeSubmittedEdit()}
+          />
+        {/key}
+      </div>
+    </article>
+  {/if}
   {#if thread.later_comments > 0}
     <p class="by">{later(thread.later_comments)}</p>
   {/if}
-  {#if diff !== undefined && diff.canOpenReply(thread.id, readOnly)}
+  {#if !folded && diff !== undefined && diff.canOpenReply(thread.id, readOnly)}
     <div class="reply">
       {#if diff.replyThread === thread.id}
         {#key thread.id}

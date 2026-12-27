@@ -7,7 +7,7 @@ use rusqlite::{OptionalExtension, Row, Transaction, named_params};
 use time::OffsetDateTime;
 
 use super::Connection;
-use super::columns::{DraftColumn, Items, NodeColumn, Numbers, UnixTime};
+use super::columns::{DraftColumn, Items, NodeColumn, Numbers, PostedColumn, UnixTime};
 use super::{activity, issue_content, pull_requests, sync_state, unsent};
 use crate::facts::CommitSha;
 use crate::facts::issue_content::Comment;
@@ -163,6 +163,12 @@ pub(super) const THREAD_RANGE: &str = "
 pub(super) const DRAFT_COMMENT: &str = "
     ALTER TABLE review_thread_comments ADD COLUMN node_id TEXT;
     ALTER TABLE review_thread_comments ADD COLUMN body TEXT NOT NULL DEFAULT '';
+";
+
+/// GitHub's node ID of each submitted review thread comment, which an edit names it by (#1327). A
+/// comment read before this has none until the next read; drafts keep their ID in `node_id`.
+pub(super) const POSTED_COMMENT: &str = "
+    ALTER TABLE review_thread_comments ADD COLUMN posted_id TEXT;
 ";
 
 /// Replaces PR `number`'s Viewed snapshot with `snapshot` in one transaction, and clears the read-ahead
@@ -450,6 +456,21 @@ fn place_submitted_review(
     content.reviews.sort_by_key(|review| review.submitted_at);
 }
 
+/// Folds an accepted edit of `thread`'s opening comment into the thread's opening, when the edited
+/// comment at `position` is that opening (#1327, #417).
+fn fold_opening(thread: &mut ThreadLine, position: usize, comment: &ThreadComment) {
+    if position != 0 {
+        return;
+    }
+    thread.opening = match comment.comment.hidden {
+        Some(reason) => Opening::Hidden { reason },
+        None => Opening::Words {
+            words: comment.words.clone(),
+        },
+    };
+    thread.opening_comment = Some(comment.clone());
+}
+
 /// Applies GitHub's accepted reply `comment` to `thread`, replacing the cached comment with its GitHub
 /// identity or keeping the first 100 cached comments and counting a submitted reply once.
 fn apply_reply(thread: &mut ThreadLine, comment: &ThreadComment) {
@@ -463,6 +484,9 @@ fn apply_reply(thread: &mut ThreadLine, comment: &ThreadComment) {
     if let Some((index, existing)) = existing {
         let before = existing.submission;
         *existing = comment.clone();
+        if index == 0 {
+            thread.opening_comment = Some(comment.clone());
+        }
         if index > 0 {
             match (before, comment.submission) {
                 (Submission::Pending, Submission::Submitted) => {
@@ -475,6 +499,9 @@ fn apply_reply(thread: &mut ThreadLine, comment: &ThreadComment) {
             }
         }
     } else {
+        if thread.comments.is_empty() {
+            thread.opening_comment = Some(comment.clone());
+        }
         if thread.comments.len() < 100 {
             thread.comments.push(comment.clone());
         }
@@ -699,7 +726,7 @@ pub(super) fn save_accepted_review(
             Some(head.clone())
         }
         AcceptedReviewWrite::Commented { submitted, .. } => submitted.facts.head.clone(),
-        AcceptedReviewWrite::Edit { .. } => None,
+        AcceptedReviewWrite::Edit { .. } | AcceptedReviewWrite::SubmittedEdit { .. } => None,
     };
     if let Some(head) = &head {
         content.head = Some(head.clone());
@@ -711,7 +738,8 @@ pub(super) fn save_accepted_review(
         AcceptedReviewWrite::Commented { submitted, .. } => Some(submitted),
         AcceptedReviewWrite::NewThread { .. }
         | AcceptedReviewWrite::Reply { .. }
-        | AcceptedReviewWrite::Edit { .. } => None,
+        | AcceptedReviewWrite::Edit { .. }
+        | AcceptedReviewWrite::SubmittedEdit { .. } => None,
     };
     if let Some(submitted) = commented {
         let asked = Numbers::of(std::iter::once(number));
@@ -732,9 +760,9 @@ pub(super) fn save_accepted_review(
             .comments
             .first()
             .map_or(seen_at, |comment| comment.comment.created_at),
-        AcceptedReviewWrite::Reply { comment, .. } | AcceptedReviewWrite::Edit { comment, .. } => {
-            comment.comment.created_at
-        }
+        AcceptedReviewWrite::Reply { comment, .. }
+        | AcceptedReviewWrite::Edit { comment, .. }
+        | AcceptedReviewWrite::SubmittedEdit { comment, .. } => comment.comment.created_at,
         AcceptedReviewWrite::Commented { submitted, .. } => submitted.submitted_at,
     };
     match accepted {
@@ -822,18 +850,38 @@ pub(super) fn save_accepted_review(
                         return false;
                     };
                     *kept = comment.clone();
-                    if position == 0 {
-                        thread.opening = match comment.comment.hidden {
-                            Some(reason) => Opening::Hidden { reason },
-                            None => Opening::Words {
-                                words: comment.words.clone(),
-                            },
-                        };
-                    }
+                    fold_opening(thread, position, comment);
                     true
                 });
             if !found {
                 return Ok(ReviewWriteSaved::NoDraft);
+            }
+        }
+        AcceptedReviewWrite::SubmittedEdit { comment } => {
+            let found = content
+                .pending
+                .iter_mut()
+                .chain(
+                    content
+                        .reviews
+                        .iter_mut()
+                        .flat_map(|review| &mut review.threads),
+                )
+                .any(|thread| {
+                    let Some((position, kept)) = thread
+                        .comments
+                        .iter_mut()
+                        .enumerate()
+                        .find(|(_, one)| one.posted.is_some() && one.posted == comment.posted)
+                    else {
+                        return false;
+                    };
+                    *kept = comment.clone();
+                    fold_opening(thread, position, comment);
+                    true
+                });
+            if !found {
+                return Ok(ReviewWriteSaved::NoThread);
             }
         }
         AcceptedReviewWrite::Commented { thread, submitted } => {
@@ -859,7 +907,7 @@ pub(super) fn save_accepted_review(
         AcceptedReviewWrite::NewThread { review, .. }
         | AcceptedReviewWrite::Reply { review, .. }
         | AcceptedReviewWrite::Edit { review, .. } => Some(review),
-        AcceptedReviewWrite::Commented { .. } => None,
+        AcceptedReviewWrite::SubmittedEdit { .. } | AcceptedReviewWrite::Commented { .. } => None,
     };
     if let Some(review) = review {
         if review.state == ReviewState::Pending {
@@ -1084,6 +1132,7 @@ fn save_thread(
             submission,
             body,
             draft,
+            posted,
             words,
         },
     ) in (0_u32..).zip(&thread.comments)
@@ -1091,10 +1140,10 @@ fn save_thread(
         let draft = DraftColumn(draft.clone());
         transaction.execute(
             "INSERT INTO review_thread_comments (repository, number, review, thread, position, database_id,
-                                                 node_id, author, created_at, body_html, hidden, submission,
-                                                 body, words)
-             VALUES (:repository, :number, :review, :thread, :position, :database_id, :node_id, :author,
-                     :created_at, :body_html, :hidden, :submission, :body, :words)",
+                                                 node_id, posted_id, author, created_at, body_html, hidden,
+                                                 submission, body, words)
+             VALUES (:repository, :number, :review, :thread, :position, :database_id, :node_id, :posted_id,
+                     :author, :created_at, :body_html, :hidden, :submission, :body, :words)",
             named_params! {
                 ":repository": repository,
                 ":number": number,
@@ -1103,6 +1152,7 @@ fn save_thread(
                 ":position": at,
                 ":database_id": id,
                 ":node_id": draft,
+                ":posted_id": PostedColumn(posted.clone()),
                 ":author": comment.author,
                 ":created_at": comment.created_at.unix_timestamp(),
                 ":body_html": comment.body_html,
@@ -1165,6 +1215,7 @@ fn thread_in(row: &Row<'_>) -> rusqlite::Result<((u32, u32), ThreadLine)> {
         anchor: row.get("anchor")?,
         action: permissions.action(resolution),
         permissions,
+        opening_comment: None,
         subject,
         comments: Vec::new(),
         hunk: row
@@ -1179,6 +1230,7 @@ fn thread_in(row: &Row<'_>) -> rusqlite::Result<((u32, u32), ThreadLine)> {
 fn comment_in(row: &Row<'_>) -> rusqlite::Result<((u32, u32), ThreadComment)> {
     let UnixTime(created_at) = row.get("created_at")?;
     let DraftColumn(draft) = row.get("node_id")?;
+    let PostedColumn(posted) = row.get("posted_id")?;
     let comment = ThreadComment {
         id: row.get("database_id")?,
         comment: Comment {
@@ -1190,9 +1242,30 @@ fn comment_in(row: &Row<'_>) -> rusqlite::Result<((u32, u32), ThreadComment)> {
         submission: row.get("submission")?,
         body: row.get("body")?,
         draft,
+        posted,
         words: row.get("words")?,
     };
     Ok(((row.get("review")?, row.get("thread")?), comment))
+}
+
+/// The number of the PR of `repository` whose kept submitted review comment has node ID `comment`.
+/// Nothing when no kept comment names it (#1327).
+pub(super) fn number_for_submitted(
+    connection: &Connection,
+    repository: &RepositoryName,
+    comment: &crate::facts::unsent::PostedId,
+) -> rusqlite::Result<Option<u32>> {
+    connection
+        .query_row(
+            "SELECT number FROM review_thread_comments
+             WHERE repository = :repository AND posted_id = :posted_id ORDER BY number LIMIT 1",
+            named_params! {
+                ":repository": repository,
+                ":posted_id": PostedColumn(Some(comment.clone())),
+            },
+            |row| row.get(0),
+        )
+        .optional()
 }
 
 /// The head each of `repository`'s held Conversations was read at, of those read with one.
@@ -1219,8 +1292,8 @@ const SELECT_THREADS: &str =
      FROM review_threads WHERE repository = :repository AND number = :number ORDER BY review, position";
 
 const SELECT_COMMENTS: &str =
-    "SELECT review, thread, database_id, node_id, author, created_at, body_html, hidden, submission, body,
-            words
+    "SELECT review, thread, database_id, node_id, posted_id, author, created_at, body_html, hidden,
+            submission, body, words
      FROM review_thread_comments WHERE repository = :repository AND number = :number
      ORDER BY review, thread, position";
 
@@ -1248,6 +1321,9 @@ pub(super) fn read(
     for read in statement.query_map(asked, thread_in)? {
         let ((review, position), mut thread) = read?;
         thread.comments = comments.remove(&(review, position)).unwrap_or_default();
+        // The Conversation's Edit names the opening comment by its posted ID (#1327); it is the first
+        // comment the store still holds, so nothing is kept for it besides the comments themselves.
+        thread.opening_comment = thread.comments.first().cloned();
         threads.entry(review).or_default().push(thread);
     }
     let mut statement = connection.prepare(SELECT_REVIEWS)?;

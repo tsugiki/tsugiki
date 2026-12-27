@@ -553,6 +553,100 @@ fn loading_draft_edit_checks_skips_one_without_its_pr_node_or_a_readable_store()
     }
 }
 
+#[test]
+fn loading_posted_edit_checks_skips_one_whose_comment_the_store_does_not_hold() {
+    use crate::facts::unsent::PostedId;
+    use time::OffsetDateTime;
+
+    for (name, break_store, refuse_settle) in [
+        ("github-thread-posted-check-missing", false, false),
+        ("github-thread-posted-check-unreadable", true, false),
+        ("github-thread-posted-check-settle-refused", false, true),
+    ] {
+        let db = OpenStore::new(name);
+        let now = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
+        let comment = PostedId::new("IC_gone");
+        db.store
+            .save_pending_comment_check(&PendingCommentCheck {
+                key: UnsentKey {
+                    repository: cpython(),
+                    place: UnsentPlace::PostedEdit {
+                        comment: comment.clone(),
+                    },
+                },
+                revision: UnsentRevision::new(1),
+                subject: NodeId::new("I_7".to_owned()),
+                account: None,
+                since: now,
+                sent_at: now,
+                body: "Edited".to_owned(),
+                close: None,
+                target: PendingWriteTarget::PostedEdit { comment },
+            })
+            .unwrap();
+        if break_store {
+            crate::store::testing::refuse_posted_lookup(&db.store);
+        }
+        if refuse_settle {
+            refuse_check_delete(&db.store);
+        }
+        let mut board = quiet_board();
+        let loaded = ReadBackQueue::load_persisted(&db.store, &mut board);
+
+        assert!(loaded.writes.is_empty(), "{name}");
+        let left = db.store.pending_comment_checks().unwrap();
+        assert_eq!(left.is_empty(), !break_store && !refuse_settle, "{name}");
+        db.close();
+    }
+}
+
+#[test]
+fn loading_submitted_edit_checks_skips_one_whose_comment_the_store_does_not_hold() {
+    use crate::facts::unsent::PostedId;
+    use time::OffsetDateTime;
+
+    for (name, break_store, refuse_settle) in [
+        ("github-thread-submitted-check-missing", false, false),
+        ("github-thread-submitted-check-unreadable", true, false),
+        ("github-thread-submitted-check-settle-refused", false, true),
+    ] {
+        let db = OpenStore::new(name);
+        let now = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
+        let comment = PostedId::new("PRRC_gone");
+        db.store
+            .save_pending_comment_check(&PendingCommentCheck {
+                key: UnsentKey {
+                    repository: cpython(),
+                    place: UnsentPlace::SubmittedEdit {
+                        comment: comment.clone(),
+                    },
+                },
+                revision: UnsentRevision::new(1),
+                subject: NodeId::new("PR_8".to_owned()),
+                account: None,
+                since: now,
+                sent_at: now,
+                body: "Edited".to_owned(),
+                close: None,
+                target: PendingWriteTarget::SubmittedEdit { comment },
+            })
+            .unwrap();
+        if break_store {
+            crate::store::testing::refuse_submitted_lookup(&db.store);
+        }
+        if refuse_settle {
+            refuse_check_delete(&db.store);
+        }
+        let mut board = quiet_board();
+        let loaded = ReadBackQueue::load_persisted(&db.store, &mut board);
+
+        assert!(loaded.writes.is_empty(), "{name}");
+        let left = db.store.pending_comment_checks().unwrap();
+        assert_eq!(left.is_empty(), !break_store && !refuse_settle, "{name}");
+        db.close();
+    }
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "the scenario runs end to end, so its setup, steps, and checks stay together"

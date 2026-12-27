@@ -154,6 +154,7 @@ erDiagram
         TEXT words
         TEXT node_id "nullable"
         TEXT body
+        TEXT posted_id "nullable"
     }
     pr_viewed {
         TEXT repository PK, FK
@@ -278,6 +279,8 @@ erDiagram
         TEXT body_html
         TEXT hidden "nullable"
         INTEGER database_id "nullable"
+        TEXT node_id "nullable"
+        TEXT body
     }
     issue_events {
         TEXT repository PK, FK

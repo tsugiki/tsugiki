@@ -1,6 +1,7 @@
 <!-- The review comment composer under a line of the diff (#404), under a review thread (#409) or at a draft
-     comment's place (#417). It saves Unsent text keyed by its target, starts or joins the Pending review,
-     and keeps the text when a write is refused or its outcome is unknown. -->
+     comment's place (#417), or at a submitted comment's place (#1327). It saves Unsent text keyed by its
+     target, starts or joins the Pending review, and keeps the text when a write is refused or its outcome
+     is unknown. -->
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
   import type { PrState } from "$lib/state/workbench.svelte";
@@ -10,6 +11,7 @@
     postReviewThread,
     replyToReviewThread,
     updateReviewComment,
+    updateSubmittedComment,
     type SavedUnsent,
     type SendMode,
     type UnsentKey,
@@ -22,10 +24,13 @@
   import CommentForm from "./CommentForm.svelte";
   import { rangeLabel, sign } from "./line-range";
 
-  /** The new review thread target, the thread a reply goes in (#409), or the draft comment an edit changes
-   * (#417). */
+  /** The new review thread target, the thread a reply goes in (#409), the draft comment an edit changes
+   * (#417), or the submitted comment an edit changes (#1327). */
   type Target =
-    NewThreadTarget | { kind: "reply"; thread: string } | { kind: "edit"; draft: string; original: string };
+    | NewThreadTarget
+    | { kind: "reply"; thread: string }
+    | { kind: "edit"; draft: string; original: string }
+    | { kind: "submitted_edit"; comment: string; original: string };
 
   let {
     diff,
@@ -42,13 +47,17 @@
   } = $props();
 
   const initial = untrack(() => target);
-  const original = untrack(() => (initial.kind === "edit" ? initial.original : ""));
+  const original = untrack(() =>
+    initial.kind === "edit" || initial.kind === "submitted_edit" ? initial.original : "",
+  );
   const id = untrack(() =>
     initial.kind === "reply"
       ? `reply:${diff.repository.toLowerCase()}#${String(diff.number)}:${initial.thread}`
       : initial.kind === "edit"
         ? `edit:${diff.repository.toLowerCase()}#${String(diff.number)}:${initial.draft}`
-        : `thread:${diff.repository.toLowerCase()}#${String(diff.number)}:${newThreadKey(initial)}`,
+        : initial.kind === "submitted_edit"
+          ? `submitted_edit:${diff.repository.toLowerCase()}#${String(diff.number)}:${initial.comment}`
+          : `thread:${diff.repository.toLowerCase()}#${String(diff.number)}:${newThreadKey(initial)}`,
   );
   const key = untrack<UnsentKey>(() =>
     initial.kind === "reply"
@@ -64,27 +73,44 @@
             kind: "draft_edit",
             draft: initial.draft,
           }
-        : {
-            repository: diff.repository,
-            kind: "new_thread",
-            number: diff.number,
-            target: initial,
-          },
+        : initial.kind === "submitted_edit"
+          ? {
+              repository: diff.repository,
+              kind: "submitted_edit",
+              comment: initial.comment,
+            }
+          : {
+              repository: diff.repository,
+              kind: "new_thread",
+              number: diff.number,
+              target: initial,
+            },
   );
   const saved = () =>
     target.kind === "reply"
       ? diff.unsentReply(target.thread)
       : target.kind === "edit"
         ? diff.unsentEdit(target.draft)
-        : diff.unsentFor(target);
+        : target.kind === "submitted_edit"
+          ? (diff.submittedEditUnsent?.(target.comment) ?? diff.unsentSubmitted(target.comment))
+          : diff.unsentFor(target);
   const keep = (state: SavedUnsent) => {
     if (target.kind === "reply") diff.noteReplyUnsent(target.thread, state);
     else if (target.kind === "edit") diff.noteEditUnsent(target.draft, state);
-    else diff.noteLineUnsent(target, state);
+    else if (target.kind === "submitted_edit") {
+      diff.noteSubmittedUnsent(target.comment, state);
+      diff.noteSubmittedEditUnsent?.(target.comment, state);
+    } else diff.noteLineUnsent(target, state);
   };
   const draft = new UnsentDraft(id, key, untrack(saved), keep, original);
   const view = $derived(composerView(draft, repositoryState, diff.repository));
-  const problem = $derived(target.kind === "edit" ? diff.editProblem(target.draft, original) : undefined);
+  const problem = $derived(
+    target.kind === "edit"
+      ? diff.editProblem(target.draft, original)
+      : target.kind === "submitted_edit"
+        ? diff.submittedEditProblem(target.comment, original)
+        : undefined,
+  );
   // Stranded text waits for a new place (#420): its lines changed in a newer push. It keeps its text and
   // its old anchor, names the former lines and commit struck through, and can't send until the user
   // places it again by clicking a line number. The mark rides the saved state the composer already reads,
@@ -94,7 +120,7 @@
   const actionLabel = $derived(
     draft.status.kind === "refused" && !stranded
       ? "Try again"
-      : target.kind === "edit"
+      : target.kind === "edit" || target.kind === "submitted_edit"
         ? "Save"
         : diff.pendingReview
           ? "Add to review"
@@ -103,7 +129,12 @@
   // Comment now shows only when the cached read says there is no Pending review (#419): a whole-file
   // thread has no such path, and an edit edits a draft in one. Offline disables it as it disables the
   // first action, through the shared composer view.
-  const commentNow = $derived(target.kind !== "edit" && target.kind !== "file" && diff.pendingKnownNone);
+  const commentNow = $derived(
+    target.kind !== "edit" &&
+      target.kind !== "submitted_edit" &&
+      target.kind !== "file" &&
+      diff.pendingKnownNone,
+  );
   const closedNote = $derived(closedPrNote(prState));
   const place = $derived(
     target.kind === "line" && target.start
@@ -136,7 +167,7 @@
   // file's threads. Other refusals keep the Try again they have today. It reads the live status through
   // the send itself rather than an effect, so it never chases the state stranding writes.
   function strandIfChanged(): void {
-    if (target.kind === "reply" || target.kind === "edit") return;
+    if (target.kind === "reply" || target.kind === "edit" || target.kind === "submitted_edit") return;
     if (draft.status.kind !== "refused" || draft.status.message !== CHANGED_LINES) return;
     diff.strandLocally(target, {
       revision: draft.revision,
@@ -178,10 +209,22 @@
                 },
                 onChecking,
               )
-            : postReviewThread(
-                { repository: diff.repository, number: diff.number, target, body, revision, ...chosen },
-                onChecking,
-              ),
+            : target.kind === "submitted_edit"
+              ? updateSubmittedComment(
+                  {
+                    repository: diff.repository,
+                    number: diff.number,
+                    comment: target.comment,
+                    original_body: original,
+                    body,
+                    revision,
+                  },
+                  onChecking,
+                )
+              : postReviewThread(
+                  { repository: diff.repository, number: diff.number, target, body, revision, ...chosen },
+                  onChecking,
+                ),
     );
     if (data === null && alive) strandIfChanged();
     if (data !== null && alive) onclose();
@@ -226,7 +269,9 @@
     ? "Reply to review comment"
     : target.kind === "edit"
       ? "Edit draft comment"
-      : "New review comment"}
+      : target.kind === "submitted_edit"
+        ? "Edit comment"
+        : "New review comment"}
   {place}
   focus
   {keydown}
@@ -237,7 +282,8 @@
     ? "These lines changed in the newer push. Click a line number to place it again."
     : problem}
   submitDisabled={stranded || problem !== undefined ? true : undefined}
-  pendingHint={target.kind === "edit"
+  showDiscard={problem !== undefined}
+  pendingHint={target.kind === "edit" || target.kind === "submitted_edit"
     ? undefined
     : diff.pendingReview
       ? "joins your Pending review"

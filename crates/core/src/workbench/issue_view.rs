@@ -14,7 +14,7 @@ use crate::facts::issue_content::IssueContent;
 use crate::facts::issues::IssueFacts;
 use crate::facts::labels::Label;
 use crate::facts::pull_requests::PrState;
-use crate::facts::unsent::{SavedCommentClose, SavedUnsent};
+use crate::facts::unsent::{SavedCommentClose, SavedPostedUnsent, SavedUnsent};
 use crate::login::Login;
 use crate::repository_settings::RepositorySettings;
 use crate::store::{Snapshot, StoreReader};
@@ -45,6 +45,10 @@ pub struct IssueView {
     pub hidden: Option<Hidden>,
     /// Persisted Unsent text or active uncertain check for this Issue's Conversation (#394).
     pub unsent: Option<SavedUnsent>,
+    /// Persisted Unsent text or active uncertain check for each posted comment edit of this Issue (#1327).
+    pub unsent_posted_edits: Vec<SavedPostedUnsent>,
+    /// The signed-in user, whose own posted comments carry Edit (#1327).
+    pub viewer: Option<Login>,
     /// Persisted follow-up close state from Comment and close after the comment was confirmed (#397).
     pub pending_close: Option<SavedCommentClose>,
 }
@@ -67,6 +71,10 @@ impl IssueView {
     /// Reads Issue `number`, or nothing if Tsugiki doesn't hold it or nobody has signed in yet. This waits
     /// on the database and never on GitHub, so the view opens on what was last read (ADR 0018). It reads the
     /// Issue's tree alone, through the links the store keeps (#842).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the snapshot read, the Issue it names, and its view fill are one read; splitting would thread the facts, links, and carried text through new parameters"
+    )]
     pub(crate) fn read(
         reader: &StoreReader,
         repository: &RepositorySettings,
@@ -78,7 +86,11 @@ impl IssueView {
             Ok(Named { issues, prs })
         };
         let more = move |snapshot: &Snapshot<'_>| {
-            Ok((snapshot.filter_results()?, snapshot.issue_content(number)?))
+            Ok((
+                snapshot.filter_results()?,
+                snapshot.issue_content(number)?,
+                snapshot.posted_edit_unsent(number)?,
+            ))
         };
         let Some(read) = ItemRead::read(reader, (repository, number), trees_of, more)? else {
             return Ok(None);
@@ -88,8 +100,9 @@ impl IssueView {
             links,
             unsent,
             pending_close,
-            more: (filters, content),
+            more: (filters, content, unsent_posted_edits),
         } = read;
+        let viewer = facts.viewer.clone();
         let held = facts.issues.iter().find(|issue| issue.number == number);
         let (author, assignees, labels) = held
             .map(|issue| {
@@ -122,6 +135,8 @@ impl IssueView {
                     causes: &causes,
                     matched: &matched,
                     unsent,
+                    unsent_posted_edits,
+                    viewer,
                     pending_close,
                 },
                 (author, assignees, labels, content),
@@ -137,6 +152,8 @@ struct IssueSeen<'a> {
     causes: &'a Causes,
     matched: &'a BTreeSet<u32>,
     unsent: Option<SavedUnsent>,
+    unsent_posted_edits: Vec<SavedPostedUnsent>,
+    viewer: Option<Login>,
     pending_close: Option<SavedCommentClose>,
 }
 
@@ -157,6 +174,8 @@ fn viewed(
         causes,
         matched,
         unsent,
+        unsent_posted_edits,
+        viewer,
         pending_close,
     } = seen;
     let number = *number;
@@ -181,6 +200,8 @@ fn viewed(
         needs_attention,
         hidden,
         unsent: unsent.clone(),
+        unsent_posted_edits: unsent_posted_edits.clone(),
+        viewer: viewer.clone(),
         pending_close: pending_close.clone(),
     }
 }

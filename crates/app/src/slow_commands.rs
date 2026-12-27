@@ -26,7 +26,7 @@ use tsugiki_core::facts::pull_request_content::{
     NewThreadTarget, SendMode, ThreadAction, ThreadId, ViewedAction,
 };
 use tsugiki_core::facts::pull_requests::{NodeId, SubmitEvent, SubmitTarget};
-use tsugiki_core::facts::unsent::{DraftId, UnsentKey, UnsentRevision};
+use tsugiki_core::facts::unsent::{DraftId, PostedId, UnsentKey, UnsentRevision};
 use tsugiki_core::filters::{FilterName, FilterQuery};
 use tsugiki_core::highlight::Span;
 use tsugiki_core::mirror::CloneRefusal;
@@ -359,6 +359,84 @@ pub(crate) async fn update_review_comment(
             (input.repository, input.number),
             (
                 input.draft,
+                input.original_body,
+                input.body,
+                input.revision,
+                submitted_at,
+            ),
+            Some(tell_checking(checking)),
+        )
+    })
+    .await?;
+    Ok(submitted_at)
+}
+
+#[derive(serde::Deserialize, specta::Type)]
+pub(crate) struct UpdatePostedCommentInput {
+    repository: RepositoryName,
+    number: u32,
+    /// GitHub's node ID of the posted comment the edit names (#1327).
+    comment: PostedId,
+    /// The comment's text when the user began editing it.
+    original_body: String,
+    body: String,
+    revision: UnsentRevision,
+}
+
+/// Edits a posted Conversation comment and waits for GitHub and the Store off the window's thread (#1327).
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn update_posted_comment(
+    input: UpdatePostedCommentInput,
+    checking: Channel<bool>,
+    calls: State<'_, Calls>,
+) -> Result<SubmittedAt, Error> {
+    let submitted_at = SubmittedAt::now();
+    let calls = calls.inner().clone();
+    check_aside(move || {
+        calls.update_posted_comment(
+            (input.repository, input.number),
+            (
+                input.comment,
+                input.original_body,
+                input.body,
+                input.revision,
+                submitted_at,
+            ),
+            Some(tell_checking(checking)),
+        )
+    })
+    .await?;
+    Ok(submitted_at)
+}
+
+#[derive(serde::Deserialize, specta::Type)]
+pub(crate) struct UpdateSubmittedCommentInput {
+    repository: RepositoryName,
+    number: u32,
+    /// GitHub's node ID of the submitted comment the edit names (#1327).
+    comment: PostedId,
+    /// The comment's text when the user began editing it.
+    original_body: String,
+    body: String,
+    revision: UnsentRevision,
+}
+
+/// Edits a submitted review comment and waits for GitHub and the Store off the window's thread (#1327).
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn update_submitted_comment(
+    input: UpdateSubmittedCommentInput,
+    checking: Channel<bool>,
+    calls: State<'_, Calls>,
+) -> Result<SubmittedAt, Error> {
+    let submitted_at = SubmittedAt::now();
+    let calls = calls.inner().clone();
+    check_aside(move || {
+        calls.update_submitted_comment(
+            (input.repository, input.number),
+            (
+                input.comment,
                 input.original_body,
                 input.body,
                 input.revision,

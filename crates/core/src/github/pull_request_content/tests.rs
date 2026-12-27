@@ -90,6 +90,7 @@ fn read_comment(words: &str) -> ThreadComment {
         submission: Submission::Submitted,
         body: String::new(),
         draft: None,
+        posted: None,
         words: first_words(words),
     }
 }
@@ -157,6 +158,7 @@ fn reviews_read_oldest_first_each_with_the_threads_it_started() {
                 opening: Opening::Words {
                     words: "Why not a set?".to_owned()
                 },
+                opening_comment: Some(read_comment("Why not a set?\nIt reads better.")),
                 replies: 2,
                 resolution: Resolution::Open,
                 anchor: Anchor::Current,
@@ -178,6 +180,7 @@ fn reviews_read_oldest_first_each_with_the_threads_it_started() {
                 opening: Opening::Words {
                     words: "Typo".to_owned()
                 },
+                opening_comment: Some(read_comment("Typo")),
                 replies: 0,
                 resolution: Resolution::Open,
                 anchor: Anchor::Current,
@@ -2697,6 +2700,112 @@ fn reading_back_a_comment_asks_by_draft_id_and_checks_its_identity() {
         assert_eq!(
             github(answered_node(node))
                 .read_back_review_comment(&draft)
+                .unwrap(),
+            None
+        );
+    }
+}
+
+#[test]
+fn an_updated_review_comment_answer_confirms_only_the_edited_submitted_comment() {
+    let posted = PostedId::new("PRRC_1");
+    let accepted = |data: Value, body: &str| {
+        let answer: UpdatedReviewCommentAnswer = serde_json::from_value(data).unwrap();
+        answer.accepted_submitted((&posted, body))
+    };
+
+    let comment = edited_comment("PRRC_1", "PRR_1", "COMMENTED", "A note\nwith spaces");
+    let edit = accepted(
+        json!({
+            "updatePullRequestReviewComment": { "pullRequestReviewComment": comment }
+        }),
+        "A note\r\nwith spaces  ",
+    )
+    .unwrap();
+    let AcceptedReviewWrite::SubmittedEdit { comment } = edit else {
+        panic!("an accepted submitted edit gives a submitted edit");
+    };
+    assert_eq!(comment.body, "A note\nwith spaces");
+    assert_eq!(comment.posted, Some(PostedId::new("PRRC_1")));
+    assert_eq!(comment.submission, Submission::Submitted);
+
+    let unconfirmed = |data: Value| {
+        let problem = accepted(data, "A note").unwrap_err();
+        assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
+        assert_eq!(
+            problem.message,
+            "GitHub returned a comment that doesn't confirm the edit."
+        );
+    };
+    for data in [
+        json!({ "updatePullRequestReviewComment": null }),
+        json!({ "updatePullRequestReviewComment": { "pullRequestReviewComment": null } }),
+    ] {
+        unconfirmed(data);
+    }
+    let with = |changes: &[(&str, Value)]| {
+        let mut comment = edited_comment("PRRC_1", "PRR_1", "COMMENTED", "A note");
+        for (key, value) in changes {
+            comment[*key] = value.clone();
+        }
+        json!({ "updatePullRequestReviewComment": { "pullRequestReviewComment": comment } })
+    };
+    for data in [
+        with(&[("id", json!("PRRC_other"))]),
+        with(&[("body", json!("Another note"))]),
+        with(&[("state", json!("PENDING"))]),
+    ] {
+        unconfirmed(data);
+    }
+}
+
+#[test]
+fn reading_back_a_submitted_comment_asks_by_posted_id_and_checks_its_identity() {
+    let posted = PostedId::new("PRRC_1");
+    let node = |id: &str| {
+        json!({ "node": {
+            "__typename": "PullRequestReviewComment",
+            "id": id,
+            "body": "A note",
+            "fullDatabaseId": "91",
+            "state": "SUBMITTED",
+            "pullRequestReview": { "id": "PRR_1", "state": "COMMENTED" },
+            "author": { "login": "octocat" },
+            "createdAt": "2026-11-04T10:00:00Z",
+            "bodyHTML": "<p>A note</p>",
+            "bodyText": "A note",
+            "isMinimized": false,
+            "minimizedReason": null,
+            "diffHunk": HUNK,
+        } })
+    };
+    let (script, asked) = Scripted::new(vec![answer(node("PRRC_1"), RATE_LIMIT)]);
+    let found = github(script)
+        .read_back_submitted_comment(&posted)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        asked.recv().unwrap(),
+        (
+            "ReadBackSubmittedComment".to_owned(),
+            json!({ "id": "PRRC_1" })
+        )
+    );
+    assert_eq!(found.body, "A note");
+    assert_eq!(found.posted, Some(PostedId::new("PRRC_1")));
+    assert_eq!(found.submission, Submission::Submitted);
+
+    let mismatched = answer(node("PRRC_other"), RATE_LIMIT);
+    let problem = github(Scripted::new(vec![mismatched]).0)
+        .read_back_submitted_comment(&posted)
+        .unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::QueryRefused);
+    assert_eq!(problem.message, "GitHub returned another review comment.");
+
+    for node in [json!({ "__typename": "Issue", "id": "I_1" }), Value::Null] {
+        assert_eq!(
+            github(answered_node(node))
+                .read_back_submitted_comment(&posted)
                 .unwrap(),
             None
         );

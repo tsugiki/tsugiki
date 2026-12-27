@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use crate::facts::CommitSha;
 use crate::facts::issue_content::{Comment, HiddenReason, IssueContent};
 use crate::facts::pull_requests::{NodeId, ReviewState};
-use crate::facts::unsent::DraftId;
+use crate::facts::unsent::{DraftId, PostedId};
 use crate::login::Login;
 
 /// A PR's description, its recent comments, and its Reviews.
@@ -225,6 +225,8 @@ pub enum AcceptedReviewWrite {
         comment: ThreadComment,
         review: ReviewRef,
     },
+    /// An edit of a submitted comment in a review thread (#1327). The comment carries its posted ID.
+    SubmittedEdit { comment: ThreadComment },
     /// A line or range comment sent at once as its own submitted Review (#419). `submitted`
     /// carries the Review and the PR's facts as GitHub's answer gave them, as a Submit's does.
     Commented {
@@ -327,6 +329,10 @@ pub struct ThreadLine {
     /// The whole file, or the line it is on and the line it began on.
     pub subject: Subject,
     pub opening: Opening,
+    /// The thread's first comment, as the Conversation read it, so its Edit opens here (#1327). Nothing
+    /// while the Conversation hasn't read it, or holds no posted ID for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opening_comment: Option<ThreadComment>,
     /// The comments after the first.
     pub replies: u32,
     pub resolution: Resolution,
@@ -377,6 +383,10 @@ pub struct ThreadComment {
     /// GitHub's node ID of this comment when it is a draft in the user's Pending review, which an edit
     /// names it by (#417). Nothing for a submitted comment, or one kept from before Tsugiki asked for it.
     pub draft: Option<DraftId>,
+    /// GitHub's node ID of this comment when it is submitted, which an edit names it by (#1327). Nothing
+    /// for a draft, or one kept from before Tsugiki asked for it.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub posted: Option<PostedId>,
     /// The first words of its text, for the rail's list of drafts (#413). Empty for a comment kept from
     /// before Tsugiki kept them, until the next read.
     #[serde(skip)]

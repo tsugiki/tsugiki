@@ -16,6 +16,8 @@ fn comment(id: Option<u64>, body_html: &str) -> IssueComment {
             body_html: body_html.to_owned(),
             hidden: None,
         },
+        body: String::new(),
+        node: None,
     }
 }
 
@@ -101,6 +103,141 @@ fn an_accepted_comment_joins_the_conversation_once() {
         .unwrap();
     let after = db.reader.work_facts(&cpython()).unwrap().activity;
     assert_eq!(after.last_seen.get(&1), Some(&later));
+    db.close();
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
+#[expect(
+    clippy::cognitive_complexity,
+    reason = "each phase saves, checks, then saves again, in sequence"
+)]
+#[test]
+fn an_accepted_posted_edit_replaces_the_comment_and_clears_only_its_revision() {
+    use crate::facts::unsent::{PostedId, UnsentKey, UnsentPlace, UnsentRevision, UnsentState};
+
+    let db = OpenStore::new("accepted-posted-edit");
+    let posted = PostedId::new("IC_1");
+    let place = UnsentPlace::PostedEdit {
+        comment: posted.clone(),
+    };
+    let mut original = comment(Some(1), "<p>Old text</p>");
+    original.body = "Old text".to_owned();
+    original.node = Some(posted.clone());
+    let mut other = comment(Some(2), "<p>Untouched</p>");
+    other.body = "Untouched".to_owned();
+    other.node = Some(PostedId::new("IC_2"));
+    db.store
+        .save_issue_content(
+            &cpython(),
+            1,
+            content("<p>Issue</p>", vec![original.clone(), other.clone()]),
+        )
+        .unwrap();
+    db.store
+        .save_unsent_text(
+            UnsentKey {
+                repository: cpython(),
+                place: place.clone(),
+            },
+            Some("New text".to_owned()),
+            UnsentRevision::new(1),
+        )
+        .unwrap();
+    let earlier = OffsetDateTime::from_unix_timestamp(1_700_000_050).unwrap();
+    let sent_at = OffsetDateTime::from_unix_timestamp(1_700_000_100).unwrap();
+    db.store
+        .mark_unseen(&cpython(), crate::store::Flagging::on(1), earlier)
+        .unwrap();
+
+    let mut edited = original.clone();
+    edited.body = "New text".to_owned();
+    edited.comment.body_html = "<p>New text</p>".to_owned();
+    db.store
+        .save_accepted_posted_edit(
+            (&cpython(), 1),
+            edited.clone(),
+            (&place, UnsentRevision::new(1), sent_at),
+        )
+        .unwrap();
+
+    let saved = db.reader.issue_content(&cpython(), 1).unwrap().unwrap();
+    assert_eq!(saved.comments.len(), 2);
+    assert_eq!(saved.comments[0].body, "New text");
+    assert_eq!(saved.comments[0].comment.body_html, "<p>New text</p>");
+    assert_eq!(saved.comments[0].node, Some(posted.clone()));
+    assert_eq!(saved.comments[1], other);
+    let text = db
+        .reader
+        .read_snapshot(&cpython(), {
+            let place = place.clone();
+            move |snapshot| snapshot.unsent_text(&place)
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(text.revision, UnsentRevision::new(2));
+    assert_eq!(text.state, UnsentState::Empty);
+    let facts = db.reader.work_facts(&cpython()).unwrap().activity;
+    assert_eq!(facts.last_seen.get(&1), Some(&sent_at));
+    assert!(!facts.marked_unseen.contains_key(&1));
+
+    // A newer local edit survives an older confirmation.
+    db.store
+        .save_unsent_text(
+            UnsentKey {
+                repository: cpython(),
+                place: place.clone(),
+            },
+            Some("Newer edit".to_owned()),
+            UnsentRevision::new(3),
+        )
+        .unwrap();
+    let mut older_edit = edited.clone();
+    older_edit.body = "Older edit".to_owned();
+    db.store
+        .save_accepted_posted_edit(
+            (&cpython(), 1),
+            older_edit,
+            (&place, UnsentRevision::new(2), sent_at),
+        )
+        .unwrap();
+    let kept = db
+        .reader
+        .read_snapshot(&cpython(), {
+            let place = place.clone();
+            move |snapshot| snapshot.unsent_text(&place)
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(kept.revision, UnsentRevision::new(3));
+    assert_eq!(
+        kept.state,
+        UnsentState::Draft {
+            body: "Newer edit".to_owned(),
+            not_sent: false,
+            needs_placement: false,
+        }
+    );
+
+    // A comment Tsugiki no longer holds refuses the save.
+    let gone = db
+        .store
+        .save_accepted_posted_edit(
+            (&cpython(), 1),
+            IssueComment {
+                node: Some(PostedId::new("IC_gone")),
+                ..edited.clone()
+            },
+            (&place, UnsentRevision::new(3), sent_at),
+        )
+        .unwrap_err();
+    assert_eq!(gone.kind, crate::error::ErrorKind::Conflict);
+    assert_eq!(
+        gone.message,
+        "Tsugiki no longer holds this comment. Reopen the item to read it again."
+    );
     db.close();
 }
 

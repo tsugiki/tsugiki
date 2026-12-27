@@ -11,8 +11,9 @@ use super::columns::{CloseActionColumn, NodeColumn, PendingTargetColumn, PlaceCo
 use crate::facts::pull_requests::NodeId;
 use crate::facts::unsent::{
     CloseAction, PendingClosePhase, PendingCommentCheck, PendingCommentClose, PendingWriteTarget,
-    ResolvedClose, SavedCommentClose, SavedDraftUnsent, SavedReplyUnsent, SavedThreadUnsent,
-    SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision, UnsentState,
+    PostedId, ResolvedClose, SavedCommentClose, SavedDraftUnsent, SavedPostedUnsent,
+    SavedReplyUnsent, SavedThreadUnsent, SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision,
+    UnsentState,
 };
 use crate::repository::RepositoryName;
 
@@ -461,6 +462,117 @@ pub(super) fn read_edits(
         if let Some(entry) = read(connection, repository, &place)? {
             saved.push(SavedDraftUnsent {
                 draft,
+                saved: entry,
+            });
+        }
+    }
+    Ok(saved)
+}
+
+/// Reads the saved Unsent text or active uncertain check for each edit of a posted Conversation comment
+/// that item `number` keeps (#1327).
+pub(super) fn read_posted_edits(
+    connection: &Connection,
+    repository: &RepositoryName,
+    number: u32,
+) -> rusqlite::Result<Vec<SavedPostedUnsent>> {
+    read_posted_kind(
+        PostedKind {
+            connection,
+            repository,
+            number,
+            kind: "posted_edit",
+            kept: "SELECT 1 FROM issue_comments c
+             WHERE c.repository = :repository AND c.number = :number
+               AND c.node_id = json_extract(u.place, '$.comment')",
+        },
+        |place, comments| {
+            if let UnsentPlace::PostedEdit { comment } = place
+                && !comments.contains(comment)
+            {
+                comments.push(comment.clone());
+            }
+        },
+        |comment| UnsentPlace::PostedEdit { comment },
+    )
+}
+
+/// Reads the saved Unsent text or active uncertain check for each edit of a submitted review comment
+/// that PR `number` keeps (#1327).
+pub(super) fn read_submitted_edits(
+    connection: &Connection,
+    repository: &RepositoryName,
+    number: u32,
+) -> rusqlite::Result<Vec<SavedPostedUnsent>> {
+    read_posted_kind(
+        PostedKind {
+            connection,
+            repository,
+            number,
+            kind: "submitted_edit",
+            kept: "SELECT 1 FROM review_thread_comments c
+             WHERE c.repository = :repository AND c.number = :number
+               AND c.posted_id = json_extract(u.place, '$.comment')",
+        },
+        |place, comments| {
+            if let UnsentPlace::SubmittedEdit { comment } = place
+                && !comments.contains(comment)
+            {
+                comments.push(comment.clone());
+            }
+        },
+        |comment| UnsentPlace::SubmittedEdit { comment },
+    )
+}
+
+/// The store inputs for one posted-edit place kind: `kind` names the place in JSON, and `kept` finds
+/// the comment the place edits beside the item.
+struct PostedKind<'kind> {
+    connection: &'kind Connection,
+    repository: &'kind RepositoryName,
+    number: u32,
+    kind: &'kind str,
+    kept: &'kind str,
+}
+
+/// The saved entries for one posted-edit place kind.
+fn read_posted_kind(
+    asked: PostedKind<'_>,
+    collect: impl Fn(&UnsentPlace, &mut Vec<PostedId>),
+    place_of: impl Fn(PostedId) -> UnsentPlace,
+) -> rusqlite::Result<Vec<SavedPostedUnsent>> {
+    let PostedKind {
+        connection,
+        repository,
+        number,
+        kind,
+        kept,
+    } = asked;
+    let mut comments: Vec<PostedId> = Vec::new();
+    for table in ["unsent_text", "pending_comment_checks"] {
+        let sql = format!(
+            "SELECT place FROM {table} u
+             WHERE u.repository = :repository
+               AND CASE WHEN json_valid(u.place)
+                        THEN json_extract(u.place, '$.kind') = :kind
+                         AND EXISTS ({kept})
+                        ELSE 0 END
+             ORDER BY u.rowid"
+        );
+        let mut statement = connection.prepare(&sql)?;
+        let asked = named_params! { ":repository": repository, ":number": number, ":kind": kind };
+        let rows = statement.query_map(asked, place_in)?;
+        for row in rows {
+            let PlaceColumn(place) = row?;
+            collect(&place, &mut comments);
+        }
+    }
+    let mut saved = Vec::new();
+    for comment in comments {
+        let place = place_of(comment.clone());
+        if let Some(entry) = read(connection, repository, &place)? {
+            saved.push(SavedPostedUnsent {
+                comment,
                 saved: entry,
             });
         }

@@ -1,15 +1,39 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import type { IssueContent, IssueEvent } from "$lib/state/issue-view.svelte";
-import { setThreadResolution } from "$lib/state/item-write";
+import { setThreadResolution, updatePostedComment, updateSubmittedComment } from "$lib/state/item-write";
+import type { PrFilesState } from "$lib/state/pr-files.svelte";
+import type { RepositoryState } from "$lib/state/repository-state.svelte";
+import type { SavedUnsent } from "$lib/state/item-write";
 import type { PullRequestContent, Review, ThreadLine } from "$lib/state/pr-view.svelte";
-import { done } from "$lib/testing/fixtures";
+type ThreadComment = NonNullable<ThreadLine["opening_comment"]>;
+import { openOnGitHub } from "$lib/state/browser";
+import { done, ok, refused } from "$lib/testing/fixtures";
 import Conversation from "./Conversation.svelte";
 import { stampOf } from "./time";
 
-vi.mock("$lib/state/item-write", () => ({ setThreadResolution: vi.fn() }));
+vi.mock("$lib/state/browser", () => ({ openOnGitHub: vi.fn() }));
+
+vi.mock("$lib/state/item-write", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("$lib/state/item-write")>();
+  return {
+    ...actual,
+    setThreadResolution: vi.fn(),
+    updatePostedComment: vi.fn(),
+    updateSubmittedComment: vi.fn(),
+    saveUnsentText: vi.fn(),
+  };
+});
 
 const resolve = vi.mocked(setThreadResolution);
+const updatePosted = vi.mocked(updatePostedComment);
+const updateSubmitted = vi.mocked(updateSubmittedComment);
+const saveUnsent = vi.mocked(
+  (await import("$lib/state/item-write"))
+    .saveUnsentText as typeof import("$lib/state/item-write").saveUnsentText,
+);
+
+afterEach(() => cleanup());
 
 const NOW = new Date("2026-11-04T12:00:00Z");
 
@@ -79,6 +103,7 @@ it("gives a comment's and a Review's time the date and time in a tooltip", () =>
           author: "some-author",
           created_at: "2026-11-04T09:00:00Z",
           body_html: "<p>Hi</p>",
+          body: "Hi",
           hidden: null,
         },
       ],
@@ -103,6 +128,7 @@ it("fills the Inbox's search box from a Review's author, and does nothing unless
         author: "comment-author",
         created_at: "2026-11-04T09:00:00Z",
         body_html: "<p>Hi</p>",
+        body: "Hi",
         hidden: null,
       },
     ],
@@ -164,6 +190,7 @@ it("shows each Review as a block in time order among the comments, with a line f
             author: "pr-author",
             created_at: "2026-11-04T10:00:00Z",
             body_html: "<p>Done</p>",
+            body: "Done",
             hidden: null,
           },
         ],
@@ -256,6 +283,7 @@ it("folds a hidden comment or Review to its reason, and shows it on a click", as
             author: "some-author",
             created_at: "2026-11-04T11:00:00Z",
             body_html: "<p>Unrelated</p>",
+            body: "Unrelated",
             hidden: "off_topic",
           },
           {
@@ -263,6 +291,7 @@ it("folds a hidden comment or Review to its reason, and shows it on a click", as
             author: "other-author",
             created_at: "2026-11-04T11:30:00Z",
             body_html: "<p>Who knows</p>",
+            body: "Who knows",
             hidden: "unstated",
           },
         ],
@@ -323,6 +352,7 @@ it("shows the events the Issue view draws among the comments, naming what each c
         author: "some-reviewer",
         created_at: "2026-11-04T09:00:00Z",
         body_html: "<p>Which build?</p>",
+        body: "Which build?",
         hidden: null,
       },
     ],
@@ -591,6 +621,7 @@ it("keeps a hidden comment open through a read that brings a newer comment", asy
     author: "some-author",
     created_at: "2026-11-04T10:00:00Z",
     body_html: "<p>Unrelated</p>",
+    body: "Unrelated",
     hidden: "off_topic",
   } as const;
   const spam = {
@@ -616,6 +647,626 @@ it("keeps a hidden comment open through a read that brings a newer comment", asy
   expect(screen.queryByText("Buy now")).toBeNull();
   await rerender({ content: reviewed([], { comments: [offTopic, spam] }) });
   expect(screen.getByText("Unrelated")).toBeTruthy();
+});
+
+const savedDraft = (body: string): SavedUnsent => ({
+  revision: 1,
+  state: { kind: "draft", body, not_sent: false, needs_placement: false },
+});
+
+const ownComment = {
+  id: 1,
+  author: "octocat",
+  created_at: "2026-11-04T10:00:00Z",
+  body_html: "<p>Old text</p>",
+  body: "Old text",
+  hidden: null,
+  node: "IC_1",
+} as const;
+
+it("offers Edit on the viewer's own posted comment and saves the edit, and none on another author's", async () => {
+  updatePosted.mockReset();
+  updatePosted.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValue(done);
+  const notes = vi.fn();
+  const content = reviewed([], {
+    comments: [ownComment, { ...ownComment, id: 2, author: "some-reviewer", node: "IC_2" }],
+  });
+  render(Conversation, {
+    content,
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "issue",
+    viewer: "OctoCat",
+    postedEditUnsent: () => undefined,
+    notePostedEditUnsent: notes,
+  });
+
+  expect(screen.getAllByRole("button", { name: "Edit" })).toHaveLength(1);
+  await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+
+  const box = screen.getByRole("textbox", { name: "Edit comment" });
+  expect((box as HTMLTextAreaElement).value).toBe("Old text");
+  await fireEvent.input(box, { target: { value: "New text" } });
+  await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  await waitFor(() =>
+    expect(updatePosted).toHaveBeenCalledWith(
+      {
+        repository: "owner/project",
+        number: 11,
+        comment: "IC_1",
+        original_body: "Old text",
+        body: "New text",
+        revision: 2,
+      },
+      expect.any(Function),
+    ),
+  );
+});
+
+it("keeps a posted edit open when Save is refused, and ignores other keys", async () => {
+  updatePosted.mockReset();
+  updatePosted.mockResolvedValue(refused("Turned down"));
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValue(done);
+  render(Conversation, {
+    content: reviewed([], { comments: [ownComment] }),
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "issue",
+    viewer: "octocat",
+    postedEditUnsent: () => undefined,
+    notePostedEditUnsent: vi.fn(),
+  });
+  await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const box = screen.getByRole("textbox", { name: "Edit comment" }) as HTMLTextAreaElement;
+  await fireEvent.input(box, { target: { value: "New text" } });
+  await fireEvent.keyDown(box, { key: "a" });
+  expect(updatePosted).not.toHaveBeenCalled();
+  await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(updatePosted).toHaveBeenCalledOnce());
+  await waitFor(() => expect(screen.getByText("Turned down")).toBeTruthy());
+  expect(box.value).toBe("New text");
+  expect(screen.getByRole("textbox", { name: "Edit comment" })).toBeTruthy();
+});
+
+it("names a posted comment changed elsewhere and keeps its edit open", async () => {
+  const { rerender } = render(Conversation, {
+    content: reviewed([], { comments: [ownComment] }),
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "issue",
+    viewer: "octocat",
+    postedEditUnsent: () => undefined,
+    notePostedEditUnsent: vi.fn(),
+  });
+  await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const box = screen.getByRole("textbox", { name: "Edit comment" }) as HTMLTextAreaElement;
+  await fireEvent.input(box, { target: { value: "My edit" } });
+
+  await rerender({
+    content: reviewed([], {
+      comments: [{ ...ownComment, body: "Elsewhere", body_html: "<p>Elsewhere</p>" }],
+    }),
+  });
+
+  expect(box.value).toBe("My edit");
+  expect(screen.getByText(/has changed on GitHub since you opened it/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
+});
+
+it("keeps a posted edit open above the Conversation when its comment goes away", async () => {
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValue(done);
+  const notes = vi.fn();
+  const { rerender } = render(Conversation, {
+    content: reviewed([], { comments: [ownComment] }),
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "issue",
+    viewer: "octocat",
+    postedEditUnsent: () => undefined,
+    notePostedEditUnsent: notes,
+  });
+  await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const box = screen.getByRole("textbox", { name: "Edit comment" }) as HTMLTextAreaElement;
+  await fireEvent.input(box, { target: { value: "My edit" } });
+  await fireEvent.blur(box);
+  const saved = notes.mock.calls.at(-1)?.[1] as SavedUnsent;
+  expect(saved.state.kind === "draft" && saved.state.body).toBe("My edit");
+
+  await rerender({
+    content: reviewed([], { comments: [] }),
+    postedEditUnsent: () => saved,
+  });
+
+  const orphanBox = screen.getByRole("textbox", { name: "Edit comment" }) as HTMLTextAreaElement;
+  expect(orphanBox.value).toBe("My edit");
+  expect(screen.getByText(/no longer in the Conversation/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
+  expect(screen.getAllByRole("button", { name: "Discard" })).toHaveLength(1);
+  await fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+  expect(screen.queryByRole("textbox", { name: "Edit comment" })).toBeNull();
+});
+
+it("opens a saved posted edit in a Read-only Repository, and links a comment with none to GitHub", async () => {
+  const readOnly: RepositoryState = { read_only: ["token"], connection: "online" };
+  const base = {
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "issue" as const,
+    viewer: "octocat",
+    repositoryState: readOnly,
+    notePostedEditUnsent: vi.fn(),
+  };
+  const { unmount } = render(Conversation, {
+    ...base,
+    content: reviewed([], { comments: [ownComment] }),
+    postedEditUnsent: () => undefined,
+  });
+  expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Open on GitHub to edit" })).toBeTruthy();
+  await fireEvent.click(screen.getByRole("button", { name: "Open on GitHub to edit" }));
+  expect(vi.mocked(openOnGitHub)).toHaveBeenCalledExactlyOnceWith("owner/project", {
+    kind: "issue",
+    number: 11,
+  });
+  unmount();
+
+  render(Conversation, {
+    ...base,
+    content: reviewed([], { comments: [ownComment] }),
+    postedEditUnsent: (comment) => (comment === "IC_1" ? savedDraft("Saved edit") : undefined),
+  });
+  await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const box = screen.getByRole("textbox", { name: "Edit comment" }) as HTMLTextAreaElement;
+  expect(box.value).toBe("Saved edit");
+  expect(box.readOnly).toBe(true);
+  expect(screen.getByRole("button", { name: "Copy and open on GitHub" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Discard" })).toBeTruthy();
+});
+
+it("opens a saved submitted edit in a Read-only Repository, and links a comment with none to GitHub", async () => {
+  const readOnly: RepositoryState = { read_only: ["token"], connection: "online" };
+  const shown = () =>
+    reviewed([
+      review({
+        author: "octocat",
+        threads: [thread({ opening_comment: openingComment() })],
+      }),
+    ]);
+  const files = fakeFiles(openingComment());
+  const { unmount } = render(Conversation, {
+    content: shown(),
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "pull_request",
+    viewer: "octocat",
+    repositoryState: readOnly,
+    diff: files,
+    submittedEditUnsent: () => undefined,
+  });
+  expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Open on GitHub to edit" })).toBeTruthy();
+  await fireEvent.click(screen.getByRole("button", { name: "Open on GitHub to edit" }));
+  expect(vi.mocked(openOnGitHub)).toHaveBeenCalledExactlyOnceWith("owner/project", {
+    kind: "pull_request",
+    number: 11,
+  });
+  unmount();
+
+  files.unsentSubmitted = () => savedDraft("Saved edit");
+  render(Conversation, {
+    content: shown(),
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "pull_request",
+    viewer: "octocat",
+    repositoryState: readOnly,
+    diff: files,
+    submittedEditUnsent: () => savedDraft("Saved edit"),
+  });
+  await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const form = await screen.findByRole("form", { name: "Edit comment" });
+  const box = within(form).getByRole("textbox") as HTMLTextAreaElement;
+  expect(box.value).toBe("Saved edit");
+  expect(box.readOnly).toBe(true);
+  expect(within(form).getByRole("button", { name: "Copy and open on GitHub" })).toBeTruthy();
+  expect(within(form).getByRole("button", { name: "Discard" })).toBeTruthy();
+});
+
+it("saves a posted edit on Ctrl+Enter and closes it on Escape", async () => {
+  updatePosted.mockReset();
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValue(done);
+  let settle: (value: { status: "ok"; data: string }) => void = () => {};
+  updatePosted.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        settle = resolve;
+      }),
+  );
+  render(Conversation, {
+    content: reviewed([], { comments: [ownComment] }),
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "issue",
+    viewer: "octocat",
+    postedEditUnsent: () => undefined,
+    notePostedEditUnsent: vi.fn(),
+  });
+  await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const box = screen.getByRole("textbox", { name: "Edit comment" }) as HTMLTextAreaElement;
+  await fireEvent.input(box, { target: { value: "New text" } });
+  await fireEvent.keyDown(box, { key: "Enter", metaKey: true });
+  await waitFor(() => expect(updatePosted).toHaveBeenCalledOnce());
+
+  // Escape while the send is in flight is ignored; the composer stays open.
+  await fireEvent.keyDown(box, { key: "Escape" });
+  expect(box.isConnected).toBe(true);
+
+  settle(ok("2026-11-04T10:00:00Z"));
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Edit comment" })).toBeNull());
+
+  await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const reopened = screen.getByRole("textbox", { name: "Edit comment" }) as HTMLTextAreaElement;
+  await fireEvent.input(reopened, { target: { value: " typed again" } });
+  await fireEvent.keyDown(reopened, { key: "Escape" });
+  expect(screen.queryByRole("textbox", { name: "Edit comment" })).toBeNull();
+});
+
+it("keeps a posted edit editable offline, saving its Unsent text with Save disabled", async () => {
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValue(done);
+  const notes = vi.fn();
+  render(Conversation, {
+    content: reviewed([], { comments: [ownComment] }),
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "issue",
+    viewer: "octocat",
+    repositoryState: { read_only: [], connection: "offline" },
+    postedEditUnsent: () => undefined,
+    notePostedEditUnsent: notes,
+  });
+  await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const box = screen.getByRole("textbox", { name: "Edit comment" }) as HTMLTextAreaElement;
+  expect(box.readOnly).toBe(false);
+  await fireEvent.input(box, { target: { value: "Offline edit" } });
+  await fireEvent.blur(box);
+  await waitFor(() =>
+    expect(saveUnsent).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "posted_edit", comment: "IC_1" }),
+      "Offline edit",
+      2,
+    ),
+  );
+  expect(screen.getByText("Offline · send it once the connection is back")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
+});
+
+const openingComment = (changes: Partial<ThreadComment> = {}): ThreadComment =>
+  ({
+    id: 91,
+    author: "octocat",
+    created_at: "2026-11-04T10:00:00Z",
+    body: "Old text",
+    body_html: "<p>Old text</p>",
+    hidden: null,
+    submission: "submitted",
+    draft: null,
+    posted: "PRRC_9",
+    ...changes,
+  }) as ThreadComment;
+
+const fakeFiles = (opening: ThreadComment) => {
+  const files = {
+    isOwnSubmitted: (comment: { author: string | null; submission: string }) =>
+      comment.submission === "submitted" &&
+      comment.author !== null &&
+      comment.author.toLowerCase() === "octocat",
+    submittedEditProblem: () => undefined,
+    unsentSubmitted: () => undefined,
+    noteSubmittedUnsent: vi.fn(),
+    editSubmitted: undefined as { comment: string; original: string } | undefined,
+    openSubmittedEdit: vi.fn((comment: string, original: string) => {
+      files.editSubmitted = { comment, original };
+    }),
+    closeSubmittedEdit: vi.fn(() => {
+      files.editSubmitted = undefined;
+    }),
+    threads: [{ comments: [opening] }],
+    view: { state: "ready" },
+    repository: "owner/project",
+    number: 11,
+  };
+  return files as unknown as PrFilesState;
+};
+
+it("offers Edit on the viewer's own submitted comment in the Conversation and saves it", async () => {
+  updateSubmitted.mockReset();
+  updateSubmitted.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValue(done);
+  const content = reviewed([
+    review({
+      author: "octocat",
+      threads: [thread({ opening_comment: openingComment() })],
+    }),
+  ]);
+  render(Conversation, {
+    content,
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "pull_request",
+    viewer: "octocat",
+    diff: fakeFiles(openingComment()),
+  });
+
+  await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const form = await screen.findByRole("form", { name: "Edit comment" });
+  const box = within(form).getByRole("textbox") as HTMLTextAreaElement;
+  expect(box.value).toBe("Old text");
+  await fireEvent.input(box, { target: { value: "New text" } });
+  await fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+
+  await waitFor(() =>
+    expect(updateSubmitted).toHaveBeenCalledWith(
+      {
+        repository: "owner/project",
+        number: 11,
+        comment: "PRRC_9",
+        original_body: "Old text",
+        body: "New text",
+        revision: 2,
+      },
+      expect.any(Function),
+    ),
+  );
+});
+
+it("closes the Files tab's submitted edit when the Conversation's save succeeds", async () => {
+  updateSubmitted.mockReset();
+  updateSubmitted.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValue(done);
+  const files = fakeFiles(openingComment());
+  files.editSubmitted = { comment: "PRRC_9", original: "Old text" };
+  const content = reviewed([
+    review({
+      author: "octocat",
+      threads: [thread({ opening_comment: openingComment() })],
+    }),
+  ]);
+  render(Conversation, {
+    content,
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "pull_request",
+    viewer: "octocat",
+    diff: files,
+  });
+
+  // The preset open edit renders on mount; no Edit button shows for it.
+  const form = await screen.findByRole("form", { name: "Edit comment" });
+  const box = within(form).getByRole("textbox") as HTMLTextAreaElement;
+  await fireEvent.input(box, { target: { value: "New text" } });
+  await fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+
+  await waitFor(() => expect(files.editSubmitted).toBeUndefined());
+  expect(files.closeSubmittedEdit).toHaveBeenCalled();
+});
+
+it("offers no Edit or GitHub link while that submitted comment's edit is open", async () => {
+  const files = fakeFiles(openingComment());
+  files.editSubmitted = { comment: "PRRC_9", original: "Old text" };
+  const content = reviewed([
+    review({
+      author: "octocat",
+      threads: [thread({ opening_comment: openingComment() })],
+    }),
+  ]);
+  render(Conversation, {
+    content,
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "pull_request",
+    viewer: "octocat",
+    diff: files,
+    repositoryState: { read_only: ["token"], connection: "online" },
+    submittedEditUnsent: () => savedDraft("Saved edit"),
+  });
+  await screen.findByRole("form", { name: "Edit comment" });
+  expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Open on GitHub to edit" })).toBeNull();
+  expect(document.querySelector(".post-actions-row")).toBeNull();
+});
+
+it("shows no Edit on a submitted comment by another author in the Conversation", () => {
+  const content = reviewed([
+    review({
+      author: "some-reviewer",
+      threads: [thread({ opening_comment: openingComment({ author: "some-reviewer" }) })],
+    }),
+  ]);
+  render(Conversation, {
+    content,
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "pull_request",
+    viewer: "octocat",
+    diff: fakeFiles(openingComment({ author: "some-reviewer" })),
+  });
+  expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+});
+
+it("keeps one edit composer open at a time between posted and submitted edits", async () => {
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValue(done);
+  const files = fakeFiles(openingComment());
+  const content = reviewed(
+    [
+      review({
+        author: "octocat",
+        threads: [thread({ opening_comment: openingComment() })],
+      }),
+    ],
+    { comments: [ownComment] },
+  );
+  render(Conversation, {
+    content,
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "pull_request",
+    viewer: "octocat",
+    postedEditUnsent: () => undefined,
+    notePostedEditUnsent: vi.fn(),
+    diff: files,
+  });
+
+  const editButtons = () => screen.getAllByRole("button", { name: "Edit" });
+  await fireEvent.click(editButtons()[0]!);
+  await screen.findByRole("textbox", { name: "Edit comment" });
+  // Opening the submitted edit closes the posted one.
+  await fireEvent.click(editButtons()[0]!);
+  await screen.findByRole("form", { name: "Edit comment" });
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Edit comment" })).toBeNull());
+  // Opening the posted edit closes the submitted one here and on the Files tab.
+  await vi.waitFor(() => expect(editButtons()).toHaveLength(1));
+  await fireEvent.click(editButtons()[0]!);
+  await screen.findByRole("textbox", { name: "Edit comment" });
+  expect(files.closeSubmittedEdit).toHaveBeenCalled();
+});
+
+it("picks up the Files tab's open submitted edit when the Conversation mounts", async () => {
+  const files = fakeFiles(openingComment());
+  files.editSubmitted = { comment: "PRRC_9", original: "Old text" };
+  const content = reviewed([
+    review({
+      author: "octocat",
+      threads: [thread({ opening_comment: openingComment() })],
+    }),
+  ]);
+  render(Conversation, {
+    content,
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "pull_request",
+    viewer: "octocat",
+    diff: files,
+  });
+  const form = await screen.findByRole("form", { name: "Edit comment" });
+  const box = within(form).getByRole("textbox") as HTMLTextAreaElement;
+  expect(box.value).toBe("Old text");
+});
+
+it("keeps a submitted edit open above the Conversation when its thread goes away", async () => {
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValue(done);
+  const shown = () =>
+    reviewed([
+      review({
+        author: "octocat",
+        threads: [thread({ opening_comment: openingComment() })],
+      }),
+    ]);
+  const files = fakeFiles(openingComment());
+  const { rerender } = render(Conversation, {
+    content: shown(),
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "pull_request",
+    viewer: "octocat",
+    diff: files,
+  });
+  await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const form = await screen.findByRole("form", { name: "Edit comment" });
+  const box = within(form).getByRole("textbox") as HTMLTextAreaElement;
+  await fireEvent.input(box, { target: { value: "My edit" } });
+  await fireEvent.blur(box);
+  const saved = vi.mocked(files.noteSubmittedUnsent).mock.calls.at(-1)?.[1] as SavedUnsent;
+  expect(saved.state.kind === "draft" && saved.state.body).toBe("My edit");
+  files.unsentSubmitted = () => saved;
+  files.submittedEditProblem = () =>
+    "This comment is no longer in the PR. Your edit is kept; reopen the PR to see it.";
+
+  await rerender({
+    content: reviewed([]),
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "pull_request",
+    viewer: "octocat",
+    diff: files,
+  });
+
+  const orphanForm = await screen.findByRole("form", { name: "Edit comment" });
+  const orphanBox = within(orphanForm).getByRole("textbox") as HTMLTextAreaElement;
+  expect(orphanBox.value).toBe("My edit");
+  expect(within(orphanForm).getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
+  await fireEvent.click(within(orphanForm).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("form", { name: "Edit comment" })).toBeNull());
+});
+
+it("blocks a posted edit over GitHub's byte limit and lifts the block when it shortens", async () => {
+  render(Conversation, {
+    content: reviewed([], { comments: [ownComment] }),
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "issue",
+    viewer: "octocat",
+    postedEditUnsent: () => undefined,
+    notePostedEditUnsent: vi.fn(),
+  });
+  await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const box = screen.getByRole("textbox", { name: "Edit comment" }) as HTMLTextAreaElement;
+  const tooLong = "x".repeat(262_145);
+  await fireEvent.input(box, { target: { value: tooLong } });
+  const save = screen.getByRole("button", { name: "Save" });
+  expect(save).toHaveProperty("disabled", true);
+  expect(screen.getByRole("alert").textContent).toContain("262,145 of 262,144 bytes");
+  expect(save.textContent).toBe("Save");
+
+  await fireEvent.input(box, { target: { value: "Short" } });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(save).toHaveProperty("disabled", false);
 });
 
 it("resolves a thread from the Conversation and shows the refreshed store state", async () => {

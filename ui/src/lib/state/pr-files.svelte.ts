@@ -67,7 +67,7 @@ import {
 } from "./diff-layout";
 import { type DiffEnds, diffKey } from "./diff-ends";
 import { FilePages, samePage, type FilesMode, type Page } from "./file-pages";
-import { hasText, needsPlacement } from "./unsent-text";
+import { hasText, needsPlacement, normalizedDraft } from "./unsent-text";
 import {
   diffShows,
   FileView,
@@ -169,14 +169,8 @@ export const EXPAND = 20;
 export const AROUND = 3;
 
 /** A draft's body with GitHub's line endings and trailing spaces, as the core compares them (#417), following
- * the shared cases in `testing/markdown-normalization.json`. */
-export const normalizedDraft = (text: string) =>
-  text
-    .replaceAll("\r\n", "\n")
-    .replaceAll("\r", "\n")
-    .split("\n")
-    .map((line) => line.trimEnd())
-    .join("\n");
+ * the shared cases in `testing/markdown-normalization.json`. The one copy lives in `unsent-text`. */
+export { normalizedDraft } from "./unsent-text";
 
 /** The rows of code an Outdated thread shows before the user asks for its whole hunk. */
 export const CODE_ROWS = 4;
@@ -432,6 +426,14 @@ export class PrFilesState {
     original: string;
     where?: { thread: string; at: number };
   }>();
+  /** The submitted comment whose edit composer is open, with its text when editing began (#1327). */
+  editSubmitted = $state<{
+    comment: string;
+    original: string;
+    where?: { thread: string; at: number };
+  }>();
+  /** The signed-in user, whose own submitted comments carry Edit (#1327). Set from the PR view. */
+  viewer = $state<string | null>(null);
   /** Whether Ctrl+F has asked the search box for focus, until the box takes it. */
   searchWantsFocus = $state(false);
   /** Whether the search has closed and handed the diff its focus back, until the diff takes it. */
@@ -505,6 +507,10 @@ export class PrFilesState {
   #replySaved = new SvelteMap<string, SavedUnsent>();
   /** Unsent text for draft edits as the composers last saved it, before a read brings it (#417). */
   #editSaved = new SvelteMap<string, SavedUnsent>();
+  /** Unsent text for submitted comment edits as the composers last saved it, only until the PR view
+   * takes the note (#1327). The view is the one owner; this holds the note while no PR view owns this
+   * Files state, as in tests that drive the tab alone. */
+  #submittedSaved = new SvelteMap<string, SavedUnsent>();
   /** The places of each open thread the tab has measured, by its id and the view it was drawn in: a thread
    * side by side is as wide as its column, so it wraps and takes more places than in the unified view. */
   #measured = new SvelteMap<string, number>();
@@ -522,7 +528,8 @@ export class PrFilesState {
       if (this.#dismissedStranded.has(key)) continue;
       const saved = this.#savedAt(key);
       if (!needsPlacement(saved)) continue;
-      const target = this.targetOfStranded(key, view) as NewThreadTarget;
+      const target = this.targetOfStranded(key, view);
+      if (target === undefined) continue;
       const index = view.files.findIndex((file) => file.path === target.path);
       found.push({ target, saved: saved as SavedUnsent, file: index === -1 ? undefined : index });
     }
@@ -646,6 +653,28 @@ export class PrFilesState {
    * a drag never saves the default widths over the user's. `historyMoved` hears of each file view opened or
    * closed and each successful Go to definition jump, for the Detail pane's history (#456, #1236).
    * `peekLayout` says what `[diff] peek` says at the time a peek opens (#459). */
+  /** Where a submitted-edit note also goes, and where the persisted text is read from: the PR view
+   * that holds the persisted edits (#1327). Set by the view that owns this Files state; undefined in
+   * tests that drive the Files tab alone. */
+  onPrView:
+    | {
+        noteSubmittedEditUnsent: (comment: string, saved: SavedUnsent) => void;
+        submittedEditUnsent: (comment: string) => SavedUnsent | undefined;
+        submittedEditProblem: (comment: string, original: string) => string | undefined;
+      }
+    | undefined;
+
+  /** The saved state of the edit of submitted `comment` as the PR view holds it, when this Files state
+   * belongs to one (#1327). The Conversation reads it there, before the diff has loaded. */
+  submittedEditUnsent(comment: string): SavedUnsent | undefined {
+    return this.onPrView?.submittedEditUnsent(comment);
+  }
+
+  /** Keeps the saved state a submitted-edit composer handed over on the PR view too (#1327). */
+  noteSubmittedEditUnsent(comment: string, saved: SavedUnsent) {
+    this.onPrView?.noteSubmittedEditUnsent(comment, saved);
+  }
+
   constructor(
     repository: string,
     number: number,
@@ -927,10 +956,15 @@ export class PrFilesState {
       ...this.#replySaved.keys(),
     ];
     const edits = [...(ready?.unsent_edits.map((entry) => entry.draft) ?? []), ...this.#editSaved.keys()];
+    const submitted = [
+      ...(ready?.unsent_submitted_edits.map((entry) => entry.comment) ?? []),
+      ...this.#submittedSaved.keys(),
+    ];
     return (
       keys.some((key) => hasText(this.#savedAt(key))) ||
       replies.some((thread) => hasText(this.#replySavedAt(thread))) ||
-      edits.some((draft) => hasText(this.#editSavedAt(draft)))
+      edits.some((draft) => hasText(this.#editSavedAt(draft))) ||
+      submitted.some((comment) => hasText(this.#submittedSavedAt(comment)))
     );
   }
 
@@ -1151,6 +1185,7 @@ export class PrFilesState {
     this.#measured.delete(this.#key(COMPOSER_ID));
     this.replyThread = undefined;
     this.editDraft = undefined;
+    this.editSubmitted = undefined;
     this.composer = { row, target };
   }
 
@@ -1258,6 +1293,7 @@ export class PrFilesState {
     if (this.replyThread !== thread) {
       this.closeComposer();
       this.editDraft = undefined;
+      this.editSubmitted = undefined;
       this.replyThread = thread;
     }
   }
@@ -1305,6 +1341,7 @@ export class PrFilesState {
     if (this.editDraft?.draft === draft) return;
     this.closeComposer();
     this.replyThread = undefined;
+    this.editSubmitted = undefined;
     this.editDraft = { draft, original, ...(where === undefined ? {} : { where }) };
   }
 
@@ -1318,9 +1355,12 @@ export class PrFilesState {
     const edit = this.editDraft;
     if (edit === undefined) return undefined;
     const shown = this.threads.some(
-      (thread) =>
-        thread.id === edit.where?.thread ||
-        thread.comments.some((comment) => comment.submission === "pending" && comment.draft === edit.draft),
+      (thread, at) =>
+        !this.folded(at) &&
+        (thread.id === edit.where?.thread ||
+          thread.comments.some(
+            (comment) => comment.submission === "pending" && comment.draft === edit.draft,
+          )),
     );
     return shown ? undefined : edit;
   }
@@ -1328,7 +1368,8 @@ export class PrFilesState {
   /** Saving draft `draft`'s edit from `original` is unsafe once GitHub's draft is gone, is no longer
    * Pending, or holds another body; undefined while it is still Pending with that text (#417). */
   editProblem(draft: string, original: string): string | undefined {
-    if (this.view?.state !== "ready") return undefined;
+    const view = this.view;
+    if (view?.state !== "ready" || view.threads.kind === "held_back") return undefined;
     const comment = this.threads.flatMap((thread) => thread.comments).find((one) => one.draft === draft);
     if (comment === undefined || comment.submission !== "pending") {
       return "This draft is no longer in your Pending review. Your edit is kept; reopen the PR to see your drafts.";
@@ -1359,6 +1400,113 @@ export class PrFilesState {
   /** Keeps the saved state an edit composer handed over before a read brings it back in the view. */
   noteEditUnsent(draft: string, saved: SavedUnsent) {
     this.#editSaved.set(draft, saved);
+  }
+
+  /** Whether submitted `comment` offers Edit: a writable Repository or saved Unsent text for its edit
+   * (#1327). */
+  canOpenSubmittedEdit(comment: string, readOnly: boolean): boolean {
+    return !readOnly || hasText(this.unsentSubmitted(comment));
+  }
+
+  /** Whether `comment` is the viewer's own submitted comment, which carries Edit (#1327). */
+  isOwnSubmitted(comment: { author: string | null; submission: string }): boolean {
+    return (
+      comment.submission === "submitted" &&
+      this.viewer !== null &&
+      comment.author !== null &&
+      comment.author.toLowerCase() === this.viewer.toLowerCase()
+    );
+  }
+
+  /** Opens the edit composer at submitted comment `comment`'s place, with the text `original` captured
+   * as the edit began (#1327). `where` is the thread and comment index the comment showed at, which
+   * keeps the composer in place when a refresh drops the comment from the thread. */
+  openSubmittedEdit(
+    comment: string,
+    original: string,
+    readOnly = false,
+    where?: { thread: string; at: number },
+  ) {
+    if (!this.canOpenSubmittedEdit(comment, readOnly)) return;
+    if (this.editSubmitted?.comment === comment) return;
+    this.closeComposer();
+    this.replyThread = undefined;
+    this.editDraft = undefined;
+    this.editSubmitted = { comment, original, ...(where === undefined ? {} : { where }) };
+  }
+
+  /** Closes the submitted edit composer, keeping its Unsent text. */
+  closeSubmittedEdit() {
+    this.editSubmitted = undefined;
+  }
+
+  /** The open submitted edit when no shown thread holds its place, so the tab renders it itself (#1327). */
+  get orphanSubmittedEdit(): { comment: string; original: string } | undefined {
+    const edit = this.editSubmitted;
+    if (edit === undefined) return undefined;
+    const shown = this.threads.some(
+      (thread, at) =>
+        !this.folded(at) &&
+        (thread.id === edit.where?.thread ||
+          thread.comments.some((one) => one.submission === "submitted" && one.posted === edit.comment)),
+    );
+    return shown ? undefined : edit;
+  }
+
+  /** Saving submitted `comment`'s edit from `original` is unsafe once GitHub's comment is gone, is no
+   * longer submitted, or holds another body; undefined while it is still submitted with that text
+   * (#1327). Before the Files view loads, the PR view's Conversation content says the same, so an edit
+   * opened there checks against it too. */
+  submittedEditProblem(comment: string, original: string): string | undefined {
+    const fromPr = this.onPrView?.submittedEditProblem(comment, original);
+    if (fromPr !== undefined) return fromPr;
+    const view = this.view;
+    if (view?.state !== "ready" || view.threads.kind === "held_back") return undefined;
+    const held = this.threads
+      .flatMap((thread) => thread.comments)
+      .find((one) => one.submission === "submitted" && one.posted === comment);
+    if (held === undefined) {
+      return "This comment is no longer in the PR. Your edit is kept; reopen the PR to see it.";
+    }
+    if (normalizedDraft(held.body) !== normalizedDraft(original)) {
+      return "This comment has changed on GitHub since you opened it. Your edit is kept; reopen the PR to see the change.";
+    }
+    return undefined;
+  }
+
+  /** The saved state of the edit of submitted comment `comment`, as the PR view holds it where one
+   * owns this Files state, else as this tab's view last read or a composer last saved it (#1327). */
+  unsentSubmitted(comment: string): SavedUnsent | undefined {
+    const held = this.onPrView?.submittedEditUnsent(comment);
+    if (held !== undefined) return held;
+    return this.#submittedSavedAt(comment);
+  }
+
+  /** The saved state of the edit of submitted `comment`, with a newer read winning over what a composer
+   * saved before it, where no PR view owns this state (#1327). */
+  #submittedSavedAt(comment: string): SavedUnsent | undefined {
+    const local = this.#submittedSaved.get(comment);
+    const view = this.view;
+    const remote =
+      view?.state === "ready"
+        ? view.unsent_submitted_edits.find((entry) => entry.comment === comment)?.saved
+        : undefined;
+    if (local === undefined) return remote;
+    if (remote === undefined || local.revision >= remote.revision) return local;
+    return remote;
+  }
+
+  /** Keeps the saved state a submitted edit composer handed over: on the PR view, the one owner, where
+   * one owns this Files state, else here (#1327). */
+  noteSubmittedUnsent(comment: string, saved: SavedUnsent) {
+    const view = this.onPrView;
+    if (view !== undefined) {
+      view.noteSubmittedEditUnsent(comment, saved);
+      return;
+    }
+    const held = this.#submittedSaved.get(comment);
+    if (held !== undefined && saved.revision < held.revision) return;
+    this.#submittedSaved.set(comment, saved);
   }
 
   /** The PR's newer head the mirror is fetching, and how many threads wait for its diff, while the tab

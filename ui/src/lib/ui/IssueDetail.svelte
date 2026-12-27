@@ -311,6 +311,13 @@
           content={view.content}
           {now}
           {onperson}
+          {repository}
+          number={issue.number}
+          kind="issue"
+          viewer={view.viewer ?? null}
+          {repositoryState}
+          postedEditUnsent={(comment) => issue.postedEditUnsent(comment)}
+          notePostedEditUnsent={(comment, saved) => issue.notePostedEditUnsent(comment, saved)}
           onlink={(address) => void links.openLink(address)}
         />
         {#key `${repository}#${String(issue.number)}`}

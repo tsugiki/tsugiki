@@ -402,6 +402,10 @@ export const commands = {
 	discardReview: (input: DiscardReviewInput, checking: Channel<boolean>) => typedError<null, Error_Serialize>(__TAURI_INVOKE("discard_review", { input, checking })),
 	/**  Edits a draft review comment and waits for GitHub and the Store off the window's thread (#417). */
 	updateReviewComment: (input: UpdateReviewCommentInput, checking: Channel<boolean>) => typedError<SubmittedAt_Serialize, Error_Serialize>(__TAURI_INVOKE("update_review_comment", { input, checking })),
+	/**  Edits a posted Conversation comment and waits for GitHub and the Store off the window's thread (#1327). */
+	updatePostedComment: (input: UpdatePostedCommentInput, checking: Channel<boolean>) => typedError<SubmittedAt_Serialize, Error_Serialize>(__TAURI_INVOKE("update_posted_comment", { input, checking })),
+	/**  Edits a submitted review comment and waits for GitHub and the Store off the window's thread (#1327). */
+	updateSubmittedComment: (input: UpdateSubmittedCommentInput, checking: Channel<boolean>) => typedError<SubmittedAt_Serialize, Error_Serialize>(__TAURI_INVOKE("update_submitted_comment", { input, checking })),
 	deleteReviewComment: (input: DeleteReviewCommentInput, checking: Channel<boolean>) => typedError<null, Error_Serialize>(__TAURI_INVOKE("delete_review_comment", { input, checking })),
 	restoreDraftText: (key: UnsentKey_Deserialize, body: string) => typedError<UnsentRevision, Error_Serialize>(__TAURI_INVOKE("restore_draft_text", { key, body })),
 	/**  Closes an Issue or PR and waits for GitHub and the Store off the window's thread. */
@@ -2194,12 +2198,32 @@ export type IssueComment = IssueComment_Serialize | IssueComment_Deserialize;
 export type IssueComment_Deserialize = {
 	/**  Nothing, for a comment kept from before Tsugiki asked for it, until the next read. */
 	id?: CommentId | null,
+	/**
+	 *  The comment's raw Markdown, which an edit opens (#1327). Empty for a comment kept from before
+	 *  Tsugiki kept it, until the next read.
+	 */
+	body?: string,
+	/**
+	 *  GitHub's node ID of this comment when it is posted, which an edit names it by (#1327). Nothing
+	 *  for a comment kept from before Tsugiki asked for it.
+	 */
+	node?: string | null,
 } & Comment_Deserialize;
 
 /**  A comment on an Issue, or in a PR's Conversation. */
 export type IssueComment_Serialize = {
 	/**  Nothing, for a comment kept from before Tsugiki asked for it, until the next read. */
 	id: CommentId | null,
+	/**
+	 *  The comment's raw Markdown, which an edit opens (#1327). Empty for a comment kept from before
+	 *  Tsugiki kept it, until the next read.
+	 */
+	body: string,
+	/**
+	 *  GitHub's node ID of this comment when it is posted, which an edit names it by (#1327). Nothing
+	 *  for a comment kept from before Tsugiki asked for it.
+	 */
+	node?: string,
 } & Comment_Serialize;
 
 /**  An Issue's description, its recent comments, and the events the Issue view shows. */
@@ -2386,6 +2410,10 @@ export type IssueView_Deserialize = {
 	hidden?: Hidden | null,
 	/**  Persisted Unsent text or active uncertain check for this Issue's Conversation (#394). */
 	unsent?: SavedUnsent | null,
+	/**  Persisted Unsent text or active uncertain check for each posted comment edit of this Issue (#1327). */
+	unsent_posted_edits: SavedPostedUnsent[],
+	/**  The signed-in user, whose own posted comments carry Edit (#1327). */
+	viewer?: Login | null,
 	/**  Persisted follow-up close state from Comment and close after the comment was confirmed (#397). */
 	pending_close?: SavedCommentClose_Deserialize | null,
 } & IssueItem_Deserialize;
@@ -2413,6 +2441,10 @@ export type IssueView_Serialize = {
 	hidden: Hidden | null,
 	/**  Persisted Unsent text or active uncertain check for this Issue's Conversation (#394). */
 	unsent: SavedUnsent | null,
+	/**  Persisted Unsent text or active uncertain check for each posted comment edit of this Issue (#1327). */
+	unsent_posted_edits: SavedPostedUnsent[],
+	/**  The signed-in user, whose own posted comments carry Edit (#1327). */
+	viewer: Login | null,
 	/**  Persisted follow-up close state from Comment and close after the comment was confirmed (#397). */
 	pending_close: SavedCommentClose_Serialize | null,
 } & IssueItem_Serialize;
@@ -3598,6 +3630,8 @@ export type PrFiles_Deserialize =
 	unsent_replies: SavedReplyUnsent[],
 	/**  Saved Unsent text or active uncertain check for each draft edit (#417). */
 	unsent_edits: SavedDraftUnsent[],
+	/**  Saved Unsent text or active uncertain check for each submitted review comment edit (#1327). */
+	unsent_submitted_edits: SavedPostedUnsent[],
 	/**
 	 *  Whether the user's Pending review has a draft comment on the PR or is open with none (#404,
 	 *  #409).
@@ -3635,6 +3669,8 @@ export type PrFiles_Serialize =
 	unsent_replies: SavedReplyUnsent[],
 	/**  Saved Unsent text or active uncertain check for each draft edit (#417). */
 	unsent_edits: SavedDraftUnsent[],
+	/**  Saved Unsent text or active uncertain check for each submitted review comment edit (#1327). */
+	unsent_submitted_edits: SavedPostedUnsent[],
 	/**
 	 *  Whether the user's Pending review has a draft comment on the PR or is open with none (#404,
 	 *  #409).
@@ -3715,6 +3751,18 @@ export type PrView_Deserialize = {
 	unsent_replies: SavedReplyUnsent[],
 	/**  Persisted Unsent text or active uncertain check for each draft edit of this PR (#417). */
 	unsent_edits: SavedDraftUnsent[],
+	/**
+	 *  Persisted Unsent text or active uncertain check for each posted Conversation comment edit of
+	 *  this PR (#1327).
+	 */
+	unsent_posted_edits: SavedPostedUnsent[],
+	/**
+	 *  Persisted Unsent text or active uncertain check for each submitted review comment edit of this
+	 *  PR (#1327).
+	 */
+	unsent_submitted_edits: SavedPostedUnsent[],
+	/**  The signed-in user, whose own posted comments carry Edit (#1327). */
+	viewer?: Login | null,
 	/**  Persisted Unsent text or active uncertain check for the Submit summary of this PR (#415). */
 	unsent_submit?: SavedUnsent | null,
 	/**  Whether the PR is the viewer's own, so GitHub refuses Approve and Request changes on it (#415). */
@@ -3768,6 +3816,18 @@ export type PrView_Serialize = {
 	unsent_replies: SavedReplyUnsent[],
 	/**  Persisted Unsent text or active uncertain check for each draft edit of this PR (#417). */
 	unsent_edits: SavedDraftUnsent[],
+	/**
+	 *  Persisted Unsent text or active uncertain check for each posted Conversation comment edit of
+	 *  this PR (#1327).
+	 */
+	unsent_posted_edits: SavedPostedUnsent[],
+	/**
+	 *  Persisted Unsent text or active uncertain check for each submitted review comment edit of this
+	 *  PR (#1327).
+	 */
+	unsent_submitted_edits: SavedPostedUnsent[],
+	/**  The signed-in user, whose own posted comments carry Edit (#1327). */
+	viewer: Login | null,
 	/**  Persisted Unsent text or active uncertain check for the Submit summary of this PR (#415). */
 	unsent_submit: SavedUnsent | null,
 	/**  Whether the PR is the viewer's own, so GitHub refuses Approve and Request changes on it (#415). */
@@ -4330,6 +4390,14 @@ export type SavedDraftUnsent = {
 	/**  The draft comment the edit changes. */
 	draft: string,
 	/**  The saved text or active check for that draft. */
+	saved: SavedUnsent,
+};
+
+/**  Saved Unsent text or an active uncertain check for editing a posted comment (#1327). */
+export type SavedPostedUnsent = {
+	/**  The posted comment the edit changes, by its GitHub node ID. */
+	comment: string,
+	/**  The saved text or active check for that comment. */
 	saved: SavedUnsent,
 };
 
@@ -5250,6 +5318,11 @@ export type ThreadComment_Deserialize = {
 	 *  names it by (#417). Nothing for a submitted comment, or one kept from before Tsugiki asked for it.
 	 */
 	draft?: string | null,
+	/**
+	 *  GitHub's node ID of this comment when it is submitted, which an edit names it by (#1327). Nothing
+	 *  for a draft, or one kept from before Tsugiki asked for it.
+	 */
+	posted?: string | null,
 } & Comment_Deserialize;
 
 /**  A comment in a review thread. */
@@ -5267,6 +5340,11 @@ export type ThreadComment_Serialize = {
 	 *  names it by (#417). Nothing for a submitted comment, or one kept from before Tsugiki asked for it.
 	 */
 	draft: string | null,
+	/**
+	 *  GitHub's node ID of this comment when it is submitted, which an edit names it by (#1327). Nothing
+	 *  for a draft, or one kept from before Tsugiki asked for it.
+	 */
+	posted?: string,
 } & Comment_Serialize;
 
 /**  One thread a Review started: a line of the Conversation, and the comments Files shows under the code. */
@@ -5281,6 +5359,11 @@ export type ThreadLine_Deserialize = {
 	/**  The whole file, or the line it is on and the line it began on. */
 	subject: Subject_Deserialize,
 	opening: Opening,
+	/**
+	 *  The thread's first comment, as the Conversation read it, so its Edit opens here (#1327). Nothing
+	 *  while the Conversation hasn't read it, or holds no posted ID for it.
+	 */
+	opening_comment?: ThreadComment_Deserialize | null,
 	/**  The comments after the first. */
 	replies: number,
 	resolution: Resolution,
@@ -5298,6 +5381,11 @@ export type ThreadLine_Serialize = {
 	/**  The whole file, or the line it is on and the line it began on. */
 	subject: Subject_Serialize,
 	opening: Opening,
+	/**
+	 *  The thread's first comment, as the Conversation read it, so its Edit opens here (#1327). Nothing
+	 *  while the Conversation hasn't read it, or holds no posted ID for it.
+	 */
+	opening_comment?: ThreadComment_Serialize,
 	/**  The comments after the first. */
 	replies: number,
 	resolution: Resolution,
@@ -5562,6 +5650,10 @@ export type UnsentPlace_Deserialize =
 { kind: "new_thread"; number: number; target: NewThreadTarget_Deserialize } | 
 /**  An edit in progress on a draft comment in the user's Pending review. */
 { kind: "draft_edit"; draft: string } | 
+/**  An edit in progress on a posted Conversation comment (#1327). */
+{ kind: "posted_edit"; comment: string } | 
+/**  An edit in progress on a submitted comment in a review thread (#1327). */
+{ kind: "submitted_edit"; comment: string } | 
 /**  A delete waiting for its exact draft and review to be read back. */
 { kind: "draft_delete"; number: number; draft: string } | 
 /**  The Pending review's Submit summary on a PR. */
@@ -5577,6 +5669,10 @@ export type UnsentPlace_Serialize =
 { kind: "new_thread"; number: number; target: NewThreadTarget_Serialize } | 
 /**  An edit in progress on a draft comment in the user's Pending review. */
 { kind: "draft_edit"; draft: string } | 
+/**  An edit in progress on a posted Conversation comment (#1327). */
+{ kind: "posted_edit"; comment: string } | 
+/**  An edit in progress on a submitted comment in a review thread (#1327). */
+{ kind: "submitted_edit"; comment: string } | 
 /**  A delete waiting for its exact draft and review to be read back. */
 { kind: "draft_delete"; number: number; draft: string } | 
 /**  The Pending review's Submit summary on a PR. */
@@ -5605,12 +5701,34 @@ needs_placement: boolean } |
 /**  A send for this revision had an uncertain outcome and waits for read-back to confirm or clear it. */
 { kind: "checking"; body: string };
 
+export type UpdatePostedCommentInput = {
+	repository: RepositoryName,
+	number: number,
+	/**  GitHub's node ID of the posted comment the edit names (#1327). */
+	comment: string,
+	/**  The comment's text when the user began editing it. */
+	original_body: string,
+	body: string,
+	revision: UnsentRevision,
+};
+
 export type UpdateReviewCommentInput = {
 	repository: RepositoryName,
 	number: number,
 	/**  GitHub's node ID of the draft comment the edit names (#417). */
 	draft: string,
 	/**  The draft's text when the user began editing it. */
+	original_body: string,
+	body: string,
+	revision: UnsentRevision,
+};
+
+export type UpdateSubmittedCommentInput = {
+	repository: RepositoryName,
+	number: number,
+	/**  GitHub's node ID of the submitted comment the edit names (#1327). */
+	comment: string,
+	/**  The comment's text when the user began editing it. */
 	original_body: string,
 	body: string,
 	revision: UnsentRevision,

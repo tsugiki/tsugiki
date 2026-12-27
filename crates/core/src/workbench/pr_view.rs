@@ -14,9 +14,10 @@ use crate::facts::pull_request_content::{
 };
 use crate::facts::pull_requests::{NodeId, PrTotals};
 use crate::facts::unsent::{
-    DraftId, SavedCommentClose, SavedDraftUnsent, SavedReplyUnsent, SavedThreadUnsent, SavedUnsent,
-    UnsentPlace,
+    DraftId, SavedCommentClose, SavedDraftUnsent, SavedPostedUnsent, SavedReplyUnsent,
+    SavedThreadUnsent, SavedUnsent, UnsentPlace,
 };
+use crate::login::Login;
 use crate::repository_settings::RepositorySettings;
 use crate::store::{Snapshot, StoreReader};
 use crate::work::{Causes, Hiding, SharedReviews};
@@ -57,6 +58,14 @@ pub struct PrView {
     pub unsent_replies: Vec<SavedReplyUnsent>,
     /// Persisted Unsent text or active uncertain check for each draft edit of this PR (#417).
     pub unsent_edits: Vec<SavedDraftUnsent>,
+    /// Persisted Unsent text or active uncertain check for each posted Conversation comment edit of
+    /// this PR (#1327).
+    pub unsent_posted_edits: Vec<SavedPostedUnsent>,
+    /// Persisted Unsent text or active uncertain check for each submitted review comment edit of this
+    /// PR (#1327).
+    pub unsent_submitted_edits: Vec<SavedPostedUnsent>,
+    /// The signed-in user, whose own posted comments carry Edit (#1327).
+    pub viewer: Option<Login>,
     /// Persisted Unsent text or active uncertain check for the Submit summary of this PR (#415).
     pub unsent_submit: Option<SavedUnsent>,
     /// Whether the PR is the viewer's own, so GitHub refuses Approve and Request changes on it (#415).
@@ -190,6 +199,8 @@ impl PrView {
                 snapshot.new_thread_unsent(number)?,
                 snapshot.reply_unsent(number)?,
                 snapshot.draft_edit_unsent(number)?,
+                snapshot.posted_edit_unsent(number)?,
+                snapshot.submitted_edit_unsent(number)?,
                 snapshot.unsent_text(&UnsentPlace::SubmitSummary { number })?,
             ))
         };
@@ -201,8 +212,19 @@ impl PrView {
             links,
             unsent,
             pending_close,
-            more: (content, checks, unsent_threads, unsent_replies, unsent_edits, unsent_submit),
+            more:
+                (
+                    content,
+                    checks,
+                    unsent_threads,
+                    unsent_replies,
+                    unsent_edits,
+                    unsent_posted_edits,
+                    unsent_submitted_edits,
+                    unsent_submit,
+                ),
         } = read;
+        let viewer = facts.viewer.clone();
         let pr = facts.pull_requests.iter().find(|pr| pr.number == number);
         let own = pr.is_some_and(|pr| {
             facts
@@ -242,6 +264,9 @@ impl PrView {
             unsent_threads,
             unsent_replies,
             unsent_edits,
+            unsent_posted_edits,
+            unsent_submitted_edits,
+            viewer,
             unsent_submit,
             own,
             pending_close,

@@ -712,6 +712,114 @@ fn an_edit_draft_goes_to_the_session_and_back_with_its_error() {
 }
 
 #[test]
+fn a_posted_edit_goes_to_the_session_and_back_with_its_error() {
+    let (folders, _root) = temp_folders("wired-edit-posted");
+    let wired = Wired::start(Ok(folders), no_network());
+
+    let edit = wired.ask(
+        "update_posted_comment",
+        json!({
+            "input": {
+                "repository": CPYTHON,
+                "number": 12,
+                "comment": "IC_1",
+                "original_body": "Old text",
+                "body": "New text",
+                "revision": 1
+            },
+            "checking": "__CHANNEL__:20"
+        }),
+    );
+    let empty = wired.ask(
+        "update_posted_comment",
+        json!({
+            "input": {
+                "repository": CPYTHON,
+                "number": 12,
+                "comment": "IC_1",
+                "original_body": "Old text",
+                "body": "  ",
+                "revision": 1
+            },
+            "checking": "__CHANNEL__:21"
+        }),
+    );
+    let bad_revision = wired.ask(
+        "update_posted_comment",
+        json!({
+            "input": {
+                "repository": CPYTHON,
+                "number": 12,
+                "comment": "IC_1",
+                "original_body": "Old text",
+                "body": "New text",
+                "revision": 0
+            },
+            "checking": "__CHANNEL__:22"
+        }),
+    );
+    drop(wired.stop());
+
+    assert_eq!(edit.unwrap_err()["kind"], "conflict");
+    assert_eq!(empty.unwrap_err()["kind"], "query_refused");
+    assert_eq!(bad_revision.unwrap_err()["kind"], "query_refused");
+}
+
+#[test]
+fn a_submitted_edit_goes_to_the_session_and_back_with_its_error() {
+    let (folders, _root) = temp_folders("wired-edit-submitted");
+    let wired = Wired::start(Ok(folders), no_network());
+
+    let edit = wired.ask(
+        "update_submitted_comment",
+        json!({
+            "input": {
+                "repository": CPYTHON,
+                "number": 12,
+                "comment": "PRRC_1",
+                "original_body": "Old text",
+                "body": "New text",
+                "revision": 1
+            },
+            "checking": "__CHANNEL__:20"
+        }),
+    );
+    let empty = wired.ask(
+        "update_submitted_comment",
+        json!({
+            "input": {
+                "repository": CPYTHON,
+                "number": 12,
+                "comment": "PRRC_1",
+                "original_body": "Old text",
+                "body": "  ",
+                "revision": 1
+            },
+            "checking": "__CHANNEL__:21"
+        }),
+    );
+    let bad_revision = wired.ask(
+        "update_submitted_comment",
+        json!({
+            "input": {
+                "repository": CPYTHON,
+                "number": 12,
+                "comment": "PRRC_1",
+                "original_body": "Old text",
+                "body": "New text",
+                "revision": 0
+            },
+            "checking": "__CHANNEL__:22"
+        }),
+    );
+    drop(wired.stop());
+
+    assert_eq!(edit.unwrap_err()["kind"], "conflict");
+    assert_eq!(empty.unwrap_err()["kind"], "query_refused");
+    assert_eq!(bad_revision.unwrap_err()["kind"], "query_refused");
+}
+
+#[test]
 fn delete_checks_the_draft_and_undo_preserves_existing_unsent_text() {
     let (folders, _root) = temp_folders("wired-delete-draft");
     let wired = Wired::start(Ok(folders), no_network());
@@ -2957,7 +3065,7 @@ fn opening_a_pr_fetches_its_head_first_and_its_files_tab_then_reads_its_diff_in_
     });
     assert_eq!(
         ready,
-        json!({ "state": "ready", "head": commit, "base": base, "files": [news], "tree": tree, "rows": 3, "news": [], "threads": { "kind": "shown", "threads": [] }, "viewed": null, "unsent": [], "unsent_replies": [], "unsent_edits": [], "pending_review": false })
+        json!({ "state": "ready", "head": commit, "base": base, "files": [news], "tree": tree, "rows": 3, "news": [], "threads": { "kind": "shown", "threads": [] }, "viewed": null, "unsent": [], "unsent_replies": [], "unsent_edits": [], "unsent_submitted_edits": [], "pending_review": false })
     );
     assert!(CommitSha::parse(&base).is_some_and(|base| base.as_str() != commit));
     assert_eq!(
@@ -3416,6 +3524,7 @@ fn conversation_of_pr_1(head: &str) -> PullRequestContent {
         opening: Opening::Words {
             words: "Why?".to_owned(),
         },
+        opening_comment: None,
         replies: 0,
         resolution: Resolution::Open,
         anchor: if line.is_some() {
@@ -3436,6 +3545,7 @@ fn conversation_of_pr_1(head: &str) -> PullRequestContent {
             submission: Submission::Submitted,
             body: String::new(),
             draft: None,
+            posted: None,
             words: "Why?".to_owned(),
         }],
         hunk: DiffHunk::parse("@@ -6,2 +6,2 @@\n x6 = 6\n-x7 = 7\n+x7 = 'seven'"),

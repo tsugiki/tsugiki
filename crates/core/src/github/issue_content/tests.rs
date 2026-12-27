@@ -64,6 +64,8 @@ fn an_issue_reads_as_its_rendering_with_the_comments_oldest_first() {
                         body_html: "<p>Which build?</p>".to_owned(),
                         hidden: None,
                     },
+                    body: String::new(),
+                    node: None,
                 },
                 IssueComment {
                     id: None,
@@ -73,6 +75,8 @@ fn an_issue_reads_as_its_rendering_with_the_comments_oldest_first() {
                         body_html: "<p>Debug</p>".to_owned(),
                         hidden: None,
                     },
+                    body: String::new(),
+                    node: None,
                 },
             ],
             earlier_comments: 30,
@@ -85,6 +89,107 @@ fn an_issue_reads_as_its_rendering_with_the_comments_oldest_first() {
     assert_eq!(operation, "FetchIssueContent");
     assert_eq!(variables["number"], 7);
     assert_eq!(variables["owner"], "python");
+}
+
+#[test]
+fn an_updated_issue_comment_answer_confirms_only_the_edited_comment() {
+    let posted = PostedId::new("IC_1");
+    let accepted = |data: Value, body: &str| {
+        let answer: UpdatedIssueCommentAnswer = serde_json::from_value(data).unwrap();
+        answer.accepted((&posted, body))
+    };
+    let comment = |id: &str, body: &str| {
+        json!({
+            "id": id,
+            "fullDatabaseId": "6065108504",
+            "body": body,
+            "author": { "login": "octocat" },
+            "createdAt": "2026-11-04T10:00:00Z",
+            "bodyHTML": format!("<p>{body}</p>"),
+            "isMinimized": false,
+            "minimizedReason": null,
+        })
+    };
+
+    let edited = accepted(
+        json!({
+            "updateIssueComment": { "issueComment": comment("IC_1", "A note\nwith spaces") }
+        }),
+        "A note\r\nwith spaces  ",
+    )
+    .unwrap();
+    assert_eq!(edited.node, Some(PostedId::new("IC_1")));
+    assert_eq!(edited.body, "A note\nwith spaces");
+
+    let unconfirmed = |data: Value| {
+        let problem = accepted(data, "A note").unwrap_err();
+        assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
+        assert_eq!(
+            problem.message,
+            "GitHub returned a comment that doesn't confirm the edit."
+        );
+    };
+    for data in [
+        json!({ "updateIssueComment": null }),
+        json!({ "updateIssueComment": { "issueComment": null } }),
+        json!({ "updateIssueComment": { "issueComment": comment("IC_other", "A note") } }),
+        json!({ "updateIssueComment": { "issueComment": comment("IC_1", "Another note") } }),
+    ] {
+        unconfirmed(data);
+    }
+}
+
+#[test]
+fn reading_back_an_issue_comment_asks_by_node_id_and_checks_its_identity() {
+    let posted = PostedId::new("IC_1");
+    let node = |id: &str| {
+        json!({ "node": {
+            "__typename": "IssueComment",
+            "id": id,
+            "fullDatabaseId": "6065108504",
+            "body": "A note",
+            "author": { "login": "octocat" },
+            "createdAt": "2026-11-04T10:00:00Z",
+            "bodyHTML": "<p>A note</p>",
+            "isMinimized": false,
+            "minimizedReason": null,
+        } })
+    };
+    let (script, asked) = Scripted::new(vec![answer(node("IC_1"), RATE_LIMIT)]);
+    let found = github(script)
+        .read_back_issue_comment(&posted)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        asked.recv().unwrap(),
+        ("ReadBackIssueComment".to_owned(), json!({ "id": "IC_1" }))
+    );
+    assert_eq!(found.node, Some(PostedId::new("IC_1")));
+    assert_eq!(found.body, "A note");
+
+    let mismatched = answer(node("IC_other"), RATE_LIMIT);
+    let problem = github(Scripted::new(vec![mismatched]).0)
+        .read_back_issue_comment(&posted)
+        .unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::QueryRefused);
+    assert_eq!(problem.message, "GitHub returned another comment.");
+
+    for node in [
+        json!({ "__typename": "Issue", "id": "I_1" }),
+        json!({ "node": null }),
+    ] {
+        let data = if node.get("node").is_some() {
+            node
+        } else {
+            json!({ "node": node })
+        };
+        assert_eq!(
+            github(Scripted::new(vec![answer(data, RATE_LIMIT)]).0)
+                .read_back_issue_comment(&posted)
+                .unwrap(),
+            None
+        );
+    }
 }
 
 #[test]

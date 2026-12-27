@@ -47,6 +47,9 @@ const view: PrView = {
     mark: { numbers: [11], up_to: null, findings: [] },
   },
   unsent: null,
+  unsent_posted_edits: [],
+  unsent_submitted_edits: [],
+  viewer: null,
   pending_close: null,
 };
 
@@ -513,6 +516,156 @@ describe("PrViewState", () => {
 
     state.tab = "conversation";
     expect(cancel).toHaveBeenCalledOnce();
+    state.stop();
+  });
+
+  it("holds submitted and posted edits' Unsent text on the view, so both tabs read it", async () => {
+    const state = new PrViewState("python/cpython", 11, undefined, new PanesState());
+    await state.load();
+
+    const draft = (revision: number, body: string) =>
+      ({
+        revision,
+        state: { kind: "draft", body, not_sent: false, needs_placement: false },
+      }) as const;
+    expect(state.hasPostedEditText).toBe(false);
+    expect(state.hasSubmittedEditText).toBe(false);
+    // A persisted submitted edit counts before the Files diff loads (#1327).
+    state.view = {
+      ...state.view!,
+      unsent_submitted_edits: [{ comment: "PRRC_1", saved: draft(2, "Saved on disk") }],
+    };
+    expect(state.submittedEditUnsent("PRRC_1")).toEqual(draft(2, "Saved on disk"));
+    expect(state.hasSubmittedEditText).toBe(true);
+    expect(state.hasUnsentText).toBe(true);
+    // A composer note through Files lands on the view too, and a newer discarded note clears the count.
+    state.files.noteSubmittedUnsent("PRRC_1", draft(3, "Local edit"));
+    expect(state.submittedEditUnsent("PRRC_1")).toEqual(draft(3, "Local edit"));
+    expect(state.files.unsentSubmitted("PRRC_1")).toEqual(draft(3, "Local edit"));
+    // An older note loses to the read's newer revision.
+    state.files.noteSubmittedUnsent("PRRC_1", draft(1, "Older"));
+    expect(state.submittedEditUnsent("PRRC_1")).toEqual(draft(3, "Local edit"));
+    // A newer read replaces the held note.
+    state.view = {
+      ...state.view!,
+      unsent_submitted_edits: [{ comment: "PRRC_1", saved: draft(5, "From the read") }],
+    };
+    expect(state.submittedEditUnsent("PRRC_1")).toEqual(draft(5, "From the read"));
+    state.files.noteSubmittedUnsent("PRRC_1", { revision: 6, state: { kind: "empty" } });
+    expect(state.submittedEditUnsent("PRRC_1")).toEqual({ revision: 6, state: { kind: "empty" } });
+    expect(state.hasSubmittedEditText).toBe(false);
+    expect(state.hasPostedEditText).toBe(false);
+
+    // A read carrying a posted edit's text alone also counts.
+    state.view = {
+      ...state.view!,
+      unsent_posted_edits: [{ comment: "IC_1", saved: draft(1, "Posted edit") }],
+    };
+    expect(state.hasPostedEditText).toBe(true);
+    state.stop();
+  });
+
+  it("says whether a submitted edit is safe from the Conversation alone, before the diff loads", async () => {
+    const state = new PrViewState("python/cpython", 11, undefined, new PanesState());
+    expect(state.submittedEditProblem("PRRC_9", "Old text")).toBeUndefined();
+    await state.load();
+    expect(state.files.view).toBeUndefined();
+    // The read so far holds no content: nothing to answer with yet.
+    expect(state.submittedEditProblem("PRRC_9", "Old text")).toBeUndefined();
+
+    const opening = (body: string, submission: "submitted" | "pending" = "submitted") => ({
+      id: 91,
+      author: "octocat",
+      created_at: "2026-11-04T10:00:00Z",
+      body,
+      body_html: `<p>${body}</p>`,
+      hidden: null,
+      submission,
+      draft: null,
+      posted: "PRRC_9",
+    });
+    type Content = NonNullable<Extract<PrView, { content: unknown }>["content"]>;
+    const withReviews = (content: Content) => ({ ...state.view!, content });
+    const content = (reviews: ReturnType<typeof review>[]): Content => ({
+      body_html: "",
+      comments: [],
+      earlier_comments: 0,
+      events: [],
+      earlier_events: 0,
+      opened_at: null,
+      reviews,
+      earlier_reviews: 0,
+    });
+    const review = (openingComment: ReturnType<typeof opening> | null) => ({
+      id: 2,
+      author: "octocat",
+      state: "COMMENTED" as const,
+      commit: "0123abcdef",
+      submitted_at: "2026-11-04T10:00:00Z",
+      body_html: "",
+      hidden: null,
+      threads: [
+        {
+          id: "T1",
+          path: "Lib/ast.py",
+          subject: { kind: "line" as const, side: "RIGHT" as const, line: 12, original: 12, start: null },
+          opening: { kind: "words" as const, words: "Old text" },
+          ...(openingComment === null ? {} : { opening_comment: openingComment }),
+          replies: 0,
+          resolution: "open" as const,
+          anchor: "current" as const,
+          action: null,
+        },
+      ],
+    });
+
+    // The Conversation holds the comment with the captured text: safe on both surfaces.
+    state.view = withReviews(content([review(opening("Old text"))]));
+    expect(state.submittedEditProblem("PRRC_9", "Old text")).toBeUndefined();
+    expect(state.files.submittedEditProblem("PRRC_9", "Old text")).toBeUndefined();
+
+    // It holds another body now, so the edit is unsafe and keeps its text with the reason (#1327).
+    state.view = withReviews(content([review(opening("Changed on GitHub"))]));
+    expect(state.submittedEditProblem("PRRC_9", "Old text")).toBe(
+      "This comment has changed on GitHub since you opened it. Your edit is kept; reopen the PR to see the change.",
+    );
+    expect(state.files.submittedEditProblem("PRRC_9", "Old text")).toBe(
+      "This comment has changed on GitHub since you opened it. Your edit is kept; reopen the PR to see the change.",
+    );
+
+    // It no longer holds the comment as submitted at all.
+    state.view = withReviews(content([review(opening("Old text", "pending"))]));
+    expect(state.submittedEditProblem("PRRC_9", "Old text")).toBe(
+      "This comment is no longer in the PR. Your edit is kept; reopen the PR to see it.",
+    );
+    state.view = withReviews(content([]));
+    expect(state.submittedEditProblem("PRRC_9", "Old text")).toBe(
+      "This comment is no longer in the PR. Your edit is kept; reopen the PR to see it.",
+    );
+    // A view whose content carries no Reviews says nothing: the Files diff answers for it.
+    const bare = {
+      ...state.view!,
+      content: { body_html: "", comments: [] },
+    } as unknown as NonNullable<typeof state.view>;
+    state.view = bare;
+    expect(state.submittedEditProblem("PRRC_9", "Old text")).toBeUndefined();
+
+    // A saved submitted edit opens read-only through Files before its diff has loaded.
+    state.view = {
+      ...state.view!,
+      unsent_submitted_edits: [
+        {
+          comment: "PRRC_9",
+          saved: {
+            revision: 1,
+            state: { kind: "draft", body: "Saved edit", not_sent: false, needs_placement: false },
+          },
+        },
+      ],
+    };
+    expect(state.files.canOpenSubmittedEdit("PRRC_9", true)).toBe(true);
+    state.files.openSubmittedEdit("PRRC_9", "Old text", true);
+    expect(state.files.editSubmitted).toEqual({ comment: "PRRC_9", original: "Old text" });
     state.stop();
   });
 });

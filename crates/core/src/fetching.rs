@@ -27,7 +27,7 @@ use crate::facts::pull_requests::{
     HeadInMirror, NodeId, PrHead, ReviewedCommit, SubmitEvent, SubmitTarget,
 };
 pub use crate::facts::unsent::CloseAction;
-use crate::facts::unsent::{DraftId, UnsentKey, UnsentRevision};
+use crate::facts::unsent::{DraftId, PostedId, UnsentKey, UnsentRevision};
 use crate::filters::FilterQuery;
 use crate::folders::Folders;
 use crate::login::Login;
@@ -147,6 +147,20 @@ pub(crate) enum WriteAction {
     /// An edit of draft comment `draft` from `original_body` to `body` (#417).
     EditDraft {
         draft: DraftId,
+        original_body: String,
+        body: String,
+        revision: UnsentRevision,
+    },
+    /// An edit of posted Conversation comment `comment` from `original_body` to `body` (#1327).
+    EditPosted {
+        comment: PostedId,
+        original_body: String,
+        body: String,
+        revision: UnsentRevision,
+    },
+    /// An edit of submitted review comment `comment` from `original_body` to `body` (#1327).
+    EditSubmitted {
+        comment: PostedId,
         original_body: String,
         body: String,
         revision: UnsentRevision,
@@ -1135,6 +1149,62 @@ impl Fetching {
             (
                 WriteAction::EditDraft {
                     draft,
+                    original_body,
+                    body,
+                    revision,
+                },
+                sent_at,
+            ),
+            checking,
+        )
+    }
+
+    /// Edits posted Conversation comment `comment` on item `item` (#1327).
+    pub(crate) fn edit_posted_comment(
+        &self,
+        item: (RepositoryName, u32),
+        (comment, original_body, body, revision, sent_at): (
+            PostedId,
+            String,
+            String,
+            UnsentRevision,
+            OffsetDateTime,
+        ),
+        checking: Option<Box<dyn FnOnce() + Send>>,
+    ) -> Result<(), Error> {
+        self.write_item(
+            item,
+            (
+                WriteAction::EditPosted {
+                    comment,
+                    original_body,
+                    body,
+                    revision,
+                },
+                sent_at,
+            ),
+            checking,
+        )
+    }
+
+    /// Edits submitted review comment `comment` on PR `item` (#1327).
+    pub(crate) fn edit_submitted_comment(
+        &self,
+        item: (RepositoryName, u32),
+        (comment, original_body, body, revision, sent_at): (
+            PostedId,
+            String,
+            String,
+            UnsentRevision,
+            OffsetDateTime,
+        ),
+        checking: Option<Box<dyn FnOnce() + Send>>,
+    ) -> Result<(), Error> {
+        self.write_item(
+            item,
+            (
+                WriteAction::EditSubmitted {
+                    comment,
                     original_body,
                     body,
                     revision,

@@ -80,6 +80,7 @@ fn comment(id: u64, submission: Submission) -> ThreadComment {
         submission,
         body: String::new(),
         draft: None,
+        posted: None,
         words: String::new(),
     }
 }
@@ -97,6 +98,7 @@ pub(super) fn thread_line(id: &str, submission: Submission) -> ThreadLine {
         opening: Opening::Words {
             words: "Why?".to_owned(),
         },
+        opening_comment: None,
         replies: 0,
         resolution: Resolution::Open,
         anchor: Anchor::Current,

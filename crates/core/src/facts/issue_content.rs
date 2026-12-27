@@ -6,6 +6,7 @@ use time::OffsetDateTime;
 
 use crate::facts::labels::Label;
 use crate::facts::pull_requests::NodeId;
+use crate::facts::unsent::PostedId;
 use crate::login::Login;
 use crate::repository::RepositoryName;
 
@@ -46,6 +47,14 @@ pub struct IssueComment {
     pub id: Option<CommentId>,
     #[serde(flatten)]
     pub comment: Comment,
+    /// The comment's raw Markdown, which an edit opens (#1327). Empty for a comment kept from before
+    /// Tsugiki kept it, until the next read.
+    #[serde(default)]
+    pub body: String,
+    /// GitHub's node ID of this comment when it is posted, which an edit names it by (#1327). Nothing
+    /// for a comment kept from before Tsugiki asked for it.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub node: Option<PostedId>,
 }
 
 /// What a comment says and who wrote it when, on an Issue, in a PR's Conversation or in a review thread.

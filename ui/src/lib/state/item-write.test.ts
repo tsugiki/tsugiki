@@ -12,7 +12,9 @@ import {
   setFileViewed,
   setThreadResolution,
   submitReview,
+  updatePostedComment,
   updateReviewComment,
+  updateSubmittedComment,
 } from "./item-write";
 
 vi.mock("$lib/data/bindings", () => ({
@@ -23,6 +25,8 @@ vi.mock("$lib/data/bindings", () => ({
     postReviewThread: vi.fn(),
     replyToReviewThread: vi.fn(),
     updateReviewComment: vi.fn(),
+    updatePostedComment: vi.fn(),
+    updateSubmittedComment: vi.fn(),
     closeOnGithub: vi.fn(),
     setFileViewed: vi.fn(),
     setThreadResolution: vi.fn(),
@@ -161,6 +165,52 @@ it("passes on a draft edit and the wait for read-back", async () => {
     data: "2026-11-04T10:00:00Z",
   });
   expect(commands.updateReviewComment).toHaveBeenCalledExactlyOnceWith(input, expect.anything());
+  expect(onChecking).toHaveBeenCalledOnce();
+});
+
+it("passes on a posted edit and the wait for read-back", async () => {
+  const onChecking = vi.fn();
+  const input = {
+    repository: "owner/project",
+    number: 42,
+    comment: "IC_1",
+    original_body: "Old text",
+    body: "New text",
+    revision: 2,
+  } as const;
+  vi.mocked(commands.updatePostedComment).mockImplementationOnce(async (_input, checking) => {
+    checking.onmessage(true);
+    return { status: "ok", data: "2026-11-04T10:00:00Z" };
+  });
+
+  expect(await updatePostedComment(input, onChecking)).toEqual({
+    status: "ok",
+    data: "2026-11-04T10:00:00Z",
+  });
+  expect(commands.updatePostedComment).toHaveBeenCalledExactlyOnceWith(input, expect.anything());
+  expect(onChecking).toHaveBeenCalledOnce();
+});
+
+it("passes on a submitted edit and the wait for read-back", async () => {
+  const onChecking = vi.fn();
+  const input = {
+    repository: "owner/project",
+    number: 42,
+    comment: "PRRC_1",
+    original_body: "Old text",
+    body: "New text",
+    revision: 2,
+  } as const;
+  vi.mocked(commands.updateSubmittedComment).mockImplementationOnce(async (_input, checking) => {
+    checking.onmessage(true);
+    return { status: "ok", data: "2026-11-04T10:00:00Z" };
+  });
+
+  expect(await updateSubmittedComment(input, onChecking)).toEqual({
+    status: "ok",
+    data: "2026-11-04T10:00:00Z",
+  });
+  expect(commands.updateSubmittedComment).toHaveBeenCalledExactlyOnceWith(input, expect.anything());
   expect(onChecking).toHaveBeenCalledOnce();
 });
 

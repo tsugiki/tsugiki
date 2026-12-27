@@ -12,6 +12,7 @@ const core = vi.hoisted(() => ({
   issue: vi.fn(),
   saveUnsentText: vi.fn(),
   postComment: vi.fn(),
+  updatePostedComment: vi.fn(),
   closeOnGithub: vi.fn(),
   openIssue: vi.fn(),
   openOnGithub: vi.fn(),
@@ -26,6 +27,7 @@ vi.mock("$lib/data/bindings", async () => {
       issue: core.issue,
       saveUnsentText: core.saveUnsentText,
       postComment: core.postComment,
+      updatePostedComment: core.updatePostedComment,
       closeOnGithub: core.closeOnGithub,
       openIssue: core.openIssue,
       ...itemMoves(),
@@ -229,6 +231,45 @@ it("shows the comment and close in the Issue's Conversation after the core saves
   expect(await screen.findByText("Issue comment")).toBeTruthy();
   expect(await screen.findByText("Comment posted. Issue closed.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Close issue" })).toBeNull();
+});
+
+it("edits the viewer's own posted comment in the Issue's Conversation", async () => {
+  const own = {
+    id: 3,
+    author: "octocat",
+    created_at: "2026-11-04T10:30:00Z",
+    body_html: "<p>Old text</p>",
+    body: "Old text",
+    hidden: null,
+    node: "IC_1",
+  };
+  await shown({
+    ...view,
+    viewer: "octocat",
+    content: { ...view.content!, comments: [own] },
+  });
+  core.saveUnsentText.mockResolvedValue(done);
+  core.updatePostedComment.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
+
+  await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const box = screen.getByRole("textbox", { name: "Edit comment" }) as HTMLTextAreaElement;
+  expect(box.value).toBe("Old text");
+  await fireEvent.input(box, { target: { value: "New text" } });
+  await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  await waitFor(() =>
+    expect(core.updatePostedComment).toHaveBeenCalledExactlyOnceWith(
+      {
+        repository: "python/cpython",
+        number: 7,
+        comment: "IC_1",
+        original_body: "Old text",
+        body: "New text",
+        revision: 1,
+      },
+      expect.anything(),
+    ),
+  );
 });
 
 it("names a deleted author on the byline where the login is gone", async () => {

@@ -121,9 +121,8 @@ export class DetailState<
   /** The posted-comment edit the composer of `comment` last handed over, kept until a read brings it
    * back (#1327). One entry per edited comment. */
   #postedEdits = $state.raw(new Map<string, SavedPostedUnsent>());
-  /** The submitted-comment edit the composer of `comment` last handed over (#1327). One entry per edited
-   * comment. */
-  #submittedEdits = $state.raw(new Map<string, SavedPostedUnsent>());
+  // Submitted edits ride on the Files tab's state (#1327): its composers hand text to
+  // `PrFilesState.noteSubmittedUnsent`, so this class holds no submitted-edit map of its own.
 
   /** The saved state of the edit of posted `comment`, as the view last read or a composer last saved it
    * (#1327). */
@@ -150,38 +149,11 @@ export class DetailState<
     this.#postedEdits = next;
   }
 
-  /** The saved state of the edit of submitted `comment`, as the view last read or a composer last saved
-   * it (#1327). */
-  submittedEditUnsent(comment: string): SavedUnsent | undefined {
-    return this.#submittedAt(comment);
-  }
-
-  /** The saved state of the edit of submitted `comment`, with a newer read winning over what a composer
-   * saved before it (#1327). */
-  #submittedAt(comment: string): SavedUnsent | undefined {
-    const local = this.#submittedEdits.get(comment)?.saved;
-    const remote = this.view?.unsent_submitted_edits?.find((entry) => entry.comment === comment)?.saved;
-    if (local === undefined) return remote;
-    if (remote === undefined || local.revision >= remote.revision) return local;
-    return remote;
-  }
-
-  /** Keeps the saved state a submitted-edit composer handed over before a read brings it back (#1327). */
-  noteSubmittedEditUnsent(comment: string, saved: SavedUnsent) {
-    const held = this.#submittedEdits.get(comment);
-    if (held !== undefined && saved.revision < held.saved.revision) return;
-    const next = new Map(this.#submittedEdits);
-    next.set(comment, { comment, saved });
-    this.#submittedEdits = next;
-  }
-
-  /** Whether a posted or submitted comment edit of this item holds Unsent text (#1327). */
+  /** Whether a posted comment edit of this item holds Unsent text (#1327). */
   get hasPostedEditText(): boolean {
     return (
       [...(this.view?.unsent_posted_edits ?? [])].some((entry) => hasText(entry.saved)) ||
-      [...this.#postedEdits.values()].some((entry) => hasText(entry.saved)) ||
-      [...(this.view?.unsent_submitted_edits ?? [])].some((entry) => hasText(entry.saved)) ||
-      [...this.#submittedEdits.values()].some((entry) => hasText(entry.saved))
+      [...this.#postedEdits.values()].some((entry) => hasText(entry.saved))
     );
   }
 

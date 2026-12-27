@@ -6334,5 +6334,63 @@ describe("editing a submitted comment", () => {
     expect(screen.getByRole("form", { name: "Edit comment" })).toBeTruthy();
     expect(box().value).toBe("My edit");
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await vi.waitFor(() => expect(screen.queryByRole("form", { name: "Edit comment" })).toBeNull());
+  });
+
+  it("keeps the edit in its thread when a refresh removes the submitted comment from it", async () => {
+    const number = nextNumber();
+    const first = reviewComment({ body: "First comment", body_html: "<p>First comment</p>" });
+    const submitted = reviewComment({
+      id: 92,
+      author: "octocat",
+      body: "Old text",
+      body_html: "<p>Old text</p>",
+      submission: "submitted",
+      posted: "PRRC_9",
+    });
+    const { files } = await shownView(
+      ready(rows.length, {
+        threads: [{ ...diffThread("T1", 4), comments: [first, submitted] }],
+      }),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      number,
+    );
+    files.viewer = "octocat";
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    const here = submittedBox("Old text");
+    await fireEvent.click(editButtonIn(here)!);
+    await fireEvent.input(box(), { target: { value: "My edit" } });
+    await vi.waitFor(() => expect(files.editSubmitted?.where).toEqual({ thread: "T1", at: 1 }));
+
+    core.pullRequestFiles.mockResolvedValue(
+      ok(
+        ready(rows.length, {
+          threads: [{ ...diffThread("T1", 4), comments: [first] }],
+        }),
+      ),
+    );
+    await files.ask();
+    await vi.waitFor(() =>
+      expect(
+        screen.getAllByText(
+          "This comment is no longer in the PR. Your edit is kept; reopen the PR to see it.",
+        ),
+      ).toHaveLength(2),
+    );
+    expect(screen.getAllByRole("form", { name: "Edit comment" })).toHaveLength(2);
+    expect(screen.getAllByRole<HTMLTextAreaElement>("textbox", { name: "Comment" })[0]!.value).toBe(
+      "My edit",
+    );
+    const saves = screen.getAllByRole<HTMLButtonElement>("button", { name: "Save" });
+    expect(saves.every((save) => save.disabled)).toBe(true);
+    await fireEvent.click(saves[0]!.closest("form")!.querySelector("button:last-of-type") as HTMLElement);
+    await vi.waitFor(() => expect(screen.queryByRole("form", { name: "Edit comment" })).toBeNull());
   });
 });

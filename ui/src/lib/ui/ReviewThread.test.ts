@@ -286,6 +286,40 @@ it("hides a thread's action on a Read-only Repository and disables it Offline", 
   expect(button.disabled).toBe(true);
 });
 
+it("offers a Read-only submitted comment no Edit or GitHub link without the PR's address", () => {
+  const diff = {
+    editDraft: undefined,
+    editSubmitted: undefined,
+    canOpenEdit: () => false,
+    canOpenReply: () => false,
+    canOpenSubmittedEdit: () => false,
+    isOwnSubmitted: () => true,
+  } as unknown as PrFilesState;
+  render(ReviewThread, {
+    thread: thread({
+      comments: [
+        comment({
+          submission: "submitted",
+          posted: "PRRC_9",
+          author: "octocat",
+          body: "Old",
+          body_html: "<p>Old</p>",
+        }),
+      ],
+    }),
+    folded: false,
+    now: NOW,
+    ontoggle: vi.fn(),
+    onlink: vi.fn(),
+    onperson: vi.fn(),
+    diff,
+    repositoryState: { read_only: ["token" as const], connection: "online" as const },
+  });
+  expect(screen.getByText("Old")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Open on GitHub to edit" })).toBeNull();
+});
+
 it("offers a Read-only draft no Edit or GitHub link without the PR's address", () => {
   const diff = {
     editDraft: undefined,

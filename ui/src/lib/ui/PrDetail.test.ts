@@ -31,6 +31,8 @@ const core = vi.hoisted(() => ({
   pullRequest: vi.fn(),
   saveUnsentText: vi.fn(),
   postComment: vi.fn(),
+  updatePostedComment: vi.fn(),
+  updateSubmittedComment: vi.fn(),
   openPullRequest: vi.fn(),
   openOnGithub: vi.fn(),
   openLink: vi.fn(),
@@ -52,6 +54,8 @@ vi.mock("$lib/data/bindings", async () => {
       pullRequest: core.pullRequest,
       saveUnsentText: core.saveUnsentText,
       postComment: core.postComment,
+      updatePostedComment: core.updatePostedComment,
+      updateSubmittedComment: core.updateSubmittedComment,
       openPullRequest: core.openPullRequest,
       ...itemMoves(),
       openOnGithub: core.openOnGithub,
@@ -138,6 +142,198 @@ it("sends a comment to the PR in the pane", async () => {
     { repository: "python/cpython", number: 11, body: "PR comment", revision: 1 },
     expect.anything(),
   );
+});
+
+it("edits the viewer's own posted comment in the PR's Conversation", async () => {
+  const own = {
+    id: 3,
+    author: "octocat",
+    created_at: "2026-11-04T10:30:00Z",
+    body_html: "<p>Old text</p>",
+    body: "Old text",
+    hidden: null,
+    node: "IC_1",
+  };
+  await shown(
+    prViewOf(workbenchRow(11), {
+      viewer: "octocat",
+      content: { ...view.content!, comments: [own], reviews: [] },
+    }),
+    undefined,
+  );
+  core.saveUnsentText.mockResolvedValue(done);
+  core.updatePostedComment.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
+
+  await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const box = screen.getByRole("textbox", { name: "Edit comment" }) as HTMLTextAreaElement;
+  expect(box.value).toBe("Old text");
+  await fireEvent.input(box, { target: { value: "New text" } });
+  const noted = onShow!.postedEditUnsent("IC_1");
+  expect(noted?.state.kind).toBe("draft");
+  expect(onShow!.hasUnsentText).toBe(true);
+  await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await tick();
+
+  expect(core.updatePostedComment).toHaveBeenCalledExactlyOnceWith(
+    {
+      repository: "python/cpython",
+      number: 11,
+      comment: "IC_1",
+      original_body: "Old text",
+      body: "New text",
+      revision: 1,
+    },
+    expect.anything(),
+  );
+});
+
+it("edits the viewer's own submitted comment in the PR's Conversation", async () => {
+  await shown(
+    prViewOf(workbenchRow(11), {
+      viewer: "octocat",
+      content: {
+        ...view.content!,
+        comments: [],
+        reviews: [
+          {
+            id: 2,
+            author: "octocat",
+            state: "COMMENTED",
+            commit: "0123abcdef",
+            submitted_at: "2026-11-04T10:00:00Z",
+            body_html: "",
+            hidden: null,
+            threads: [
+              {
+                id: "T1",
+                path: "Lib/ast.py",
+                subject: { kind: "line", side: "RIGHT", line: 12, original: 12, start: null },
+                opening: { kind: "words", words: "Old text" },
+                opening_comment: {
+                  id: 91,
+                  author: "octocat",
+                  created_at: "2026-11-04T10:00:00Z",
+                  body: "Old text",
+                  body_html: "<p>Old text</p>",
+                  hidden: null,
+                  submission: "submitted",
+                  draft: null,
+                  posted: "PRRC_9",
+                },
+                replies: 0,
+                resolution: "open",
+                anchor: "current",
+                action: null,
+              },
+            ],
+          },
+        ],
+      },
+    }),
+    undefined,
+  );
+  onShow!.files.viewer = "octocat";
+  core.saveUnsentText.mockResolvedValue(done);
+  core.updateSubmittedComment.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
+
+  await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const form = await screen.findByRole("form", { name: "Edit comment" });
+  const box = within(form).getByRole("textbox") as HTMLTextAreaElement;
+  expect(box.value).toBe("Old text");
+  await fireEvent.input(box, { target: { value: "New text" } });
+  expect(onShow!.files.unsentSubmitted("PRRC_9")?.state.kind).toBe("draft");
+  await fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+  await tick();
+
+  expect(core.updateSubmittedComment).toHaveBeenCalledExactlyOnceWith(
+    {
+      repository: "python/cpython",
+      number: 11,
+      comment: "PRRC_9",
+      original_body: "Old text",
+      body: "New text",
+      revision: 1,
+    },
+    expect.anything(),
+  );
+
+  // A successful Save clears the submitted edit's Unsent text.
+  expect(onShow!.files.unsentSubmitted("PRRC_9")?.state.kind).toBe("empty");
+});
+
+it("opens a saved submitted edit in a Read-only Repository's Conversation", async () => {
+  const readOnly: RepositoryState = { read_only: ["token"], connection: "online" };
+  await shown(
+    prViewOf(workbenchRow(11), {
+      viewer: "octocat",
+      unsent_submitted_edits: [
+        {
+          comment: "PRRC_9",
+          saved: {
+            revision: 1,
+            state: { kind: "draft", body: "Saved edit", not_sent: false, needs_placement: false },
+          },
+        },
+      ],
+      content: {
+        ...view.content!,
+        comments: [],
+        reviews: [
+          {
+            id: 2,
+            author: "octocat",
+            state: "COMMENTED",
+            commit: "0123abcdef",
+            submitted_at: "2026-11-04T10:00:00Z",
+            body_html: "",
+            hidden: null,
+            threads: [
+              {
+                id: "T1",
+                path: "Lib/ast.py",
+                subject: { kind: "line", side: "RIGHT", line: 12, original: 12, start: null },
+                opening: { kind: "words", words: "Old text" },
+                opening_comment: {
+                  id: 91,
+                  author: "octocat",
+                  created_at: "2026-11-04T10:00:00Z",
+                  body: "Old text",
+                  body_html: "<p>Old text</p>",
+                  hidden: null,
+                  submission: "submitted",
+                  draft: null,
+                  posted: "PRRC_9",
+                },
+                replies: 0,
+                resolution: "open",
+                anchor: "current",
+                action: null,
+              },
+            ],
+          },
+        ],
+      },
+    }),
+    undefined,
+    vi.fn(),
+    vi.fn(),
+    new PanesState(),
+    { repositoryState: readOnly },
+  );
+  onShow!.files.viewer = "octocat";
+  onShow!.files.noteSubmittedUnsent("PRRC_9", {
+    revision: 1,
+    state: { kind: "draft", body: "Saved edit", not_sent: false, needs_placement: false },
+  });
+  core.saveUnsentText.mockResolvedValue(done);
+  await tick();
+
+  expect(screen.queryByRole("button", { name: "Edit" })).toBeTruthy();
+  await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const form = await screen.findByRole("form", { name: "Edit comment" });
+  const box = within(form).getByRole("textbox") as HTMLTextAreaElement;
+  expect(box.value).toBe("Saved edit");
+  expect(box.readOnly).toBe(true);
 });
 
 it("says the time since with a clock a day on", async () => {

@@ -43,7 +43,6 @@
     postedEditUnsent,
     submittedEditUnsent,
     notePostedEditUnsent,
-    noteSubmittedEditUnsent,
     diff,
     prState = "OPEN",
   }: {
@@ -64,10 +63,9 @@
     postedEditUnsent?: ((comment: string) => SavedUnsent | undefined) | undefined;
     /** The saved edit state of submitted comment `comment`, as the view holds it (#1327). */
     submittedEditUnsent?: ((comment: string) => SavedUnsent | undefined) | undefined;
-    /** Keeps the saved state a posted-edit composer handed over (#1327). */
+    /** Keeps the saved state a posted-edit composer handed over (#1327). Submitted edits ride on
+     * `diff`, whose composer hands their text to the Files tab's state (#1327). */
     notePostedEditUnsent?: ((comment: string, saved: SavedUnsent) => void) | undefined;
-    /** Keeps the saved state a submitted-edit composer handed over (#1327). */
-    noteSubmittedEditUnsent?: ((comment: string, saved: SavedUnsent) => void) | undefined;
     /** The Files tab's state, whose submitted-edit composer this Conversation shares (#1327). */
     diff?: import("$lib/state/pr-files.svelte").PrFilesState | undefined;
     prState?: "OPEN" | "CLOSED" | "MERGED";
@@ -119,9 +117,10 @@
   /** Whether `author` is the signed-in user (#1327). */
   const own = (author: string | null) =>
     viewer != null && author !== null && author.toLowerCase() === viewer.toLowerCase();
-  function openGitHubItem() {
-    if (repository === undefined || number === undefined || kind === undefined) return;
-    void openOnGitHub(repository, { kind, number });
+  /** Opens this item on GitHub; its callers render only where `repository`, `number` and `kind` are
+   * set, and pass the narrowed values (#1327). */
+  function openGitHubItem(target: string, itemKind: "issue" | "pull_request", itemNumber: number) {
+    void openOnGitHub(target, { kind: itemKind, number: itemNumber });
   }
   /** The submitted opening comment whose edit composer is open here, in a Review's thread (#1327). */
   let editingSubmitted = $state<{ comment: string; original: string }>();
@@ -129,22 +128,22 @@
   /** The open posted edit when no shown entry holds its comment, so this renders it itself: a refresh
    * that drops the comment keeps the composer, with Save refused, instead of losing it (#1327). */
   const orphanPostedEdit = $derived.by(() => {
-    if (editingPosted === undefined) return undefined;
-    const shown = entries.some(
-      (entry) => entry.kind === "comment" && entry.comment.node === editingPosted?.comment,
-    );
-    return shown ? undefined : editingPosted;
+    const edit = editingPosted;
+    if (edit === undefined) return undefined;
+    const shown = entries.some((entry) => entry.kind === "comment" && entry.comment.node === edit.comment);
+    return shown ? undefined : edit;
   });
   /** The open submitted edit here when no shown thread holds its comment, as the Files tab's orphan is
    * (#1327). */
   const orphanSubmittedEdit = $derived.by(() => {
-    if (editingSubmitted === undefined) return undefined;
+    const edit = editingSubmitted;
+    if (edit === undefined) return undefined;
     const shown = entries.some(
       (entry) =>
         entry.kind === "review" &&
-        entry.review.threads.some((thread) => thread.opening_comment?.posted === editingSubmitted?.comment),
+        entry.review.threads.some((thread) => thread.opening_comment?.posted === edit.comment),
     );
-    return shown ? undefined : editingSubmitted;
+    return shown ? undefined : edit;
   });
 
   /** A count of what only GitHub holds yet, in words: "1 earlier comment is on GitHub." */
@@ -360,8 +359,10 @@
                     }}>Edit</button
                   >
                 {/if}
-                <button type="button" class="link edit-open" onclick={() => openGitHubItem()}
-                  >Open on GitHub to edit</button
+                <button
+                  type="button"
+                  class="link edit-open"
+                  onclick={() => openGitHubItem(repository!, kind!, number!)}>Open on GitHub to edit</button
                 >
               {:else}
                 <button
@@ -438,7 +439,7 @@
               {@const opening = thread.opening_comment}
               <li class="post-actions-row">
                 {#if readOnly}
-                  {#if hasText(submittedEditUnsent?.(opening.posted ?? ""))}
+                  {#if hasText(submittedEditUnsent?.(opening.posted as string))}
                     <button
                       type="button"
                       class="link edit-open"
@@ -450,8 +451,10 @@
                       }}>Edit</button
                     >
                   {/if}
-                  <button type="button" class="link edit-open" onclick={() => openGitHubItem()}
-                    >Open on GitHub to edit</button
+                  <button
+                    type="button"
+                    class="link edit-open"
+                    onclick={() => openGitHubItem(repository!, kind!, number!)}>Open on GitHub to edit</button
                   >
                 {:else if editingSubmitted?.comment !== opening.posted}
                   <button

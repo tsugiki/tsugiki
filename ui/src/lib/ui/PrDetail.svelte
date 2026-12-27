@@ -416,8 +416,7 @@
               {repositoryState}
               postedEditUnsent={(comment) => pr.postedEditUnsent(comment)}
               notePostedEditUnsent={(comment, saved) => pr.notePostedEditUnsent(comment, saved)}
-              submittedEditUnsent={(comment) => pr.submittedEditUnsent(comment)}
-              noteSubmittedEditUnsent={(comment, saved) => pr.noteSubmittedEditUnsent(comment, saved)}
+              submittedEditUnsent={(comment) => pr.files.unsentSubmitted(comment)}
               diff={pr.files}
               prState={view.state}
               onlink={(address) => void links.openLink(address)}

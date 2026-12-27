@@ -405,6 +405,10 @@ describe("IssueViewState", () => {
     state.notePostedEditUnsent("IC_1", draft(4, "Newer local"));
     expect(state.postedEditUnsent("IC_1")).toEqual(draft(4, "Newer local"));
     expect(state.postedEditUnsent("IC_other")).toBeUndefined();
+
+    // Without the view's remote entry, the local note alone counts.
+    state.view = { ...state.view!, unsent_posted_edits: [] };
+    expect(state.hasPostedEditText).toBe(true);
     state.stop();
   });
 });

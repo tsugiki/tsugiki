@@ -148,10 +148,6 @@
     if (edit === undefined) return false;
     if (comment.posted !== undefined && comment.posted !== null && comment.posted === edit.comment)
       return true;
-    const shownAt = thread.comments.findIndex(
-      (one) => one.submission === "submitted" && one.posted === edit.comment,
-    );
-    if (shownAt !== -1) return shownAt === at;
     return edit.where?.thread === thread.id && edit.where.at === at;
   }
 
@@ -179,9 +175,9 @@
   }
 
   /** The key a submitted comment's edit rides on (#1327): GitHub's node ID of the comment, which the
-   * comment carries. */
+   * comment carries. Read only where `own` held, so `posted` is set there (#1327). */
   function submittedId(comment: DiffThread["comments"][number]) {
-    return comment.posted ?? "";
+    return comment.posted!;
   }
 </script>
 

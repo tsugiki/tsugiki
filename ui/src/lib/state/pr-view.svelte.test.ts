@@ -519,7 +519,7 @@ describe("PrViewState", () => {
     state.stop();
   });
 
-  it("holds a submitted edit's Unsent text over the read, latest revision winning", async () => {
+  it("holds a submitted edit's Unsent text on the Files tab and a posted edit's on the view", async () => {
     const state = new PrViewState("python/cpython", 11, undefined, new PanesState());
     await state.load();
 
@@ -529,20 +529,18 @@ describe("PrViewState", () => {
         state: { kind: "draft", body, not_sent: false, needs_placement: false },
       }) as const;
     expect(state.hasPostedEditText).toBe(false);
-    state.noteSubmittedEditUnsent("PRRC_1", draft(1, "Local edit"));
-    expect(state.submittedEditUnsent("PRRC_1")).toEqual(draft(1, "Local edit"));
-    state.noteSubmittedEditUnsent("PRRC_1", draft(0, "Stale"));
-    expect(state.submittedEditUnsent("PRRC_1")).toEqual(draft(1, "Local edit"));
-    expect(state.hasPostedEditText).toBe(true);
+    state.files.noteSubmittedUnsent("PRRC_1", draft(1, "Local edit"));
+    expect(state.files.unsentSubmitted("PRRC_1")).toEqual(draft(1, "Local edit"));
+    expect(state.hasUnsentText).toBe(true);
+    // The view's own map holds posted edits only; submitted ones ride on `files` (#1327).
+    expect(state.hasPostedEditText).toBe(false);
 
+    // A read carrying a posted edit's text alone also counts.
     state.view = {
       ...state.view!,
-      unsent_submitted_edits: [{ comment: "PRRC_1", saved: draft(2, "From the read") }],
+      unsent_posted_edits: [{ comment: "IC_1", saved: draft(1, "Posted edit") }],
     };
-    expect(state.submittedEditUnsent("PRRC_1")).toEqual(draft(2, "From the read"));
-    state.noteSubmittedEditUnsent("PRRC_1", draft(3, "Newer local"));
-    expect(state.submittedEditUnsent("PRRC_1")).toEqual(draft(3, "Newer local"));
-    expect(state.submittedEditUnsent("PRRC_other")).toBeUndefined();
+    expect(state.hasPostedEditText).toBe(true);
     state.stop();
   });
 });

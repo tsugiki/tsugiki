@@ -7,9 +7,12 @@ import type { RepositoryState } from "$lib/state/repository-state.svelte";
 import type { SavedUnsent } from "$lib/state/item-write";
 import type { PullRequestContent, Review, ThreadLine } from "$lib/state/pr-view.svelte";
 import type { ThreadComment_Serialize as ThreadComment } from "$lib/data/bindings";
-import { done, ok } from "$lib/testing/fixtures";
+import { openOnGitHub } from "$lib/state/browser";
+import { done, ok, refused } from "$lib/testing/fixtures";
 import Conversation from "./Conversation.svelte";
 import { stampOf } from "./time";
+
+vi.mock("$lib/state/browser", () => ({ openOnGitHub: vi.fn() }));
 
 vi.mock("$lib/state/item-write", async (importOriginal) => {
   const actual = await importOriginal<typeof import("$lib/state/item-write")>();
@@ -705,6 +708,34 @@ it("offers Edit on the viewer's own posted comment and saves the edit, and none 
   );
 });
 
+it("keeps a posted edit open when Save is refused, and ignores other keys", async () => {
+  updatePosted.mockReset();
+  updatePosted.mockResolvedValue(refused("Turned down"));
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValue(done);
+  render(Conversation, {
+    content: reviewed([], { comments: [ownComment] }),
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "issue",
+    viewer: "octocat",
+    postedEditUnsent: () => undefined,
+    notePostedEditUnsent: vi.fn(),
+  });
+  await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const box = screen.getByRole("textbox", { name: "Edit comment" }) as HTMLTextAreaElement;
+  await fireEvent.input(box, { target: { value: "New text" } });
+  await fireEvent.keyDown(box, { key: "a" });
+  expect(updatePosted).not.toHaveBeenCalled();
+  await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(updatePosted).toHaveBeenCalledOnce());
+  await waitFor(() => expect(screen.getByText("Turned down")).toBeTruthy());
+  expect(box.value).toBe("New text");
+  expect(screen.getByRole("textbox", { name: "Edit comment" })).toBeTruthy();
+});
+
 it("names a posted comment changed elsewhere and keeps its edit open", async () => {
   const { rerender } = render(Conversation, {
     content: reviewed([], { comments: [ownComment] }),
@@ -764,6 +795,8 @@ it("keeps a posted edit open above the Conversation when its comment goes away",
   expect(screen.getByText(/no longer in the Conversation/)).toBeTruthy();
   expect(screen.getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
   expect(screen.getAllByRole("button", { name: "Discard" })).toHaveLength(1);
+  await fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+  expect(screen.queryByRole("textbox", { name: "Edit comment" })).toBeNull();
 });
 
 it("opens a saved posted edit in a Read-only Repository, and links a comment with none to GitHub", async () => {
@@ -785,6 +818,11 @@ it("opens a saved posted edit in a Read-only Repository, and links a comment wit
   });
   expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
   expect(screen.getByRole("button", { name: "Open on GitHub to edit" })).toBeTruthy();
+  await fireEvent.click(screen.getByRole("button", { name: "Open on GitHub to edit" }));
+  expect(vi.mocked(openOnGitHub)).toHaveBeenCalledExactlyOnceWith("owner/project", {
+    kind: "issue",
+    number: 11,
+  });
   unmount();
 
   render(Conversation, {
@@ -824,6 +862,11 @@ it("opens a saved submitted edit in a Read-only Repository, and links a comment 
   });
   expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
   expect(screen.getByRole("button", { name: "Open on GitHub to edit" })).toBeTruthy();
+  await fireEvent.click(screen.getByRole("button", { name: "Open on GitHub to edit" }));
+  expect(vi.mocked(openOnGitHub)).toHaveBeenCalledExactlyOnceWith("owner/project", {
+    kind: "pull_request",
+    number: 11,
+  });
   unmount();
 
   files.unsentSubmitted = () => savedDraft("Saved edit");
@@ -838,7 +881,6 @@ it("opens a saved submitted edit in a Read-only Repository, and links a comment 
     repositoryState: readOnly,
     diff: files,
     submittedEditUnsent: () => savedDraft("Saved edit"),
-    noteSubmittedEditUnsent: vi.fn(),
   });
   await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   const form = await screen.findByRole("form", { name: "Edit comment" });
@@ -851,9 +893,15 @@ it("opens a saved submitted edit in a Read-only Repository, and links a comment 
 
 it("saves a posted edit on Ctrl+Enter and closes it on Escape", async () => {
   updatePosted.mockReset();
-  updatePosted.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
   saveUnsent.mockReset();
   saveUnsent.mockResolvedValue(done);
+  let settle: (value: { status: "ok"; data: string }) => void = () => {};
+  updatePosted.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        settle = resolve;
+      }),
+  );
   render(Conversation, {
     content: reviewed([], { comments: [ownComment] }),
     now: NOW,
@@ -868,9 +916,15 @@ it("saves a posted edit on Ctrl+Enter and closes it on Escape", async () => {
   await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   const box = screen.getByRole("textbox", { name: "Edit comment" }) as HTMLTextAreaElement;
   await fireEvent.input(box, { target: { value: "New text" } });
-  await fireEvent.keyDown(box, { key: "Enter", ctrlKey: true });
+  await fireEvent.keyDown(box, { key: "Enter", metaKey: true });
   await waitFor(() => expect(updatePosted).toHaveBeenCalledOnce());
-  expect(screen.queryByRole("textbox", { name: "Edit comment" })).toBeNull();
+
+  // Escape while the send is in flight is ignored; the composer stays open.
+  await fireEvent.keyDown(box, { key: "Escape" });
+  expect(box.isConnected).toBe(true);
+
+  settle(ok("2026-11-04T10:00:00Z"));
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Edit comment" })).toBeNull());
 
   await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   const reopened = screen.getByRole("textbox", { name: "Edit comment" }) as HTMLTextAreaElement;
@@ -1051,6 +1105,8 @@ it("keeps a submitted edit open above the Conversation when its thread goes away
   const orphanBox = within(orphanForm).getByRole("textbox") as HTMLTextAreaElement;
   expect(orphanBox.value).toBe("My edit");
   expect(within(orphanForm).getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
+  await fireEvent.click(within(orphanForm).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("form", { name: "Edit comment" })).toBeNull());
 });
 
 it("blocks a posted edit over GitHub's byte limit and lifts the block when it shortens", async () => {

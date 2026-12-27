@@ -552,6 +552,17 @@ it("names no stranded text before the first read", () => {
   expect(files.orphanStranded).toEqual([]);
 });
 
+it("skips a locally noted stranded text with no target in the read or a local stranding", async () => {
+  const target = { kind: "line", path: "NEWS", side: "RIGHT", line: 1, start: null, head: "abc" } as const;
+  const files = await loaded(readyFiles(1, { files: [diffFile("NEWS", 0)] }));
+  files.noteLineUnsent(target, {
+    revision: 1,
+    state: { kind: "draft", body: "Words", not_sent: false, needs_placement: true },
+  });
+
+  expect(files.stranded).toEqual([]);
+});
+
 it("places nothing when the flush finds the stranded text cleared, and flushes only its own composer", async () => {
   const target = { kind: "line", path: "NEWS", side: "RIGHT", line: 1, start: null, head: "abc" } as const;
   const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
@@ -1192,6 +1203,63 @@ it("keeps draft-edit Unsent text keyed by draft and counts it among the tab's Un
   expect(offline.unsentEdit("PRRC_1")).toBeUndefined();
   offline.noteEditUnsent("PRRC_1", draft);
   expect(offline.unsentEdit("PRRC_1")).toEqual(draft);
+});
+
+it("keeps submitted-edit Unsent text keyed by comment and counts it among the tab's Unsent text", async () => {
+  const draft = {
+    revision: 2,
+    state: { kind: "draft", body: "Edited comment", not_sent: false, needs_placement: false },
+  } as const;
+  const empty = {
+    revision: 3,
+    state: { kind: "draft", body: "", not_sent: false, needs_placement: false },
+  } as const;
+  const files = await loaded(readyFiles(0));
+  expect(files.hasUnsentText).toBe(false);
+
+  files.noteSubmittedUnsent("PRRC_9", draft);
+  expect(files.unsentSubmitted("PRRC_9")).toEqual(draft);
+  expect(files.unsentSubmitted("PRRC_10")).toBeUndefined();
+  expect(files.hasUnsentText).toBe(true);
+
+  const remote = async (
+    saved: typeof draft | { revision: number; state: { kind: "checking"; body: string } },
+  ) =>
+    (await loaded(readyFiles(0, { unsent_submitted_edits: [{ comment: "PRRC_9", saved }] }))).hasUnsentText;
+  expect(await remote(draft)).toBe(true);
+  expect(await remote({ revision: 2, state: { kind: "checking", body: "" } })).toBe(true);
+  files.noteSubmittedUnsent("PRRC_9", empty);
+  expect(files.hasUnsentText).toBe(false);
+
+  const remoteLater = await loaded(
+    readyFiles(0, { unsent_submitted_edits: [{ comment: "PRRC_9", saved: empty }] }),
+  );
+  remoteLater.noteSubmittedUnsent("PRRC_9", draft);
+  expect(remoteLater.unsentSubmitted("PRRC_9")).toEqual(empty);
+
+  const localLater = await loaded(
+    readyFiles(0, {
+      unsent_submitted_edits: [
+        {
+          comment: "PRRC_9",
+          saved: {
+            revision: 1,
+            state: { kind: "draft", body: "Older", not_sent: false, needs_placement: false },
+          },
+        },
+      ],
+    }),
+  );
+  localLater.noteSubmittedUnsent("PRRC_9", draft);
+  expect(localLater.unsentSubmitted("PRRC_9")).toEqual(draft);
+
+  const offline = await loaded(
+    readyFiles(0, { unsent_submitted_edits: [{ comment: "PRRC_9", saved: empty }] }),
+  );
+  offline.view = { state: "fetching" };
+  expect(offline.unsentSubmitted("PRRC_9")).toBeUndefined();
+  offline.noteSubmittedUnsent("PRRC_9", draft);
+  expect(offline.unsentSubmitted("PRRC_9")).toEqual(draft);
 });
 
 it("normalizes draft Markdown as the shared cases say", () => {

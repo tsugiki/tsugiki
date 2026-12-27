@@ -6,7 +6,7 @@ import type { PrFilesState } from "$lib/state/pr-files.svelte";
 import type { RepositoryState } from "$lib/state/repository-state.svelte";
 import type { SavedUnsent } from "$lib/state/item-write";
 import type { PullRequestContent, Review, ThreadLine } from "$lib/state/pr-view.svelte";
-import type { ThreadComment_Serialize as ThreadComment } from "$lib/data/bindings";
+type ThreadComment = NonNullable<ThreadLine["opening_comment"]>;
 import { openOnGitHub } from "$lib/state/browser";
 import { done, ok, refused } from "$lib/testing/fixtures";
 import Conversation from "./Conversation.svelte";
@@ -811,7 +811,7 @@ it("opens a saved posted edit in a Read-only Repository, and links a comment wit
     repositoryState: readOnly,
     notePostedEditUnsent: vi.fn(),
   };
-  const { rerender, unmount } = render(Conversation, {
+  const { unmount } = render(Conversation, {
     ...base,
     content: reviewed([], { comments: [ownComment] }),
     postedEditUnsent: () => undefined,
@@ -840,7 +840,7 @@ it("opens a saved posted edit in a Read-only Repository, and links a comment wit
 
 it("opens a saved submitted edit in a Read-only Repository, and links a comment with none to GitHub", async () => {
   const readOnly: RepositoryState = { read_only: ["token"], connection: "online" };
-  const shown = (saved: SavedUnsent | undefined) =>
+  const shown = () =>
     reviewed([
       review({
         author: "octocat",
@@ -849,7 +849,7 @@ it("opens a saved submitted edit in a Read-only Repository, and links a comment 
     ]);
   const files = fakeFiles(openingComment());
   const { unmount } = render(Conversation, {
-    content: shown(undefined),
+    content: shown(),
     now: NOW,
     onlink: vi.fn(),
     repository: "owner/project",
@@ -871,7 +871,7 @@ it("opens a saved submitted edit in a Read-only Repository, and links a comment 
 
   files.unsentSubmitted = () => savedDraft("Saved edit");
   render(Conversation, {
-    content: shown(undefined),
+    content: shown(),
     now: NOW,
     onlink: vi.fn(),
     repository: "owner/project",

@@ -9,6 +9,7 @@ import {
   type SavedPostedUnsent,
   type SavedUnsent,
 } from "$lib/data/bindings";
+import { SvelteMap } from "svelte/reactivity";
 import { hasText } from "./unsent-text";
 import { ask, problemIn } from "./answer";
 import { hud, type ItemKind } from "./hud.svelte";
@@ -120,7 +121,7 @@ export class DetailState<
 
   /** The posted-comment edit the composer of `comment` last handed over, kept until a read brings it
    * back (#1327). One entry per edited comment. */
-  #postedEdits = $state.raw(new Map<string, SavedPostedUnsent>());
+  #postedEdits = new SvelteMap<string, SavedPostedUnsent>();
   // Submitted edits ride on the Files tab's state (#1327): its composers hand text to
   // `PrFilesState.noteSubmittedUnsent`, so this class holds no submitted-edit map of its own.
 
@@ -144,9 +145,7 @@ export class DetailState<
   notePostedEditUnsent(comment: string, saved: SavedUnsent) {
     const held = this.#postedEdits.get(comment);
     if (held !== undefined && saved.revision < held.saved.revision) return;
-    const next = new Map(this.#postedEdits);
-    next.set(comment, { comment, saved });
-    this.#postedEdits = next;
+    this.#postedEdits.set(comment, { comment, saved });
   }
 
   /** Whether a posted comment edit of this item holds Unsent text (#1327). */

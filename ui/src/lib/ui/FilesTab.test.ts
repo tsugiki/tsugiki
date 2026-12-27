@@ -6117,8 +6117,6 @@ describe("editing a submitted comment", () => {
   const editButtonIn = (box: HTMLElement) =>
     within(box).queryByRole<HTMLButtonElement>("button", { name: "Edit" });
   const box = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
-  const show = (number: number, answer: PrFiles, repositoryState?: RepositoryState) =>
-    shown(answer, undefined, undefined, undefined, repositoryState, number);
 
   it("opens the composer at the viewer's own submitted comment with its text and saves the edit", async () => {
     const update = vi.mocked(updateSubmittedComment);

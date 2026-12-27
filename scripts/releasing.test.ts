@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { notesFor } from "./release-notes.ts";
 import {
@@ -13,6 +13,8 @@ import {
   milestoneBase,
   milestoneBaseFor,
   milestoneBranch,
+  milestoneBranchExists,
+  openMilestones,
   prepareRefusal,
   releaseBranch,
   releaseVersion,
@@ -21,6 +23,17 @@ import {
   withReleasedWip,
   withVersion,
 } from "./releasing.ts";
+import { attempt, gh } from "./run.ts";
+
+vi.mock("./run.ts", () => ({
+  gh: vi.fn(),
+  attempt: vi.fn(),
+}));
+
+beforeEach(() => {
+  vi.mocked(gh).mockReset();
+  vi.mocked(attempt).mockReset();
+});
 
 const CARGO_TOML = `[workspace]
 members = ["crates/core"]
@@ -311,5 +324,48 @@ describe("mainCi", () => {
     ["not json", "missing"],
   ] as const)("reads %s as %s", (listed, expected) => {
     expect(mainCi(listed)).toBe(expected);
+  });
+});
+
+describe("openMilestones", () => {
+  it("asks GraphQL for open milestones and their open-issue counts", () => {
+    vi.mocked(gh).mockReturnValue(
+      JSON.stringify({
+        data: {
+          repository: {
+            milestones: {
+              nodes: [
+                { title: "0.3.13", issues: { totalCount: 8 } },
+                { title: "security", issues: { totalCount: 0 } },
+              ],
+            },
+          },
+        },
+      }),
+    );
+    expect(openMilestones()).toEqual([
+      { title: "0.3.13", open: true, openIssues: 8 },
+      { title: "security", open: true, openIssues: 0 },
+    ]);
+    const call = vi.mocked(gh).mock.calls[0];
+    expect(call?.slice(0, 2)).toEqual(["api", "graphql"]);
+    // Issues only, as `just next` reads them: REST's open_issues would count open PRs too.
+    expect(call?.at(-1)).toContain("issues(states: OPEN) { totalCount }");
+  });
+});
+
+describe("milestoneBranchExists", () => {
+  it("is true when the branch ref is on GitHub, and false when it is not", () => {
+    vi.mocked(attempt).mockReturnValue("abc123\trefs/heads/milestone/0.3.13");
+    expect(milestoneBranchExists("0.3.13")).toBe(true);
+    expect(attempt).toHaveBeenCalledExactlyOnceWith(
+      "git",
+      "ls-remote",
+      "--exit-code",
+      "origin",
+      "refs/heads/milestone/0.3.13",
+    );
+    vi.mocked(attempt).mockReturnValue(undefined);
+    expect(milestoneBranchExists("0.3.13")).toBe(false);
   });
 });

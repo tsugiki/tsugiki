@@ -130,7 +130,7 @@
   }
 
   /** Whether the comment at `at` shows the draft edit composer: the draft's own comment, or its last place
-   * after a refresh drops the draft from Pending (#417). */
+   * after a refresh drops the draft from Pending (#417), unless another comment shifted into that place. */
   function editingComment(comment: DiffThread["comments"][number], at: number) {
     const edit = diff?.editDraft;
     if (edit === undefined) return false;
@@ -138,6 +138,7 @@
       (one) => one.submission === "pending" && one.draft === edit.draft,
     );
     if (draftAt !== -1) return draftAt === at;
+    if (comment.submission === "pending" && comment.draft !== null) return false;
     return edit.where?.thread === thread.id && edit.where.at === at;
   }
 

@@ -1,8 +1,6 @@
 // The decisions behind `just worktree`, `just worktree-remove` and `just merged`, kept apart from the git,
 // GitHub and npm calls in worktree.ts and merged.ts so that tests can reach them.
 
-import { milestoneBase } from "./releasing.ts";
-
 /** Words a branch name leaves out of a ticket's title, as our branches do. */
 const FILLER = new Set(
   (
@@ -136,22 +134,6 @@ export function addRefusal(
     return `${folder} is there already. Remove it with \`just worktree-remove\`, or work in it.`;
   }
   return undefined;
-}
-
-/**
- * The branch a new ticket worktree starts from: the milestone branch for the release being built when it
- * exists, else `main`, which a hotfix starts from. `version` is that release, `milestoneExists` whether its
- * branch is on GitHub, and `main` asks for `main` whatever either says.
- */
-export function worktreeBase(version: string | undefined, milestoneExists: boolean, main: boolean): string {
-  return milestoneBase(version, milestoneExists, main);
-}
-
-/**
- * The branch `just worktree` fetches before it branches: the base itself, which git then takes as the start.
- */
-export function fetchMilestoneBase(base: string): string {
-  return base;
 }
 
 /**

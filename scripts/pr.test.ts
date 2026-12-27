@@ -56,10 +56,11 @@ describe("shipTarget", () => {
     ).toEqual({ base: "milestone/0.3.13", gates: "check" });
   });
 
-  it("targets main from a milestone branch and runs the heavy gates: its PR is a checkpoint", () => {
-    expect(
-      shipTarget(target({ branch: "milestone/0.3.13", base: "milestone/0.3.13", release: false })),
-    ).toEqual({ base: "main", gates: "check" });
+  it("runs the heavy gates from a milestone branch, whose base milestoneBaseFor already sent to main", () => {
+    expect(shipTarget(target({ branch: "milestone/0.3.13", base: "main", release: false }))).toEqual({
+      base: "main",
+      gates: "check",
+    });
   });
 
   it("targets main from a release branch, with the gates it was given", () => {

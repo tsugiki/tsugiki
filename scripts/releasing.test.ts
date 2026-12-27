@@ -148,8 +148,8 @@ describe("milestoneBase", () => {
     expect(milestoneBase("0.3.13", true, false, "release/0.3.13")).toBe("main");
   });
 
-  it("targets the branch itself on a milestone or release branch", () => {
-    expect(milestoneBase("0.3.13", true, false, "milestone/0.3.13")).toBe("milestone/0.3.13");
+  it("targets main from a milestone branch: its PR is the checkpoint that merges it there", () => {
+    expect(milestoneBase("0.3.13", true, false, "milestone/0.3.13")).toBe("main");
     expect(milestoneBase("0.3.13", true, false, "release/0.3.13")).toBe("main");
   });
 });
@@ -167,7 +167,7 @@ describe("milestoneBaseFor", () => {
     expect(milestoneBaseFor(fetch, exists, "1339-x", true)).toBe("main");
   });
 
-  it("never asks GitHub from a release branch, and ships a milestone branch to itself", () => {
+  it("never asks GitHub from a milestone or release branch, and targets main from either", () => {
     const neverFetch = (): MilestoneSummary[] => {
       throw new Error("asked GitHub");
     };
@@ -175,7 +175,7 @@ describe("milestoneBaseFor", () => {
       throw new Error("asked git");
     };
     expect(milestoneBaseFor(neverFetch, neverExists, "release/0.3.13", false)).toBe("main");
-    expect(milestoneBaseFor(fetch, exists, "milestone/0.3.13", false)).toBe("milestone/0.3.13");
+    expect(milestoneBaseFor(neverFetch, neverExists, "milestone/0.3.13", false)).toBe("main");
   });
 });
 

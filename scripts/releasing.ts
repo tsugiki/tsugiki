@@ -118,7 +118,7 @@ export function currentMilestoneVersion(milestones: readonly MilestoneSummary[])
 /**
  * The branch a ticket starts from and its PR targets: the milestone branch for the release being built when
  * it exists, else `main`, which a hotfix targets. `main` when asked for it, from a release branch, which
- * always targets `main`; the branch itself from a milestone branch, which is its own integration branch.
+ * always targets `main`; `main` from a milestone branch, whose PR is the checkpoint that merges it there.
  */
 export function milestoneBase(
   version: string | undefined,
@@ -126,19 +126,20 @@ export function milestoneBase(
   main: boolean,
   branch = "",
 ): string {
-  if (isMilestoneBranch(branch)) {
-    return branch;
+  if (isMilestoneBranch(branch) || isReleaseBranch(branch)) {
+    return "main";
   }
-  if (main || isReleaseBranch(branch) || version === undefined || !milestoneExists) {
+  if (main || version === undefined || !milestoneExists) {
     return "main";
   }
   return milestoneBranch(version);
 }
 
 /**
- * The base a ticket branch starts from and ships to, for the branch it runs on: the milestone branch for the
- * release being built when it exists on GitHub, else `main`. `fetch` and `exists` ask GitHub and git;
- * tests pass their own. A release branch, or `--main`, never asks: both target `main`.
+ * The branch a ticket branch starts from and ships to, for the branch it runs on: the milestone branch for
+ * the release being built when it exists on GitHub, else `main`. From a milestone branch it is `main`, from
+ * a release branch `main`, and `--main` asks for `main`; none of those ask GitHub. `fetch` and `exists` ask
+ * GitHub and git; tests pass their own.
  */
 export function milestoneBaseFor(
   fetch: () => readonly MilestoneSummary[],
@@ -146,23 +147,42 @@ export function milestoneBaseFor(
   branch: string,
   askMain: boolean,
 ): string {
-  if (askMain || isReleaseBranch(branch)) {
+  if (askMain || isMilestoneBranch(branch) || isReleaseBranch(branch)) {
     return "main";
   }
   const version = currentMilestoneVersion(fetch());
   return milestoneBase(version, version !== undefined && exists(version), askMain, branch);
 }
 
-/** The open milestones GitHub answered, as `milestoneBaseFor` reads them. */
+/**
+ * The open milestones GitHub answered, as `milestoneBaseFor` reads them. The count is open issues only,
+ * as `just next` reads it: GitHub's REST `open_issues` counts open pull requests too, and a milestone
+ * holding none but PRs is not the release being built.
+ */
 export function openMilestones(): MilestoneSummary[] {
-  const milestones = JSON.parse(gh("api", "repos/{owner}/{repo}/milestones?state=open&per_page=100")) as {
-    title: string;
-    open_issues: number;
-  }[];
-  return milestones.map((milestone) => ({
+  const query = `query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    milestones(first: 100, states: OPEN) {
+      nodes {
+        title
+        issues(states: OPEN) { totalCount }
+      }
+    }
+  }
+}`;
+  const reply = JSON.parse(
+    gh("api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-f", `query=${query}`),
+  ) as {
+    data: {
+      repository: {
+        milestones: { nodes: { title: string; issues: { totalCount: number } }[] };
+      };
+    };
+  };
+  return reply.data.repository.milestones.nodes.map((milestone) => ({
     title: milestone.title,
     open: true,
-    openIssues: milestone.open_issues,
+    openIssues: milestone.issues.totalCount,
   }));
 }
 

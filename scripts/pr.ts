@@ -41,7 +41,7 @@ export function shipArgs(args: string[]): ShipArgs | undefined {
   };
 }
 
-/** What `just ship` pushes to and which gates it runs first, for the branch it runs on. */
+/** The base `just ship` opens the PR against, and which gates it runs first, for the branch it runs on. */
 export interface ShipTarget {
   base: string;
   gates: ShipGates;
@@ -59,15 +59,14 @@ export interface ShipInput {
 }
 
 /**
- * Where `input.branch`'s PR goes and which gates run before the push: a milestone branch targets `main` and
- * runs the heavy gates, since its PR is a checkpoint; a ticket branch targets its base — the milestone
- * branch, or `main` for a hotfix — and runs the heavy gates only when `--check` named them.
+ * Which gates run before the push from `input.branch`: the heavy gates on a milestone branch, whose PR to
+ * `main` is a checkpoint, or when `--check` named them; `quick` otherwise. Where the PR goes is its base,
+ * which `milestoneBaseFor` decides — this function reads only the gates.
  */
 export function shipTarget(input: ShipInput): ShipTarget {
-  const milestone = isMilestoneBranch(input.branch);
   return {
-    base: milestone ? "main" : input.base,
-    gates: input.check === true || milestone ? "check" : "quick",
+    base: input.base,
+    gates: input.check === true || isMilestoneBranch(input.branch) ? "check" : "quick",
   };
 }
 

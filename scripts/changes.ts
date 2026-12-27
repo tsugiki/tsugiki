@@ -23,7 +23,7 @@
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 
 import { isMilestoneBranch } from "./releasing.ts";
-import { git, stop } from "./run.ts";
+import { attempt, git, stop } from "./run.ts";
 import {
   cargoDiffArgs,
   changedJobs,
@@ -71,20 +71,24 @@ function prJobs(lastTested: string, record: string): { jobs: Job[]; heavy: boole
   const needed = narrowed(whole.jobs, since.jobs);
   // A ticket PR against a milestone branch runs only the per-ticket gates; a PR to main — a hotfix, the
   // milestone's own checkpoint, a release — runs the heavy ones too. CI names the base branch in
-  // `GITHUB_BASE_REF`; off CI, the milestone branch that contains the base commit.
+  // `GITHUB_BASE_REF`; off CI, the milestone branch that contains the base commit. A base no remote branch
+  // contains — a local-only milestone commit — counts as a PR to main: heavy, never a thrown run.
   const envBase = process.env["GITHUB_BASE_REF"];
+  const contained = attempt("git", "branch", "-r", "--contains", base);
   const baseBranch =
     envBase !== undefined && envBase !== ""
       ? envBase
-      : git("branch", "-r", "--contains", base)
-          .split(/\r?\n/)
-          .map((line) =>
-            line
-              .trim()
-              .replace(/^\*\s*/, "")
-              .replace(/^origin\//, ""),
-          )
-          .find((name) => isMilestoneBranch(name));
+      : contained === undefined
+        ? undefined
+        : contained
+            .split(/\r?\n/)
+            .map((line) =>
+              line
+                .trim()
+                .replace(/^\*\s*/, "")
+                .replace(/^origin\//, ""),
+            )
+            .find((name) => isMilestoneBranch(name));
   const heavy = baseBranch === undefined || !isMilestoneBranch(baseBranch);
   return { jobs: heavy ? needed : perTicketJobs(needed), heavy };
 }

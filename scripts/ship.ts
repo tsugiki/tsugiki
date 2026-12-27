@@ -32,9 +32,14 @@ if (release) {
   if (why !== undefined) stop(why);
 }
 // The release being built, from GitHub's milestones: its branch, when it exists, is where a ticket's PR
-// goes. A release branch always targets main, and `--main` asks for it, so neither asks GitHub.
-const base = milestoneBaseFor(openMilestones, milestoneBranchExists, branch, main || release);
-const { gates } = shipTarget({ branch, base, release, check: asked === "check" });
+// goes. A milestone branch targets main, its checkpoint PR; a release branch always targets main, and
+// `--main` asks for it, so neither asks GitHub.
+const { base, gates } = shipTarget({
+  branch,
+  base: milestoneBaseFor(openMilestones, milestoneBranchExists, branch, main || release),
+  release,
+  check: asked === "check",
+});
 const result = loggedCommand(`ship-${gates}`, "just", [gates], { stdin: "ignore" });
 const logPath = result.log;
 const minutes = (Number(result.seconds) / 60).toFixed(1);

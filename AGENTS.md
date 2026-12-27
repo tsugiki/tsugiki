@@ -43,9 +43,10 @@ While you work, run single test files with `just vitest-file <file>`, their path
 tests of each crate the change touches with `just test-crate <crate>`, `just typecheck` and `just doc-width`.
 Then run `/code-review`, fix what it finds, and push with `just ship`, which runs the gates for where the PR
 goes, pushes and opens the PR. Push each later commit and each merge of the branch it targets with
-`just ship` too. Leave `just check` and `just coverage` to CI: it runs the gates `just check` runs, on the
-same scope, and macOS as well, and you wait for its result before the merge. If CI fails, fix the gate that
-failed, rerun only that gate, and push again.
+`just ship` too. Leave `just check` and `just coverage` to CI: on a ticket PR it runs the per-ticket gates,
+on a PR to `main` and on pushes to `main` and the milestone branch the heavy ones too, and macOS as well,
+and you wait for its result before the merge. If CI fails, fix the gate that failed, rerun only that gate,
+and push again.
 
 Before a push, read the diff for what only macOS's CI catches: a `C:/` path isn't absolute there, and a
 closure behind `cfg!(windows)` leaves a line macOS's coverage never runs. Once a branch is pushed, fix it with

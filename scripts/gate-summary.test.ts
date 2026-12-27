@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   branchJobs,
+  branchJobsFrom,
   executeGatePlan,
   formatGateRunSummary,
   gateFailureExcerpt,
@@ -32,30 +33,39 @@ describe("branchJobs", () => {
     ).toEqual(["rust", "dependencies", "ui"]);
   });
 
-  it("diffs a ticket branch from its milestone branch when one exists, else from main", () => {
+  it("diffs a ticket branch from the milestone branch of the release being built when one exists", () => {
     const seen: string[][] = [];
     const gitWithMilestone = (...args: string[]) => {
       seen.push(args);
       if (args[0] === "branch" && args[1] === "--show-current") return "1339-build-milestone-own";
-      if (args[0] === "branch") return "  origin/milestone/0.3.13\n  origin/milestone/0.3.14\n";
       if (args[0] === "diff") return "crates/core/src/lib.rs\n";
       return "";
     };
-    expect(branchJobs(gitWithMilestone, () => [])).toEqual(["rust", "dependencies"]);
+    // The earliest open milestone with open tickets, as `just ship` picks it — not the latest remote
+    // milestone branch, which a stale `milestone/0.3.14` would otherwise win.
+    const fetch = () => [
+      { title: "0.3.14", open: true, openIssues: 3 },
+      { title: "0.3.13", open: true, openIssues: 8 },
+    ];
+    const exists = (version: string): boolean => version === "0.3.13" || version === "0.3.14";
+    expect(branchJobsFrom(fetch, exists, gitWithMilestone, () => [])).toEqual(["rust", "dependencies"]);
     expect(seen).toContainEqual([
       "diff",
       "--no-renames",
       "--name-only",
       "--merge-base",
-      "origin/milestone/0.3.14",
+      "origin/milestone/0.3.13",
     ]);
-    // A ticket branch with no milestone branch on GitHub diffs from main, as before.
-    const noMilestone = (...args: string[]) => {
-      if (args[0] === "branch" && args[1] === "--show-current") return "1339-build-milestone-own";
-      if (args[0] === "diff") return "crates/core/src/lib.rs\n";
-      return "";
-    };
-    expect(branchJobs(noMilestone, () => [])).toEqual(["rust", "dependencies"]);
+    // No milestone branch on GitHub: it diffs from main, as before.
+    expect(
+      branchJobsFrom(
+        fetch,
+        () => false,
+        gitWithMilestone,
+        () => [],
+      ),
+    ).toEqual(["rust", "dependencies"]);
+    expect(seen).toContainEqual(["diff", "--no-renames", "--name-only", "--merge-base", "origin/main"]);
   });
 
   it("runs every job on a milestone branch, whatever it changes", () => {

@@ -19,7 +19,6 @@ import { milestoneBaseFor, milestoneBranchExists, openMilestones } from "./relea
 import { attempt, messageOf, run, stop } from "./run.ts";
 import {
   addRefusal,
-  fetchMilestoneBase,
   pullRefusal,
   ticketBranch,
   ticketNumber,
@@ -102,7 +101,7 @@ function add(ticket: number, slug: string, askMain: boolean): void {
   }
 
   const base = milestoneBase(askMain);
-  run("git fetch failed.", "git", "-C", main, "fetch", "-q", "origin", fetchMilestoneBase(base));
+  run("git fetch failed.", "git", "-C", main, "fetch", "-q", "origin", base);
   run(
     `git couldn't make the worktree ${folder}.`,
     "git",

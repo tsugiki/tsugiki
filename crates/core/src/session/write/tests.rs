@@ -1285,10 +1285,8 @@ fn the_direct_submit_recorder_refuses_a_pending_review_and_a_refused_write() {
     let folder = crate::testing::temp_path("record-fixture-direct-submit-refused");
     std::fs::create_dir_all(&folder).unwrap();
 
-    let (with_pending, _) = Scripted::new(vec![pull_request_answer(
-        fixture_pr_pending(),
-        RATE_LIMIT,
-    )]);
+    let (with_pending, _) =
+        Scripted::new(vec![pull_request_answer(fixture_pr_pending(), RATE_LIMIT)]);
     let problem = record_fixture_direct_submit(
         &github(with_pending),
         &folder.join("pending.db"),

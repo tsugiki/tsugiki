@@ -518,4 +518,31 @@ describe("PrViewState", () => {
     expect(cancel).toHaveBeenCalledOnce();
     state.stop();
   });
+
+  it("holds a submitted edit's Unsent text over the read, latest revision winning", async () => {
+    const state = new PrViewState("python/cpython", 11, undefined, new PanesState());
+    await state.load();
+
+    const draft = (revision: number, body: string) =>
+      ({
+        revision,
+        state: { kind: "draft", body, not_sent: false, needs_placement: false },
+      }) as const;
+    expect(state.hasPostedEditText).toBe(false);
+    state.noteSubmittedEditUnsent("PRRC_1", draft(1, "Local edit"));
+    expect(state.submittedEditUnsent("PRRC_1")).toEqual(draft(1, "Local edit"));
+    state.noteSubmittedEditUnsent("PRRC_1", draft(0, "Stale"));
+    expect(state.submittedEditUnsent("PRRC_1")).toEqual(draft(1, "Local edit"));
+    expect(state.hasPostedEditText).toBe(true);
+
+    state.view = {
+      ...state.view!,
+      unsent_submitted_edits: [{ comment: "PRRC_1", saved: draft(2, "From the read") }],
+    };
+    expect(state.submittedEditUnsent("PRRC_1")).toEqual(draft(2, "From the read"));
+    state.noteSubmittedEditUnsent("PRRC_1", draft(3, "Newer local"));
+    expect(state.submittedEditUnsent("PRRC_1")).toEqual(draft(3, "Newer local"));
+    expect(state.submittedEditUnsent("PRRC_other")).toBeUndefined();
+    state.stop();
+  });
 });

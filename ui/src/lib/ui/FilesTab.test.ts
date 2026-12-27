@@ -6304,4 +6304,35 @@ describe("editing a submitted comment", () => {
     expect(screen.getByText("Read-only: your token can't write to python/cpython")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
   });
+
+  it("keeps its orphan composer when every shown thread goes away", async () => {
+    const number = nextNumber();
+    const { files } = await shownView(
+      ready(rows.length, { threads: [submittedAt("T1", "PRRC_9")] }),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      number,
+    );
+    files.viewer = "octocat";
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    const here = submittedBox();
+    await fireEvent.click(editButtonIn(here)!);
+    await fireEvent.input(box(), { target: { value: "My edit" } });
+
+    core.pullRequestFiles.mockResolvedValue(ok(ready(rows.length, { threads: [] })));
+    await files.ask();
+    await vi.waitFor(() =>
+      expect(
+        screen.getByText("This comment is no longer in the PR. Your edit is kept; reopen the PR to see it."),
+      ).toBeTruthy(),
+    );
+    expect(screen.getByRole("form", { name: "Edit comment" })).toBeTruthy();
+    expect(box().value).toBe("My edit");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
+  });
 });

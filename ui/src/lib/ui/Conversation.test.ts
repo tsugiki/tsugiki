@@ -800,6 +800,85 @@ it("opens a saved posted edit in a Read-only Repository, and links a comment wit
   expect(screen.getByRole("button", { name: "Discard" })).toBeTruthy();
 });
 
+it("opens a saved submitted edit in a Read-only Repository, and links a comment with none to GitHub", async () => {
+  const readOnly: RepositoryState = { read_only: ["token"], connection: "online" };
+  const shown = (saved: SavedUnsent | undefined) =>
+    reviewed([
+      review({
+        author: "octocat",
+        threads: [thread({ opening_comment: openingComment() })],
+      }),
+    ]);
+  const files = fakeFiles(openingComment());
+  const { unmount } = render(Conversation, {
+    content: shown(undefined),
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "pull_request",
+    viewer: "octocat",
+    repositoryState: readOnly,
+    diff: files,
+    submittedEditUnsent: () => undefined,
+  });
+  expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Open on GitHub to edit" })).toBeTruthy();
+  unmount();
+
+  files.unsentSubmitted = () => savedDraft("Saved edit");
+  render(Conversation, {
+    content: shown(undefined),
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "pull_request",
+    viewer: "octocat",
+    repositoryState: readOnly,
+    diff: files,
+    submittedEditUnsent: () => savedDraft("Saved edit"),
+    noteSubmittedEditUnsent: vi.fn(),
+  });
+  await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const form = await screen.findByRole("form", { name: "Edit comment" });
+  const box = within(form).getByRole("textbox") as HTMLTextAreaElement;
+  expect(box.value).toBe("Saved edit");
+  expect(box.readOnly).toBe(true);
+  expect(within(form).getByRole("button", { name: "Copy and open on GitHub" })).toBeTruthy();
+  expect(within(form).getByRole("button", { name: "Discard" })).toBeTruthy();
+});
+
+it("saves a posted edit on Ctrl+Enter and closes it on Escape", async () => {
+  updatePosted.mockReset();
+  updatePosted.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValue(done);
+  render(Conversation, {
+    content: reviewed([], { comments: [ownComment] }),
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "issue",
+    viewer: "octocat",
+    postedEditUnsent: () => undefined,
+    notePostedEditUnsent: vi.fn(),
+  });
+  await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const box = screen.getByRole("textbox", { name: "Edit comment" }) as HTMLTextAreaElement;
+  await fireEvent.input(box, { target: { value: "New text" } });
+  await fireEvent.keyDown(box, { key: "Enter", ctrlKey: true });
+  await waitFor(() => expect(updatePosted).toHaveBeenCalledOnce());
+  expect(screen.queryByRole("textbox", { name: "Edit comment" })).toBeNull();
+
+  await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const reopened = screen.getByRole("textbox", { name: "Edit comment" }) as HTMLTextAreaElement;
+  await fireEvent.input(reopened, { target: { value: " typed again" } });
+  await fireEvent.keyDown(reopened, { key: "Escape" });
+  expect(screen.queryByRole("textbox", { name: "Edit comment" })).toBeNull();
+});
+
 it("keeps a posted edit editable offline, saving its Unsent text with Save disabled", async () => {
   saveUnsent.mockReset();
   saveUnsent.mockResolvedValue(done);

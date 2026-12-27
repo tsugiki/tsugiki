@@ -1071,8 +1071,7 @@ it("closes the Files tab's submitted edit when the Conversation's save succeeds"
     diff: files,
   });
 
-  await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-  expect(files.openSubmittedEdit).toHaveBeenCalledWith("PRRC_9", "Old text", false);
+  // The preset open edit renders on mount; no Edit button shows for it.
   const form = await screen.findByRole("form", { name: "Edit comment" });
   const box = within(form).getByRole("textbox") as HTMLTextAreaElement;
   await fireEvent.input(box, { target: { value: "New text" } });
@@ -1100,6 +1099,70 @@ it("shows no Edit on a submitted comment by another author in the Conversation",
     diff: fakeFiles(openingComment({ author: "some-reviewer" })),
   });
   expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+});
+
+it("keeps one edit composer open at a time between posted and submitted edits", async () => {
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValue(done);
+  const files = fakeFiles(openingComment());
+  const content = reviewed(
+    [
+      review({
+        author: "octocat",
+        threads: [thread({ opening_comment: openingComment() })],
+      }),
+    ],
+    { comments: [ownComment] },
+  );
+  render(Conversation, {
+    content,
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "pull_request",
+    viewer: "octocat",
+    postedEditUnsent: () => undefined,
+    notePostedEditUnsent: vi.fn(),
+    diff: files,
+  });
+
+  const editButtons = () => screen.getAllByRole("button", { name: "Edit" });
+  await fireEvent.click(editButtons()[0]!);
+  await screen.findByRole("textbox", { name: "Edit comment" });
+  // Opening the submitted edit closes the posted one.
+  await fireEvent.click(editButtons()[0]!);
+  await screen.findByRole("form", { name: "Edit comment" });
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Edit comment" })).toBeNull());
+  // Opening the posted edit closes the submitted one here and on the Files tab.
+  await vi.waitFor(() => expect(editButtons()).toHaveLength(1));
+  await fireEvent.click(editButtons()[0]!);
+  await screen.findByRole("textbox", { name: "Edit comment" });
+  expect(files.closeSubmittedEdit).toHaveBeenCalled();
+});
+
+it("picks up the Files tab's open submitted edit when the Conversation mounts", async () => {
+  const files = fakeFiles(openingComment());
+  files.editSubmitted = { comment: "PRRC_9", original: "Old text" };
+  const content = reviewed([
+    review({
+      author: "octocat",
+      threads: [thread({ opening_comment: openingComment() })],
+    }),
+  ]);
+  render(Conversation, {
+    content,
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "pull_request",
+    viewer: "octocat",
+    diff: files,
+  });
+  const form = await screen.findByRole("form", { name: "Edit comment" });
+  const box = within(form).getByRole("textbox") as HTMLTextAreaElement;
+  expect(box.value).toBe("Old text");
 });
 
 it("keeps a submitted edit open above the Conversation when its thread goes away", async () => {

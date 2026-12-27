@@ -92,13 +92,15 @@
       : target.kind === "edit"
         ? diff.unsentEdit(target.draft)
         : target.kind === "submitted_edit"
-          ? diff.unsentSubmitted(target.comment)
+          ? (diff.submittedEditUnsent?.(target.comment) ?? diff.unsentSubmitted(target.comment))
           : diff.unsentFor(target);
   const keep = (state: SavedUnsent) => {
     if (target.kind === "reply") diff.noteReplyUnsent(target.thread, state);
     else if (target.kind === "edit") diff.noteEditUnsent(target.draft, state);
-    else if (target.kind === "submitted_edit") diff.noteSubmittedUnsent(target.comment, state);
-    else diff.noteLineUnsent(target, state);
+    else if (target.kind === "submitted_edit") {
+      diff.noteSubmittedUnsent(target.comment, state);
+      diff.noteSubmittedEditUnsent?.(target.comment, state);
+    } else diff.noteLineUnsent(target, state);
   };
   const draft = new UnsentDraft(id, key, untrack(saved), keep, original);
   const view = $derived(composerView(draft, repositoryState, diff.repository));

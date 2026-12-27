@@ -241,7 +241,7 @@ it("edits the viewer's own submitted comment in the PR's Conversation", async ()
   const box = within(form).getByRole("textbox") as HTMLTextAreaElement;
   expect(box.value).toBe("Old text");
   await fireEvent.input(box, { target: { value: "New text" } });
-  expect(onShow!.files.unsentSubmitted("PRRC_9")?.state.kind).toBe("draft");
+  expect(onShow!.submittedEditUnsent("PRRC_9")?.state.kind).toBe("draft");
   await fireEvent.click(within(form).getByRole("button", { name: "Save" }));
   await tick();
 
@@ -258,7 +258,7 @@ it("edits the viewer's own submitted comment in the PR's Conversation", async ()
   );
 
   // A successful Save clears the submitted edit's Unsent text.
-  expect(onShow!.files.unsentSubmitted("PRRC_9")?.state.kind).toBe("empty");
+  expect(onShow!.submittedEditUnsent("PRRC_9")?.state.kind).toBe("empty");
 });
 
 it("opens a saved submitted edit in a Read-only Repository's Conversation", async () => {
@@ -321,10 +321,6 @@ it("opens a saved submitted edit in a Read-only Repository's Conversation", asyn
     { repositoryState: readOnly },
   );
   onShow!.files.viewer = "octocat";
-  onShow!.files.noteSubmittedUnsent("PRRC_9", {
-    revision: 1,
-    state: { kind: "draft", body: "Saved edit", not_sent: false, needs_placement: false },
-  });
   core.saveUnsentText.mockResolvedValue(done);
   await tick();
 

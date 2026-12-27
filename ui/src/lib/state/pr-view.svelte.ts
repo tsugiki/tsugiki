@@ -79,6 +79,7 @@ export class PrViewState extends DetailState<PrView> {
     });
     this.issue = issue;
     this.files = new PrFilesState(repository, number, panes, hud, choice, mode, historyMoved, peekLayout);
+    this.files.onPrView = this;
     this.search = new TextSearchState(repository, () => this.files.ask());
     this.tree = new FileTreeState(this.files);
   }
@@ -191,6 +192,7 @@ export class PrViewState extends DetailState<PrView> {
       (view?.unsent_replies.some((entry) => hasText(entry.saved)) ?? false) ||
       (view?.unsent_edits.some((entry) => hasText(entry.saved)) ?? false) ||
       this.hasPostedEditText ||
+      this.hasSubmittedEditText ||
       hasText(this.submitUnsent) ||
       this.files.hasUnsentText
     );

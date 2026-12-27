@@ -658,6 +658,27 @@ export class PrFilesState {
    * a drag never saves the default widths over the user's. `historyMoved` hears of each file view opened or
    * closed and each successful Go to definition jump, for the Detail pane's history (#456, #1236).
    * `peekLayout` says what `[diff] peek` says at the time a peek opens (#459). */
+  /** Where a submitted-edit note also goes, and where the persisted text is read from: the PR view
+   * that holds the persisted edits (#1327). Set by the view that owns this Files state; undefined in
+   * tests that drive the Files tab alone. */
+  onPrView:
+    | {
+        noteSubmittedEditUnsent: (comment: string, saved: SavedUnsent) => void;
+        submittedEditUnsent: (comment: string) => SavedUnsent | undefined;
+      }
+    | undefined;
+
+  /** The saved state of the edit of submitted `comment` as the PR view holds it, when this Files state
+   * belongs to one (#1327). The Conversation reads it there, before the diff has loaded. */
+  submittedEditUnsent(comment: string): SavedUnsent | undefined {
+    return this.onPrView?.submittedEditUnsent(comment);
+  }
+
+  /** Keeps the saved state a submitted-edit composer handed over on the PR view too (#1327). */
+  noteSubmittedEditUnsent(comment: string, saved: SavedUnsent) {
+    this.onPrView?.noteSubmittedEditUnsent(comment, saved);
+  }
+
   constructor(
     repository: string,
     number: number,
@@ -1471,9 +1492,12 @@ export class PrFilesState {
   }
 
   /** Keeps the saved state a submitted edit composer handed over before a read brings it back in the
-   * view (#1327). */
+   * view (#1327). The PR view holds submitted edits beside posted ones (#1327), so a note also lands
+   * there, where the Conversation reads it without the diff loaded. */
   noteSubmittedUnsent(comment: string, saved: SavedUnsent) {
     this.#submittedSaved.set(comment, saved);
+    const view = this.onPrView;
+    if (view !== undefined) view.noteSubmittedEditUnsent(comment, saved);
   }
 
   /** The PR's newer head the mirror is fetching, and how many threads wait for its diff, while the tab

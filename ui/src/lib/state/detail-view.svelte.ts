@@ -122,8 +122,10 @@ export class DetailState<
   /** The posted-comment edit the composer of `comment` last handed over, kept until a read brings it
    * back (#1327). One entry per edited comment. */
   #postedEdits = new SvelteMap<string, SavedPostedUnsent>();
-  // Submitted edits ride on the Files tab's state (#1327): its composers hand text to
-  // `PrFilesState.noteSubmittedUnsent`, so this class holds no submitted-edit map of its own.
+  /** The submitted-comment edit the composer of `comment` last handed over, kept until a read brings it
+   * back (#1327). One entry per edited comment. The PR view carries it, so both tabs read it without
+   * the Files diff loaded. */
+  #submittedEdits = new SvelteMap<string, SavedPostedUnsent>();
 
   /** The saved state of the edit of posted `comment`, as the view last read or a composer last saved it
    * (#1327). */
@@ -158,6 +160,48 @@ export class DetailState<
       (entry, at) =>
         edited.findIndex((one) => one.comment === entry.comment) === at &&
         hasText(this.#postedAt(entry.comment)),
+    );
+  }
+
+  /** The saved state of the edit of submitted `comment`, as the view last read or a composer last saved
+   * it (#1327). */
+  submittedEditUnsent(comment: string): SavedUnsent | undefined {
+    return this.#submittedAt(comment);
+  }
+
+  /** The saved state of the edit of submitted `comment`, with a newer read winning over what a composer
+   * saved before it (#1327). An Issue view holds no submitted edits, so only a composer note counts. */
+  #submittedAt(comment: string): SavedUnsent | undefined {
+    const local = this.#submittedEdits.get(comment)?.saved;
+    const remote = this.#submittedRemote(comment);
+    if (local === undefined) return remote;
+    if (remote === undefined || local.revision >= remote.revision) return local;
+    return remote;
+  }
+
+  /** The read's saved state of the edit of submitted `comment`, where the view carries submitted edits
+   * (#1327). */
+  #submittedRemote(comment: string): SavedUnsent | undefined {
+    const view: { unsent_submitted_edits?: SavedPostedUnsent[] } | null | undefined = this.view;
+    return view?.unsent_submitted_edits?.find((entry) => entry.comment === comment)?.saved;
+  }
+
+  /** Keeps the saved state a submitted-edit composer handed over before a read brings it back (#1327). */
+  noteSubmittedEditUnsent(comment: string, saved: SavedUnsent) {
+    const held = this.#submittedEdits.get(comment);
+    if (held !== undefined && saved.revision < held.saved.revision) return;
+    this.#submittedEdits.set(comment, { comment, saved });
+  }
+
+  /** Whether a submitted comment edit of this item holds Unsent text (#1327). */
+  get hasSubmittedEditText(): boolean {
+    const view = this.view;
+    const remote = view != null && "unsent_submitted_edits" in view ? view.unsent_submitted_edits : [];
+    const edited: { comment: string }[] = [...remote, ...this.#submittedEdits.values()];
+    return edited.some(
+      (entry, at) =>
+        edited.findIndex((one) => one.comment === entry.comment) === at &&
+        hasText(this.#submittedAt(entry.comment)),
     );
   }
 

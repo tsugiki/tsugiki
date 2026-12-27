@@ -149,6 +149,7 @@
     const edit = diff?.editSubmitted;
     if (edit === undefined) return false;
     if (comment.posted !== undefined && comment.posted !== null) return comment.posted === edit.comment;
+    if (comment.submission !== "submitted") return false;
     return edit.where?.thread === thread.id && edit.where.at === at;
   }
 

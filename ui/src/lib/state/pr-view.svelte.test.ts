@@ -519,7 +519,7 @@ describe("PrViewState", () => {
     state.stop();
   });
 
-  it("holds a submitted edit's Unsent text on the Files tab and a posted edit's on the view", async () => {
+  it("holds submitted and posted edits' Unsent text on the view, so both tabs read it", async () => {
     const state = new PrViewState("python/cpython", 11, undefined, new PanesState());
     await state.load();
 
@@ -529,10 +529,31 @@ describe("PrViewState", () => {
         state: { kind: "draft", body, not_sent: false, needs_placement: false },
       }) as const;
     expect(state.hasPostedEditText).toBe(false);
-    state.files.noteSubmittedUnsent("PRRC_1", draft(1, "Local edit"));
-    expect(state.files.unsentSubmitted("PRRC_1")).toEqual(draft(1, "Local edit"));
+    expect(state.hasSubmittedEditText).toBe(false);
+    // A persisted submitted edit counts before the Files diff loads (#1327).
+    state.view = {
+      ...state.view!,
+      unsent_submitted_edits: [{ comment: "PRRC_1", saved: draft(2, "Saved on disk") }],
+    };
+    expect(state.submittedEditUnsent("PRRC_1")).toEqual(draft(2, "Saved on disk"));
+    expect(state.hasSubmittedEditText).toBe(true);
     expect(state.hasUnsentText).toBe(true);
-    // The view's own map holds posted edits only; submitted ones ride on `files` (#1327).
+    // A composer note through Files lands on the view too, and a newer discarded note clears the count.
+    state.files.noteSubmittedUnsent("PRRC_1", draft(3, "Local edit"));
+    expect(state.submittedEditUnsent("PRRC_1")).toEqual(draft(3, "Local edit"));
+    expect(state.files.unsentSubmitted("PRRC_1")).toEqual(draft(3, "Local edit"));
+    // An older note loses to the read's newer revision.
+    state.files.noteSubmittedUnsent("PRRC_1", draft(1, "Older"));
+    expect(state.submittedEditUnsent("PRRC_1")).toEqual(draft(3, "Local edit"));
+    // A newer read replaces the held note.
+    state.view = {
+      ...state.view!,
+      unsent_submitted_edits: [{ comment: "PRRC_1", saved: draft(5, "From the read") }],
+    };
+    expect(state.submittedEditUnsent("PRRC_1")).toEqual(draft(5, "From the read"));
+    state.files.noteSubmittedUnsent("PRRC_1", { revision: 6, state: { kind: "empty" } });
+    expect(state.submittedEditUnsent("PRRC_1")).toEqual({ revision: 6, state: { kind: "empty" } });
+    expect(state.hasSubmittedEditText).toBe(false);
     expect(state.hasPostedEditText).toBe(false);
 
     // A read carrying a posted edit's text alone also counts.

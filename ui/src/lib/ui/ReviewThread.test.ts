@@ -397,6 +397,46 @@ it("keeps a shifted-in draft visible when the edited draft is gone", () => {
   expect(screen.getAllByRole("form", { name: "Edit draft comment" })).toHaveLength(1);
 });
 
+it("keeps a shifted-in draft visible when its place names the submitted edit's comment", () => {
+  const diff = {
+    editDraft: undefined,
+    editSubmitted: {
+      comment: "PRRC_9",
+      original: "Old text",
+      where: { thread: "T1", at: 0 },
+    },
+    canOpenEdit: () => false,
+    canOpenReply: () => false,
+    submittedEditProblem: () =>
+      "This comment is no longer in the PR. Your edit is kept; reopen the PR to see it.",
+    unsentSubmitted: () => undefined,
+    noteSubmittedUnsent: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+  } as unknown as PrFilesState;
+  render(ReviewThread, {
+    thread: thread({
+      comments: [
+        comment({
+          submission: "pending",
+          draft: "PRRC_2",
+          author: "octocat",
+          body: "Other draft",
+          body_html: "<p>Other draft</p>",
+        }),
+      ],
+    }),
+    folded: false,
+    now: NOW,
+    ontoggle: vi.fn(),
+    onlink: vi.fn(),
+    onperson: vi.fn(),
+    diff,
+  });
+  expect(screen.getByText("Other draft")).toBeTruthy();
+  expect(screen.getAllByRole("form", { name: "Edit comment" })).toHaveLength(1);
+});
+
 it("offers a Read-only draft no Edit or GitHub link without the PR's address", () => {
   const diff = {
     editDraft: undefined,

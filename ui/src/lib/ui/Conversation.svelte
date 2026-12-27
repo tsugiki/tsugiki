@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { counted } from "$lib/state/counted";
   import { openOnGitHub } from "$lib/state/browser";
@@ -126,13 +127,14 @@
    * Kept in step with `diff`'s open submitted edit, which is the same edit on the Files tab. */
   let editingSubmitted = $state<{ comment: string; original: string }>();
   /** Opens submitted `comment`'s edit here and on the Files tab, so the two panes share one open edit
-   * (#1327). */
+   * (#1327). Opening it closes a posted edit open here, as the Files tab keeps one composer at a time. */
   function openSubmittedEdit(
     files: import("$lib/state/pr-files.svelte").PrFilesState,
     comment: string,
     original: string,
     readOnly: boolean,
   ) {
+    editingPosted = undefined;
     editingSubmitted = { comment, original };
     files.openSubmittedEdit(comment, original, readOnly);
   }
@@ -140,6 +142,13 @@
   function closeSubmittedEdit(files: import("$lib/state/pr-files.svelte").PrFilesState) {
     editingSubmitted = undefined;
     files.closeSubmittedEdit();
+  }
+  /** Opens posted `comment`'s edit here and closes the submitted edit, here and on the Files tab, so
+   * the two panes share one open edit (#1327). */
+  function openPostedEdit(comment: string, original: string) {
+    editingSubmitted = undefined;
+    diff?.closeSubmittedEdit();
+    editingPosted = { comment, original };
   }
 
   /** The open posted edit when no shown entry holds its comment, so this renders it itself: a refresh
@@ -161,6 +170,20 @@
         entry.review.threads.some((thread) => thread.opening_comment?.posted === edit.comment),
     );
     return shown ? undefined : edit;
+  });
+  /** Picks up the Files tab's open submitted edit when this pane mounts, since the tabs unmount each
+   * other (#1327). A posted edit open here gives way to it, as one composer at a time holds (#1327).
+   * Only the first sighting counts: after that the two panes stay in step through their own opens and
+   * closes. Read untracked, so the effect does not re-run when this pane's own opens change. */
+  let sawFilesEdit = false;
+  $effect(() => {
+    untrack(() => {
+      const open = diff?.editSubmitted;
+      if (open === undefined || sawFilesEdit) return;
+      sawFilesEdit = true;
+      editingPosted = undefined;
+      editingSubmitted = { comment: open.comment, original: open.original };
+    });
   });
 
   /** A count of what only GitHub holds yet, in words: "1 earlier comment is on GitHub." */
@@ -369,9 +392,8 @@
                   <button
                     type="button"
                     class="link edit-open"
-                    onclick={() => {
-                      editingPosted = { comment: entry.comment.node as string, original: entry.comment.body };
-                    }}>Edit</button
+                    onclick={() => openPostedEdit(entry.comment.node as string, entry.comment.body)}
+                    >Edit</button
                   >
                 {/if}
                 <button
@@ -383,9 +405,8 @@
                 <button
                   type="button"
                   class="link edit-open"
-                  onclick={() => {
-                    editingPosted = { comment: entry.comment.node as string, original: entry.comment.body };
-                  }}>Edit</button
+                  onclick={() => openPostedEdit(entry.comment.node as string, entry.comment.body)}
+                  >Edit</button
                 >
               {/if}
             </div>

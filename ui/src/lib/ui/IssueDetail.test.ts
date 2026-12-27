@@ -265,7 +265,7 @@ it("edits the viewer's own posted comment in the Issue's Conversation", async ()
         comment: "IC_1",
         original_body: "Old text",
         body: "New text",
-        revision: 1,
+        revision: 2,
       },
       expect.anything(),
     ),

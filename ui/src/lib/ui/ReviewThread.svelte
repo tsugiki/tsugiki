@@ -138,7 +138,8 @@
       (one) => one.submission === "pending" && one.draft === edit.draft,
     );
     if (draftAt !== -1) return draftAt === at;
-    if (comment.submission === "pending" && comment.draft !== null) return false;
+    if (comment.submission !== "pending") return false;
+    if (comment.draft !== null) return false;
     return edit.where?.thread === thread.id && edit.where.at === at;
   }
 
@@ -388,7 +389,7 @@
   {#if thread.later_comments > 0}
     <p class="by">{later(thread.later_comments)}</p>
   {/if}
-  {#if diff !== undefined && diff.canOpenReply(thread.id, readOnly)}
+  {#if !folded && diff !== undefined && diff.canOpenReply(thread.id, readOnly)}
     <div class="reply">
       {#if diff.replyThread === thread.id}
         {#key thread.id}

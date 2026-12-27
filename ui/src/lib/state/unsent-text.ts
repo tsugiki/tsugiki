@@ -8,6 +8,16 @@ export function hasText(saved: SavedUnsent | null | undefined): boolean {
   return saved.state.kind === "checking" || (saved.state.kind === "draft" && saved.state.body !== "");
 }
 
+/** A comment's body with GitHub's line endings and trailing spaces, as the core compares them (#417,
+ * #1327), following the shared cases in `testing/markdown-normalization.json`. */
+export const normalizedDraft = (text: string) =>
+  text
+    .replaceAll("\r\n", "\n")
+    .replaceAll("\r", "\n")
+    .split("\n")
+    .map((line) => line.trimEnd())
+    .join("\n");
+
 /** Whether `saved` is Unsent text whose lines changed in a newer push, waiting for the user to place it
  * again (#420). */
 export function needsPlacement(saved: SavedUnsent | null | undefined): boolean {

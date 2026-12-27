@@ -10,7 +10,7 @@ import {
   type SavedUnsent,
 } from "$lib/data/bindings";
 import { SvelteMap } from "svelte/reactivity";
-import { hasText } from "./unsent-text";
+import { hasText, normalizedDraft } from "./unsent-text";
 import { ask, problemIn } from "./answer";
 import { hud, type ItemKind } from "./hud.svelte";
 
@@ -191,6 +191,41 @@ export class DetailState<
     const held = this.#submittedEdits.get(comment);
     if (held !== undefined && saved.revision < held.saved.revision) return;
     this.#submittedEdits.set(comment, { comment, saved });
+  }
+
+  /** Saving submitted `comment`'s edit from `original` is unsafe once the Conversation no longer
+   * holds it as submitted, or holds another body; undefined while it still holds it with that text or
+   * while this view hasn't read the item (#1327). The PR view's Conversation content says so before
+   * the Files diff loads. */
+  submittedEditProblem(comment: string, original: string): string | undefined {
+    const content = (this.view as { content?: unknown } | null | undefined)?.content as
+      | {
+          reviews?: {
+            threads: {
+              opening_comment?: { posted?: string | null; body: string; submission: string } | null;
+            }[];
+          }[];
+        }
+      | null
+      | undefined;
+    if (content == null) return undefined;
+    if (content.reviews === undefined) return undefined;
+    const held = content.reviews
+      .flatMap((review) => review.threads)
+      .find(
+        (thread) =>
+          thread.opening_comment !== undefined &&
+          thread.opening_comment !== null &&
+          thread.opening_comment.posted === comment &&
+          thread.opening_comment.submission === "submitted",
+      )?.opening_comment;
+    if (held === undefined || held === null) {
+      return "This comment is no longer in the PR. Your edit is kept; reopen the PR to see it.";
+    }
+    if (normalizedDraft(held.body) !== normalizedDraft(original)) {
+      return "This comment has changed on GitHub since you opened it. Your edit is kept; reopen the PR to see the change.";
+    }
+    return undefined;
   }
 
   /** Whether a submitted comment edit of this item holds Unsent text (#1327). */

@@ -1260,6 +1260,12 @@ it("keeps submitted-edit Unsent text keyed by comment and counts it among the ta
   expect(offline.unsentSubmitted("PRRC_9")).toBeUndefined();
   offline.noteSubmittedUnsent("PRRC_9", draft);
   expect(offline.unsentSubmitted("PRRC_9")).toEqual(draft);
+  // An older note loses to the one held here, as on the PR view.
+  offline.noteSubmittedUnsent("PRRC_9", {
+    revision: 1,
+    state: { kind: "draft", body: "Stale", not_sent: false, needs_placement: false },
+  });
+  expect(offline.unsentSubmitted("PRRC_9")).toEqual(draft);
 });
 
 it("normalizes draft Markdown as the shared cases say", () => {

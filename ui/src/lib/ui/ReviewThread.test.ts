@@ -83,6 +83,34 @@ it("fills the Inbox's search box from a thread's first comment, each comment aft
   expect(onperson.mock.calls).toEqual([["some-reviewer"], ["some-reviewer"]]);
 });
 
+it("shows no edit composer in a folded thread", () => {
+  const diff = {
+    editDraft: { draft: "PRRC_1", original: "Old draft", where: { thread: "T1", at: 0 } },
+    editSubmitted: { comment: "PRRC_9", original: "Old text", where: { thread: "T1", at: 0 } },
+    canOpenEdit: () => false,
+    canOpenReply: () => false,
+    isOwnSubmitted: () => false,
+    submittedEditProblem: () => undefined,
+    editProblem: () => undefined,
+    unsentEdit: () => undefined,
+    unsentSubmitted: () => undefined,
+    noteEditUnsent: vi.fn(),
+    noteSubmittedUnsent: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+  } as unknown as PrFilesState;
+  render(ReviewThread, {
+    thread: thread(),
+    folded: true,
+    now: NOW,
+    ontoggle: vi.fn(),
+    onlink: vi.fn(),
+    onperson: vi.fn(),
+    diff,
+  });
+  expect(screen.queryByRole("form")).toBeNull();
+});
+
 it("shows a folded thread as its first line, marked Resolved", () => {
   shown(thread({ resolution: "resolved", later_comments: 2 }), true);
 
@@ -394,6 +422,79 @@ it("keeps a shifted-in draft visible when the edited draft is gone", () => {
     diff,
   });
   expect(screen.getByText("Other draft")).toBeTruthy();
+  expect(screen.getAllByRole("form", { name: "Edit draft comment" })).toHaveLength(1);
+});
+
+it("hosts the draft edit at its place on a pending comment with no draft left", () => {
+  const diff = {
+    editDraft: { draft: "PRRC_1", original: "Old draft", where: { thread: "T1", at: 0 } },
+    editSubmitted: undefined,
+    canOpenEdit: () => false,
+    canOpenReply: () => false,
+    submittedEditProblem: () => undefined,
+    editProblem: () => undefined,
+    unsentEdit: () => undefined,
+    noteEditUnsent: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+  } as unknown as PrFilesState;
+  render(ReviewThread, {
+    thread: thread({
+      comments: [
+        comment({
+          submission: "pending",
+          draft: null,
+          author: "octocat",
+          body: "Old draft",
+          body_html: "<p>Old draft</p>",
+        }),
+      ],
+    }),
+    folded: false,
+    now: NOW,
+    ontoggle: vi.fn(),
+    onlink: vi.fn(),
+    onperson: vi.fn(),
+    diff,
+  });
+  expect(screen.getAllByRole("form", { name: "Edit draft comment" })).toHaveLength(1);
+});
+
+it("keeps a shifted-in submitted comment visible when the edited draft is gone", () => {
+  const diff = {
+    editDraft: { draft: "PRRC_1", original: "Old draft", where: { thread: "T1", at: 0 } },
+    editSubmitted: undefined,
+    canOpenEdit: () => false,
+    canOpenReply: () => false,
+    isOwnSubmitted: () => false,
+    submittedEditProblem: () => undefined,
+    editProblem: () =>
+      "This draft is no longer in your Pending review. Your edit is kept; reopen the PR to see your drafts.",
+    unsentEdit: () => undefined,
+    noteEditUnsent: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+  } as unknown as PrFilesState;
+  render(ReviewThread, {
+    thread: thread({
+      comments: [
+        comment({
+          submission: "submitted",
+          posted: "PRRC_10",
+          author: "some-reviewer",
+          body: "Submitted reply",
+          body_html: "<p>Submitted reply</p>",
+        }),
+      ],
+    }),
+    folded: false,
+    now: NOW,
+    ontoggle: vi.fn(),
+    onlink: vi.fn(),
+    onperson: vi.fn(),
+    diff,
+  });
+  expect(screen.getByText("Submitted reply")).toBeTruthy();
   expect(screen.getAllByRole("form", { name: "Edit draft comment" })).toHaveLength(1);
 });
 

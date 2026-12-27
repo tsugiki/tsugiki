@@ -469,7 +469,7 @@
                 />
               </li>
             {/if}
-            {#if thread.opening_comment !== undefined && thread.opening_comment !== null && thread.opening_comment.posted != null && diff !== undefined && diff.isOwnSubmitted(thread.opening_comment)}
+            {#if thread.opening_comment !== undefined && thread.opening_comment !== null && thread.opening_comment.posted != null && diff !== undefined && diff.isOwnSubmitted(thread.opening_comment) && editingSubmitted?.comment !== thread.opening_comment.posted}
               {@const opening = thread.opening_comment}
               <li class="post-actions-row">
                 {#if readOnly}
@@ -486,7 +486,7 @@
                     class="link edit-open"
                     onclick={() => openGitHubItem(repository!, kind!, number!)}>Open on GitHub to edit</button
                   >
-                {:else if editingSubmitted?.comment !== opening.posted}
+                {:else}
                   <button
                     type="button"
                     class="link edit-open"

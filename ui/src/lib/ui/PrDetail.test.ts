@@ -181,7 +181,7 @@ it("edits the viewer's own posted comment in the PR's Conversation", async () =>
       comment: "IC_1",
       original_body: "Old text",
       body: "New text",
-      revision: 1,
+      revision: 2,
     },
     expect.anything(),
   );
@@ -252,7 +252,7 @@ it("edits the viewer's own submitted comment in the PR's Conversation", async ()
       comment: "PRRC_9",
       original_body: "Old text",
       body: "New text",
-      revision: 1,
+      revision: 2,
     },
     expect.anything(),
   );

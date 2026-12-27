@@ -701,7 +701,7 @@ it("offers Edit on the viewer's own posted comment and saves the edit, and none 
         comment: "IC_1",
         original_body: "Old text",
         body: "New text",
-        revision: 1,
+        revision: 2,
       },
       expect.any(Function),
     ),
@@ -958,7 +958,7 @@ it("keeps a posted edit editable offline, saving its Unsent text with Save disab
     expect(saveUnsent).toHaveBeenCalledWith(
       expect.objectContaining({ kind: "posted_edit", comment: "IC_1" }),
       "Offline edit",
-      1,
+      2,
     ),
   );
   expect(screen.getByText("Offline · send it once the connection is back")).toBeTruthy();
@@ -1040,7 +1040,7 @@ it("offers Edit on the viewer's own submitted comment in the Conversation and sa
         comment: "PRRC_9",
         original_body: "Old text",
         body: "New text",
-        revision: 1,
+        revision: 2,
       },
       expect.any(Function),
     ),
@@ -1079,6 +1079,33 @@ it("closes the Files tab's submitted edit when the Conversation's save succeeds"
 
   await waitFor(() => expect(files.editSubmitted).toBeUndefined());
   expect(files.closeSubmittedEdit).toHaveBeenCalled();
+});
+
+it("offers no Edit or GitHub link while that submitted comment's edit is open", async () => {
+  const files = fakeFiles(openingComment());
+  files.editSubmitted = { comment: "PRRC_9", original: "Old text" };
+  const content = reviewed([
+    review({
+      author: "octocat",
+      threads: [thread({ opening_comment: openingComment() })],
+    }),
+  ]);
+  render(Conversation, {
+    content,
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "pull_request",
+    viewer: "octocat",
+    diff: files,
+    repositoryState: { read_only: ["token"], connection: "online" },
+    submittedEditUnsent: () => savedDraft("Saved edit"),
+  });
+  await screen.findByRole("form", { name: "Edit comment" });
+  expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Open on GitHub to edit" })).toBeNull();
+  expect(document.querySelector(".post-actions-row")).toBeNull();
 });
 
 it("shows no Edit on a submitted comment by another author in the Conversation", () => {

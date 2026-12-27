@@ -5651,7 +5651,7 @@ describe("editing a draft comment", () => {
         draft: "PRRC_1",
         original_body: "Old draft",
         body: "New draft",
-        revision: 1,
+        revision: 2,
       },
       expect.any(Function),
     );
@@ -5687,7 +5687,7 @@ describe("editing a draft comment", () => {
       expect(save).toHaveBeenCalledWith(
         { repository: "python/cpython", kind: "draft_edit", draft: "PRRC_2" },
         "Second edit",
-        1,
+        2,
       ),
     );
     await fireEvent.click(editButtonIn(first)!);
@@ -5696,7 +5696,7 @@ describe("editing a draft comment", () => {
     expect(save).toHaveBeenCalledWith(
       { repository: "python/cpython", kind: "draft_edit", draft: "PRRC_1" },
       "First edit",
-      1,
+      2,
     );
     await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await tick();
@@ -6000,7 +6000,7 @@ describe("editing a draft comment", () => {
         draft: "PRRC_1",
         original_body: "Old draft",
         body: "My edit",
-        revision: 1,
+        revision: 2,
       },
       expect.any(Function),
     );
@@ -6155,12 +6155,46 @@ describe("editing a submitted comment", () => {
         comment: "PRRC_9",
         original_body: "Old text",
         body: "New text",
-        revision: 1,
+        revision: 2,
       },
       expect.any(Function),
     );
     await vi.waitFor(() => expect(within(here).queryByRole("form", { name: "Edit comment" })).toBeNull());
     expect(editButtonIn(here)).toBeTruthy();
+  });
+
+  it("saves a seeded edit untouched with a positive revision", async () => {
+    const update = vi.mocked(updateSubmittedComment);
+    const number = nextNumber();
+    const { files } = await shownView(
+      ready(rows.length, { threads: [submittedAt("T1", "PRRC_9")] }),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      number,
+    );
+    files.viewer = "octocat";
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    await fireEvent.click(editButtonIn(submittedBox())!);
+    await tick();
+    expect(box().value).toBe("Old text");
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update).toHaveBeenCalledExactlyOnceWith(
+      {
+        repository: "python/cpython",
+        number,
+        comment: "PRRC_9",
+        original_body: "Old text",
+        body: "Old text",
+        revision: 1,
+      },
+      expect.any(Function),
+    );
   });
 
   it("shows no Edit on a submitted comment by someone else, or before the viewer read", async () => {
@@ -6388,5 +6422,35 @@ describe("editing a submitted comment", () => {
     expect(saves.every((save) => save.disabled)).toBe(true);
     await fireEvent.click(saves[0]!.closest("form")!.querySelector("button:last-of-type") as HTMLElement);
     await vi.waitFor(() => expect(screen.queryByRole("form", { name: "Edit comment" })).toBeNull());
+  });
+
+  it("keeps the edit as the tab's own composer while its resolved thread stays folded", async () => {
+    const number = nextNumber();
+    const { files } = await shownView(
+      ready(rows.length, {
+        threads: [{ ...submittedAt("T1", "PRRC_9"), resolution: "resolved" }],
+      }),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      number,
+    );
+    files.viewer = "octocat";
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+      // A resolved thread starts folded, so its comment isn't in the DOM yet.
+      expect(screen.queryByText("Old text")).toBeNull();
+    });
+    files.openSubmittedEdit("PRRC_9", "Old text", false, { thread: "T1", at: 0 });
+    await tick();
+    expect(screen.getAllByRole("form", { name: "Edit comment" })).toHaveLength(1);
+    expect(box().value).toBe("Old text");
+    expect(files.orphanSubmittedEdit).toEqual({
+      comment: "PRRC_9",
+      original: "Old text",
+      where: { thread: "T1", at: 0 },
+    });
   });
 });

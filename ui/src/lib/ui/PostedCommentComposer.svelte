@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
   import { composerView } from "$lib/state/composer-view";
-  import { useUnsentDraft } from "$lib/state/draft-lifecycle.svelte";
+  import { composerKeydown, useUnsentDraft } from "$lib/state/draft-lifecycle.svelte";
   import type { SavedUnsent } from "$lib/state/item-write";
   import { updatePostedComment } from "$lib/state/item-write";
   import type { RepositoryState } from "$lib/state/repository-state.svelte";
@@ -58,17 +58,6 @@
   );
   onDestroy(useUnsentDraft(draft, () => unsent));
 
-  function keydown(event: KeyboardEvent) {
-    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
-      event.preventDefault();
-      void send();
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      cancel();
-    }
-  }
-
   async function send() {
     const data = await draft.send(!view.cannotSend && reason === undefined, (body, revision, onChecking) =>
       updatePostedComment(
@@ -84,6 +73,8 @@
     void draft.flushSave();
     onclose();
   }
+
+  const keydown = composerKeydown({ send: () => void send(), cancel });
 </script>
 
 <CommentForm

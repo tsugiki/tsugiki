@@ -54,6 +54,8 @@ fn an_issue_reads_as_its_rendering_with_the_comments_oldest_first() {
         content,
         IssueContent {
             id: Some(NodeId::new("I_7".to_owned())),
+            body: String::new(),
+            can_edit: false,
             body_html: "<p>It crashes</p>".to_owned(),
             comments: vec![
                 IssueComment {

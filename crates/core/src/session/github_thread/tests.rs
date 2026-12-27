@@ -370,12 +370,7 @@ fn pending_comment_checks_skip_other_places_and_report_store_errors() {
             7,
             IssueContent {
                 id: Some(NodeId::new("I_7".to_owned())),
-                body_html: String::new(),
-                comments: vec![],
-                earlier_comments: 0,
-                events: vec![],
-                earlier_events: 0,
-                opened_at: None,
+                ..crate::testing::empty_conversation()
             },
         )
         .unwrap();
@@ -921,12 +916,7 @@ fn follow_up_close_queue_handles_unknown_offline_and_store_errors() {
             7,
             IssueContent {
                 id: Some(NodeId::new("I_7".to_owned())),
-                body_html: String::new(),
-                comments: vec![],
-                earlier_comments: 0,
-                events: vec![],
-                earlier_events: 0,
-                opened_at: None,
+                ..crate::testing::empty_conversation()
             },
         )
         .unwrap();

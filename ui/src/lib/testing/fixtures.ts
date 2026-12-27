@@ -154,6 +154,8 @@ export const prViewOf = (row: WorkbenchRow, overrides: Partial<PrView> = {}): Pr
     unsent_edits: [],
     unsent_submit: null,
     unsent_posted_edits: [],
+    unsent_title: null,
+    unsent_body: null,
     unsent_submitted_edits: [],
     viewer: null,
     own: false,

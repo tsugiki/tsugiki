@@ -820,6 +820,65 @@ fn a_submitted_edit_goes_to_the_session_and_back_with_its_error() {
 }
 
 #[test]
+fn an_item_edit_goes_to_the_session_and_back_with_its_error() {
+    let (folders, _root) = temp_folders("wired-edit-item");
+    let wired = Wired::start(Ok(folders), no_network());
+
+    let input = |title: &str, body: String, title_revision: u32| {
+        json!({
+            "input": {
+                "repository": CPYTHON,
+                "number": 12,
+                "original_title": "Old title",
+                "original_body": "Old description",
+                "title": title,
+                "body": body,
+                "title_revision": title_revision,
+                "body_revision": 1
+            },
+            "checking": "__CHANNEL__:20"
+        })
+    };
+    let edit = wired.ask(
+        "update_item",
+        json!({
+            "input": {
+                "repository": CPYTHON,
+                "number": 12,
+                "original_title": "Old title",
+                "original_body": "Old description",
+                "title": "New title",
+                "body": "New description",
+                "title_revision": 1,
+                "body_revision": 1
+            },
+            "checking": "__CHANNEL__:20"
+        }),
+    );
+    let empty_title = wired.ask("update_item", input(" ", "New description".to_owned(), 1));
+    let over_limit = wired.ask("update_item", input("New title", "x".repeat(262_145), 1));
+    let bad_title_revision = wired.ask(
+        "update_item",
+        input("New title", "New description".to_owned(), 0),
+    );
+    let mut bad_body = input("New title", "New description".to_owned(), 1);
+    bad_body["input"]["body_revision"] = json!(0);
+    let bad_body_revision = wired.ask("update_item", bad_body);
+    drop(wired.stop());
+
+    assert_eq!(edit.unwrap_err()["kind"], "conflict");
+    assert_eq!(empty_title.unwrap_err()["kind"], "query_refused");
+    let over_limit = over_limit.unwrap_err();
+    assert_eq!(over_limit["kind"], "query_refused");
+    assert_eq!(
+        over_limit["message"],
+        "Description is 262145 bytes, over GitHub's 262,144-byte limit."
+    );
+    assert_eq!(bad_title_revision.unwrap_err()["kind"], "query_refused");
+    assert_eq!(bad_body_revision.unwrap_err()["kind"], "query_refused");
+}
+
+#[test]
 fn delete_checks_the_draft_and_undo_preserves_existing_unsent_text() {
     let (folders, _root) = temp_folders("wired-delete-draft");
     let wired = Wired::start(Ok(folders), no_network());
@@ -3554,6 +3613,8 @@ fn conversation_of_pr_1(head: &str) -> PullRequestContent {
     PullRequestContent {
         conversation: IssueContent {
             id: None,
+            body: String::new(),
+            can_edit: false,
             body_html: String::new(),
             comments: vec![],
             earlier_comments: 0,

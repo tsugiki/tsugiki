@@ -468,6 +468,24 @@ fn a_draft_without_its_own_words_shows_its_threads_opening() {
 }
 
 #[test]
+fn a_pr_shows_the_unsent_title_and_description_edits_of_its_composers() {
+    let world = ViewWorld::new("pr-view-unsent-item-edit");
+    world.has(
+        vec![PullRequestFacts {
+            number: 9,
+            ..stranger()
+        }],
+        vec![],
+    );
+    world.has_item_edit_text(9);
+
+    let view = view(&world, 9).unwrap();
+
+    ViewWorld::assert_item_edit_text(view.unsent_title, view.unsent_body);
+    world.finish();
+}
+
+#[test]
 fn a_pr_shows_the_unsent_text_of_each_new_thread_composer() {
     let world = ViewWorld::new("pr-view-unsent-threads");
     world.has(

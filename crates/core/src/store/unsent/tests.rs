@@ -16,7 +16,7 @@ use crate::login::Login;
 use crate::repository::RepositoryName;
 use crate::store::testing::{OpenStore, draft_comment, temp_database};
 use crate::store::{Store, reader, writer};
-use crate::testing::{cpython, gcmon};
+use crate::testing::{cpython, empty_conversation, gcmon};
 
 fn rev(n: i64) -> UnsentRevision {
     UnsentRevision::new(n)
@@ -339,12 +339,7 @@ fn draft_edits_list_each_edited_draft_of_one_pr_with_its_state() {
         |number: u32, pending: Vec<ThreadLine>, reviews: Vec<Review>| PullRequestContent {
             conversation: IssueContent {
                 id: Some(NodeId::new(format!("PR_{number}"))),
-                body_html: String::new(),
-                comments: vec![],
-                earlier_comments: 0,
-                events: vec![],
-                earlier_events: 0,
-                opened_at: None,
+                ..empty_conversation()
             },
             reviews,
             earlier_reviews: 0,
@@ -515,6 +510,8 @@ fn posted_and_submitted_edits_list_each_kept_comment_of_one_item_with_its_state(
             7,
             IssueContent {
                 id: Some(NodeId::new("I_7".to_owned())),
+                body: String::new(),
+                can_edit: false,
                 body_html: "<p>Issue</p>".to_owned(),
                 comments: vec![
                     posted_comment(1, "IC_1", "First"),
@@ -566,6 +563,8 @@ fn posted_and_submitted_edits_list_each_kept_comment_of_one_item_with_its_state(
                 PullRequestContent {
                     conversation: IssueContent {
                         id: Some(NodeId::new("PR_8".to_owned())),
+                        body: String::new(),
+                        can_edit: false,
                         body_html: String::new(),
                         comments: vec![],
                         earlier_comments: 0,
@@ -808,6 +807,8 @@ fn accepted_comment_clears_matching_revision_and_keeps_newer_edit_intact() {
     let key = UnsentKey::conversation(cpython(), 1);
     let empty_content = IssueContent {
         id: None,
+        body: String::new(),
+        can_edit: false,
         body_html: "<p>Issue</p>".to_owned(),
         comments: vec![],
         earlier_comments: 0,
@@ -1110,6 +1111,103 @@ fn sending_record_clears_on_refusal_and_keeps_unsent_text() {
             },
         })
     );
+    db.close();
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
+#[test]
+fn an_unmatched_item_edit_marks_both_places_not_sent_and_clears_its_check() {
+    let db = OpenStore::new("unsent-item-edit-unmatched");
+    let title_key = UnsentKey {
+        repository: cpython(),
+        place: UnsentPlace::ItemTitle { number: 3 },
+    };
+    let body_key = UnsentKey {
+        repository: cpython(),
+        place: UnsentPlace::ItemBody { number: 3 },
+    };
+    let now = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
+    db.store
+        .save_unsent_text(title_key.clone(), Some("New title".to_owned()), rev(2))
+        .unwrap();
+    db.store
+        .save_unsent_text(body_key.clone(), Some("New description".to_owned()), rev(3))
+        .unwrap();
+    db.store
+        .save_pending_comment_check(&PendingCommentCheck {
+            key: body_key.clone(),
+            revision: rev(3),
+            subject: NodeId::new("I_3".to_owned()),
+            account: Some(Login::new("octocat")),
+            since: now,
+            sent_at: now,
+            body: "New description".to_owned(),
+            close: None,
+            target: PendingWriteTarget::ItemEdit {
+                title: "New title".to_owned(),
+                body: "New description".to_owned(),
+                title_revision: rev(2),
+                body_revision: rev(3),
+            },
+        })
+        .unwrap();
+
+    // Both places read under the item, the description's as the edit's check.
+    let edits = db
+        .reader
+        .read_snapshot(&cpython(), |snapshot| snapshot.item_edit_unsent(3))
+        .unwrap();
+    assert_eq!(edits.len(), 2);
+    assert_eq!(edits[0].0, title_key.place);
+    assert_eq!(
+        edits[1],
+        (
+            body_key.place.clone(),
+            SavedUnsent {
+                revision: rev(3),
+                state: UnsentState::Checking {
+                    body: "New description".to_owned(),
+                },
+            },
+        )
+    );
+
+    db.store
+        .finish_unmatched_item_edit(
+            &cpython(),
+            &title_key.place,
+            rev(2),
+            &body_key.place,
+            rev(3),
+        )
+        .unwrap();
+    assert_eq!(db.store.pending_comment_checks().unwrap().len(), 0);
+    for (key, body, revision) in [
+        (title_key, "New title", rev(2)),
+        (body_key, "New description", rev(3)),
+    ] {
+        let saved = db
+            .reader
+            .read_snapshot(&cpython(), {
+                let place = key.place.clone();
+                move |snapshot| snapshot.unsent_text(&place)
+            })
+            .unwrap();
+        assert_eq!(
+            saved,
+            Some(SavedUnsent {
+                revision,
+                state: UnsentState::Draft {
+                    body: body.to_owned(),
+                    not_sent: true,
+                    needs_placement: false,
+                },
+            })
+        );
+    }
     db.close();
 }
 

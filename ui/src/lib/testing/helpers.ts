@@ -2,7 +2,7 @@
 // live in state.ts, the data the e2e specs share too in fixtures.ts, and setup.ts fills jsdom's gaps before
 // each test file.
 import { fireEvent, screen, within } from "@testing-library/svelte";
-import { onTestFinished, vi } from "vitest";
+import { expect, onTestFinished, vi } from "vitest";
 
 /** Waits a macrotask, for what the code under test sets off with `setTimeout(…, 0)` or answers after a
  * promise chain longer than a few ticks. */
@@ -52,6 +52,12 @@ export const pickedWords = () =>
   [...document.querySelectorAll(".text")]
     .filter((code) => code.querySelector(".picked") !== null)
     .map((code) => [...code.querySelectorAll(".picked")].map((piece) => piece.textContent).join(""));
+
+/** Asserts `heading` holds no Edit but an "Open on GitHub to edit", and clicks it. */
+export const openOnGitHubFrom = async (heading: HTMLElement) => {
+  expect(within(heading).queryByRole("button", { name: "Edit" })).toBeNull();
+  await fireEvent.click(within(heading).getByRole("button", { name: "Open on GitHub to edit" }));
+};
 
 /** Each segment's `aria-pressed` in the Files tab's switch, All files then One file. */
 export const pressed = () => {

@@ -64,6 +64,10 @@ pub struct PrView {
     /// Persisted Unsent text or active uncertain check for each submitted review comment edit of this
     /// PR (#1327).
     pub unsent_submitted_edits: Vec<SavedPostedUnsent>,
+    /// Persisted Unsent text or active uncertain check for an edit of this PR's title (#1328).
+    pub unsent_title: Option<SavedUnsent>,
+    /// Persisted Unsent text or active uncertain check for an edit of this PR's description (#1328).
+    pub unsent_body: Option<SavedUnsent>,
     /// The signed-in user, whose own posted comments carry Edit (#1327).
     pub viewer: Option<Login>,
     /// Persisted Unsent text or active uncertain check for the Submit summary of this PR (#415).
@@ -201,6 +205,8 @@ impl PrView {
                 snapshot.draft_edit_unsent(number)?,
                 snapshot.posted_edit_unsent(number)?,
                 snapshot.submitted_edit_unsent(number)?,
+                snapshot.unsent_text(&UnsentPlace::ItemTitle { number })?,
+                snapshot.unsent_text(&UnsentPlace::ItemBody { number })?,
                 snapshot.unsent_text(&UnsentPlace::SubmitSummary { number })?,
             ))
         };
@@ -221,6 +227,8 @@ impl PrView {
                     unsent_edits,
                     unsent_posted_edits,
                     unsent_submitted_edits,
+                    unsent_title,
+                    unsent_body,
                     unsent_submit,
                 ),
         } = read;
@@ -266,6 +274,8 @@ impl PrView {
             unsent_edits,
             unsent_posted_edits,
             unsent_submitted_edits,
+            unsent_title,
+            unsent_body,
             viewer,
             unsent_submit,
             own,

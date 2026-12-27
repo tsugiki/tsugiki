@@ -807,6 +807,54 @@ fn update_issue_comment_mutation_uses_githubs_schema() {
     );
 }
 
+#[test]
+fn update_issue_mutation_uses_githubs_schema() {
+    let issue = NodeId::new("I_1".to_owned());
+    let write = Write::UpdateIssue {
+        subject: issue.clone(),
+        title: Some("New title".to_owned()),
+        body: None,
+    };
+    assert_eq!(write.operation(), "UpdateIssue");
+    assert_eq!(
+        write.variables(),
+        serde_json::json!({ "input": { "id": issue, "title": "New title" } })
+    );
+    let selection = Selection {
+        payload: "{ issue { id } }",
+        fragments: "",
+    };
+    assert_eq!(
+        write.query(selection).unwrap(),
+        "mutation UpdateIssue($input: UpdateIssueInput!) \
+         { updateIssue(input: $input) { issue { id } } }"
+    );
+}
+
+#[test]
+fn update_pull_request_mutation_uses_githubs_schema() {
+    let pull_request = NodeId::new("PR_1".to_owned());
+    let write = Write::UpdatePullRequest {
+        pull_request: pull_request.clone(),
+        title: None,
+        body: Some("New body".to_owned()),
+    };
+    assert_eq!(write.operation(), "UpdatePullRequest");
+    assert_eq!(
+        write.variables(),
+        serde_json::json!({ "input": { "pullRequestId": pull_request, "body": "New body" } })
+    );
+    let selection = Selection {
+        payload: "{ pullRequest { id } }",
+        fragments: "",
+    };
+    assert_eq!(
+        write.query(selection).unwrap(),
+        "mutation UpdatePullRequest($input: UpdatePullRequestInput!) \
+         { updatePullRequest(input: $input) { pullRequest { id } } }"
+    );
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "the scenario runs end to end, so its setup, steps, and checks stay together"

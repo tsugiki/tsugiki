@@ -505,6 +505,18 @@ pub enum Write {
     UpdatePullRequestReviewComment { comment: NodeId, body: String },
     /// Changes the text of Conversation comment `comment` (#1327).
     UpdateIssueComment { comment: NodeId, body: String },
+    /// Changes an Issue's title, its body or both; a `None` leaves that part as it is (#1328).
+    UpdateIssue {
+        subject: NodeId,
+        title: Option<String>,
+        body: Option<String>,
+    },
+    /// Changes a PR's title, its body or both; a `None` leaves that part as it is (#1328).
+    UpdatePullRequest {
+        pull_request: NodeId,
+        title: Option<String>,
+        body: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -598,6 +610,16 @@ const UPDATE_ISSUE_COMMENT: Mutation = Mutation {
     operation: "UpdateIssueComment",
     input: "UpdateIssueCommentInput",
     field: "updateIssueComment",
+};
+const UPDATE_ISSUE: Mutation = Mutation {
+    operation: "UpdateIssue",
+    input: "UpdateIssueInput",
+    field: "updateIssue",
+};
+const UPDATE_PULL_REQUEST: Mutation = Mutation {
+    operation: "UpdatePullRequest",
+    input: "UpdatePullRequestInput",
+    field: "updatePullRequest",
 };
 
 impl Write {
@@ -837,6 +859,50 @@ impl Write {
             Self::UpdateIssueComment { comment, body } => {
                 serde_json::json!({ "input": { "id": comment, "body": body } })
             }
+            Self::UpdateIssue {
+                subject,
+                title,
+                body,
+            } => {
+                #[derive(Serialize)]
+                #[serde(rename_all = "camelCase")]
+                struct Input<'a> {
+                    id: &'a NodeId,
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    title: Option<&'a str>,
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    body: Option<&'a str>,
+                }
+                serde_json::json!({
+                    "input": Input {
+                        id: subject,
+                        title: title.as_deref(),
+                        body: body.as_deref(),
+                    }
+                })
+            }
+            Self::UpdatePullRequest {
+                pull_request,
+                title,
+                body,
+            } => {
+                #[derive(Serialize)]
+                #[serde(rename_all = "camelCase")]
+                struct Input<'a> {
+                    pull_request_id: &'a NodeId,
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    title: Option<&'a str>,
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    body: Option<&'a str>,
+                }
+                serde_json::json!({
+                    "input": Input {
+                        pull_request_id: pull_request,
+                        title: title.as_deref(),
+                        body: body.as_deref(),
+                    }
+                })
+            }
         }
     }
 
@@ -872,6 +938,8 @@ impl Write {
             Self::DeletePullRequestReviewComment { .. } => &DELETE_PULL_REQUEST_REVIEW_COMMENT,
             Self::UpdatePullRequestReviewComment { .. } => &UPDATE_PULL_REQUEST_REVIEW_COMMENT,
             Self::UpdateIssueComment { .. } => &UPDATE_ISSUE_COMMENT,
+            Self::UpdateIssue { .. } => &UPDATE_ISSUE,
+            Self::UpdatePullRequest { .. } => &UPDATE_PULL_REQUEST,
         }
     }
 }

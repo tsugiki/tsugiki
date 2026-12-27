@@ -25,6 +25,9 @@
     offlineStatus = true,
     label = "Comment",
     rows = 4,
+    singleLine = false,
+    forceShow = false,
+    copyText: copyOverride,
     submitDisabled,
     showDiscard = false,
     reason,
@@ -53,6 +56,13 @@
     offlineStatus?: boolean;
     label?: string;
     rows?: number;
+    /** Renders the draft in a one-line input instead of a textarea, for a title (#1328). */
+    singleLine?: boolean;
+    /** Shows the form under Read-only even with no text of its own, for a companion field that holds
+     * the saved text (#1328). */
+    forceShow?: boolean;
+    /** The text Copy and open on GitHub copies, in place of this draft's. */
+    copyText?: string | undefined;
     submitDisabled?: boolean | undefined;
     /** A Discard beside Save, for an edit the composer refuses to send (#1327). */
     showDiscard?: boolean | undefined;
@@ -72,7 +82,7 @@
   const counterId = `${uid}-size`;
   // A composer belongs to one item, so the item the Read-only fallback opens on GitHub stays fixed.
   const target = untrack(() => ({ kind, number }));
-  let box = $state<HTMLTextAreaElement>();
+  let box = $state<HTMLTextAreaElement | HTMLInputElement>();
   let copying = $state(false);
   let fallbackProblem = $state<string>();
 
@@ -92,7 +102,7 @@
   async function copyAndOpen() {
     copying = true;
     fallbackProblem = undefined;
-    const copyError = await copyText(draft.body);
+    const copyError = await copyText(copyOverride ?? draft.body);
     if (copyError !== undefined) {
       fallbackProblem = copyError;
       copying = false;
@@ -114,7 +124,7 @@
   }
 
   $effect(() => {
-    if (view.readOnly && draft.body === "") untrack(() => oncleared?.());
+    if (view.readOnly && draft.body === "" && !forceShow) untrack(() => oncleared?.());
   });
 
   onMount(() => {
@@ -128,7 +138,7 @@
   onbeforeunload={() => void draft.flushSave()}
 />
 
-{#if view.showComposer}
+{#if view.showComposer || forceShow}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <form class={formClass} aria-label={ariaLabel} onsubmit={submit} onkeydown={(event) => keydown?.(event)}>
     {#if note !== undefined}
@@ -139,21 +149,38 @@
     {/if}
     <label>
       <span>{label}</span>
-      <textarea
-        bind:this={box}
-        value={draft.body}
-        {rows}
-        readonly={view.locked || view.readOnly}
-        aria-invalid={view.tooLong}
-        aria-describedby={view.size.kind === "under" ? undefined : counterId}
-        oninput={(event) => {
-          if (view.locked || view.readOnly) {
-            event.currentTarget.value = draft.body;
-            return;
-          }
-          edited(event.currentTarget.value);
-        }}
-        onblur={() => void draft.flushSave()}></textarea>
+      {#if singleLine}
+        <input
+          bind:this={box}
+          type="text"
+          value={draft.body}
+          readonly={view.locked || view.readOnly}
+          oninput={(event) => {
+            if (view.locked || view.readOnly) {
+              event.currentTarget.value = draft.body;
+              return;
+            }
+            edited(event.currentTarget.value);
+          }}
+          onblur={() => void draft.flushSave()}
+        />
+      {:else}
+        <textarea
+          bind:this={box}
+          value={draft.body}
+          {rows}
+          readonly={view.locked || view.readOnly}
+          aria-invalid={view.tooLong}
+          aria-describedby={view.size.kind === "under" ? undefined : counterId}
+          oninput={(event) => {
+            if (view.locked || view.readOnly) {
+              event.currentTarget.value = draft.body;
+              return;
+            }
+            edited(event.currentTarget.value);
+          }}
+          onblur={() => void draft.flushSave()}></textarea>
+      {/if}
     </label>
     {@render children?.()}
     <div class="actions">

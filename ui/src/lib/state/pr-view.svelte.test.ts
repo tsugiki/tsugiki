@@ -49,6 +49,8 @@ const view: PrView = {
   unsent: null,
   unsent_posted_edits: [],
   unsent_submitted_edits: [],
+  unsent_title: null,
+  unsent_body: null,
   viewer: null,
   pending_close: null,
 };
@@ -365,6 +367,8 @@ describe("PrViewState", () => {
     const content = (resolution: "open" | "resolved", action: "resolve" | "unresolve"): PrView => ({
       ...view,
       content: {
+        body: "",
+        can_edit: false,
         body_html: "",
         comments: [],
         earlier_comments: 0,
@@ -587,6 +591,8 @@ describe("PrViewState", () => {
     type Content = NonNullable<Extract<PrView, { content: unknown }>["content"]>;
     const withReviews = (content: Content) => ({ ...state.view!, content });
     const content = (reviews: ReturnType<typeof review>[]): Content => ({
+      body: "",
+      can_edit: false,
       body_html: "",
       comments: [],
       earlier_comments: 0,
@@ -602,6 +608,8 @@ describe("PrViewState", () => {
       state: "COMMENTED" as const,
       commit: "0123abcdef",
       submitted_at: "2026-11-04T10:00:00Z",
+      body: "",
+      can_edit: false,
       body_html: "",
       hidden: null,
       threads: [

@@ -34,6 +34,8 @@ export class DetailState<
     unsent?: SavedUnsent | null;
     unsent_posted_edits?: SavedPostedUnsent[];
     unsent_submitted_edits?: SavedPostedUnsent[];
+    unsent_title?: SavedUnsent | null;
+    unsent_body?: SavedUnsent | null;
   },
 > {
   /** Undefined until the core answers, and null if Tsugiki doesn't hold this item. */
@@ -238,6 +240,50 @@ export class DetailState<
         edited.findIndex((one) => one.comment === entry.comment) === at &&
         hasText(this.#submittedAt(entry.comment)),
     );
+  }
+
+  /** The title edit the composer last handed over, kept until a read brings it back (#1328). */
+  #itemTitleSaved: SavedUnsent | undefined;
+  /** The description edit the composer last handed over, kept until a read brings it back (#1328). */
+  #itemBodySaved: SavedUnsent | undefined;
+
+  /** The saved state of the title edit, as the view last read or a composer last saved it (#1328). */
+  itemTitleUnsent(): SavedUnsent | undefined {
+    return this.#itemPlaceAt(this.#itemTitleSaved, this.view?.unsent_title);
+  }
+
+  /** The saved state of the description edit, as the view last read or a composer last saved it
+   * (#1328). */
+  itemBodyUnsent(): SavedUnsent | undefined {
+    return this.#itemPlaceAt(this.#itemBodySaved, this.view?.unsent_body);
+  }
+
+  /** The newer of a composer's saved place and the read's, as with posted edits (#1328). */
+  #itemPlaceAt(
+    local: SavedUnsent | undefined,
+    remote: SavedUnsent | null | undefined,
+  ): SavedUnsent | undefined {
+    if (local === undefined) return remote ?? undefined;
+    if (remote == null || local.revision >= remote.revision) return local;
+    return remote;
+  }
+
+  /** Keeps the saved state a title-edit composer handed over before a read brings it back (#1328). */
+  noteItemTitleUnsent(saved: SavedUnsent) {
+    if (this.#itemTitleSaved !== undefined && saved.revision < this.#itemTitleSaved.revision) return;
+    this.#itemTitleSaved = saved;
+  }
+
+  /** Keeps the saved state a description-edit composer handed over before a read brings it back
+   * (#1328). */
+  noteItemBodyUnsent(saved: SavedUnsent) {
+    if (this.#itemBodySaved !== undefined && saved.revision < this.#itemBodySaved.revision) return;
+    this.#itemBodySaved = saved;
+  }
+
+  /** Whether a title or description edit of this item holds Unsent text (#1328). */
+  get hasItemEditText(): boolean {
+    return hasText(this.itemTitleUnsent()) || hasText(this.itemBodyUnsent());
   }
 
   /** Keeps what it holds, and stops asking the core until `show`, which stops reading it from GitHub. */

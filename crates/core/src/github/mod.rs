@@ -133,6 +133,16 @@ pub enum ToItem {
         comment: NodeId,
         body: String,
     },
+    /// Changes the Issue's title to `title` and its body to `body`; a `None` leaves that part (#1328).
+    UpdateIssue {
+        title: Option<String>,
+        body: Option<String>,
+    },
+    /// Changes the PR's title to `title` and its body to `body`; a `None` leaves that part (#1328).
+    UpdatePullRequest {
+        title: Option<String>,
+        body: Option<String>,
+    },
 }
 
 impl ToItem {
@@ -220,6 +230,16 @@ impl ToItem {
             Self::UpdateIssueComment { comment, body } => {
                 Write::UpdateIssueComment { comment, body }
             }
+            Self::UpdateIssue { title, body } => Write::UpdateIssue {
+                subject,
+                title,
+                body,
+            },
+            Self::UpdatePullRequest { title, body } => Write::UpdatePullRequest {
+                pull_request: subject,
+                title,
+                body,
+            },
         }
     }
 }

@@ -236,6 +236,37 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   and open on GitHub”, and “Discard”. While **Offline**, the composer stays editable and saves Unsent text as
   usual, and Save stays disabled with “Offline · send it once the connection is back”. The edit shares the
   Conversation comment's body limit above, and shortening back below it removes the size block.
+- Edit beside an item's title opens one composer holding both the title and the raw Markdown description,
+  filled with what the item last read; Edit beside the description opens the same composer the other way
+  round, with the sibling field still editable in the same form. Save sends `updateIssue` for an Issue and
+  `updatePullRequest` for a PR, each part only when it changed, named by the item's GitHub node ID. Edit
+  shows only when GitHub's `viewerCanUpdate` for the item says the user may change it, which the last read
+  keeps; another author's item the user may not edit shows none. Unsent text is kept at two places, the
+  title's and the description's, each keyed by the Repository and the item, and restores after closing the
+  composer, navigation or reload; clearing a field to empty clears its saved text, except an empty title,
+  which keeps Save disabled with “Write a title before saving.”, as with an empty comment. The answer
+  saves through the accepted path: the title and description GitHub returned replace the kept copies, an
+  Issue's or PR's facts take the new title with GitHub's `updatedAt` keeping a stale sync from bringing the
+  old one back, a PR's links are recomputed from the new title and description, **Last seen** on that item
+  alone advances to the original submission time, and both submitted Unsent revisions and the Sending
+  record clear in the same commit while newer local edits stay. The Issue list, Quick Open and the view
+  then read the new title from that save, not the next Sync. Before transport, Tsugiki refuses an edit
+  whose cached item content is missing, whose kept title or description is gone, or whose title or
+  description differs from the text captured when the edit began, the body after the same line-ending and
+  trailing-space normalization; the refusal keeps both texts editable and sends nothing. A refresh that
+  changes the title or description before Save keeps the open edit with the reason and disables Save.
+- An item edit with an unknown outcome, or a stored Sending record at startup, reads the exact item back
+  by node ID instead of sending again, and counts the edit as sent when GitHub's title matches and its
+  description matches the submitted one after normalization. The match saves through the accepted path
+  above and clears only the submitted revisions. A completed read with different text, or an item GitHub no
+  longer returns, keeps both submitted texts editable with “Not sent”, refreshes the item, and sends no
+  automatic retry. An edit conflicts with another edit of the same item while its check waits. On a
+  **Read-only** Repository there is no Edit, only “Open on GitHub to edit”; saved Unsent edit text can
+  reopen the composer with the Read-only reason, “Copy and open on GitHub”, and “Discard”. While
+  **Offline**, the composer stays editable and saves Unsent text as usual, and Save stays disabled with
+  “Offline · send it once the connection is back”. The description edit shares the Conversation comment's
+  body limit above, and shortening back below it removes the size block; the title has no byte counter of
+  its own, and a GitHub refusal leaves the text editable with the reason.
 - Delete removes a draft without asking. Tsugiki checks the original comment and review IDs before
   showing “Deleted · Undo”. Deleting the last draft also removes its Pending review. If the connection
   drops, Tsugiki resumes the check when it can read GitHub again. A submitted comment stays visible.

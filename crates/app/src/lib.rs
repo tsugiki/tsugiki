@@ -1499,6 +1499,7 @@ pub fn specta_builder<R: tauri::Runtime>() -> Builder<R> {
             slow_commands::update_review_comment,
             slow_commands::update_posted_comment,
             slow_commands::update_submitted_comment,
+            slow_commands::update_item,
             slow_commands::delete_review_comment,
             slow_commands::restore_draft_text,
             slow_commands::close_on_github,

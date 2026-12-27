@@ -18,6 +18,7 @@ import {
   type UnsentKey_Deserialize as UnsentKey,
   type UnsentRevision,
   type UnsentState,
+  type UpdateItemInput,
   type UpdatePostedCommentInput,
   type UpdateReviewCommentInput,
   type UpdateSubmittedCommentInput,
@@ -122,7 +123,13 @@ export function updateSubmittedComment(input: UpdateSubmittedCommentInput, onChe
   return withWriteCheck((checking) => commands.updateSubmittedComment(input, checking), onChecking);
 }
 
-export type { SavedPostedUnsent, UpdatePostedCommentInput, UpdateSubmittedCommentInput };
+export type { SavedPostedUnsent, UpdateItemInput, UpdatePostedCommentInput, UpdateSubmittedCommentInput };
+
+/** Edits an item's title and body at once, keeping the checking callback informed while a read-back
+ * waits (#1328). */
+export function updateItem(input: UpdateItemInput, onChecking: () => void) {
+  return withWriteCheck((checking) => commands.updateItem(input, checking), onChecking);
+}
 
 /** Deletes one draft and waits until its absence has been confirmed. */
 export function deleteReviewComment(

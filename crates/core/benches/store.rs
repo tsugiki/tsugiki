@@ -452,6 +452,8 @@ fn content() -> IssueContent {
     let paragraph = "<p>It crashes when the <code>gc</code> runs during <code>__del__</code>.</p>";
     IssueContent {
         id: None,
+        body: String::new(),
+        can_edit: false,
         body_html: paragraph.repeat(20),
         comments: (0..20)
             .map(|at| IssueComment {

@@ -80,6 +80,7 @@ use crate::token::TokenKind;
 use columns::Items;
 pub use columns::Numbers;
 pub use filters::NarrowedResults;
+pub(crate) use issue_content::AcceptedItemEdit;
 use migrate::{MIGRATIONS, Migration};
 pub use pr_links::Updates;
 pub use pull_request_content::{ConversationSaved, HeadKept};
@@ -873,6 +874,47 @@ impl Store {
         }
     }
 
+    /// Keeps GitHub's accepted edit of an item's title and description, clears the submitted title and
+    /// body Unsent revisions and advances Last seen in one transaction (#1328). One `Change` then says
+    /// the title changed everywhere it reads from.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one accepted edit, its two places with their revisions and the seen time: splitting it would scatter one save"
+    )]
+    pub(crate) fn save_accepted_item_edit(
+        &self,
+        (repository, number): (&RepositoryName, u32),
+        edit: AcceptedItemEdit,
+        (title_place, title_revision): (&UnsentPlace, UnsentRevision),
+        (body_place, body_revision): (&UnsentPlace, UnsentRevision),
+        seen_at: OffsetDateTime,
+    ) -> Result<(), Error> {
+        let repository = repository.clone();
+        let title_place = title_place.clone();
+        let body_place = body_place.clone();
+        let save = move |connection: &mut Connection| {
+            issue_content::save_accepted_item_edit(
+                connection,
+                (&repository, number),
+                &edit,
+                (
+                    (&title_place, title_revision),
+                    (&body_place, body_revision),
+                    seen_at,
+                ),
+            )
+        };
+        let saved = self.call(save)?.map_err(saying(CANT_WRITE))?;
+        if saved {
+            Ok(())
+        } else {
+            Err(Error::new(
+                ErrorKind::Conflict,
+                "Tsugiki no longer holds this item. Reopen it to read it again.",
+            ))
+        }
+    }
+
     /// Keeps a closed or read-back Issue or PR, updates any persisted Comment and close row as `close_row`
     /// says (#397), and when `seen_at` is given advances Last seen and clears Marked unseen on that item in
     /// one transaction (#395).
@@ -1158,6 +1200,37 @@ impl Store {
     pub(crate) fn pending_comment_checks(&self) -> Result<Vec<PendingCommentCheck>, Error> {
         let read = self.call(|connection| unsent::pending_checks(connection))?;
         read.map_err(saying(CANT_READ))
+    }
+
+    /// Completes a pending item edit check that found no matching title and body on GitHub: deletes the
+    /// check and marks both submitted revisions not sent, keeping their text (#1328).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "both places of one edit with their revisions: splitting it would scatter one settlement"
+    )]
+    pub(crate) fn finish_unmatched_item_edit(
+        &self,
+        repository: &RepositoryName,
+        title_place: &UnsentPlace,
+        title_revision: UnsentRevision,
+        body_place: &UnsentPlace,
+        body_revision: UnsentRevision,
+    ) -> Result<(), Error> {
+        let repository = repository.clone();
+        let title_place = title_place.clone();
+        let body_place = body_place.clone();
+        let finish = move |connection: &mut Connection| {
+            unsent::finish_unmatched_item_edit(
+                connection,
+                &repository,
+                &title_place,
+                title_revision,
+                &body_place,
+                body_revision,
+            )
+        };
+        let saved = self.call(finish)?;
+        saved.map_err(saying(CANT_WRITE))
     }
 
     /// Completes a pending comment check that found no matching comment on GitHub (#394).
@@ -2352,6 +2425,17 @@ impl Snapshot<'_> {
     /// Returns an error when the read fails or stored data is malformed.
     pub fn submitted_edit_unsent(&self, number: u32) -> Result<Vec<SavedPostedUnsent>, Error> {
         unsent::read_submitted_edits(&self.transaction, &self.repository, number)
+            .map_err(saying(CANT_READ))
+    }
+
+    /// Saved Unsent text or active uncertain check for each way of editing item `number`: its title and
+    /// its description (#1328).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the read fails or stored data is malformed.
+    pub fn item_edit_unsent(&self, number: u32) -> Result<Vec<(UnsentPlace, SavedUnsent)>, Error> {
+        unsent::read_item_edits(&self.transaction, &self.repository, number)
             .map_err(saying(CANT_READ))
     }
 }

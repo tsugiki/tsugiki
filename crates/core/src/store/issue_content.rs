@@ -7,7 +7,9 @@ use time::OffsetDateTime;
 
 use super::Connection;
 use super::activity;
-use super::columns::{EventColumn, NodeColumn, PostedColumn, UnixTime};
+use super::columns::{EventColumn, Items, NodeColumn, PostedColumn, UnixTime};
+use super::pr_links;
+use super::pull_requests;
 use super::unsent;
 use crate::facts::CommitSha;
 use crate::facts::activity::{Activity, ActivityKind};
@@ -53,6 +55,14 @@ pub(super) const POSTED_COMMENT: &str = "
     ALTER TABLE issue_comments ADD COLUMN body TEXT NOT NULL DEFAULT '';
 ";
 
+/// Adds the description's raw Markdown and whether GitHub lets the user edit the item, which an edit of an
+/// item's title or body opens and the view gates on (#1328). A read kept from before this step has an empty
+/// body and no edit until the next read.
+pub(super) const ITEM_EDIT: &str = "
+    ALTER TABLE issue_content ADD COLUMN body TEXT NOT NULL DEFAULT '';
+    ALTER TABLE issue_content ADD COLUMN can_edit INTEGER NOT NULL DEFAULT 0;
+";
+
 /// Adds GitHub's ID of the user's Pending review on each PR, which Submit names (#402). A read kept from
 /// before this step lacks it until the next read.
 pub(super) const PENDING_REVIEW_ID: &str =
@@ -85,18 +95,21 @@ pub(super) fn save(
     content: &IssueContent,
 ) -> rusqlite::Result<()> {
     let transaction = connection.transaction()?;
-    save_in(&transaction, repository, number, content)?;
+    save_in(&transaction, repository, number, (content, None))?;
     transaction.commit()
 }
 
-/// Replaces what's kept of item `number` with `content`, in `transaction`.
+/// Replaces what's kept of item `number` with `content`, in `transaction`. `read_at` is the read's
+/// `updatedAt` when the caller has one; a read older than the accepted edit that stamped the facts
+/// row loses its description columns to it (#1328), so a fetch that started before the edit and
+/// lands after it cannot put the old description back.
 pub(super) fn save_in(
     transaction: &Transaction<'_>,
     repository: &RepositoryName,
     number: u32,
-    content: &IssueContent,
+    (content, read_at): (&IssueContent, Option<OffsetDateTime>),
 ) -> rusqlite::Result<()> {
-    save_body(transaction, repository, number, content)?;
+    save_body(transaction, (repository, number), (content, read_at))?;
     forget_comments(transaction, repository, number)?;
     forget_events(transaction, repository, number)?;
     for (position, comment) in (0_u32..).zip(&content.comments) {
@@ -194,21 +207,141 @@ pub(super) fn save_accepted_posted_edit(
     Ok(true)
 }
 
+/// The accepted edit of an item's title and description, as GitHub returned it (#1328).
+pub(crate) struct AcceptedItemEdit {
+    pub title: String,
+    pub body: String,
+    pub body_html: String,
+    pub can_edit: bool,
+    pub updated_at: OffsetDateTime,
+}
+
+/// Replaces the kept title and description of `number` with GitHub's accepted edit, clears the submitted
+/// title and body Unsent revisions and advances Last seen in one transaction (#1328). A PR's links are
+/// recomputed from the new title and description, as a save of its facts does; an Issue's row takes the
+/// new title unless the store holds a newer read. Nothing when no title row is kept for `number`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one accepted edit saved whole: the title row, then the description, links and both revisions in one transaction"
+)]
+pub(super) fn save_accepted_item_edit(
+    connection: &mut Connection,
+    (repository, number): (&RepositoryName, u32),
+    edit: &AcceptedItemEdit,
+    ((title_place, title_revision), (body_place, body_revision), seen_at): (
+        (&UnsentPlace, UnsentRevision),
+        (&UnsentPlace, UnsentRevision),
+        OffsetDateTime,
+    ),
+) -> rusqlite::Result<bool> {
+    let transaction = connection.transaction()?;
+    let updated = transaction.execute(
+        "UPDATE issue_content SET body = :body, can_edit = :can_edit, body_html = :body_html
+         WHERE repository = :repository AND number = :number",
+        named_params! {
+            ":repository": repository,
+            ":number": number,
+            ":body": edit.body,
+            ":can_edit": edit.can_edit,
+            ":body_html": edit.body_html,
+        },
+    )?;
+    if updated == 0 {
+        return Ok(false);
+    }
+    let titled = transaction.execute(
+        "UPDATE issues SET title = :title, updated_at = MAX(updated_at, :updated_at)
+         WHERE repository = :repository AND number = :number",
+        named_params! {
+            ":repository": repository,
+            ":number": number,
+            ":title": edit.title,
+            ":updated_at": edit.updated_at.unix_timestamp(),
+        },
+    )?;
+    if titled > 0 {
+        unsent::clear_accepted(&transaction, repository, title_place, title_revision)?;
+        unsent::clear_accepted(&transaction, repository, body_place, body_revision)?;
+        activity::seen_by_write_in(&transaction, repository, number, seen_at)?;
+        transaction.commit()?;
+        return Ok(true);
+    }
+    let read_facts = pull_requests::read(
+        &transaction,
+        repository,
+        Items::Numbered(&super::Numbers::of([number])),
+    );
+    let mut facts = read_facts?.into_iter().next();
+    let Some(facts) = facts.as_mut() else {
+        return Ok(false);
+    };
+    facts.title.clone_from(&edit.title);
+    facts.updated_at = facts.updated_at.max(edit.updated_at);
+    if let Some(off_default) = facts.off_default.as_mut() {
+        off_default.description.clone_from(&edit.body);
+    }
+    transaction
+        .execute(
+            "UPDATE pull_requests
+         SET title = :title, updated_at = MAX(updated_at, :updated_at),
+             off_default_description = CASE WHEN off_default_description IS NULL THEN NULL
+                 ELSE :body END
+         WHERE repository = :repository AND number = :number",
+            named_params! {
+                ":repository": repository,
+                ":number": number,
+                ":title": edit.title,
+                ":body": edit.body,
+                ":updated_at": edit.updated_at.unix_timestamp(),
+            },
+        )
+        .map(drop)?;
+    {
+        let mut keeper = pr_links::Keeper::new(&transaction, repository)?;
+        keeper.rewrite(facts)?;
+    }
+    unsent::clear_accepted(&transaction, repository, title_place, title_revision)?;
+    unsent::clear_accepted(&transaction, repository, body_place, body_revision)?;
+    activity::seen_by_write_in(&transaction, repository, number, seen_at)?;
+    transaction.commit()?;
+    Ok(true)
+}
+
 fn save_body(
     connection: &Connection,
-    repository: &RepositoryName,
-    number: u32,
-    content: &IssueContent,
+    (repository, number): (&RepositoryName, u32),
+    (content, read_at): (&IssueContent, Option<OffsetDateTime>),
 ) -> rusqlite::Result<()> {
+    // A read taken before an accepted edit that stamped the facts row keeps the edited description;
+    // the row's `updated_at` carries that stamp, so the guard needs no clock of its own.
+    let keep_edited = read_at.is_some_and(|at| {
+        let held = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM issues WHERE repository = :repository AND number = :number \
+             AND updated_at > :read_at)
+                 OR EXISTS(SELECT 1 FROM pull_requests WHERE repository = :repository \
+             AND number = :number AND updated_at > :read_at)",
+            named_params! {
+                ":repository": repository,
+                ":number": number,
+                ":read_at": at.unix_timestamp(),
+            },
+            |row| row.get::<_, bool>(0),
+        );
+        held.unwrap_or(false)
+    });
     connection
         .execute(
             "INSERT INTO issue_content
-                 (repository, number, node_id, body_html, earlier_comments, earlier_events, opened_at)
-             VALUES (:repository, :number, :node_id, :body_html, :earlier_comments, :earlier_events,
-                     :opened_at)
+                 (repository, number, node_id, body, can_edit, body_html, earlier_comments,
+                  earlier_events, opened_at)
+             VALUES (:repository, :number, :node_id, :body, :can_edit, :body_html, :earlier_comments,
+                     :earlier_events, :opened_at)
              ON CONFLICT (repository, number) DO UPDATE SET
                  node_id = excluded.node_id,
-                 body_html = excluded.body_html,
+                 body = CASE WHEN :keep_edited THEN issue_content.body ELSE excluded.body END,
+                 can_edit = CASE WHEN :keep_edited THEN issue_content.can_edit ELSE excluded.can_edit END,
+                 body_html = CASE WHEN :keep_edited THEN issue_content.body_html
+                                  ELSE excluded.body_html END,
                  earlier_comments = excluded.earlier_comments,
                  earlier_events = excluded.earlier_events,
                  opened_at = excluded.opened_at",
@@ -216,10 +349,13 @@ fn save_body(
                 ":repository": repository,
                 ":number": number,
                 ":node_id": content.id.clone().map(NodeColumn),
+                ":body": content.body,
+                ":can_edit": content.can_edit,
                 ":body_html": content.body_html,
                 ":earlier_comments": content.earlier_comments,
                 ":earlier_events": content.earlier_events,
                 ":opened_at": content.opened_at.map(OffsetDateTime::unix_timestamp),
+                ":keep_edited": keep_edited,
             },
         )
         .map(drop)
@@ -418,8 +554,8 @@ fn event_in(row: &Row<'_>) -> rusqlite::Result<IssueEvent> {
 }
 
 const SELECT_BODY: &str =
-    "SELECT node_id, body_html, earlier_comments, earlier_events, opened_at, earlier_reviews, head_sha, \
-     pending_review_id
+    "SELECT node_id, body, can_edit, body_html, earlier_comments, earlier_events, opened_at, \
+     earlier_reviews, head_sha, pending_review_id
      FROM issue_content WHERE repository = :repository AND number = :number";
 const SELECT_COMMENTS: &str =
     "SELECT database_id, author, created_at, body_html, hidden, node_id, body FROM issue_comments
@@ -435,6 +571,8 @@ fn body_in(row: &Row<'_>) -> rusqlite::Result<IssueContent> {
     let opened_at: Option<UnixTime> = row.get("opened_at")?;
     Ok(IssueContent {
         id: id.map(|NodeColumn(id)| id),
+        body: row.get("body")?,
+        can_edit: row.get("can_edit")?,
         body_html,
         comments: Vec::new(),
         earlier_comments,

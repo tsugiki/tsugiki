@@ -406,6 +406,11 @@ export const commands = {
 	updatePostedComment: (input: UpdatePostedCommentInput, checking: Channel<boolean>) => typedError<SubmittedAt_Serialize, Error_Serialize>(__TAURI_INVOKE("update_posted_comment", { input, checking })),
 	/**  Edits a submitted review comment and waits for GitHub and the Store off the window's thread (#1327). */
 	updateSubmittedComment: (input: UpdateSubmittedCommentInput, checking: Channel<boolean>) => typedError<SubmittedAt_Serialize, Error_Serialize>(__TAURI_INVOKE("update_submitted_comment", { input, checking })),
+	/**
+	 *  Edits an item's title and body at once, and waits for GitHub and the Store off the window's thread
+	 *  (#1328).
+	 */
+	updateItem: (input: UpdateItemInput, checking: Channel<boolean>) => typedError<SubmittedAt_Serialize, Error_Serialize>(__TAURI_INVOKE("update_item", { input, checking })),
 	deleteReviewComment: (input: DeleteReviewCommentInput, checking: Channel<boolean>) => typedError<null, Error_Serialize>(__TAURI_INVOKE("delete_review_comment", { input, checking })),
 	restoreDraftText: (key: UnsentKey_Deserialize, body: string) => typedError<UnsentRevision, Error_Serialize>(__TAURI_INVOKE("restore_draft_text", { key, body })),
 	/**  Closes an Issue or PR and waits for GitHub and the Store off the window's thread. */
@@ -2231,6 +2236,13 @@ export type IssueContent = IssueContent_Serialize | IssueContent_Deserialize;
 
 /**  An Issue's description, its recent comments, and the events the Issue view shows. */
 export type IssueContent_Deserialize = {
+	/**
+	 *  The description's raw Markdown, which an edit opens (#1328). Empty for a read kept from before
+	 *  Tsugiki kept it, until the next read.
+	 */
+	body: string,
+	/**  Whether GitHub lets the user edit this item's title and description (`viewerCanUpdate`, #1328). */
+	can_edit: boolean,
 	/**  GitHub's rendering, written by a stranger. The webview's content security policy holds it (ADR 0005). */
 	body_html: string,
 	/**  The most recent comments, oldest first. */
@@ -2253,6 +2265,13 @@ export type IssueContent_Deserialize = {
 
 /**  An Issue's description, its recent comments, and the events the Issue view shows. */
 export type IssueContent_Serialize = {
+	/**
+	 *  The description's raw Markdown, which an edit opens (#1328). Empty for a read kept from before
+	 *  Tsugiki kept it, until the next read.
+	 */
+	body: string,
+	/**  Whether GitHub lets the user edit this item's title and description (`viewerCanUpdate`, #1328). */
+	can_edit: boolean,
 	/**  GitHub's rendering, written by a stranger. The webview's content security policy holds it (ADR 0005). */
 	body_html: string,
 	/**  The most recent comments, oldest first. */
@@ -2412,6 +2431,10 @@ export type IssueView_Deserialize = {
 	unsent?: SavedUnsent | null,
 	/**  Persisted Unsent text or active uncertain check for each posted comment edit of this Issue (#1327). */
 	unsent_posted_edits: SavedPostedUnsent[],
+	/**  Persisted Unsent text or active uncertain check for an edit of this Issue's title (#1328). */
+	unsent_title?: SavedUnsent | null,
+	/**  Persisted Unsent text or active uncertain check for an edit of this Issue's description (#1328). */
+	unsent_body?: SavedUnsent | null,
 	/**  The signed-in user, whose own posted comments carry Edit (#1327). */
 	viewer?: Login | null,
 	/**  Persisted follow-up close state from Comment and close after the comment was confirmed (#397). */
@@ -2443,6 +2466,10 @@ export type IssueView_Serialize = {
 	unsent: SavedUnsent | null,
 	/**  Persisted Unsent text or active uncertain check for each posted comment edit of this Issue (#1327). */
 	unsent_posted_edits: SavedPostedUnsent[],
+	/**  Persisted Unsent text or active uncertain check for an edit of this Issue's title (#1328). */
+	unsent_title: SavedUnsent | null,
+	/**  Persisted Unsent text or active uncertain check for an edit of this Issue's description (#1328). */
+	unsent_body: SavedUnsent | null,
 	/**  The signed-in user, whose own posted comments carry Edit (#1327). */
 	viewer: Login | null,
 	/**  Persisted follow-up close state from Comment and close after the comment was confirmed (#397). */
@@ -3761,6 +3788,10 @@ export type PrView_Deserialize = {
 	 *  PR (#1327).
 	 */
 	unsent_submitted_edits: SavedPostedUnsent[],
+	/**  Persisted Unsent text or active uncertain check for an edit of this PR's title (#1328). */
+	unsent_title?: SavedUnsent | null,
+	/**  Persisted Unsent text or active uncertain check for an edit of this PR's description (#1328). */
+	unsent_body?: SavedUnsent | null,
 	/**  The signed-in user, whose own posted comments carry Edit (#1327). */
 	viewer?: Login | null,
 	/**  Persisted Unsent text or active uncertain check for the Submit summary of this PR (#415). */
@@ -3826,6 +3857,10 @@ export type PrView_Serialize = {
 	 *  PR (#1327).
 	 */
 	unsent_submitted_edits: SavedPostedUnsent[],
+	/**  Persisted Unsent text or active uncertain check for an edit of this PR's title (#1328). */
+	unsent_title: SavedUnsent | null,
+	/**  Persisted Unsent text or active uncertain check for an edit of this PR's description (#1328). */
+	unsent_body: SavedUnsent | null,
 	/**  The signed-in user, whose own posted comments carry Edit (#1327). */
 	viewer: Login | null,
 	/**  Persisted Unsent text or active uncertain check for the Submit summary of this PR (#415). */
@@ -5654,6 +5689,10 @@ export type UnsentPlace_Deserialize =
 { kind: "posted_edit"; comment: string } | 
 /**  An edit in progress on a submitted comment in a review thread (#1327). */
 { kind: "submitted_edit"; comment: string } | 
+/**  An edit in progress on item `number`'s title (#1328). */
+{ kind: "item_title"; number: number } | 
+/**  An edit in progress on item `number`'s description (#1328). */
+{ kind: "item_body"; number: number } | 
 /**  A delete waiting for its exact draft and review to be read back. */
 { kind: "draft_delete"; number: number; draft: string } | 
 /**  The Pending review's Submit summary on a PR. */
@@ -5673,6 +5712,10 @@ export type UnsentPlace_Serialize =
 { kind: "posted_edit"; comment: string } | 
 /**  An edit in progress on a submitted comment in a review thread (#1327). */
 { kind: "submitted_edit"; comment: string } | 
+/**  An edit in progress on item `number`'s title (#1328). */
+{ kind: "item_title"; number: number } | 
+/**  An edit in progress on item `number`'s description (#1328). */
+{ kind: "item_body"; number: number } | 
 /**  A delete waiting for its exact draft and review to be read back. */
 { kind: "draft_delete"; number: number; draft: string } | 
 /**  The Pending review's Submit summary on a PR. */
@@ -5700,6 +5743,19 @@ not_sent: boolean;
 needs_placement: boolean } | 
 /**  A send for this revision had an uncertain outcome and waits for read-back to confirm or clear it. */
 { kind: "checking"; body: string };
+
+export type UpdateItemInput = {
+	repository: RepositoryName,
+	number: number,
+	/**  The item's title when the user began editing it (#1328). */
+	original_title: string,
+	/**  The item's description when the user began editing it. */
+	original_body: string,
+	title: string,
+	body: string,
+	title_revision: UnsentRevision,
+	body_revision: UnsentRevision,
+};
 
 export type UpdatePostedCommentInput = {
 	repository: RepositoryName,

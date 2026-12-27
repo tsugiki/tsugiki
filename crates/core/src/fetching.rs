@@ -165,6 +165,16 @@ pub(crate) enum WriteAction {
         body: String,
         revision: UnsentRevision,
     },
+    /// An edit of an item's title and body at once (#1328). One editor holds both, so one send carries
+    /// both revisions; the title and body only go when each differs from what the edit began with.
+    EditItem {
+        original_title: String,
+        original_body: String,
+        title: String,
+        body: String,
+        title_revision: UnsentRevision,
+        body_revision: UnsentRevision,
+    },
 }
 
 /// Sends a write to an Issue or PR and replies after the Store commits it.
@@ -1208,6 +1218,38 @@ impl Fetching {
                     original_body,
                     body,
                     revision,
+                },
+                sent_at,
+            ),
+            checking,
+        )
+    }
+
+    /// Edits item `item`'s title and body at once (#1328).
+    pub(crate) fn edit_item(
+        &self,
+        item: (RepositoryName, u32),
+        (original_title, original_body, title, body, title_revision, body_revision, sent_at): (
+            String,
+            String,
+            String,
+            String,
+            UnsentRevision,
+            UnsentRevision,
+            OffsetDateTime,
+        ),
+        checking: Option<Box<dyn FnOnce() + Send>>,
+    ) -> Result<(), Error> {
+        self.write_item(
+            item,
+            (
+                WriteAction::EditItem {
+                    original_title,
+                    original_body,
+                    title,
+                    body,
+                    title_revision,
+                    body_revision,
                 },
                 sent_at,
             ),

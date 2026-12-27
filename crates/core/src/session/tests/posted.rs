@@ -6,7 +6,7 @@ use super::review_thread::{
 };
 use super::*;
 use crate::facts::issue_content::{Comment, CommentId, IssueComment};
-use crate::facts::pull_request_content::{Opening, PullRequestContent, Submission};
+use crate::facts::pull_request_content::{Opening, Submission};
 use crate::facts::pull_requests::NodeId;
 use crate::facts::unsent::{
     PendingCommentCheck, PendingWriteTarget, PostedId, UnsentKey, UnsentPlace, UnsentState,
@@ -45,20 +45,14 @@ fn posted_comment(id: &str, body: &str) -> IssueComment {
 }
 
 fn seeded_posted(name: &str) -> (Folders, TempPath) {
-    let (folders, folder) = seeded_for_writes(name);
-    let db = Store::open(&folders.database()).unwrap();
-    db.save_issue_content(
-        &gcmon(),
-        7,
+    seeded_issue_content(
+        name,
         IssueContent {
             id: Some(NodeId::new("I_7".to_owned())),
             comments: vec![posted_comment(POSTED, ORIGINAL)],
             ..empty_conversation()
         },
     )
-    .unwrap();
-    db.close();
-    (folders, folder)
 }
 
 fn submitted_thread(id: &str, body: &str) -> crate::facts::pull_request_content::ThreadLine {
@@ -88,32 +82,14 @@ fn seeded_submitted(name: &str) -> (Folders, TempPath) {
 /// Seeds PR #8 with `comment` as its only Conversation comment, as a posted edit on a PR's
 /// Conversation finds it (#1327).
 fn seeded_pr_posted(name: &str, comment: IssueComment) -> (Folders, TempPath) {
-    let (folders, folder) = seeded_for_writes(name);
-    let db = Store::open(&folders.database()).unwrap();
-    db.save_pull_requests(&gcmon(), vec![crate::testing::pr_facts(8)])
-        .unwrap();
-    db.save_pull_request_content(
-        &gcmon(),
-        8,
-        (
-            PullRequestContent {
-                conversation: IssueContent {
-                    id: Some(NodeId::new("PR_8".to_owned())),
-                    comments: vec![comment],
-                    ..empty_conversation()
-                },
-                reviews: vec![],
-                earlier_reviews: 0,
-                head: None,
-                pending: vec![],
-                pending_review_id: None,
-            },
-            hours_ago(1),
-        ),
+    seeded_pr_content(
+        name,
+        IssueContent {
+            id: Some(NodeId::new("PR_8".to_owned())),
+            comments: vec![comment],
+            ..empty_conversation()
+        },
     )
-    .unwrap();
-    db.close();
-    (folders, folder)
 }
 
 /// Sends a posted edit of `comment` on PR #8.
@@ -1477,18 +1453,9 @@ fn a_second_posted_edit_of_one_comment_while_its_check_is_stalled_is_unknown() {
         )
     });
 
-    stalled
-        .waiting
-        .recv_timeout(std::time::Duration::from_secs(5))
-        .unwrap();
-    assert!(!stalled.send.is_finished());
-    let duplicate = send_posted_edit(&stalled.session, POSTED, ORIGINAL, EDITED, 1, sent_at);
-    assert_eq!(duplicate.unwrap_err().kind, ErrorKind::WriteOutcomeUnknown);
-    stalled.session.stop(PLENTY);
-    assert_eq!(
-        stalled.send.join().unwrap().unwrap_err().kind,
-        ErrorKind::WriteOutcomeUnknown
-    );
+    assert_stalled_duplicate_unknown(stalled, |session| {
+        send_posted_edit(session, POSTED, ORIGINAL, EDITED, 1, sent_at)
+    });
 }
 
 #[test]

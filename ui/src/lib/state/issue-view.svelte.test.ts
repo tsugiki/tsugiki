@@ -32,6 +32,8 @@ const view = (title: string): IssueView => ({
   hidden: null,
   unsent: null,
   unsent_posted_edits: [],
+  unsent_title: null,
+  unsent_body: null,
   viewer: null,
   pending_close: null,
   content: null,
@@ -417,6 +419,45 @@ describe("IssueViewState", () => {
     state.notePostedEditUnsent("IC_1", { revision: 5, state: { kind: "empty" } });
     expect(state.postedEditUnsent("IC_1")).toEqual({ revision: 5, state: { kind: "empty" } });
     expect(state.hasPostedEditText).toBe(false);
+    state.stop();
+  });
+
+  it("holds a title and description edit's Unsent text over the read, latest revision winning", async () => {
+    catchChanged();
+    const state = new IssueViewState("python/cpython", 7);
+    await state.load();
+
+    const draft = (revision: number, body: string) =>
+      ({
+        revision,
+        state: { kind: "draft", body, not_sent: false, needs_placement: false },
+      }) as const;
+    state.noteItemTitleUnsent(draft(2, "Local title"));
+    expect(state.itemTitleUnsent()).toEqual(draft(2, "Local title"));
+    // An older note is ignored; the same revision replaces.
+    state.noteItemTitleUnsent(draft(1, "Stale note"));
+    expect(state.itemTitleUnsent()).toEqual(draft(2, "Local title"));
+    state.noteItemTitleUnsent(draft(2, "Same revision"));
+    expect(state.itemTitleUnsent()).toEqual(draft(2, "Same revision"));
+    expect(state.hasItemEditText).toBe(true);
+
+    // The description's place plays by the same rule, and either place counts.
+    state.noteItemBodyUnsent(draft(2, "Local description"));
+    state.noteItemBodyUnsent(draft(1, "Stale note"));
+    expect(state.itemBodyUnsent()).toEqual(draft(2, "Local description"));
+    state.noteItemTitleUnsent({ revision: 3, state: { kind: "empty" } });
+    state.noteItemBodyUnsent({ revision: 3, state: { kind: "empty" } });
+    expect(state.hasItemEditText).toBe(false);
+
+    // A read carrying a newer revision wins over the local note; a read with none keeps it.
+    state.noteItemTitleUnsent(draft(4, "Newer local"));
+    state.view = { ...state.view!, unsent_title: draft(3, "From the read") };
+    expect(state.itemTitleUnsent()).toEqual(draft(4, "Newer local"));
+    state.view = { ...state.view!, unsent_title: draft(5, "From the read") };
+    expect(state.itemTitleUnsent()).toEqual(draft(5, "From the read"));
+    state.view = { ...state.view!, unsent_title: null };
+    expect(state.itemTitleUnsent()).toEqual(draft(4, "Newer local"));
+    expect(state.itemBodyUnsent()).toEqual({ revision: 3, state: { kind: "empty" } });
     state.stop();
   });
 });

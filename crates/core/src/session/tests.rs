@@ -71,6 +71,7 @@ mod discard;
 mod draft;
 mod held;
 mod in_flight;
+mod item_edit;
 mod no_token;
 mod posted;
 mod rate_limit;
@@ -108,6 +109,42 @@ fn seeded_for_writes(name: &str) -> (Folders, TempPath) {
                 pending_review_id: None,
             },
             hours_ago(2),
+        ),
+    )
+    .unwrap();
+    db.close();
+    (folders, folder)
+}
+
+/// Seeds `name`'s Issue #7 conversation with `conversation` held by the store, replacing the empty
+/// conversation `seeded_for_writes` starts from.
+fn seeded_issue_content(name: &str, conversation: IssueContent) -> (Folders, TempPath) {
+    let (folders, folder) = seeded_for_writes(name);
+    let db = Store::open(&folders.database()).unwrap();
+    db.save_issue_content(&gcmon(), 7, conversation).unwrap();
+    db.close();
+    (folders, folder)
+}
+
+/// Seeds `name`'s PR #8 conversation with `conversation` held by the store.
+fn seeded_pr_content(name: &str, conversation: IssueContent) -> (Folders, TempPath) {
+    let (folders, folder) = seeded_for_writes(name);
+    let db = Store::open(&folders.database()).unwrap();
+    db.save_pull_requests(&gcmon(), vec![crate::testing::pr_facts(8)])
+        .unwrap();
+    db.save_pull_request_content(
+        &gcmon(),
+        8,
+        (
+            PullRequestContent {
+                conversation,
+                reviews: Vec::new(),
+                earlier_reviews: 0,
+                head: None,
+                pending: Vec::new(),
+                pending_review_id: None,
+            },
+            hours_ago(1),
         ),
     )
     .unwrap();
@@ -287,6 +324,28 @@ fn stop_after_checking(
     waiting.recv_timeout(Duration::from_secs(5)).unwrap();
     session.stop(PLENTY);
     send.join().unwrap().unwrap_err()
+}
+
+/// Waits for `stalled`'s send to report its checking callback, sends `duplicate` against the same
+/// stalled session, and checks both sends report an unknown outcome (#732, #402).
+fn assert_stalled_duplicate_unknown(
+    stalled: StalledWrite,
+    duplicate: impl FnOnce(&Session) -> Result<(), Error>,
+) {
+    stalled
+        .waiting
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+    assert!(!stalled.send.is_finished());
+    assert_eq!(
+        duplicate(&stalled.session).unwrap_err().kind,
+        ErrorKind::WriteOutcomeUnknown
+    );
+    stalled.session.stop(PLENTY);
+    assert_eq!(
+        stalled.send.join().unwrap().unwrap_err().kind,
+        ErrorKind::WriteOutcomeUnknown
+    );
 }
 
 /// A session whose write lost its reply and whose read-back then got a 503, with what GitHub was asked

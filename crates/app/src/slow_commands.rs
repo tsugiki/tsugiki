@@ -449,6 +449,50 @@ pub(crate) async fn update_submitted_comment(
     Ok(submitted_at)
 }
 
+#[derive(serde::Deserialize, specta::Type)]
+pub(crate) struct UpdateItemInput {
+    repository: RepositoryName,
+    number: u32,
+    /// The item's title when the user began editing it (#1328).
+    original_title: String,
+    /// The item's description when the user began editing it.
+    original_body: String,
+    title: String,
+    body: String,
+    title_revision: UnsentRevision,
+    body_revision: UnsentRevision,
+}
+
+/// Edits an item's title and body at once, and waits for GitHub and the Store off the window's thread
+/// (#1328).
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn update_item(
+    input: UpdateItemInput,
+    checking: Channel<bool>,
+    calls: State<'_, Calls>,
+) -> Result<SubmittedAt, Error> {
+    let submitted_at = SubmittedAt::now();
+    let calls = calls.inner().clone();
+    check_aside(move || {
+        calls.update_item_title_body(
+            (input.repository, input.number),
+            (
+                input.original_title,
+                input.original_body,
+                input.title,
+                input.body,
+                input.title_revision,
+                input.body_revision,
+                submitted_at,
+            ),
+            Some(tell_checking(checking)),
+        )
+    })
+    .await?;
+    Ok(submitted_at)
+}
+
 /// Marks a file of a PR Viewed, or takes the mark off, and waits for GitHub and the Store off the window's
 /// thread (#583).
 #[tauri::command]

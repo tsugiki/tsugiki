@@ -269,6 +269,8 @@ erDiagram
         INTEGER earlier_events
         TEXT pending_review_id "nullable"
         INTEGER pending_review_start_unknown
+        TEXT body
+        INTEGER can_edit
     }
     issue_comments {
         TEXT repository PK, FK

@@ -183,10 +183,11 @@ fn write_issue(
             "INSERT INTO issues (repository, number, title, author, created_at, updated_at, state)
              VALUES (:repository, :number, :title, :author, :created_at, :updated_at, :state)
              ON CONFLICT (repository, number) DO UPDATE SET
-                 title = excluded.title,
+                 title = CASE WHEN excluded.updated_at >= issues.updated_at
+                              THEN excluded.title ELSE issues.title END,
                  author = excluded.author,
                  created_at = COALESCE(excluded.created_at, issues.created_at),
-                 updated_at = excluded.updated_at,
+                 updated_at = MAX(issues.updated_at, excluded.updated_at),
                  state = excluded.state",
             named_params! {
                 ":repository": repository,

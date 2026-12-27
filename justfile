@@ -221,6 +221,10 @@ record-discard-review:
 record-edit-draft:
     npm run record -- edit-draft
 
+# Record an edit of the fixture PR's title and description, putting them back after
+record-edit-item:
+    npm run record -- edit-item
+
 # Comment now on the fixture PR, with no Pending review open
 record-comment-now:
     npm run record -- comment-now

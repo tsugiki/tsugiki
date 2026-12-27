@@ -193,6 +193,7 @@ export class PrViewState extends DetailState<PrView> {
       (view?.unsent_edits.some((entry) => hasText(entry.saved)) ?? false) ||
       this.hasPostedEditText ||
       this.hasSubmittedEditText ||
+      this.hasItemEditText ||
       hasText(this.submitUnsent) ||
       this.files.hasUnsentText
     );

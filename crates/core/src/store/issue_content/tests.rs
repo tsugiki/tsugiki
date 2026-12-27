@@ -24,6 +24,8 @@ fn comment(id: Option<u64>, body_html: &str) -> IssueComment {
 fn content(body_html: &str, comments: Vec<IssueComment>) -> IssueContent {
     IssueContent {
         id: Some(NodeId::new(format!("I_{body_html}"))),
+        body: String::new(),
+        can_edit: false,
         body_html: body_html.to_owned(),
         comments,
         earlier_comments: 2,
@@ -357,4 +359,431 @@ fn an_items_id_comes_from_its_last_read_in_its_own_repository() {
     assert_eq!(number(&gcmon, "I_<p>One</p>"), None);
     assert_eq!(number(&cpython(), "I_missing"), None);
     db.close();
+}
+
+/// A description-bearing content, as a read of an item Tsugiki may edit holds it (#1328).
+fn editable(body_html: &str, body: &str) -> IssueContent {
+    IssueContent {
+        body: body.to_owned(),
+        can_edit: true,
+        ..content(body_html, vec![])
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    clippy::cognitive_complexity,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
+#[test]
+fn an_accepted_item_edit_replaces_the_title_and_description_and_clears_both_revisions() {
+    use crate::facts::issues::IssueFacts;
+    use crate::facts::unsent::{UnsentKey, UnsentPlace, UnsentRevision, UnsentState};
+    use crate::testing::issue_facts;
+
+    let db = OpenStore::new("accepted-item-edit");
+    let title_place = UnsentPlace::ItemTitle { number: 1 };
+    let body_place = UnsentPlace::ItemBody { number: 1 };
+    db.store
+        .save_issues(
+            &cpython(),
+            vec![IssueFacts {
+                title: "Old title".to_owned(),
+                updated_at: OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap(),
+                ..issue_facts(1)
+            }],
+        )
+        .unwrap();
+    db.store
+        .save_issue_content(
+            &cpython(),
+            1,
+            editable("<p>Old description</p>", "Old description"),
+        )
+        .unwrap();
+    for (place, text) in [
+        (&title_place, "New title"),
+        (&body_place, "New description"),
+    ] {
+        db.store
+            .save_unsent_text(
+                UnsentKey {
+                    repository: cpython(),
+                    place: place.clone(),
+                },
+                Some(text.to_owned()),
+                UnsentRevision::new(1),
+            )
+            .unwrap();
+    }
+    let earlier = OffsetDateTime::from_unix_timestamp(1_700_000_050).unwrap();
+    let sent_at = OffsetDateTime::from_unix_timestamp(1_700_000_100).unwrap();
+    db.store
+        .mark_unseen(&cpython(), crate::store::Flagging::on(1), earlier)
+        .unwrap();
+    let answered_at = OffsetDateTime::from_unix_timestamp(1_700_000_200).unwrap();
+
+    db.store
+        .save_accepted_item_edit(
+            (&cpython(), 1),
+            AcceptedItemEdit {
+                title: "New title".to_owned(),
+                body: "New description".to_owned(),
+                body_html: "<p>New description</p>".to_owned(),
+                can_edit: true,
+                updated_at: answered_at,
+            },
+            (&title_place, UnsentRevision::new(1)),
+            (&body_place, UnsentRevision::new(1)),
+            sent_at,
+        )
+        .unwrap();
+
+    let saved = db.reader.issue_content(&cpython(), 1).unwrap().unwrap();
+    assert_eq!(saved.body, "New description");
+    assert!(saved.can_edit);
+    let text_of = |place: &UnsentPlace| {
+        let place = place.clone();
+        db.reader
+            .read_snapshot(&cpython(), move |snapshot| snapshot.unsent_text(&place))
+            .unwrap()
+            .unwrap()
+    };
+    for place in [&title_place, &body_place] {
+        let text = text_of(place);
+        assert_eq!(text.revision, UnsentRevision::new(2));
+        assert_eq!(text.state, UnsentState::Empty);
+    }
+    let held = db
+        .reader
+        .read_snapshot(&cpython(), |snapshot| {
+            snapshot.issues_numbered(&std::collections::BTreeSet::from([1]))
+        })
+        .unwrap();
+    assert_eq!(held[0].title, "New title");
+    assert_eq!(held[0].updated_at, answered_at);
+    let facts = db.reader.work_facts(&cpython()).unwrap().activity;
+    assert_eq!(facts.last_seen.get(&1), Some(&sent_at));
+    assert!(!facts.marked_unseen.contains_key(&1));
+
+    // A stale sync that brings the old title back does not overwrite the confirmed rename.
+    db.store
+        .save_issues(
+            &cpython(),
+            vec![IssueFacts {
+                title: "Old title".to_owned(),
+                updated_at: OffsetDateTime::from_unix_timestamp(1_700_000_010).unwrap(),
+                ..issue_facts(1)
+            }],
+        )
+        .unwrap();
+    let held = db
+        .reader
+        .read_snapshot(&cpython(), |snapshot| {
+            snapshot.issues_numbered(&std::collections::BTreeSet::from([1]))
+        })
+        .unwrap();
+    assert_eq!(held[0].title, "New title");
+
+    // A newer local edit survives an older confirmation.
+    db.store
+        .save_unsent_text(
+            UnsentKey {
+                repository: cpython(),
+                place: title_place.clone(),
+            },
+            Some("Newer title".to_owned()),
+            UnsentRevision::new(3),
+        )
+        .unwrap();
+    db.store
+        .save_accepted_item_edit(
+            (&cpython(), 1),
+            AcceptedItemEdit {
+                title: "New title".to_owned(),
+                body: "New description".to_owned(),
+                body_html: "<p>New description</p>".to_owned(),
+                can_edit: true,
+                updated_at: answered_at,
+            },
+            (&title_place, UnsentRevision::new(2)),
+            (&body_place, UnsentRevision::new(2)),
+            sent_at,
+        )
+        .unwrap();
+    let kept = text_of(&title_place);
+    assert_eq!(kept.revision, UnsentRevision::new(3));
+    assert_eq!(
+        kept.state,
+        UnsentState::Draft {
+            body: "Newer title".to_owned(),
+            not_sent: false,
+            needs_placement: false,
+        }
+    );
+
+    // An item Tsugiki no longer holds refuses the save.
+    let gone = db
+        .store
+        .save_accepted_item_edit(
+            (&cpython(), 99),
+            AcceptedItemEdit {
+                title: "New title".to_owned(),
+                body: "New description".to_owned(),
+                body_html: "<p>New description</p>".to_owned(),
+                can_edit: true,
+                updated_at: answered_at,
+            },
+            (&title_place, UnsentRevision::new(3)),
+            (&body_place, UnsentRevision::new(3)),
+            sent_at,
+        )
+        .unwrap_err();
+    assert_eq!(gone.kind, crate::error::ErrorKind::Conflict);
+    assert_eq!(
+        gone.message,
+        "Tsugiki no longer holds this item. Reopen it to read it again."
+    );
+    db.close();
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
+#[test]
+fn an_accepted_pr_item_edit_replaces_the_facts_title_and_recomputes_its_links() {
+    use crate::facts::pull_requests::{OffDefault, PullRequestFacts};
+    use crate::facts::unsent::{UnsentKey, UnsentPlace, UnsentRevision};
+    use crate::testing::pr_facts;
+
+    let db = OpenStore::new("accepted-pr-item-edit");
+    let title_place = UnsentPlace::ItemTitle { number: 1 };
+    let body_place = UnsentPlace::ItemBody { number: 1 };
+    db.store
+        .save_pull_requests(
+            &cpython(),
+            vec![PullRequestFacts {
+                title: "Old title".to_owned(),
+                updated_at: OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap(),
+                off_default: Some(OffDefault::described("Old description")),
+                ..pr_facts(1)
+            }],
+        )
+        .unwrap();
+    db.store
+        .save_pull_request_content(
+            &cpython(),
+            1,
+            (
+                crate::facts::pull_request_content::PullRequestContent {
+                    conversation: editable("<p>Old description</p>", "Old description"),
+                    reviews: vec![],
+                    earlier_reviews: 0,
+                    head: None,
+                    pending: vec![],
+                    pending_review_id: None,
+                },
+                OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap(),
+            ),
+        )
+        .unwrap();
+    for (place, text) in [
+        (&title_place, "gh-9: Rework the parser"),
+        (&body_place, "New description"),
+    ] {
+        db.store
+            .save_unsent_text(
+                UnsentKey {
+                    repository: cpython(),
+                    place: place.clone(),
+                },
+                Some(text.to_owned()),
+                UnsentRevision::new(1),
+            )
+            .unwrap();
+    }
+    let answered_at = OffsetDateTime::from_unix_timestamp(1_700_000_200).unwrap();
+    let sent_at = OffsetDateTime::from_unix_timestamp(1_700_000_100).unwrap();
+
+    db.store
+        .save_accepted_item_edit(
+            (&cpython(), 1),
+            AcceptedItemEdit {
+                title: "gh-9: Rework the parser".to_owned(),
+                body: "New description".to_owned(),
+                body_html: "<p>New description</p>".to_owned(),
+                can_edit: true,
+                updated_at: answered_at,
+            },
+            (&title_place, UnsentRevision::new(1)),
+            (&body_place, UnsentRevision::new(1)),
+            sent_at,
+        )
+        .unwrap();
+
+    let held = db
+        .reader
+        .read_snapshot(&cpython(), |snapshot| {
+            snapshot.pull_requests_numbered(&std::collections::BTreeSet::from([1]))
+        })
+        .unwrap();
+    assert_eq!(held[0].title, "gh-9: Rework the parser");
+    assert_eq!(held[0].updated_at, answered_at);
+    assert_eq!(
+        held[0]
+            .off_default
+            .as_ref()
+            .map(|off_default| off_default.description.as_str()),
+        Some("New description")
+    );
+    // The new title's `gh-9` prefix names Issue 9 under CPython's Conventions, as a facts save keeps it.
+    let fixing = db
+        .reader
+        .read_snapshot(&cpython(), |snapshot| {
+            snapshot.prs_fixing(
+                &std::collections::BTreeSet::from([9]),
+                crate::conventions::Conventions::Cpython,
+            )
+        })
+        .unwrap();
+    assert_eq!(fixing, std::collections::BTreeSet::from([1]));
+    let saved = db
+        .reader
+        .pull_request_content(&cpython(), 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.conversation.body, "New description");
+
+    // An item with content but no Issue or PR facts row refuses the save, like an item read only here.
+    db.store
+        .save_issue_content(&cpython(), 2, editable("<p>Orphan</p>", "Orphan"))
+        .unwrap();
+    let orphan_place = UnsentPlace::ItemTitle { number: 2 };
+    let orphan_body_place = UnsentPlace::ItemBody { number: 2 };
+    let orphan = db
+        .store
+        .save_accepted_item_edit(
+            (&cpython(), 2),
+            AcceptedItemEdit {
+                title: "New title".to_owned(),
+                body: "New description".to_owned(),
+                body_html: "<p>New description</p>".to_owned(),
+                can_edit: true,
+                updated_at: answered_at,
+            },
+            (&orphan_place, UnsentRevision::new(1)),
+            (&orphan_body_place, UnsentRevision::new(1)),
+            sent_at,
+        )
+        .unwrap_err();
+    assert_eq!(orphan.kind, crate::error::ErrorKind::Conflict);
+    assert_eq!(
+        orphan.message,
+        "Tsugiki no longer holds this item. Reopen it to read it again."
+    );
+
+    stale_guards(&db, answered_at, sent_at);
+    db.close();
+}
+
+/// A stale Issue page after an accepted edit keeps the new title and lands its state change, and a
+/// PR read older than the accepted edit keeps the edited description while a newer read replaces it
+/// (#1328).
+fn stale_guards(db: &OpenStore, answered_at: OffsetDateTime, sent_at: OffsetDateTime) {
+    use crate::facts::unsent::{UnsentPlace, UnsentRevision};
+
+    db.store
+        .save_issues(
+            &cpython(),
+            vec![crate::facts::issues::IssueFacts {
+                title: "Old issue title".to_owned(),
+                updated_at: OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap(),
+                ..crate::testing::issue_facts(3)
+            }],
+        )
+        .unwrap();
+    db.store
+        .save_issue_content(&cpython(), 3, editable("<p>Old</p>", "Old"))
+        .unwrap();
+    let issue_title_place = UnsentPlace::ItemTitle { number: 3 };
+    let issue_body_place = UnsentPlace::ItemBody { number: 3 };
+    db.store
+        .save_accepted_item_edit(
+            (&cpython(), 3),
+            AcceptedItemEdit {
+                title: "New issue title".to_owned(),
+                body: "New issue description".to_owned(),
+                body_html: "<p>New issue description</p>".to_owned(),
+                can_edit: true,
+                updated_at: answered_at,
+            },
+            (&issue_title_place, UnsentRevision::new(1)),
+            (&issue_body_place, UnsentRevision::new(1)),
+            sent_at,
+        )
+        .unwrap();
+    db.store
+        .save_issues(
+            &cpython(),
+            vec![crate::facts::issues::IssueFacts {
+                title: "Old issue title".to_owned(),
+                updated_at: OffsetDateTime::from_unix_timestamp(1_700_000_050).unwrap(),
+                state: Some(crate::facts::issues::IssueState::Closed),
+                ..crate::testing::issue_facts(3)
+            }],
+        )
+        .unwrap();
+    let held_issue = db
+        .reader
+        .read_snapshot(&cpython(), |snapshot| {
+            snapshot.issues_numbered(&std::collections::BTreeSet::from([3]))
+        })
+        .unwrap();
+    assert_eq!(held_issue[0].title, "New issue title");
+    assert_eq!(
+        held_issue[0].state,
+        Some(crate::facts::issues::IssueState::Closed)
+    );
+    stale_reads(db);
+}
+
+/// A PR read older than the accepted edit keeps the edited description; one taken after it
+/// replaces it (#1328).
+fn stale_reads(db: &OpenStore) {
+    save_pr_read(db, "Old description", 1_700_000_050);
+    let kept = db
+        .reader
+        .pull_request_content(&cpython(), 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(kept.conversation.body, "New description");
+    save_pr_read(db, "Later description", 1_700_000_300);
+    let later = db
+        .reader
+        .pull_request_content(&cpython(), 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(later.conversation.body, "Later description");
+}
+
+/// Saves PR 1's content with description `body`, read at `read_at`.
+fn save_pr_read(db: &OpenStore, body: &str, read_at: i64) {
+    db.store
+        .save_pull_request_content(
+            &cpython(),
+            1,
+            (
+                crate::facts::pull_request_content::PullRequestContent {
+                    conversation: editable(&format!("<p>{body}</p>"), body),
+                    reviews: vec![],
+                    earlier_reviews: 0,
+                    head: None,
+                    pending: vec![],
+                    pending_review_id: None,
+                },
+                OffsetDateTime::from_unix_timestamp(read_at).unwrap(),
+            ),
+        )
+        .unwrap();
 }

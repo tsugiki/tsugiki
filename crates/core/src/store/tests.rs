@@ -279,6 +279,8 @@ fn view_statements(connection: &mut Connection) -> Vec<String> {
     // With nothing kept, the read would stop before it asks for the comments.
     let content = IssueContent {
         id: None,
+        body: String::new(),
+        can_edit: false,
         body_html: "<p>It crashes</p>".to_owned(),
         comments: Vec::new(),
         earlier_comments: 0,

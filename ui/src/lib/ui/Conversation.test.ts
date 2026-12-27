@@ -1,7 +1,12 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, expect, it, vi } from "vitest";
 import type { IssueContent, IssueEvent } from "$lib/state/issue-view.svelte";
-import { setThreadResolution, updatePostedComment, updateSubmittedComment } from "$lib/state/item-write";
+import {
+  setThreadResolution,
+  updateItem,
+  updatePostedComment,
+  updateSubmittedComment,
+} from "$lib/state/item-write";
 import type { PrFilesState } from "$lib/state/pr-files.svelte";
 import type { RepositoryState } from "$lib/state/repository-state.svelte";
 import type { SavedUnsent } from "$lib/state/item-write";
@@ -9,6 +14,7 @@ import type { PullRequestContent, Review, ThreadLine } from "$lib/state/pr-view.
 type ThreadComment = NonNullable<ThreadLine["opening_comment"]>;
 import { openOnGitHub } from "$lib/state/browser";
 import { done, ok, refused } from "$lib/testing/fixtures";
+import { openOnGitHubFrom } from "$lib/testing/helpers";
 import Conversation from "./Conversation.svelte";
 import { stampOf } from "./time";
 
@@ -21,6 +27,7 @@ vi.mock("$lib/state/item-write", async (importOriginal) => {
     setThreadResolution: vi.fn(),
     updatePostedComment: vi.fn(),
     updateSubmittedComment: vi.fn(),
+    updateItem: vi.fn(),
     saveUnsentText: vi.fn(),
   };
 });
@@ -28,6 +35,7 @@ vi.mock("$lib/state/item-write", async (importOriginal) => {
 const resolve = vi.mocked(setThreadResolution);
 const updatePosted = vi.mocked(updatePostedComment);
 const updateSubmitted = vi.mocked(updateSubmittedComment);
+const updateItemMock = vi.mocked(updateItem);
 const saveUnsent = vi.mocked(
   (await import("$lib/state/item-write"))
     .saveUnsentText as typeof import("$lib/state/item-write").saveUnsentText,
@@ -62,6 +70,8 @@ const review = (changes: Partial<Review>): Review => ({
 });
 
 const reviewed = (reviews: Review[], changes: Partial<PullRequestContent> = {}): PullRequestContent => ({
+  body: "The description",
+  can_edit: false,
   body_html: "<p>The description</p>",
   comments: [],
   earlier_comments: 0,
@@ -332,6 +342,8 @@ it("says how many earlier comments only GitHub shows, and that it holds older Re
 
 it("says nothing of Reviews for an Issue", () => {
   const container = shown({
+    body: "",
+    can_edit: false,
     body_html: "<p>It crashes</p>",
     comments: [],
     earlier_comments: 0,
@@ -345,6 +357,8 @@ it("says nothing of Reviews for an Issue", () => {
 
 it("shows the events the Issue view draws among the comments, naming what each changes", () => {
   const container = shown({
+    body: "",
+    can_edit: false,
     body_html: "<p>It crashes</p>",
     comments: [
       {
@@ -422,6 +436,8 @@ it("opens a cross-reference, a hand link and a commit as any link does, with its
     now: NOW,
     onlink,
     content: {
+      body: "",
+      can_edit: false,
       body_html: "",
       comments: [],
       earlier_comments: 0,
@@ -513,6 +529,8 @@ it("shows every event kind in its own words", () => {
     { actor: "some-author", created_at: at(11, 30), kind: "renamed", previous_title: "Old title" },
   ];
   const container = shown({
+    body: "",
+    can_edit: false,
     body_html: "",
     comments: [],
     earlier_comments: 0,
@@ -548,6 +566,8 @@ it("follows an event's links on a middle click, and only with its button", async
     now: NOW,
     onlink,
     content: {
+      body: "",
+      can_edit: false,
       body_html: "",
       comments: [],
       earlier_comments: 0,
@@ -594,6 +614,8 @@ it("follows an event's links on a middle click, and only with its button", async
 
 it("says how many earlier events only GitHub shows", () => {
   shown({
+    body: "",
+    can_edit: false,
     body_html: "",
     comments: [],
     earlier_comments: 0,
@@ -605,6 +627,8 @@ it("says how many earlier events only GitHub shows", () => {
   expect(screen.getByText("2 earlier events are on GitHub.")).toBeTruthy();
   cleanup();
   shown({
+    body: "",
+    can_edit: false,
     body_html: "",
     comments: [],
     earlier_comments: 0,
@@ -1267,6 +1291,181 @@ it("blocks a posted edit over GitHub's byte limit and lifts the block when it sh
   await fireEvent.input(box, { target: { value: "Short" } });
   expect(screen.queryByRole("alert")).toBeNull();
   expect(save).toHaveProperty("disabled", false);
+});
+
+it("offers Edit beside the description only when the viewer may edit the item, and saves both fields", async () => {
+  updateItemMock.mockReset();
+  updateItemMock.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValue(done);
+  const titleNotes = vi.fn();
+  const bodyNotes = vi.fn();
+  let editing: "title" | "body" | undefined;
+  const renderIt = () =>
+    render(Conversation, {
+      content: reviewed([], { body: "The raw description", can_edit: true }),
+      now: NOW,
+      onlink: vi.fn(),
+      repository: "owner/project",
+      number: 11,
+      kind: "issue",
+      itemTitle: "It crashes",
+      itemUnsentTitle: null,
+      itemUnsentBody: null,
+      noteItemTitleUnsent: titleNotes,
+      noteItemBodyUnsent: bodyNotes,
+      itemEditing: editing,
+      itemOriginalTitle: "It crashes",
+      itemOriginalBody: "The raw description",
+      onOpenItemEdit: (mode) => {
+        editing = mode;
+      },
+      onCloseItemEdit: () => {
+        editing = undefined;
+      },
+    });
+  const { rerender } = renderIt();
+  const heading = screen.getByRole("heading", { name: "Description Edit" });
+  await fireEvent.click(within(heading).getByRole("button", { name: "Edit" }));
+  expect(editing).toBe("body");
+  await rerender({
+    content: reviewed([], { body: "The raw description", can_edit: true }),
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "issue",
+    itemTitle: "It crashes",
+    itemUnsentTitle: null,
+    itemUnsentBody: null,
+    noteItemTitleUnsent: titleNotes,
+    noteItemBodyUnsent: bodyNotes,
+    itemEditing: editing,
+    itemOriginalTitle: "It crashes",
+    itemOriginalBody: "The raw description",
+    onOpenItemEdit: () => {},
+    onCloseItemEdit: () => {},
+  });
+
+  const form = await screen.findByRole("form", { name: "Edit description" });
+  const box = within(form).getByRole("textbox", { name: "Description" }) as HTMLTextAreaElement;
+  expect(box.value).toBe("The raw description");
+  await fireEvent.input(box, { target: { value: "A new description" } });
+  const titleBox = within(form).getByRole("textbox", { name: "Title" }) as HTMLInputElement;
+  await fireEvent.input(titleBox, { target: { value: "A new title" } });
+  await fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+
+  await waitFor(() =>
+    expect(updateItemMock).toHaveBeenCalledWith(
+      {
+        repository: "owner/project",
+        number: 11,
+        original_title: "It crashes",
+        original_body: "The raw description",
+        title: "A new title",
+        body: "A new description",
+        title_revision: 2,
+        body_revision: 2,
+      },
+      expect.any(Function),
+    ),
+  );
+});
+
+it("offers no description Edit on an item the viewer may not edit", () => {
+  render(Conversation, {
+    content: reviewed([], { can_edit: false }),
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "issue",
+    itemTitle: "It crashes",
+    itemEditing: undefined,
+    onOpenItemEdit: vi.fn(),
+    onCloseItemEdit: vi.fn(),
+  });
+  const heading = screen.getByRole("heading", { name: "Description" });
+  expect(within(heading).queryByRole("button", { name: "Edit" })).toBeNull();
+});
+
+it("blocks a description edit over GitHub's byte limit and lifts the block when it shortens", async () => {
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValue(done);
+  let editing: "title" | "body" | undefined = "body";
+  render(Conversation, {
+    content: reviewed([], { body: "Short", can_edit: true }),
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "issue",
+    itemTitle: "It crashes",
+    itemUnsentTitle: null,
+    itemUnsentBody: null,
+    noteItemTitleUnsent: vi.fn(),
+    noteItemBodyUnsent: vi.fn(),
+    itemEditing: editing,
+    itemOriginalTitle: "It crashes",
+    itemOriginalBody: "Short",
+    onOpenItemEdit: () => {},
+    onCloseItemEdit: () => {
+      editing = undefined;
+    },
+  });
+  const form = await screen.findByRole("form", { name: "Edit description" });
+  const box = within(form).getByRole("textbox", { name: "Description" }) as HTMLTextAreaElement;
+  await fireEvent.input(box, { target: { value: "x".repeat(262_145) } });
+  expect(within(form).getByRole("alert").textContent).toContain("262,145 of 262,144 bytes");
+  expect(within(form).getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
+  expect(updateItemMock).not.toHaveBeenCalled();
+
+  await fireEvent.input(box, { target: { value: "Short again" } });
+  expect(within(form).queryByRole("alert")).toBeNull();
+  expect(within(form).getByRole("button", { name: "Save" })).toHaveProperty("disabled", false);
+});
+
+it("links a description with no saved edit to GitHub on a Read-only Repository, and opens saved text", async () => {
+  const readOnly: RepositoryState = { read_only: ["token"], connection: "online" };
+  const base = {
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "pull_request" as const,
+    viewer: "octocat",
+    repositoryState: readOnly,
+    itemTitle: "It crashes",
+    itemEditing: undefined,
+    onOpenItemEdit: vi.fn(),
+    onCloseItemEdit: vi.fn(),
+    noteItemTitleUnsent: vi.fn(),
+    noteItemBodyUnsent: vi.fn(),
+  };
+  const { unmount } = render(Conversation, {
+    ...base,
+    content: reviewed([], { body: "The raw description", can_edit: true }),
+    itemUnsentTitle: null,
+    itemUnsentBody: null,
+  });
+  const heading = screen.getByRole("heading", { name: "Description Open on GitHub to edit" });
+  await openOnGitHubFrom(heading);
+  expect(vi.mocked(openOnGitHub)).toHaveBeenCalledWith("owner/project", {
+    kind: "pull_request",
+    number: 11,
+  });
+  unmount();
+
+  render(Conversation, {
+    ...base,
+    content: reviewed([], { body: "The raw description", can_edit: false }),
+    itemUnsentTitle: null,
+    itemUnsentBody: savedDraft("Saved description"),
+  });
+  const savedHeading = screen.getByRole("heading", { name: "Description Edit" });
+  const edit = within(savedHeading).getByRole("button", { name: "Edit" });
+  expect(edit).toBeTruthy();
+  await fireEvent.click(edit);
 });
 
 it("resolves a thread from the Conversation and shows the refreshed store state", async () => {

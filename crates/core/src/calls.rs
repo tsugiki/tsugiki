@@ -1006,6 +1006,62 @@ impl Calls {
         )
     }
 
+    /// Edits item `(repository, number)`'s title and body at once, and waits until the Store has kept
+    /// GitHub's answer (#1328). An empty description is allowed; an empty title is not.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the title is empty, the body is over GitHub's 262,144-byte limit, or
+    /// either revision isn't positive (`QueryRefused`), when the store doesn't hold the item or it
+    /// changed (`Conflict`), when Tsugiki isn't connected or has no token, when the Repository is
+    /// Read-only or the item hasn't been read, when GitHub refuses the write or its outcome is
+    /// unknown, or when the store can't read or save it.
+    pub fn update_item_title_body(
+        &self,
+        item: (RepositoryName, u32),
+        (original_title, original_body, title, body, title_revision, body_revision, submitted_at): (
+            String,
+            String,
+            String,
+            String,
+            UnsentRevision,
+            UnsentRevision,
+            SubmittedAt,
+        ),
+        checking: Option<Box<dyn FnOnce() + Send>>,
+    ) -> Result<(), Error> {
+        if title.trim().is_empty() {
+            return Err(Error::new(
+                ErrorKind::QueryRefused,
+                "Write a title before saving.",
+            ));
+        }
+        if body.len() > COMMENT_BODY_MAX_BYTES {
+            return Err(Error::new(
+                ErrorKind::QueryRefused,
+                &format!(
+                    "Description is {} bytes, over GitHub's 262,144-byte limit.",
+                    body.len()
+                ),
+            ));
+        }
+        validate_revision(title_revision)?;
+        validate_revision(body_revision)?;
+        self.fetching.edit_item(
+            item,
+            (
+                original_title,
+                original_body,
+                title,
+                body,
+                title_revision,
+                body_revision,
+                submitted_at.at(),
+            ),
+            checking,
+        )
+    }
+
     /// Closes an Issue or PR and waits until the Store has kept GitHub's answer.
     ///
     /// # Errors

@@ -1,5 +1,5 @@
 // `node scripts/gates.ts <recipe>...` runs each recipe named, as `just` does, but skips a gate CI skips: one
-// whose CI job reads nothing the branch changed since it left origin/main. scope.ts holds the rule, which CI
+// whose CI job reads nothing the branch changed since it left its base. scope.ts holds the rule, which CI
 // applies too: a branch that changes only `ui/` and docs runs no Rust gate, one that only sets the version
 // runs cargo-deny and cargo-machete alone, and one that changes only scripts runs no Playwright spec.
 // Uncommitted and untracked files count, and so does each commit on the branch. On main, or when git can't

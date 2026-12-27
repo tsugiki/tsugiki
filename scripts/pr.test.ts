@@ -1,21 +1,75 @@
 import { describe, expect, it } from "vitest";
 
-import { type Pr, branchRefusal, failureLogPath, failureSummary, shipArgs, unmergedReason } from "./pr.ts";
+import {
+  type Pr,
+  type ShipInput,
+  branchRefusal,
+  failureLogPath,
+  failureSummary,
+  shipArgs,
+  shipTarget,
+  unmergedReason,
+} from "./pr.ts";
 
 describe("shipArgs", () => {
   it.each([
-    [[], { gates: "quick", release: false, bodyFile: undefined }],
-    [["--check"], { gates: "check", release: false, bodyFile: undefined }],
-    [["body.md"], { gates: "quick", release: false, bodyFile: "body.md" }],
-    [["body.md", "--check"], { gates: "check", release: false, bodyFile: "body.md" }],
-    [["--release"], { gates: "quick", release: true, bodyFile: undefined }],
-    [["--release", "--check", "body.md"], { gates: "check", release: true, bodyFile: "body.md" }],
+    [[], { gates: "quick", release: false, main: false, bodyFile: undefined }],
+    [["--check"], { gates: "check", release: false, main: false, bodyFile: undefined }],
+    [["body.md"], { gates: "quick", release: false, main: false, bodyFile: "body.md" }],
+    [["body.md", "--check"], { gates: "check", release: false, main: false, bodyFile: "body.md" }],
+    [["--release"], { gates: "quick", release: true, main: false, bodyFile: undefined }],
+    [["--main"], { gates: "quick", release: false, main: true, bodyFile: undefined }],
+    [
+      ["--release", "--check", "body.md"],
+      { gates: "check", release: true, main: false, bodyFile: "body.md" },
+    ],
+    [["--main", "--check", "body.md"], { gates: "check", release: false, main: true, bodyFile: "body.md" }],
   ])("reads %j", (args, expected) => {
     expect(shipArgs(args)).toEqual(expected);
   });
 
-  it.each([[["--no-check"]], [["--draft", "body.md"]], [["a.md", "b.md"]]])("refuses %j", (args) => {
-    expect(shipArgs(args)).toBeUndefined();
+  it.each([[["--no-check"]], [["--draft", "body.md"]], [["a.md", "b.md"]], [["--release", "--main"]]])(
+    "refuses %j",
+    (args) => {
+      expect(shipArgs(args)).toBeUndefined();
+    },
+  );
+});
+
+describe("shipTarget", () => {
+  const target = (given: ShipInput): ShipInput => given;
+
+  it("targets the milestone branch a ticket branch ships to, unless asked for main", () => {
+    expect(shipTarget(target({ branch: "1339-x", base: "milestone/0.3.13", release: false }))).toEqual({
+      base: "milestone/0.3.13",
+      gates: "quick",
+    });
+    expect(shipTarget(target({ branch: "1339-x", base: "main", release: false }))).toEqual({
+      base: "main",
+      gates: "quick",
+    });
+  });
+
+  it("runs the heavy gates when an explicit --check names them, whatever the base", () => {
+    expect(
+      shipTarget(target({ branch: "1339-x", base: "milestone/0.3.13", release: false, check: true })),
+    ).toEqual({ base: "milestone/0.3.13", gates: "check" });
+  });
+
+  it("targets main from a milestone branch and runs the heavy gates: its PR is a checkpoint", () => {
+    expect(
+      shipTarget(target({ branch: "milestone/0.3.13", base: "milestone/0.3.13", release: false })),
+    ).toEqual({ base: "main", gates: "check" });
+  });
+
+  it("targets main from a release branch, with the gates it was given", () => {
+    expect(shipTarget(target({ branch: "release/0.3.13", base: "main", release: true }))).toEqual({
+      base: "main",
+      gates: "quick",
+    });
+    expect(
+      shipTarget(target({ branch: "release/0.3.13", base: "main", release: true, check: true })),
+    ).toEqual({ base: "main", gates: "check" });
   });
 });
 

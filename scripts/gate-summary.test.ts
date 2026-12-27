@@ -10,21 +10,59 @@ import {
 import { EVERY_JOB } from "./scope.ts";
 
 describe("branchJobs", () => {
+  /** A git that names `branch` and lists `changed` on every other command. */
+  const gitOn = (branch: string, changed: string) => {
+    const runGit = (...args: string[]) => {
+      if (args[0] === "branch") return branch;
+      if (args[0] === "diff") return changed;
+      return "";
+    };
+    return runGit;
+  };
+
   it("runs every job on main", () => {
-    const runGit = (...args: string[]) => (args[0] === "branch" ? "main" : "");
-    expect(branchJobs(runGit, () => [])).toEqual(EVERY_JOB);
+    expect(branchJobs(gitOn("main", ""), () => [])).toEqual(EVERY_JOB);
   });
 
   it("asks scope.ts for a feature branch's changed and untracked files", () => {
-    const runGit = (...args: string[]) => {
-      if (args[0] === "branch") return "1180-summarize-preflight-check";
-      if (args[0] === "diff") return "scripts/gate-run.ts\n";
-      return "";
-    };
-    expect(branchJobs(runGit, () => ["scripts/gate-summary.ts"])).toEqual(["rust", "dependencies", "ui"]);
+    expect(
+      branchJobs(gitOn("1180-summarize-preflight-check", "scripts/gate-run.ts\n"), () => [
+        "scripts/gate-summary.ts",
+      ]),
+    ).toEqual(["rust", "dependencies", "ui"]);
   });
 
-  it("falls back to every job when git fails", () => {
+  it("diffs a ticket branch from its milestone branch when one exists, else from main", () => {
+    const seen: string[][] = [];
+    const gitWithMilestone = (...args: string[]) => {
+      seen.push(args);
+      if (args[0] === "branch" && args[1] === "--show-current") return "1339-build-milestone-own";
+      if (args[0] === "branch") return "  origin/milestone/0.3.13\n  origin/milestone/0.3.14\n";
+      if (args[0] === "diff") return "crates/core/src/lib.rs\n";
+      return "";
+    };
+    expect(branchJobs(gitWithMilestone, () => [])).toEqual(["rust", "dependencies"]);
+    expect(seen).toContainEqual([
+      "diff",
+      "--no-renames",
+      "--name-only",
+      "--merge-base",
+      "origin/milestone/0.3.14",
+    ]);
+    // A ticket branch with no milestone branch on GitHub diffs from main, as before.
+    const noMilestone = (...args: string[]) => {
+      if (args[0] === "branch" && args[1] === "--show-current") return "1339-build-milestone-own";
+      if (args[0] === "diff") return "crates/core/src/lib.rs\n";
+      return "";
+    };
+    expect(branchJobs(noMilestone, () => [])).toEqual(["rust", "dependencies"]);
+  });
+
+  it("runs every job on a milestone branch, whatever it changes", () => {
+    expect(branchJobs(gitOn("milestone/0.3.13", "ui/src/App.svelte\n"), () => [])).toEqual(EVERY_JOB);
+  });
+
+  it("runs every job when git fails", () => {
     const runGit = () => {
       throw new Error("not a git repository");
     };

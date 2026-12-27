@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest";
 
 import {
   addRefusal,
+  fetchMilestoneBase,
   keepReason,
   pullRefusal,
   ticketBranch,
   ticketNumber,
   ticketTitle,
   titleSlug,
+  worktreeBase,
   worktreeFolder,
   worktreeTicket,
   worktrees,
@@ -174,6 +176,25 @@ describe("addRefusal", () => {
 
   it("refuses a folder that's there already", () => {
     expect(addRefusal(undefined, ".temp/wt-738", true)).toContain(".temp/wt-738 is there already");
+  });
+});
+
+describe("worktreeBase", () => {
+  it("branches from the milestone branch when the release being built has one, else from main", () => {
+    expect(worktreeBase("0.3.13", true, false)).toBe("milestone/0.3.13");
+    expect(worktreeBase("0.3.13", false, false)).toBe("main");
+    expect(worktreeBase(undefined, true, false)).toBe("main");
+  });
+
+  it("branches from main when asked for it", () => {
+    expect(worktreeBase("0.3.13", true, true)).toBe("main");
+  });
+});
+
+describe("fetchMilestoneBase", () => {
+  it("fetches the milestone branch alone when there is one, and main otherwise", () => {
+    expect(fetchMilestoneBase("milestone/0.3.13")).toBe("milestone/0.3.13");
+    expect(fetchMilestoneBase("main")).toBe("main");
   });
 });
 

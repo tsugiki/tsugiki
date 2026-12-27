@@ -2,14 +2,15 @@
 // the rules, which `just check` applies too. A rename counts as both of its paths. On a PR the checkout
 // is the merge commit HEAD of the base HEAD^1 and the PR's head HEAD^2.
 //
-// CI's `changes` job writes the jobs to run, as `jobs=["rust", ...]`:
+// CI's `changes` job writes the jobs to run, as `jobs=["rust", ...]`, and whether the run is heavy:
 //
 //   node scripts/changes.ts --every
-//     On a push to main: every job.
+//     On a push to main: every job, heavy.
 //   node scripts/changes.ts --pr <last-tested.json> <tested.json>
 //     On a PR: the jobs the PR needs against its base, less those whose inputs are the same as in the tree
 //     its last passed run tested (scope.ts's `sincePassed`). That run left `last-tested.json`. It writes
-//     this run's head and base to `tested.json`, for the runs after it.
+//     this run's head and base to `tested.json`, for the runs after it. A ticket PR against a milestone
+//     branch is not heavy, and runs the per-ticket jobs only; a PR to main is heavy.
 //
 // The benchmarks' `scope` step writes whether tsugiki-core's benchmarks run, as `rust=true` or `rust=false`:
 //
@@ -21,6 +22,7 @@
 //     doesn't change.
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 
+import { isMilestoneBranch } from "./releasing.ts";
 import { git, stop } from "./run.ts";
 import {
   cargoDiffArgs,
@@ -31,6 +33,7 @@ import {
   narrowed,
   needsRustBenchmarks,
   outputs,
+  perTicketJobs,
   sincePassed,
 } from "./scope.ts";
 
@@ -54,8 +57,8 @@ function logged(changed: string[]): string[] {
   return changed;
 }
 
-/** The jobs this PR's run needs, and writes what it tests to `record`. */
-function prJobs(lastTested: string, record: string): Job[] {
+/** The jobs this PR's run needs, whether it's heavy, and writes what it tests to `record`. */
+function prJobs(lastTested: string, record: string): { jobs: Job[]; heavy: boolean } {
   const whole = changedJobs(git, AGAINST_BASE);
   logged(whole.paths);
   console.log(`The whole PR needs ${JSON.stringify(whole.jobs)}.`);
@@ -63,17 +66,33 @@ function prJobs(lastTested: string, record: string): Job[] {
   console.log(
     since.jobs === undefined ? since.note : `${since.note} That needs ${JSON.stringify(since.jobs)}.`,
   );
-  writeFileSync(
-    record,
-    JSON.stringify({ head: git("rev-parse", "HEAD^2"), base: git("rev-parse", "HEAD^1") }),
-  );
-  return narrowed(whole.jobs, since.jobs);
+  const base = git("rev-parse", "HEAD^1");
+  writeFileSync(record, JSON.stringify({ head: git("rev-parse", "HEAD^2"), base }));
+  const needed = narrowed(whole.jobs, since.jobs);
+  // A ticket PR against a milestone branch runs only the per-ticket gates; a PR to main — a hotfix, the
+  // milestone's own checkpoint, a release — runs the heavy ones too. CI names the base branch in
+  // `GITHUB_BASE_REF`; off CI, the milestone branch that contains the base commit.
+  const envBase = process.env["GITHUB_BASE_REF"];
+  const baseBranch =
+    envBase !== undefined && envBase !== ""
+      ? envBase
+      : git("branch", "-r", "--contains", base)
+          .split(/\r?\n/)
+          .map((line) =>
+            line
+              .trim()
+              .replace(/^\*\s*/, "")
+              .replace(/^origin\//, ""),
+          )
+          .find((name) => isMilestoneBranch(name));
+  const heavy = baseBranch === undefined || !isMilestoneBranch(baseBranch);
+  return { jobs: heavy ? needed : perTicketJobs(needed), heavy };
 }
 
 /** The line for CI's jobs. */
-function jobsLine(needed: Job[]): string {
-  console.log(`This run needs ${JSON.stringify(needed)}.`);
-  return outputs(needed);
+function jobsLine(needed: Job[], heavy = false): string {
+  console.log(`This run needs ${JSON.stringify(needed)}${heavy ? ", heavy" : ", per-ticket only"}.`);
+  return outputs(needed, heavy);
 }
 
 /** The line for the benchmarks. */
@@ -86,9 +105,10 @@ const [mode, lastTested, record] = process.argv.slice(2);
 const output = process.env["GITHUB_OUTPUT"];
 let line: string;
 if (output !== undefined && mode === "--every") {
-  line = jobsLine([...EVERY_JOB]);
+  line = jobsLine([...EVERY_JOB], true);
 } else if (output !== undefined && mode === "--pr" && lastTested !== undefined && record !== undefined) {
-  line = jobsLine(prJobs(lastTested, record));
+  const { jobs, heavy } = prJobs(lastTested, record);
+  line = jobsLine(jobs, heavy);
 } else if (output !== undefined && mode === "--all-benchmarks") {
   line = benchmarksLine(true);
 } else if (output !== undefined && mode === "--benchmarks") {

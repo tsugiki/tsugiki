@@ -3,6 +3,7 @@ import { stripVTControlCharacters } from "node:util";
 
 import type { TestOutput } from "./crate-test-summary.ts";
 import { keepLogTail, previewLine } from "./log-preview.ts";
+import { byVersion, isMilestoneBranch } from "./releasing.ts";
 import { changedJobs, EVERY_JOB, type Git, type Job } from "./scope.ts";
 
 /** The gates CI can skip, each with CI's job for it. A gate not listed here always runs. */
@@ -14,13 +15,42 @@ export const JOB_OF: Readonly<Record<string, Job>> = {
   e2e: "e2e",
 };
 
-/** The jobs the branch needs since it left origin/main, or every job on main or when git can't say. */
+/**
+ * The base a branch diffs from: its milestone branch when that exists on GitHub, else `main`. A ticket
+ * branch off a milestone branch would otherwise diff from `main` and claim the whole milestone's changes.
+ * The latest milestone branch, when several exist remotely, is the one being built.
+ */
+function branchBase(runGit: Git, branch: string): string {
+  if (branch === "main" || isMilestoneBranch(branch)) {
+    return "main";
+  }
+  const listed = runGit("branch", "-r", "--list", "origin/milestone/*").trim();
+  const names = listed
+    .split(/\r?\n/)
+    .filter((name) => name.trim() !== "")
+    .map((name) =>
+      name
+        .trim()
+        .replace(/^\*\s*/, "")
+        .replace(/^origin\//, ""),
+    )
+    .sort((a, b) => byVersion(a.slice(a.indexOf("/") + 1), b.slice(b.indexOf("/") + 1)));
+  return names.at(-1) ?? "main";
+}
+
+/**
+ * The jobs the branch needs since it left its base — its milestone branch when it has one, else `main` — or
+ * every job on `main`, on a milestone branch, or when git can't say. A milestone branch runs every job:
+ * its PR to `main` is a checkpoint that runs the heavy gates.
+ */
 export function branchJobs(runGit: Git, listUntracked: () => string[]): readonly Job[] {
   try {
-    if (runGit("branch", "--show-current") === "main") {
+    const branch = runGit("branch", "--show-current");
+    if (branch === "main" || isMilestoneBranch(branch)) {
       return EVERY_JOB;
     }
-    return changedJobs(runGit, ["--merge-base", "origin/main"], listUntracked()).jobs;
+    return changedJobs(runGit, ["--merge-base", `origin/${branchBase(runGit, branch)}`], listUntracked())
+      .jobs;
   } catch {
     return EVERY_JOB;
   }

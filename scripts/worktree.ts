@@ -1,9 +1,10 @@
-// `just worktree <ticket> [slug]` makes a worktree ready to build a ticket, as a wave's agent does. It makes
-// `.temp/wt-<ticket>` in the main checkout, on a new branch `<ticket>-<slug>` off origin/main that tracks
-// nothing, so a push can't land on main. The slug comes from the ticket's title unless you name one. It
-// copies the main checkout's target/tools, so the Rust tests find ty and clangd without fetching them again,
-// and runs `npm ci` there, as vitest would otherwise load the main checkout's packages. The worktree builds
-// into its own target/, Cargo's default, and the script refuses to run while CARGO_TARGET_DIR is set.
+// `just worktree <ticket> [slug]` makes a worktree ready to build a ticket. It makes `.temp/wt-<ticket>` in
+// the main checkout, on a new branch `<ticket>-<slug>` off the milestone branch for the release being built
+// when it exists, else off `main`, and tracks nothing, so a push can't land on either. `--main` asks for
+// `main`, for a hotfix. The slug comes from the ticket's title unless you name one. It copies the main
+// checkout's target/tools, so the Rust tests find ty and clangd without fetching them again, and runs
+// `npm ci` there, as vitest would otherwise load the main checkout's packages. The worktree builds into its
+// own target/, Cargo's default, and the script refuses to run while CARGO_TARGET_DIR is set.
 //
 // `just worktree-remove <ticket>` deletes the worktree, its target/ and its node_modules, unless it holds a
 // change git hasn't committed. It deletes the branch too once the branch's PR has merged with its last
@@ -14,9 +15,11 @@ import { cpSync, existsSync, realpathSync, rmSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 import { type Pr, PR_FIELDS, unmergedReason } from "./pr.ts";
+import { milestoneBaseFor, milestoneBranchExists, openMilestones } from "./releasing.ts";
 import { attempt, messageOf, run, stop } from "./run.ts";
 import {
   addRefusal,
+  fetchMilestoneBase,
   pullRefusal,
   ticketBranch,
   ticketNumber,
@@ -67,7 +70,12 @@ function deleteFolder(path: string, ticket: number): void {
   }
 }
 
-function add(ticket: number, slug: string): void {
+/** The branch a new ticket worktree starts from: the milestone branch that exists, else `main`. */
+function milestoneBase(askMain: boolean): string {
+  return milestoneBaseFor(openMilestones, milestoneBranchExists, "", askMain);
+}
+
+function add(ticket: number, slug: string, askMain: boolean): void {
   const main = mainCheckout();
   const folder = worktreeFolder(ticket);
   const path = join(main, folder);
@@ -93,7 +101,8 @@ function add(ticket: number, slug: string): void {
     stop(`The branch ${branch} is there already. Delete it, or name another slug.`);
   }
 
-  run("git fetch failed.", "git", "-C", main, "fetch", "-q", "origin", "main");
+  const base = milestoneBase(askMain);
+  run("git fetch failed.", "git", "-C", main, "fetch", "-q", "origin", fetchMilestoneBase(base));
   run(
     `git couldn't make the worktree ${folder}.`,
     "git",
@@ -106,7 +115,7 @@ function add(ticket: number, slug: string): void {
     "-b",
     branch,
     path,
-    "origin/main",
+    `origin/${base}`,
   );
   const tools = join(main, "target", "tools");
   if (existsSync(tools)) {
@@ -215,12 +224,20 @@ function remove(ticket: number): void {
   console.log("Pulled main.");
 }
 
-const [command, number, slug = "", ...extra] = process.argv.slice(2);
+const [command, number, ...rest] = process.argv.slice(2);
 const ticket = ticketNumber(number);
-if (command === "add" && ticket !== undefined && extra.length === 0) {
-  add(ticket, slug);
-} else if (command === "remove" && ticket !== undefined && slug === "" && extra.length === 0) {
+/** `just worktree <ticket> [slug] [--main]`: the slug is the one other argument, when there is one. */
+const slug = rest.find((arg) => arg !== "--main") ?? "";
+const main = rest.includes("--main");
+if (
+  command === "add" &&
+  ticket !== undefined &&
+  rest.length <= 2 &&
+  rest.filter((arg) => arg !== "--main").length <= 1
+) {
+  add(ticket, slug, main);
+} else if (command === "remove" && ticket !== undefined && rest.length === 0) {
   remove(ticket);
 } else {
-  stop("Call it as `just worktree <ticket> [slug]` or `just worktree-remove <ticket>`.");
+  stop("Call it as `just worktree <ticket> [slug] [--main]` or `just worktree-remove <ticket>`.");
 }

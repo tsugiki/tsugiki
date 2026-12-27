@@ -1,7 +1,7 @@
 // The decisions behind `just ship` and whether a branch's PR merged, kept apart from the git and GitHub calls
 // in ship.ts, merged.ts and worktree.ts so that tests can reach them.
 
-import { isReleaseBranch } from "./releasing.ts";
+import { isMilestoneBranch, isReleaseBranch } from "./releasing.ts";
 
 /**
  * The recipe `just ship` runs before it pushes: `quick` takes seconds, and `check`, which holds its gates,
@@ -13,19 +13,61 @@ export type ShipGates = "quick" | "check";
 export interface ShipArgs {
   gates: ShipGates;
   release: boolean;
+  main: boolean;
   bodyFile: string | undefined;
 }
 
-/** `just ship [--check] [--release] [body.md]`, or `undefined` for anything else, such as a mistyped flag. */
+/**
+ * `just ship [--check] [--release] [--main] [body.md]`, or `undefined` for anything else, such as a mistyped
+ * flag. `--release` and `--main` never go together: a release branch always targets `main`.
+ */
 export function shipArgs(args: string[]): ShipArgs | undefined {
-  const [bodyFile, ...extra] = args.filter((arg) => arg !== "--check" && arg !== "--release");
+  const [bodyFile, ...extra] = args.filter(
+    (arg) => arg !== "--check" && arg !== "--release" && arg !== "--main",
+  );
   if (bodyFile?.startsWith("-") || extra.length > 0) {
+    return undefined;
+  }
+  const release = args.includes("--release");
+  const main = args.includes("--main");
+  if (release && main) {
     return undefined;
   }
   return {
     gates: args.includes("--check") ? "check" : "quick",
-    release: args.includes("--release"),
+    release,
+    main,
     bodyFile,
+  };
+}
+
+/** What `just ship` pushes to and which gates it runs first, for the branch it runs on. */
+export interface ShipTarget {
+  base: string;
+  gates: ShipGates;
+}
+
+/**
+ * The inputs `shipTarget` decides from: the branch, its base, whether it's a release, and whether `--check`
+ * was given.
+ */
+export interface ShipInput {
+  branch: string;
+  base: string;
+  release: boolean;
+  check?: boolean;
+}
+
+/**
+ * Where `input.branch`'s PR goes and which gates run before the push: a milestone branch targets `main` and
+ * runs the heavy gates, since its PR is a checkpoint; a ticket branch targets its base — the milestone
+ * branch, or `main` for a hotfix — and runs the heavy gates only when `--check` named them.
+ */
+export function shipTarget(input: ShipInput): ShipTarget {
+  const milestone = isMilestoneBranch(input.branch);
+  return {
+    base: milestone ? "main" : input.base,
+    gates: input.check === true || milestone ? "check" : "quick",
   };
 }
 

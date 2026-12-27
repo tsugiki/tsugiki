@@ -7,7 +7,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, "milestone/*"]
 
 permissions:
   contents: read
@@ -27,7 +27,9 @@ jobs:
   # the jobs that read it, and `just check` applies the same rule. On a PR it takes the jobs the PR needs
   # against its base, and drops those whose inputs are the same as in the tree the PR's last run that passed
   # tested. Docs need none of them, and a PR that only sets the version needs only deny and machete:
-  # `just release` waits for main's run, which runs the rest. A push to main runs every check.
+  # `just release` waits for main's run, which runs the rest. A push to main or to a milestone branch runs
+  # every check, heavy. A ticket PR against a milestone branch runs only the per-ticket jobs, not heavy:
+  # the heavy gates run at the milestone's midpoint and before it merges to main (#1339).
   changes:
     name: changes
     runs-on: ubuntu-latest
@@ -37,6 +39,7 @@ jobs:
       actions: read # finds the PR's last run that passed, and downloads what it tested
     outputs:
       jobs: ${{ steps.jobs.outputs.jobs }}
+      heavy: ${{ steps.jobs.outputs.heavy }}
     steps:
       # On a PR, the whole history, so git can merge the last run's head and base again, whatever they
       # were. `'0'` is a string, which an expression counts as true, where the number 0 would pick the 1.
@@ -230,11 +233,14 @@ jobs:
       - run: npm ci --workspaces=false
       - run: npm run dupes
 
-  # Codecov carries the last Rust figure forward on a run that skips this job (codecov.yml).
+  # Codecov carries the last Rust figure forward on a run that skips this job (codecov.yml). Heavy: a ticket
+  # PR against a milestone branch doesn't run it (#1339).
   rust-coverage:
     name: rust-coverage (windows-latest)
     needs: [changes]
-    if: ${{ contains(fromJSON(needs.changes.outputs.jobs), 'rust') }}
+    if: >-
+      ${{ contains(fromJSON(needs.changes.outputs.jobs), 'rust') &&
+      needs.changes.outputs.heavy == 'true' }}
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -284,9 +290,12 @@ jobs:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
-      - run: npm run ${{ matrix.check }}
+      # Heavy: the full Vitest run runs only on a heavy run; a per-ticket run compiles and lints, and the
+      # builder ran the touched Vitest files (#1339). The coverage upload follows the gate.
+      - if: ${{ !(matrix.check == 'vitest' && needs.changes.outputs.heavy != 'true') }}
+        run: npm run ${{ matrix.check }}
       # Also when the gate fails: that's when the uncovered lines are worth seeing.
-      - if: ${{ !cancelled() && matrix.check == 'vitest' }}
+      - if: ${{ !cancelled() && matrix.check == 'vitest' && needs.changes.outputs.heavy == 'true' }}
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
@@ -298,7 +307,9 @@ jobs:
   playwright:
     name: Playwright ${{ matrix.browser }} (windows-latest)
     needs: [changes]
-    if: ${{ contains(fromJSON(needs.changes.outputs.jobs), 'e2e') }}
+    if: >-
+      ${{ contains(fromJSON(needs.changes.outputs.jobs), 'e2e') &&
+      needs.changes.outputs.heavy == 'true' }}
     runs-on: windows-latest
     timeout-minutes: 30
     strategy:
@@ -330,7 +341,7 @@ jobs:
   # What can differ on macOS, as steps of one job so a run needs one macOS runner. A failed check doesn't stop
   # the checks after it. As on Windows, Rust's coverage gate runs the tests and the bindings check. The Rust
   # steps run when `jobs` lists `rust`, the UI ones when it lists `ui`, and the Playwright ones when it lists
-  # `e2e`.
+  # `e2e`; the heavy steps run only on a heavy run (#1339).
   macos:
     name: checks (macos-latest)
     needs: [changes]
@@ -344,6 +355,7 @@ jobs:
       RUST_STEPS: ${{ contains(fromJSON(needs.changes.outputs.jobs), 'rust') }}
       UI_STEPS: ${{ contains(fromJSON(needs.changes.outputs.jobs), 'ui') }}
       E2E_STEPS: ${{ contains(fromJSON(needs.changes.outputs.jobs), 'e2e') }}
+      HEAVY_STEPS: ${{ needs.changes.outputs.heavy == 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -366,16 +378,16 @@ jobs:
           key: macos
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: npm ci
-      - if: ${{ env.E2E_STEPS == 'true' }}
+      - if: ${{ env.E2E_STEPS == 'true' && env.HEAVY_STEPS == 'true' }}
         run: npx playwright install webkit
       - name: clippy
         if: ${{ !cancelled() && env.RUST_STEPS == 'true' }}
         run: npm run clippy
       - name: rust-coverage
-        if: ${{ !cancelled() && env.RUST_STEPS == 'true' }}
+        if: ${{ !cancelled() && env.RUST_STEPS == 'true' && env.HEAVY_STEPS == 'true' }}
         run: npm run rust-coverage
       # Also when a gate fails: that's when the uncovered lines are worth seeing.
-      - if: ${{ !cancelled() && env.RUST_STEPS == 'true' }}
+      - if: ${{ !cancelled() && env.RUST_STEPS == 'true' && env.HEAVY_STEPS == 'true' }}
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
@@ -384,9 +396,9 @@ jobs:
           flags: rust
           name: rust-macos-latest
       - name: vitest
-        if: ${{ !cancelled() && env.UI_STEPS == 'true' }}
+        if: ${{ !cancelled() && env.UI_STEPS == 'true' && env.HEAVY_STEPS == 'true' }}
         run: npm run vitest
-      - if: ${{ !cancelled() && env.UI_STEPS == 'true' }}
+      - if: ${{ !cancelled() && env.UI_STEPS == 'true' && env.HEAVY_STEPS == 'true' }}
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
@@ -395,10 +407,10 @@ jobs:
           flags: typescript
           name: typescript-macos-latest
       - name: Playwright webkit
-        if: ${{ !cancelled() && env.E2E_STEPS == 'true' }}
+        if: ${{ !cancelled() && env.E2E_STEPS == 'true' && env.HEAVY_STEPS == 'true' }}
         run: npm run e2e -w ui -- --project=webkit
       - name: Keep the Playwright traces of a failed run
-        if: ${{ failure() && env.E2E_STEPS == 'true' }}
+        if: ${{ failure() && env.E2E_STEPS == 'true' && env.HEAVY_STEPS == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-webkit-macos-latest
@@ -425,12 +437,14 @@ jobs:
       - macos
     runs-on: ubuntu-latest
     steps:
-      # A job may skip only when `changes` left out of `jobs` what it reads. The dupes job reads Rust and
-      # the UI, the macOS job those and Playwright, and the jobs with no `if:` always run. A job this table
-      # doesn't name fails it, so a new one gets a line.
+      # A job may skip only when `changes` left out of `jobs` what it reads, or — for a heavy job on a
+      # per-ticket run — when `heavy` is false (#1339). The dupes job reads Rust and the UI, the macOS job
+      # those and Playwright, and the jobs with no `if:` always run. A job this table doesn't name fails it,
+      # so a new one gets a line. A heavy job is marked with `*` at the end of its case arms.
       - name: Every job succeeded, or skipped because the change doesn't reach what it reads
         env:
           JOBS: ${{ needs.changes.outputs.jobs }}
+          HEAVY: ${{ needs.changes.outputs.heavy }}
           NEEDS: ${{ toJSON(needs) }}
         # A failed jq stops the step here, as when `changes` failed and left no `jobs`: read from
         # `<(jq ...)`, it would leave the loop nothing to check.
@@ -438,18 +452,23 @@ jobs:
           results=$(jq -r 'to_entries[] | "\(.key) \(.value.result)"' <<< "$NEEDS")
           while read -r job result; do
             case "$job" in
-              changes | doc-width | pre-commit | release-check) reads='"always"' ;;
-              rust | rust-coverage) reads='"rust"' ;;
-              dependencies) reads='"dependencies"' ;;
-              ui) reads='"ui"' ;;
-              playwright) reads='"e2e"' ;;
-              dupes) reads='"rust", "ui"' ;;
-              macos) reads='"rust", "ui", "e2e"' ;;
+              changes | doc-width | pre-commit | release-check) reads='"always"'; heavy_job=false ;;
+              rust) reads='"rust"'; heavy_job=false ;;
+              rust-coverage) reads='"rust"'; heavy_job=true ;;
+              dependencies) reads='"dependencies"'; heavy_job=false ;;
+              ui) reads='"ui"'; heavy_job=false ;;
+              playwright) reads='"e2e"'; heavy_job=true ;;
+              dupes) reads='"rust", "ui"'; heavy_job=false ;;
+              macos) reads='"rust", "ui", "e2e"'; heavy_job=false ;;
               *) echo "CI passed doesn't know what $job reads"; exit 1 ;;
             esac
             listed=$(jq -r "[\"always\"] + . | any(.[]; IN($reads))" <<< "$JOBS")
-            case "$result $listed" in
-              "success "* | "skipped false") ;;
+            heavy_listed=true
+            if [ "$heavy_job" = true ] && [ "$HEAVY" != "true" ]; then
+              heavy_listed=false
+            fi
+            case "$result $listed $heavy_listed" in
+              "success "* | "skipped false "* | "skipped true false") ;;
               *) echo "$job ended with: $result"; exit 1 ;;
             esac
           done <<< "$results"

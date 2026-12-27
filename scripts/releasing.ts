@@ -10,6 +10,7 @@ import {
   workspaceVersion,
   workspaceVersionLine,
 } from "./release-notes.ts";
+import { attempt, gh } from "./run.ts";
 
 /** The clone's branch, whether it has changes, and the commits of HEAD and `origin/main`. */
 export interface Tree {
@@ -78,6 +79,98 @@ export function releaseBranch(version: string): string {
 /** Whether `branch` is a release branch, whatever version it names. */
 export function isReleaseBranch(branch: string): boolean {
   return branch.startsWith(RELEASE_BRANCHES);
+}
+
+/** The prefix of a milestone branch, the integration branch a milestone's tickets merge into (#1339). */
+const MILESTONE_BRANCHES = "milestone/";
+
+/** The branch a milestone's tickets integrate on, for `version`. */
+export function milestoneBranch(version: string): string {
+  return `${MILESTONE_BRANCHES}${version}`;
+}
+
+/** Whether `branch` is a milestone branch, whatever version it names. */
+export function isMilestoneBranch(branch: string): boolean {
+  return branch.startsWith(MILESTONE_BRANCHES);
+}
+
+/**
+ * A milestone as the callers that pick the current one read it: its title, and whether it has open tickets.
+ */
+export interface MilestoneSummary {
+  title: string;
+  open: boolean;
+  openIssues: number;
+}
+
+/**
+ * The version of the release being built: the earliest open milestone with open tickets, as `just next`
+ * lists it, or `undefined` when none has any, or the earliest title isn't a version. Callers pass what
+ * GitHub answered, so no caller asks GitHub twice.
+ */
+export function currentMilestoneVersion(milestones: readonly MilestoneSummary[]): string | undefined {
+  const [earliest] = [...milestones]
+    .filter((milestone) => milestone.open && milestone.openIssues > 0)
+    .sort((a, b) => byVersion(a.title, b.title));
+  return earliest !== undefined && releaseVersion(earliest.title) !== undefined ? earliest.title : undefined;
+}
+
+/**
+ * The branch a ticket starts from and its PR targets: the milestone branch for the release being built when
+ * it exists, else `main`, which a hotfix targets. `main` when asked for it, from a release branch, which
+ * always targets `main`; the branch itself from a milestone branch, which is its own integration branch.
+ */
+export function milestoneBase(
+  version: string | undefined,
+  milestoneExists: boolean,
+  main: boolean,
+  branch = "",
+): string {
+  if (isMilestoneBranch(branch)) {
+    return branch;
+  }
+  if (main || isReleaseBranch(branch) || version === undefined || !milestoneExists) {
+    return "main";
+  }
+  return milestoneBranch(version);
+}
+
+/**
+ * The base a ticket branch starts from and ships to, for the branch it runs on: the milestone branch for the
+ * release being built when it exists on GitHub, else `main`. `fetch` and `exists` ask GitHub and git;
+ * tests pass their own. A release branch, or `--main`, never asks: both target `main`.
+ */
+export function milestoneBaseFor(
+  fetch: () => readonly MilestoneSummary[],
+  exists: (version: string) => boolean,
+  branch: string,
+  askMain: boolean,
+): string {
+  if (askMain || isReleaseBranch(branch)) {
+    return "main";
+  }
+  const version = currentMilestoneVersion(fetch());
+  return milestoneBase(version, version !== undefined && exists(version), askMain, branch);
+}
+
+/** The open milestones GitHub answered, as `milestoneBaseFor` reads them. */
+export function openMilestones(): MilestoneSummary[] {
+  const milestones = JSON.parse(gh("api", "repos/{owner}/{repo}/milestones?state=open&per_page=100")) as {
+    title: string;
+    open_issues: number;
+  }[];
+  return milestones.map((milestone) => ({
+    title: milestone.title,
+    open: true,
+    openIssues: milestone.open_issues,
+  }));
+}
+
+/** Whether `version`'s milestone branch is on GitHub. */
+export function milestoneBranchExists(version: string): boolean {
+  return (
+    attempt("git", "ls-remote", "--exit-code", "origin", `refs/heads/milestone/${version}`) !== undefined
+  );
 }
 
 /** `cargoToml` with `version` in `[workspace.package]`, every other line as it was. */

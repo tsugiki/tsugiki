@@ -273,7 +273,17 @@ export function narrowed(whole: readonly Job[], sincePassed: readonly Job[] | un
   return whole.filter((job) => sincePassed === undefined || sincePassed.includes(job));
 }
 
+/**
+ * The jobs a ticket against a milestone branch runs (#1339): the per-ticket gates (`just quick`, `just lint`
+ * and `just typecheck`, run as the `rust`, `dependencies` and `ui` jobs) and no heavy one. The heavy gates —
+ * `rust-coverage`, the full Vitest run and Playwright — run at the milestone's midpoint and before it merges
+ * to `main`, never per ticket.
+ */
+export function perTicketJobs(jobs: readonly Job[]): Job[] {
+  return jobs.filter((job): job is "rust" | "dependencies" | "ui" => job !== "e2e");
+}
+
 /** The line CI's `changes` job writes to `$GITHUB_OUTPUT`: the jobs to run, as a JSON list. */
-export function outputs(given: readonly Job[]): string {
-  return `jobs=${JSON.stringify(given)}\n`;
+export function outputs(given: readonly Job[], heavy = false): string {
+  return `jobs=${JSON.stringify(given)}\nheavy=${String(heavy)}\n`;
 }

@@ -2,11 +2,17 @@ import { describe, expect, it } from "vitest";
 
 import { notesFor } from "./release-notes.ts";
 import {
+  type MilestoneSummary,
   type Tree,
   byVersion,
-  isoDate,
+  currentMilestoneVersion,
+  isMilestoneBranch,
   isReleaseBranch,
+  isoDate,
   mainCi,
+  milestoneBase,
+  milestoneBaseFor,
+  milestoneBranch,
   prepareRefusal,
   releaseBranch,
   releaseVersion,
@@ -81,6 +87,95 @@ describe("releaseBranch", () => {
 
   it("tells another branch from a release branch", () => {
     expect(isReleaseBranch("860-fold-scripts")).toBe(false);
+  });
+});
+
+describe("milestoneBranch", () => {
+  it("names the integration branch after the version", () => {
+    expect(milestoneBranch("0.3.13")).toBe("milestone/0.3.13");
+    expect(isMilestoneBranch(milestoneBranch("0.3.13"))).toBe(true);
+  });
+
+  it("tells another branch from a milestone branch", () => {
+    expect(isMilestoneBranch("1339-build-milestone-own")).toBe(false);
+    expect(isMilestoneBranch("release/0.3.13")).toBe(false);
+    expect(isMilestoneBranch("main")).toBe(false);
+  });
+});
+
+describe("currentMilestoneVersion", () => {
+  const milestone = (title: string, open: boolean, openIssues: number) => ({ title, open, openIssues });
+
+  it("takes the earliest open milestone with open tickets, out of order", () => {
+    expect(
+      currentMilestoneVersion([
+        milestone("0.3.14", true, 3),
+        milestone("0.3.13", true, 8),
+        milestone("0.3.12", false, 4),
+      ]),
+    ).toBe("0.3.13");
+  });
+
+  it("skips an open milestone with no open tickets", () => {
+    expect(currentMilestoneVersion([milestone("0.3.13", true, 0), milestone("0.3.14", true, 2)])).toBe(
+      "0.3.14",
+    );
+  });
+
+  it("gives nothing when no open milestone has open tickets", () => {
+    expect(currentMilestoneVersion([milestone("0.3.13", false, 8)])).toBeUndefined();
+    expect(currentMilestoneVersion([])).toBeUndefined();
+  });
+
+  it("gives nothing for a title that isn't a version", () => {
+    expect(currentMilestoneVersion([milestone("Someday", true, 2)])).toBeUndefined();
+  });
+});
+
+describe("milestoneBase", () => {
+  it("targets the milestone branch that exists, unless asked for main", () => {
+    expect(milestoneBase("0.3.13", true, false)).toBe("milestone/0.3.13");
+    expect(milestoneBase("0.3.13", true, true)).toBe("main");
+  });
+
+  it("targets main when no milestone branch exists, or no version is current", () => {
+    expect(milestoneBase("0.3.13", false, false)).toBe("main");
+    expect(milestoneBase(undefined, true, false)).toBe("main");
+    expect(milestoneBase(undefined, false, false)).toBe("main");
+  });
+
+  it("targets main from a release branch, ahead of the milestone branch", () => {
+    expect(milestoneBase("0.3.13", true, false, "release/0.3.13")).toBe("main");
+  });
+
+  it("targets the branch itself on a milestone or release branch", () => {
+    expect(milestoneBase("0.3.13", true, false, "milestone/0.3.13")).toBe("milestone/0.3.13");
+    expect(milestoneBase("0.3.13", true, false, "release/0.3.13")).toBe("main");
+  });
+});
+
+describe("milestoneBaseFor", () => {
+  const fetch = (): MilestoneSummary[] => [{ title: "0.3.13", open: true, openIssues: 8 }];
+  const exists = (version: string): boolean => version === "0.3.13";
+
+  it("targets the milestone branch that exists", () => {
+    expect(milestoneBaseFor(fetch, exists, "1339-x", false)).toBe("milestone/0.3.13");
+  });
+
+  it("targets main when the branch doesn't exist, or when asked for it", () => {
+    expect(milestoneBaseFor(fetch, () => false, "1339-x", false)).toBe("main");
+    expect(milestoneBaseFor(fetch, exists, "1339-x", true)).toBe("main");
+  });
+
+  it("never asks GitHub from a release branch, and ships a milestone branch to itself", () => {
+    const neverFetch = (): MilestoneSummary[] => {
+      throw new Error("asked GitHub");
+    };
+    const neverExists = (): boolean => {
+      throw new Error("asked git");
+    };
+    expect(milestoneBaseFor(neverFetch, neverExists, "release/0.3.13", false)).toBe("main");
+    expect(milestoneBaseFor(fetch, exists, "milestone/0.3.13", false)).toBe("milestone/0.3.13");
   });
 });
 

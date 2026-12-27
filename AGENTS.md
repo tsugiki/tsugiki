@@ -27,27 +27,40 @@ every test CI runs, once each, one at a time on a few cores, because someone is 
 it runs. The Rust tests and the bindings check run inside `just coverage`, and `just cargo-test` and
 `just stale-bindings` run them without coverage. `just` lists the rest.
 
+A milestone's tickets build on its integration branch, `milestone/<version>`, and merge into it one at a
+time through one serial queue, the integrating session. The branch merges to `main` when the milestone is
+complete. `main`'s dependabot bumps and hotfixes come into it as they land. A PR against `main` keeps the
+old flow, for hotfixes: `--main` on `just worktree` and `just ship` asks for `main`.
+
+Two sets of gates (#1339). Per ticket, before it enters the milestone branch: it compiles, the touched
+crates' tests and touched Vitest files pass, then `just ticket-gates` — `just quick`, `just lint`,
+`just typecheck`, `just stale-bindings` and `just dupes`. At the milestone's midpoint and before it merges
+to `main`: `just rust-coverage`, `just vitest`, the full Playwright suite, macOS CI, and smoke when the
+release needs it — the heavy gates `just check` runs. CI splits the same way: a ticket PR against the
+milestone branch runs no heavy job, and a PR to `main` or a push to the milestone branch runs them all.
+
 While you work, run single test files with `just vitest-file <file>`, their paths relative to `ui/`, the
 tests of each crate the change touches with `just test-crate <crate>`, `just typecheck` and `just doc-width`.
-Then run `/code-review`, fix what it finds, and push with `just ship`, which runs `just quick`, pushes and
-opens the PR. Push each later commit and each merge of main with `just ship` too. Leave `just check` and
-`just coverage` to CI: it runs the gates `just check` runs, on the same scope, and macOS as well, and you
-wait for its result before the merge. If CI fails, fix the gate that failed, rerun only that gate, and push
-again.
+Then run `/code-review`, fix what it finds, and push with `just ship`, which runs the gates for where the PR
+goes, pushes and opens the PR. Push each later commit and each merge of the branch it targets with
+`just ship` too. Leave `just check` and `just coverage` to CI: it runs the gates `just check` runs, on the
+same scope, and macOS as well, and you wait for its result before the merge. If CI fails, fix the gate that
+failed, rerun only that gate, and push again.
 
 Before a push, read the diff for what only macOS's CI catches: a `C:/` path isn't absolute there, and a
 closure behind `cfg!(windows)` leaves a line macOS's coverage never runs. Once a branch is pushed, fix it with
-new commits and bring main in with `git merge origin/main`. An amend or a rebase needs a force push, and each
-force push needs the user's say. The PR squash-merges anyway.
+new commits and bring its base in with `git merge origin/milestone/<version>` — or `origin/main`, for a
+hotfix. An amend or a rebase needs a force push, and each force push needs the user's say. The PR
+squash-merges anyway.
 
 Build each change that becomes a PR in a worktree of its own, and leave the main checkout on a clean main,
 for reading, the tracker and research. Other sessions work on this computer at the same time, and when you
 switch branches or commit in a checkout you share, you take their work along half-done.
 Each PR starts from a ticket, so file one first for a change that has none. `just worktree <n>` makes the
-worktree for ticket n under `.temp/`. Each worktree builds Rust from scratch into a `target/` of its own, so
-delete it once its PR has merged: `just worktree-remove <n>` deletes the worktree, its builds and its branch.
-Use it in place of `just merged`, which switches to main, as git refuses that while the main checkout holds
-main.
+worktree for ticket n under `.temp/`, off the milestone branch when it exists. Each worktree builds Rust
+from scratch into a `target/` of its own, so delete it once its PR has merged: `just worktree-remove <n>`
+deletes the worktree, its builds and its branch. Use it in place of `just merged`, which switches to main, as
+git refuses that while the main checkout holds main.
 
 Before you build a ticket, read the tickets that settle rules for the same code, open or closed and in any
 milestone, the security milestone included, and grep the code and docs for comments that name a later
@@ -57,11 +70,11 @@ before you build.
 Put a follow-up ticket that a review or a build files in the milestone of the release being built, the one
 `just next` lists, not in a later one.
 
-To build several tickets of a milestone at once, one background agent per ticket, use the `wave` skill in
-`.claude/skills/wave/`.
+To build several tickets of a milestone at once, one background agent per ticket, use the `slots` skill in
+`.claude/skills/slots/`.
 
 Run `just preflight`, the gates a first push most often fails on, before a first push where a CI round trip
-costs more, such as a wave's.
+costs more, such as several tickets at once.
 
 Ship a PR that changes the gates themselves, the `justfile`, `scripts/` or `.github/workflows/`, with
 `just ship --check`, which runs `just check` before the push. `just next` lists the open tickets of the

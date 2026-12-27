@@ -15,6 +15,7 @@ import {
   needsRustBenchmarks,
   outputs,
   paths,
+  perTicketJobs,
   readTested,
   sincePassed,
 } from "./scope.ts";
@@ -367,10 +368,24 @@ describe("paths", () => {
 
 describe("outputs", () => {
   it("writes the jobs as a JSON list", () => {
-    expect(outputs(["rust", "dependencies"])).toBe('jobs=["rust","dependencies"]\n');
+    expect(outputs(["rust", "dependencies"])).toBe('jobs=["rust","dependencies"]\nheavy=false\n');
   });
 
   it("writes an empty list for a change that needs none", () => {
-    expect(outputs([])).toBe("jobs=[]\n");
+    expect(outputs([])).toBe("jobs=[]\nheavy=false\n");
+  });
+
+  it("writes whether the run is heavy beside the jobs", () => {
+    expect(outputs(["ui"], true)).toBe('jobs=["ui"]\nheavy=true\n');
+  });
+});
+
+describe("perTicketJobs", () => {
+  it("drops the coverage and Playwright jobs a ticket against the milestone branch doesn't run", () => {
+    expect(perTicketJobs(EVERY_JOB)).toEqual(["rust", "dependencies", "ui"]);
+    expect(perTicketJobs(["rust", "dependencies"])).toEqual(["rust", "dependencies"]);
+    expect(perTicketJobs(["ui", "e2e"])).toEqual(["ui"]);
+    expect(perTicketJobs(["e2e"])).toEqual([]);
+    expect(perTicketJobs([])).toEqual([]);
   });
 });

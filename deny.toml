@@ -13,6 +13,7 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "zvariant comes in through zbus, on Linux only. Drop this when the plugin moves to zbus 6." },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names comes in through zbus, on Linux only. Drop this when the plugin moves to zbus 6." },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive comes in through zbus, on Linux only. Drop this when the plugin moves to zbus 6." },
+    { id = "RUSTSEC-2026-0724", reason = "zbus comes in through the single-instance plugin, on Linux only, and the plugin still pins zbus 5. Drop this when it moves to zbus 6." },
 ]
 
 [licenses]

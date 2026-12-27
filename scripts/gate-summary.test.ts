@@ -26,10 +26,16 @@ describe("branchJobs", () => {
   });
 
   it("asks scope.ts for a feature branch's changed and untracked files", () => {
+    // No milestone branch on GitHub yet, so the base is main. Fakes keep the test off GitHub, which CI
+    // has no credentials for.
+    const fetch = () => [{ title: "0.3.13", open: true, openIssues: 8 }];
     expect(
-      branchJobs(gitOn("1180-summarize-preflight-check", "scripts/gate-run.ts\n"), () => [
-        "scripts/gate-summary.ts",
-      ]),
+      branchJobsFrom(
+        fetch,
+        () => false,
+        gitOn("1180-summarize-preflight-check", "scripts/gate-run.ts\n"),
+        () => ["scripts/gate-summary.ts"],
+      ),
     ).toEqual(["rust", "dependencies", "ui"]);
   });
 

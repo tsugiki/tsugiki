@@ -400,6 +400,23 @@ fn asked_operations(asked: &Receiver<(String, Value)>) -> Vec<String> {
     asked.try_iter().map(|(operation, _)| operation).collect()
 }
 
+/// The operations GitHub was asked, in order, waited for through the queued `FetchPullRequestContent`
+/// that follows an accepted write: the write's own work lands in the store before the queued read is
+/// asked, so a test that reads the store first can pass against a list the fetch hasn't joined yet.
+fn asked_operations_through_fetch(asked: &Receiver<(String, Value)>) -> Vec<String> {
+    let mut operations = Vec::new();
+    let until = Instant::now() + PLENTY;
+    for (operation, _) in received_until(asked, until) {
+        let done = operation == "FetchPullRequestContent";
+        operations.push(operation);
+        if done {
+            break;
+        }
+    }
+    operations.extend(asked_operations(asked));
+    operations
+}
+
 /// The change PR #8's write announced.
 fn expect_written_change(changes: &Receiver<Change>) {
     assert_eq!(

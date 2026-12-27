@@ -733,6 +733,9 @@ it("names a posted comment changed elsewhere and keeps its edit open", async () 
 });
 
 it("keeps a posted edit open above the Conversation when its comment goes away", async () => {
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValue(done);
+  const notes = vi.fn();
   const { rerender } = render(Conversation, {
     content: reviewed([], { comments: [ownComment] }),
     now: NOW,
@@ -742,13 +745,19 @@ it("keeps a posted edit open above the Conversation when its comment goes away",
     kind: "issue",
     viewer: "octocat",
     postedEditUnsent: () => undefined,
-    notePostedEditUnsent: vi.fn(),
+    notePostedEditUnsent: notes,
   });
   await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   const box = screen.getByRole("textbox", { name: "Edit comment" }) as HTMLTextAreaElement;
   await fireEvent.input(box, { target: { value: "My edit" } });
+  await fireEvent.blur(box);
+  const saved = notes.mock.calls.at(-1)?.[1] as SavedUnsent;
+  expect(saved.state.kind === "draft" && saved.state.body).toBe("My edit");
 
-  await rerender({ content: reviewed([], { comments: [] }) });
+  await rerender({
+    content: reviewed([], { comments: [] }),
+    postedEditUnsent: () => saved,
+  });
 
   const orphanBox = screen.getByRole("textbox", { name: "Edit comment" }) as HTMLTextAreaElement;
   expect(orphanBox.value).toBe("My edit");
@@ -917,6 +926,8 @@ it("shows no Edit on a submitted comment by another author in the Conversation",
 });
 
 it("keeps a submitted edit open above the Conversation when its thread goes away", async () => {
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValue(done);
   const shown = () =>
     reviewed([
       review({
@@ -924,6 +935,7 @@ it("keeps a submitted edit open above the Conversation when its thread goes away
         threads: [thread({ opening_comment: openingComment() })],
       }),
     ]);
+  const files = fakeFiles(openingComment());
   const { rerender } = render(Conversation, {
     content: shown(),
     now: NOW,
@@ -932,12 +944,18 @@ it("keeps a submitted edit open above the Conversation when its thread goes away
     number: 11,
     kind: "pull_request",
     viewer: "octocat",
-    diff: fakeFiles(openingComment()),
+    diff: files,
   });
   await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   const form = await screen.findByRole("form", { name: "Edit comment" });
   const box = within(form).getByRole("textbox") as HTMLTextAreaElement;
   await fireEvent.input(box, { target: { value: "My edit" } });
+  await fireEvent.blur(box);
+  const saved = vi.mocked(files.noteSubmittedUnsent).mock.calls.at(-1)?.[1] as SavedUnsent;
+  expect(saved.state.kind === "draft" && saved.state.body).toBe("My edit");
+  files.unsentSubmitted = () => saved;
+  files.submittedEditProblem = () =>
+    "This comment is no longer in the PR. Your edit is kept; reopen the PR to see it.";
 
   await rerender({
     content: reviewed([]),
@@ -947,7 +965,7 @@ it("keeps a submitted edit open above the Conversation when its thread goes away
     number: 11,
     kind: "pull_request",
     viewer: "octocat",
-    diff: fakeFiles(openingComment()),
+    diff: files,
   });
 
   const orphanForm = await screen.findByRole("form", { name: "Edit comment" });

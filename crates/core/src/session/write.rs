@@ -1581,6 +1581,80 @@ pub fn record_fixture_submit(
     result
 }
 
+/// Records a direct Submit through the live write path (#1308, #1315): a new Review submitted in
+/// one `addPullRequestReview` write, with no Pending review involved. The target is an open PR in
+/// `sergey-miryanov/gcmon` authored by someone else, because GitHub refuses an Approve on the
+/// maintainer's own PR (#1173); a Dependabot version-bump PR there is the recording's PR. The
+/// maintainer makes sure GitHub shows no Pending review of theirs on it first. The recording lands
+/// under `pr-1173/direct-submit-approve/` beside the other write fixtures, and its PR fields are
+/// scrubbed onto the stand-in seeds the replay test uses (see `replays_the_direct_submit_recording`).
+///
+/// # Errors
+///
+/// Returns an error when the recording PR already has a known Pending review to submit over
+/// (`Conflict`), or when GitHub or the store fails while submitting it or saving the result.
+#[cfg(any(test, feature = "testing"))]
+pub fn record_fixture_direct_submit(
+    github: &GitHub,
+    path: &std::path::Path,
+    (event, body): (SubmitEvent, Option<&str>),
+) -> Result<(), Error> {
+    const RECORDING_PR: u32 = 278;
+    let repository = RepositoryName::parse("sergey-miryanov/gcmon")?;
+    let item = Item {
+        repository,
+        number: RECORDING_PR,
+    };
+    let read = github.pull_request_content(&item.repository, item.number)?;
+    if read.content.pending_review_id.is_some() {
+        return Err(Error::new(
+            ErrorKind::Conflict,
+            "The recording PR already has a Pending review. Discard it on github.com first.",
+        ));
+    }
+    let store = Store::open(path)?;
+    let (to_open, reader) = crate::store::reader();
+    let open = to_open.open(path)?;
+    let settings = crate::testing::listed(Vec::new());
+    let mut board = StatusBoard::quiet();
+    let saved = store
+        .save_pull_request_read(
+            &item.repository,
+            item.number,
+            (read.content, read.updated_at, read.merge),
+        )
+        .map(|_| ());
+    let result = saved.and_then(|()| {
+        let mut env = WriteEnv {
+            github,
+            settings: &settings,
+            store: &store,
+            reader: &reader,
+            board: &mut board,
+        };
+        let submitted = submit_review(
+            &mut env,
+            (&item, &SubmitTarget::New, event, body),
+            |_, _| Ok(()),
+            |_, _| {},
+        )
+        .map_err(SendFailure::problem)?;
+        let place = UnsentPlace::SubmitSummary {
+            number: item.number,
+        };
+        save_submitted(
+            &store,
+            &item,
+            submitted,
+            (&place, None, OffsetDateTime::now_utc()),
+        )
+        .map(|_| ())
+    });
+    open.close();
+    store.close();
+    result
+}
+
 /// Records a Discard of the fixture PR's Pending review through the live write path (#416). The
 /// maintainer starts a Pending review on github.com first, as `record-submit-review` needs.
 ///

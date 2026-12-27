@@ -1210,6 +1210,103 @@ fn submitted_answer(state: &str) -> Result<Reply, Unreachable> {
     )
 }
 
+/// GitHub's answer to a direct Submit (#1308): a new Review, already submitted.
+fn direct_submitted_answer(state: &str) -> Result<Reply, Unreachable> {
+    answer(
+        json!({ "addPullRequestReview": { "pullRequestReview": {
+            "id": "R_direct",
+            "fullDatabaseId": "78",
+            "submittedAt": "2026-11-04T10:00:00Z",
+            "state": state,
+            "pullRequest": {
+                "__typename": "PullRequest",
+                "number": 278,
+                "title": "Bump typos from 1.52.2 to 1.53.0",
+                "state": "OPEN",
+                "isDraft": false,
+                "updatedAt": "2026-11-04T10:00:00Z",
+                "baseRefName": "main",
+                "body": "",
+                "repository": {
+                    "nameWithOwner": "sergey-miryanov/gcmon",
+                    "defaultBranchRef": { "name": "main" },
+                },
+                "closingIssuesReferences": { "nodes": [] },
+                "author": { "login": "dependabot" },
+                "assignees": { "nodes": [] },
+                "labels": { "nodes": [] },
+                "reviewRequests": { "nodes": [] },
+                "latestReviews": { "nodes": [
+                    { "author": { "login": "octocat" }, "state": state },
+                ] },
+                "reviewDecision": "APPROVED",
+                "lastCommit": { "nodes": [] },
+                "mergeCommit": null,
+                "baseRefOid": "0123456789abcdef0123456789abcdef01234567",
+                "headRefOid": VIEWED_HEAD,
+                "commits": { "totalCount": 0, "nodes": [] },
+                "timelineItems": { "nodes": [] },
+            },
+        } } }),
+        RATE_LIMIT,
+    )
+}
+
+#[test]
+fn the_recording_path_directly_submits_a_new_review() {
+    let folder = crate::testing::temp_path("record-fixture-direct-submit");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (transport, asked) = Scripted::new(vec![
+        pull_request_answer(pr_content(&json!({})), RATE_LIMIT),
+        direct_submitted_answer("APPROVED"),
+    ]);
+    record_fixture_direct_submit(
+        &github(transport),
+        &folder.join("store.db"),
+        (crate::facts::pull_requests::SubmitEvent::Approve, None),
+    )
+    .unwrap();
+    let (read, variables) = asked.recv().unwrap();
+    assert_eq!(read, "FetchPullRequestContent");
+    assert_eq!(variables["number"], 278);
+    let (write, variables) = asked.recv().unwrap();
+    assert_eq!(write, "AddPullRequestReview");
+    assert_eq!(
+        variables,
+        json!({ "input": {
+            "pullRequestId": "PR_1",
+            "event": "APPROVE",
+        } })
+    );
+}
+
+#[test]
+fn the_direct_submit_recorder_refuses_a_pending_review_and_a_refused_write() {
+    let folder = crate::testing::temp_path("record-fixture-direct-submit-refused");
+    std::fs::create_dir_all(&folder).unwrap();
+
+    let (with_pending, _) =
+        Scripted::new(vec![pull_request_answer(fixture_pr_pending(), RATE_LIMIT)]);
+    let problem = record_fixture_direct_submit(
+        &github(with_pending),
+        &folder.join("pending.db"),
+        (crate::facts::pull_requests::SubmitEvent::Approve, None),
+    )
+    .unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::Conflict);
+
+    let (refused, _) = Scripted::new(vec![
+        pull_request_answer(pr_content(&json!({})), RATE_LIMIT),
+        replied(403, "Forbidden"),
+    ]);
+    let result = record_fixture_direct_submit(
+        &github(refused),
+        &folder.join("refused.db"),
+        (crate::facts::pull_requests::SubmitEvent::Approve, None),
+    );
+    assert_eq!(result.unwrap_err().kind, ErrorKind::WriteRefused);
+}
+
 #[test]
 fn the_recording_path_submits_a_fixture_pending_review() {
     let folder = crate::testing::temp_path("record-fixture-submit");

@@ -3,19 +3,21 @@
     "data": {
       "addPullRequestReview": {
         "pullRequestReview": {
-          "id": "PRR_fixture_pending",
-          "state": "APPROVED",
+          "fullDatabaseId": "6516927957",
+          "id": "PRR_kwDORs23Hc8AAAABhHBt1Q",
           "pullRequest": {
             "__typename": "PullRequest",
+            "additions": 1,
             "assignees": {
               "nodes": []
             },
             "author": {
-              "login": "user-3"
+              "login": "user-1"
             },
             "baseRefName": "main",
-            "baseRefOid": "2468c35c3b3375fe0745fa5b5429d47098ebb45e",
-            "body": "Lorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet",
+            "baseRefOid": "08e5d7f11bfbeb885aa06a6057501ce8dd2e3da7",
+            "body": "Bumps [https://github.com/crate-ci/typos](https://github.com/crate-ci/typos) from v1.52.2 to 1.53.0. This release includes the previously tagged commit.\n<details>\n<summary>Release notes</summary>\n<p><em>Sourced from <a href=\"https://github.com/crate-ci/typos/releases\">https://github.com/crate-ci/typos's releases</a>.</em></p>\n<blockquote>\n<h2>v1.53.0</h2>\n<h2>[1.53.0] - 2026-12-01</h2>\n<h3>Features</h3>\n<ul>\n<li>Updated the dictionary with the <a href=\"https://redirect.github.com/crate-ci/typos/issues/1639\">November 2026</a> changes</li>\n</ul>\n</blockquote>\n</details>\n<details>\n<summary>Changelog</summary>\n<p><em>Sourced from <a href=\"https://github.com/crate-ci/typos/blob/main/CHANGELOG.md\">https://github.com/crate-ci/typos's changelog</a>.</em></p>\n<blockquote>\n<h1>Change Log</h1>\n<p>All notable changes to this project will be documented in this file.</p>\n<p>The format is based on <a href=\"https://keepachangelog.com/\">Keep a Changelog</a>\nand this project adheres to <a href=\"https://semver.org/\">Semantic Versioning</a>.</p>\n<!-- raw HTML omitted -->\n<h2>[Unreleased] - ReleaseDate</h2>\n<h2>[1.53.0] - 2026-12-01</h2>\n<h3>Features</h3>\n<ul>\n<li>Updated the dictionary with the <a href=\"https://redirect.github.com/crate-ci/typos/issues/1639\">November 2026</a> changes</li>\n</ul>\n<h2>[1.52.2] - 2026-11-11</h2>\n<h3>Compatibility</h3>\n<ul>\n<li><em>(pypi)</em> Don't publish wheels for x86</li>\n</ul>\n<h2>[1.52.1] - 2026-11-09</h2>\n<h3>Fixes</h3>\n<ul>\n<li>Don't correct <code>extraversion</code></li>\n<li>Don't correct <code>causalities</code></li>\n</ul>\n<h2>[1.52.0] - 2026-11-02</h2>\n<h3>Features</h3>\n<ul>\n<li>Updated the dictionary with the <a href=\"https://redirect.github.com/crate-ci/typos/issues/1626\">October 2026</a> changes</li>\n</ul>\n<h2>[1.51.1] - 2026-10-06</h2>\n<h3>Features</h3>\n<ul>\n<li>Add ARM Windows builds</li>\n</ul>\n<h2>[1.51.0] - 2026-10-06</h2>\n<h3>Fixes</h3>\n<ul>\n<li>Don't correct <code>bimap</code></li>\n</ul>\n<h3>Features</h3>\n<ul>\n<li>Updated the dictionary with the <a href=\"https://redirect.github.com/crate-ci/typos/issues/1610\">September 2026</a> changes</li>\n</ul>\n<!-- raw HTML omitted -->\n</blockquote>\n<p>... (truncated)</p>\n</details>\n<details>\n<summary>Commits</summary>\n<ul>\n<li><a href=\"https://github.com/crate-ci/typos/commit/530a344fe896d73d3051f14d9985d10463c95fba\"><code>530a344</code></a> chore: Release</li>\n<li><a href=\"https://github.com/crate-ci/typos/commit/ac9205aa5fb2a3f132f5f4eeccb0085667fb9f61\"><code>ac9205a</code></a> chore: Release</li>\n<li><a href=\"https://github.com/crate-ci/typos/commit/f19e6449fece037abdfffb8d75f6098a0771405c\"><code>f19e644</code></a> docs: Update changelog</li>\n<li><a href=\"https://github.com/crate-ci/typos/commit/8b9d0965fc357a54bd54c1a451621c83a01c211d\"><code>8b9d096</code></a> Merge pull request <a href=\"https://redirect.github.com/crate-ci/typos/issues/1659\">#1659</a> from epage/november</li>\n<li><a href=\"https://github.com/crate-ci/typos/commit/2a12b3981a42fdf0a8bff1920c2ecdd3f1383c22\"><code>2a12b39</code></a> feat(dict): November updates</li>\n<li><a href=\"https://github.com/crate-ci/typos/commit/2b6c7f739d7717bbc95baf3a79596283c39044ac\"><code>2b6c7f7</code></a> chore(deps): Update compatible (<a href=\"https://redirect.github.com/crate-ci/typos/issues/1656\">#1656</a>)</li>\n<li><a href=\"https://github.com/crate-ci/typos/commit/bfb4d530c34dab8ef06b4c39df16f8b8b869f559\"><code>bfb4d53</code></a> chore(deps): Update compatible (actions) (<a href=\"https://redirect.github.com/crate-ci/typos/issues/1657\">#1657</a>)</li>\n<li><a href=\"https://github.com/crate-ci/typos/commit/ec1eb601fff9480611158c3eee8c278f614174b9\"><code>ec1eb60</code></a> Merge pull request <a href=\"https://redirect.github.com/crate-ci/typos/issues/1653\">#1653</a> from c-git/patch-1</li>\n<li><a href=\"https://github.com/crate-ci/typos/commit/eecddb53b765a2a676d3a9bb555d465e4735dd4a\"><code>eecddb5</code></a> Remove deprecated notes from GitHub Action documentation</li>\n<li><a href=\"https://github.com/crate-ci/typos/commit/a0c605f24efab5f34140b0cc337f1eb1d690ed70\"><code>a0c605f</code></a> Update deprecation notice for 'v1' tag</li>\n<li>Additional commits viewable in <a href=\"https://github.com/crate-ci/typos/compare/276087d9a4f06398b3e04825487805e2d7375888...530a344fe896d73d3051f14d9985d10463c95fba\">compare view</a></li>\n</ul>\n</details>\n<br />\n\n\nuser-1 will resolve any conflicts with this PR as long as you don't alter it yourself. You can also trigger a rebase manually by commenting `@user-1 rebase`.\n\n[//]: # (dependabot-automerge-start)\n[//]: # (dependabot-automerge-end)\n\n---\n\n<details>\n<summary>user-1 commands and options</summary>\n<br />\n\nYou can trigger user-1 actions by commenting on this PR:\n- `@user-1 rebase` will rebase this PR\n- `@user-1 recreate` will recreate this PR, overwriting any edits that have been made to it\n- `@user-1 show <dependency name> ignore conditions` will show all of the ignore conditions of the specified dependency\n- `@user-1 ignore this major version` will close this PR and stop user-1 creating any more for this major version (unless you reopen the PR or upgrade to it yourself)\n- `@user-1 ignore this minor version` will close this PR and stop user-1 creating any more for this minor version (unless you reopen the PR or upgrade to it yourself)\n- `@user-1 ignore this dependency` will close this PR and stop user-1 creating any more for this dependency (unless you reopen the PR or upgrade to it yourself)\n\n\n</details>",
+            "changedFiles": 1,
             "closingIssuesReferences": {
               "nodes": []
             },
@@ -24,129 +26,27 @@
                 {
                   "commit": {
                     "committer": {
-                      "user": {
-                        "login": "user-3"
-                      }
+                      "user": null
                     },
-                    "message": "",
-                    "parents": {
-                      "totalCount": 1
-                    }
-                  }
-                },
-                {
-                  "commit": {
-                    "committer": {
-                      "user": {
-                        "login": "user-3"
-                      }
-                    },
-                    "message": "",
-                    "parents": {
-                      "totalCount": 1
-                    }
-                  }
-                },
-                {
-                  "commit": {
-                    "committer": {
-                      "user": {
-                        "login": "user-3"
-                      }
-                    },
-                    "message": "",
-                    "parents": {
-                      "totalCount": 1
-                    }
-                  }
-                },
-                {
-                  "commit": {
-                    "committer": {
-                      "user": {
-                        "login": "user-3"
-                      }
-                    },
-                    "message": "",
-                    "parents": {
-                      "totalCount": 1
-                    }
-                  }
-                },
-                {
-                  "commit": {
-                    "committer": {
-                      "user": {
-                        "login": "user-3"
-                      }
-                    },
-                    "message": "",
-                    "parents": {
-                      "totalCount": 1
-                    }
-                  }
-                },
-                {
-                  "commit": {
-                    "committer": {
-                      "user": {
-                        "login": "user-3"
-                      }
-                    },
-                    "message": "",
-                    "parents": {
-                      "totalCount": 1
-                    }
-                  }
-                },
-                {
-                  "commit": {
-                    "committer": {
-                      "user": {
-                        "login": "user-3"
-                      }
-                    },
-                    "message": "",
-                    "parents": {
-                      "totalCount": 1
-                    }
-                  }
-                },
-                {
-                  "commit": {
-                    "committer": {
-                      "user": {
-                        "login": "user-3"
-                      }
-                    },
-                    "message": "",
-                    "parents": {
-                      "totalCount": 1
-                    }
-                  }
-                },
-                {
-                  "commit": {
-                    "committer": {
-                      "user": {
-                        "login": "user-3"
-                      }
-                    },
-                    "message": "",
+                    "message": "Bump https://github.com/crate-ci/typos from v1.52.2 to 1.53.0\n\nBumps [https://github.com/crate-ci/typos](https://github.com/crate-ci/typos) from v1.52.2 to 1.53.0. This release includes the previously tagged commit.\n- [Release notes](https://github.com/crate-ci/typos/releases)\n- [Changelog](https://github.com/crate-ci/typos/blob/main/CHANGELOG.md)\n- [Commits](https://github.com/crate-ci/typos/compare/276087d9a4f06398b3e04825487805e2d7375888...530a344fe896d73d3051f14d9985d10463c95fba)\n\n---\nupdated-dependencies:\n- dependency-name: https://github.com/crate-ci/typos\n  dependency-version: 1.53.0\n  dependency-type: direct:production\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>",
                     "parents": {
                       "totalCount": 1
                     }
                   }
                 }
               ],
-              "totalCount": 9
+              "totalCount": 1
             },
-            "headRefOid": "266e5ee85ea142279287028213b71498951ee0a0",
+            "deletions": 1,
+            "headRefOid": "9171588c19fa96083087b74bd3931bcd9263af40",
             "isDraft": false,
             "labels": {
               "nodes": [
                 {
-                  "name": "awaiting merge"
+                  "name": "dependencies"
+                },
+                {
+                  "name": "pre_commit"
                 }
               ]
             },
@@ -172,6 +72,7 @@
               ]
             },
             "mergeCommit": null,
+            "mergeable": "MERGEABLE",
             "number": 8,
             "repository": {
               "defaultBranchRef": {
@@ -179,6 +80,7 @@
               },
               "nameWithOwner": "some-maintainer/gcmon"
             },
+            "reviewDecision": "APPROVED",
             "reviewRequests": {
               "nodes": []
             },
@@ -189,139 +91,26 @@
                   "__typename": "PullRequestCommit",
                   "commit": {
                     "author": {
-                      "name": null,
+                      "name": "user-2",
                       "user": {
-                        "login": "user-3"
+                        "login": "user-2"
                       }
                     },
-                    "committedDate": "2026-10-25T12:47:32Z",
+                    "committedDate": "2026-12-09T02:05:35Z",
                     "committer": {
-                      "name": null,
-                      "user": {
-                        "login": "user-3"
-                      }
+                      "name": "GitHub",
+                      "user": null
                     }
                   }
-                },
-                {
-                  "__typename": "IssueComment",
-                  "author": {
-                    "__typename": "User",
-                    "login": "user-3"
-                  },
-                  "bodyText": "Lorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscin",
-                  "createdAt": "2026-10-25T14:21:41Z"
-                },
-                {
-                  "__typename": "ReviewRequestedEvent",
-                  "createdAt": "2026-10-25T16:49:26Z",
-                  "requestedReviewer": {
-                    "login": "octocat"
-                  }
-                },
-                {
-                  "__typename": "PullRequestReview",
-                  "author": {
-                    "__typename": "User",
-                    "login": "octocat"
-                  },
-                  "submittedAt": "2026-10-25T18:15:25Z"
                 },
                 {
                   "__typename": "IssueComment",
                   "author": {
                     "__typename": "Bot",
-                    "login": "user-38"
-                  },
-                  "bodyText": "A Python core developer has requested some changes be made to your pull request before we can consider merging it. If you could please address their requests along with any other requests in other reviews from core developers that would be appreciated.\nOnce you have made the requested changes, please leave a comment on this pull request containing the phrase I have made the requested changes; please review again. I will then notify any core developers who have left a review that you're ready for them to take another look at this pull request.",
-                  "createdAt": "2026-10-25T18:15:32Z"
-                },
-                {
-                  "__typename": "PullRequestCommit",
-                  "commit": {
-                    "author": {
-                      "name": null,
-                      "user": {
-                        "login": "user-3"
-                      }
-                    },
-                    "committedDate": "2026-10-26T08:37:59Z",
-                    "committer": {
-                      "name": null,
-                      "user": {
-                        "login": "user-3"
-                      }
-                    }
-                  }
-                },
-                {
-                  "__typename": "ReviewRequestedEvent",
-                  "createdAt": "2026-10-26T08:38:08Z",
-                  "requestedReviewer": {
-                    "login": "octocat"
-                  }
-                },
-                {
-                  "__typename": "IssueComment",
-                  "author": {
-                    "__typename": "User",
                     "login": "user-3"
                   },
-                  "bodyText": "Lorem ipsum dolor sit amet, consectetu",
-                  "createdAt": "2026-10-26T08:42:05Z"
-                },
-                {
-                  "__typename": "PullRequestCommit",
-                  "commit": {
-                    "author": {
-                      "name": null,
-                      "user": {
-                        "login": "user-3"
-                      }
-                    },
-                    "committedDate": "2026-10-26T08:52:27Z",
-                    "committer": {
-                      "name": null,
-                      "user": {
-                        "login": "user-3"
-                      }
-                    }
-                  }
-                },
-                {
-                  "__typename": "IssueComment",
-                  "author": {
-                    "__typename": "User",
-                    "login": "octocat"
-                  },
-                  "bodyText": "Lorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r",
-                  "createdAt": "2026-10-26T09:27:38Z"
-                },
-                {
-                  "__typename": "MentionedEvent",
-                  "actor": {
-                    "__typename": "User",
-                    "login": "user-3"
-                  },
-                  "createdAt": "2026-10-26T09:27:40Z"
-                },
-                {
-                  "__typename": "PullRequestCommit",
-                  "commit": {
-                    "author": {
-                      "name": null,
-                      "user": {
-                        "login": "user-3"
-                      }
-                    },
-                    "committedDate": "2026-10-26T09:28:11Z",
-                    "committer": {
-                      "name": null,
-                      "user": {
-                        "login": "user-3"
-                      }
-                    }
-                  }
+                  "bodyText": "Merging this PR will not alter performance\n\n1 warning\n\n⚠️ 4 benchmarks are dominated by system calls\nSystem calls cannot be simulated consistently and are left out of the measure. The reported value understates the real cost. Switch to the Walltime instrument to measure them.\nLearn more about system calls\nSee affected benchmarks\n\n\n✅ 26 untouched benchmarks\n⏩ 1 skipped benchmark1\n\nComparing user-1/pre_commit/https-/github.com/crate-ci/typos-1.53.0 (9171588) with main (08e5d7f)\n\n  \n    \n    \n    \n  \n\nFootnotes\n\n\n1 benchmark was skipped, so the baseline result was used instead. If it was deleted from the codebase, click here and archive it to remove it from the performance reports. ↩",
+                  "createdAt": "2026-12-09T02:12:19Z"
                 },
                 {
                   "__typename": "PullRequestReview",
@@ -329,213 +118,20 @@
                     "__typename": "User",
                     "login": "octocat"
                   },
-                  "submittedAt": "2026-10-26T10:22:20Z"
-                },
-                {
-                  "__typename": "IssueComment",
-                  "author": {
-                    "__typename": "User",
-                    "login": "octocat"
-                  },
-                  "bodyText": "Lorem ipsum dolor sit amet, consectetur",
-                  "createdAt": "2026-10-26T10:22:39Z"
-                },
-                {
-                  "__typename": "MentionedEvent",
-                  "actor": {
-                    "__typename": "User",
-                    "login": "user-41"
-                  },
-                  "createdAt": "2026-10-26T10:22:41Z"
-                },
-                {
-                  "__typename": "IssueComment",
-                  "author": {
-                    "__typename": "User",
-                    "login": "user-41"
-                  },
-                  "bodyText": "Lorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum d",
-                  "createdAt": "2026-10-30T18:22:30Z"
-                },
-                {
-                  "__typename": "IssueComment",
-                  "author": {
-                    "__typename": "User",
-                    "login": "user-3"
-                  },
-                  "bodyText": "Lorem ipsum dolor sit amet, consectetur adipiscing eli",
-                  "createdAt": "2026-10-30T18:55:40Z"
-                },
-                {
-                  "__typename": "MentionedEvent",
-                  "actor": {
-                    "__typename": "User",
-                    "login": "user-41"
-                  },
-                  "createdAt": "2026-10-30T18:55:41Z"
-                },
-                {
-                  "__typename": "PullRequestCommit",
-                  "commit": {
-                    "author": {
-                      "name": null,
-                      "user": {
-                        "login": "user-3"
-                      }
-                    },
-                    "committedDate": "2026-10-30T21:59:31Z",
-                    "committer": {
-                      "name": null,
-                      "user": {
-                        "login": "user-3"
-                      }
-                    }
-                  }
-                },
-                {
-                  "__typename": "IssueComment",
-                  "author": {
-                    "__typename": "User",
-                    "login": "user-3"
-                  },
-                  "bodyText": "Lorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipisc",
-                  "createdAt": "2026-10-30T22:01:12Z"
-                },
-                {
-                  "__typename": "PullRequestReview",
-                  "author": {
-                    "__typename": "User",
-                    "login": "user-3"
-                  },
-                  "submittedAt": "2026-10-30T22:03:03Z"
-                },
-                {
-                  "__typename": "PullRequestCommit",
-                  "commit": {
-                    "author": {
-                      "name": null,
-                      "user": {
-                        "login": "user-3"
-                      }
-                    },
-                    "committedDate": "2026-10-30T22:04:48Z",
-                    "committer": {
-                      "name": null,
-                      "user": {
-                        "login": "user-3"
-                      }
-                    }
-                  }
-                },
-                {
-                  "__typename": "ReviewRequestedEvent",
-                  "createdAt": "2026-10-30T22:05:16Z",
-                  "requestedReviewer": {
-                    "login": "octocat"
-                  }
-                },
-                {
-                  "__typename": "PullRequestReview",
-                  "author": {
-                    "__typename": "User",
-                    "login": "user-3"
-                  },
-                  "submittedAt": "2026-10-30T22:27:30Z"
-                },
-                {
-                  "__typename": "PullRequestCommit",
-                  "commit": {
-                    "author": {
-                      "name": null,
-                      "user": {
-                        "login": "user-3"
-                      }
-                    },
-                    "committedDate": "2026-10-31T07:47:17Z",
-                    "committer": {
-                      "name": null,
-                      "user": {
-                        "login": "user-3"
-                      }
-                    }
-                  }
-                },
-                {
-                  "__typename": "PullRequestCommit",
-                  "commit": {
-                    "author": {
-                      "name": null,
-                      "user": {
-                        "login": "user-3"
-                      }
-                    },
-                    "committedDate": "2026-10-31T07:48:53Z",
-                    "committer": {
-                      "name": null,
-                      "user": {
-                        "login": "user-3"
-                      }
-                    }
-                  }
-                },
-                {
-                  "__typename": "PullRequestCommit",
-                  "commit": {
-                    "author": {
-                      "name": null,
-                      "user": {
-                        "login": "user-3"
-                      }
-                    },
-                    "committedDate": "2026-10-31T08:03:01Z",
-                    "committer": {
-                      "name": null,
-                      "user": {
-                        "login": "user-3"
-                      }
-                    }
-                  }
-                },
-                {
-                  "__typename": "IssueComment",
-                  "author": {
-                    "__typename": "User",
-                    "login": "user-41"
-                  },
-                  "bodyText": "Lorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ",
-                  "createdAt": "2026-11-04T19:26:00Z"
-                },
-                {
-                  "__typename": "IssueComment",
-                  "author": {
-                    "__typename": "User",
-                    "login": "user-41"
-                  },
-                  "bodyText": "Lorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\n",
-                  "createdAt": "2026-11-04T19:27:01Z"
-                },
-                {
-                  "__typename": "IssueComment",
-                  "author": {
-                    "__typename": "User",
-                    "login": "user-3"
-                  },
-                  "bodyText": "Lorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing elit.\r\n\r\nLorem ipsum dolor sit amet, consectetur adipiscing",
-                  "createdAt": "2026-11-04T23:15:46Z"
+                  "submittedAt": "2026-12-26T20:34:53Z"
                 }
               ]
             },
-            "title": "gh-112564: Fix UAF for gc debug print",
-            "updatedAt": "2026-12-20T10:00:00Z",
-            "reviewDecision": "APPROVED"
+            "title": "Bump https://github.com/crate-ci/typos from v1.52.2 to 1.53.0",
+            "updatedAt": "2026-12-09T02:12:19Z"
           },
-          "fullDatabaseId": "4988715264",
-          "submittedAt": "2026-12-20T10:00:00Z"
+          "state": "APPROVED",
+          "submittedAt": "2026-12-26T20:34:53Z"
         }
       }
     }
   },
   "query": "mutation AddPullRequestReview($input: AddPullRequestReviewInput!) { addPullRequestReview(input: $input) { pullRequestReview { id fullDatabaseId state submittedAt pullRequest { __typename ...SubmittedPr } } } } fragment SubmittedPr on PullRequest { number title state isDraft updatedAt additions deletions changedFiles baseRefName body mergeCommit { oid } baseRefOid headRefOid mergeable repository { nameWithOwner defaultBranchRef { name } } closingIssuesReferences(first: 100) { nodes { number repository { nameWithOwner } } } author { login } assignees(first: 20) { nodes { login } } labels(first: 100) { nodes { name } } reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { login } ... on Bot { login } } } } latestReviews(first: 100) { nodes { author { login } state } } reviewDecision lastCommit: commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } commits(first: 100) { totalCount nodes { commit { message parents { totalCount } committer { user { login } } } } } timelineItems(last: 50, itemTypes: [PULL_REQUEST_COMMIT, ISSUE_COMMENT, PULL_REQUEST_REVIEW, READY_FOR_REVIEW_EVENT, HEAD_REF_FORCE_PUSHED_EVENT, MENTIONED_EVENT, REVIEW_REQUESTED_EVENT, ASSIGNED_EVENT]) { nodes { __typename ... on PullRequestCommit { commit { committedDate author { name user { login } } committer { name user { login } } } } ... on IssueComment { createdAt author { __typename login } bodyText } ... on PullRequestReview { submittedAt author { __typename login } } ... on ReadyForReviewEvent { createdAt actor { __typename login } } ... on HeadRefForcePushedEvent { createdAt actor { __typename login } } ... on MentionedEvent { createdAt actor { __typename login } } ... on ReviewRequestedEvent { createdAt requestedReviewer { ... on User { login } ... on Bot { login } } } ... on AssignedEvent { createdAt assignee { ... on User { login } ... on Bot { login } } } } } }",
-  "reset": 1797698638,
+  "reset": 1798318897,
   "status": 200
 }

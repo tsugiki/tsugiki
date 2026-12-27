@@ -209,6 +209,10 @@ record-review-threads:
 record-submit-review:
     npm run record -- submit-review
 
+# Record a direct Submit, a new Review in one write, on an open gcmon PR by another author
+record-direct-submit:
+    npm run record -- direct-submit
+
 # Record a Discard of the fixture PR's Pending review
 record-discard-review:
     npm run record -- discard-review

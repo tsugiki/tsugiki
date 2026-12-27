@@ -70,6 +70,11 @@ fn main() {
         println!("Recorded to {}", fixtures.display());
         return;
     }
+    if writes.as_deref() == Some("direct-submit") {
+        record_direct_submit(&fixtures, &scout);
+        println!("Recorded to {}", fixtures.display());
+        return;
+    }
     if writes.as_deref() == Some("discard-review") {
         record_discard_review(&fixtures, &scout);
         println!("Recorded to {}", fixtures.display());
@@ -272,6 +277,39 @@ fn record_submit_review(fixtures: &Path, scout: &GitHub) {
                     problem.message
                 );
             }
+        }
+    }
+}
+
+/// Records a direct Submit (#1308, #1315): a new Review submitted in one write, with no Pending
+/// review. The Approve goes to an open Dependabot PR in `sergey-miryanov/gcmon`, since GitHub
+/// refuses an Approve on the maintainer's own fixture PR. The maintainer makes sure GitHub shows
+/// no Pending review of theirs on that PR first.
+fn record_direct_submit(fixtures: &Path, scout: &GitHub) {
+    let viewer = scout.viewer().expect("ask GitHub who the user is");
+    let recorder = Recorder::writes_only(
+        Box::new(Https::new()),
+        fixtures.join("pr-1173").join("direct-submit-approve"),
+        viewer.login.as_str(),
+    );
+    let github = GitHub::new(
+        Box::new(recorder),
+        read_token(TokenFrom::LIVE).expect("read the token"),
+    );
+    let scratch = tsugiki_test_git::temp_path("scratchpad/record-direct-submit-approve");
+    std::fs::create_dir_all(&scratch).expect("create the recording scratch folder");
+    match tsugiki_core::session::write::record_fixture_direct_submit(
+        &github,
+        &scratch.join("tsugiki.db"),
+        (SubmitEvent::Approve, None),
+    ) {
+        Ok(()) => println!("Recorded direct-submit-approve"),
+        Err(problem) => {
+            println!(
+                "Skipped direct-submit-approve: {}. Make sure no Pending review is open on the \
+                 recording PR.",
+                problem.message
+            );
         }
     }
 }

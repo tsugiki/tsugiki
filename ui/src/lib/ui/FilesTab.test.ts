@@ -6377,12 +6377,10 @@ describe("editing a submitted comment", () => {
     await files.ask();
     await vi.waitFor(() =>
       expect(
-        screen.getAllByText(
-          "This comment is no longer in the PR. Your edit is kept; reopen the PR to see it.",
-        ),
-      ).toHaveLength(2),
+        screen.getByText("This comment is no longer in the PR. Your edit is kept; reopen the PR to see it."),
+      ).toBeTruthy(),
     );
-    expect(screen.getAllByRole("form", { name: "Edit comment" })).toHaveLength(2);
+    expect(screen.getByRole("form", { name: "Edit comment" })).toBeTruthy();
     expect(screen.getAllByRole<HTMLTextAreaElement>("textbox", { name: "Comment" })[0]!.value).toBe(
       "My edit",
     );

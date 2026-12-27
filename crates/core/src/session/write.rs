@@ -765,7 +765,7 @@ pub(super) fn update_issue_comment(
         },
         selection: UPDATED_ISSUE_COMMENT,
     };
-    let asked = Asking::Thread {
+    let asked = Asking::Comment {
         repository: item.repository.clone(),
         number: item.number,
     };

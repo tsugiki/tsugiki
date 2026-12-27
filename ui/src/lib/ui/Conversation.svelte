@@ -122,8 +122,25 @@
   function openGitHubItem(target: string, itemKind: "issue" | "pull_request", itemNumber: number) {
     void openOnGitHub(target, { kind: itemKind, number: itemNumber });
   }
-  /** The submitted opening comment whose edit composer is open here, in a Review's thread (#1327). */
+  /** The submitted opening comment whose edit composer is open here, in a Review's thread (#1327).
+   * Kept in step with `diff`'s open submitted edit, which is the same edit on the Files tab. */
   let editingSubmitted = $state<{ comment: string; original: string }>();
+  /** Opens submitted `comment`'s edit here and on the Files tab, so the two panes share one open edit
+   * (#1327). */
+  function openSubmittedEdit(
+    files: import("$lib/state/pr-files.svelte").PrFilesState,
+    comment: string,
+    original: string,
+    readOnly: boolean,
+  ) {
+    editingSubmitted = { comment, original };
+    files.openSubmittedEdit(comment, original, readOnly);
+  }
+  /** Closes the submitted edit opened here, and the Files tab's, which is the same edit (#1327). */
+  function closeSubmittedEdit(files: import("$lib/state/pr-files.svelte").PrFilesState) {
+    editingSubmitted = undefined;
+    files.closeSubmittedEdit();
+  }
 
   /** The open posted edit when no shown entry holds its comment, so this renders it itself: a refresh
    * that drops the comment keeps the composer, with Save refused, instead of losing it (#1327). */
@@ -285,9 +302,7 @@
           }}
           {repositoryState}
           state={prState}
-          onclose={() => {
-            editingSubmitted = undefined;
-          }}
+          onclose={() => closeSubmittedEdit(diff)}
         />
       {/key}
     </div>
@@ -429,9 +444,7 @@
                   }}
                   {repositoryState}
                   state={prState}
-                  onclose={() => {
-                    editingSubmitted = undefined;
-                  }}
+                  onclose={() => closeSubmittedEdit(diff)}
                 />
               </li>
             {/if}
@@ -443,12 +456,8 @@
                     <button
                       type="button"
                       class="link edit-open"
-                      onclick={() => {
-                        editingSubmitted = {
-                          comment: opening.posted as string,
-                          original: opening.body,
-                        };
-                      }}>Edit</button
+                      onclick={() => openSubmittedEdit(diff, opening.posted as string, opening.body, true)}
+                      >Edit</button
                     >
                   {/if}
                   <button
@@ -460,12 +469,8 @@
                   <button
                     type="button"
                     class="link edit-open"
-                    onclick={() => {
-                      editingSubmitted = {
-                        comment: opening.posted as string,
-                        original: opening.body,
-                      };
-                    }}>Edit</button
+                    onclick={() => openSubmittedEdit(diff, opening.posted as string, opening.body, false)}
+                    >Edit</button
                   >
                 {/if}
               </li>

@@ -1344,6 +1344,11 @@ it("reports a draft gone, submitted or changed elsewhere before an edit saves", 
   );
   files.view = { state: "fetching" };
   expect(files.editProblem("PRRC_1", original)).toBeUndefined();
+  const held = await loaded({
+    ...readyFiles(0),
+    threads: { kind: "held_back", newer: "def", count: 0 },
+  });
+  expect(held.editProblem("PRRC_1", original)).toBeUndefined();
 });
 
 it("offers Edit on the viewer's own submitted comment, in a writable Repository or with saved edit text", async () => {
@@ -1436,6 +1441,11 @@ it("reports a submitted comment gone or changed elsewhere before its edit saves"
   );
   files.view = { state: "fetching" };
   expect(files.submittedEditProblem("PRRC_9", "Line\nNext")).toBeUndefined();
+  const held = await loaded({
+    ...readyFiles(0),
+    threads: { kind: "held_back", newer: "def", count: 0 },
+  });
+  expect(held.submittedEditProblem("PRRC_9", "Line\nNext")).toBeUndefined();
 });
 
 it("keeps one composer open at a time between a reply and a draft edit", async () => {

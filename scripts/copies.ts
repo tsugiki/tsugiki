@@ -163,7 +163,7 @@ export const ALLOWED: readonly Allowed[] = [
   },
   {
     files: ["crates/core/src/session/tests/draft.rs", "crates/core/src/session/tests/posted.rs"],
-    tokens: [66, 67, 68, 71, 79, 80, 91, 97, 109, 137, 166],
+    tokens: [62, 66, 67, 68, 71, 79, 80, 91, 97, 109, 137, 166],
     why: "A posted or submitted edit and a draft edit each seed the comment, send once, and check the saved write, its requests and the read-back the same way (#1327, #417); each unknown outcome reads back by node ID and each refusal keeps its text the same way.",
   },
   {

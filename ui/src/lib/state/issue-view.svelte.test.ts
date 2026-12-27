@@ -409,6 +409,14 @@ describe("IssueViewState", () => {
     // Without the view's remote entry, the local note alone counts.
     state.view = { ...state.view!, unsent_posted_edits: [] };
     expect(state.hasPostedEditText).toBe(true);
+    // A discarded edit clears the count even while a read still carries the earlier revision.
+    state.view = {
+      ...state.view!,
+      unsent_posted_edits: [{ comment: "IC_1", saved: draft(3, "From the read") }],
+    };
+    state.notePostedEditUnsent("IC_1", { revision: 5, state: { kind: "empty" } });
+    expect(state.postedEditUnsent("IC_1")).toEqual({ revision: 5, state: { kind: "empty" } });
+    expect(state.hasPostedEditText).toBe(false);
     state.stop();
   });
 });

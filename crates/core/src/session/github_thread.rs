@@ -2028,8 +2028,9 @@ impl PendingWrite {
             github,
         } = active.parts;
         let context = active.context;
+        let reader = active.reader;
         let item = &self.item;
-        let found = github.asking(thread_request(item), || {
+        let found = github.asking(comment_request(item), || {
             github.read_back_issue_comment(comment_id)
         });
         let verdict = match found {
@@ -2056,10 +2057,7 @@ impl PendingWrite {
                     *revision,
                 ),
             );
-            context
-                .refreshes
-                .fetching
-                .fetch_issue(item.repository.clone(), item.number);
+            refresh_item(&context.refreshes.fetching, reader, item);
             board.changed(&written_item(item));
             Ok(CheckOutcome::Done {
                 result: Err(Error::new(ErrorKind::WriteRefused, message)),
@@ -3158,6 +3156,28 @@ fn thread_request(item: &Item) -> Asking {
     Asking::Thread {
         repository: item.repository.clone(),
         number: item.number,
+    }
+}
+
+fn comment_request(item: &Item) -> Asking {
+    Asking::Comment {
+        repository: item.repository.clone(),
+        number: item.number,
+    }
+}
+
+/// Refreshes `item`'s read from GitHub, as a PR or as an Issue according to which the store holds
+/// (#1327). A posted edit settles on either kind.
+fn refresh_item(fetching: &Fetching, reader: &StoreReader, item: &Item) {
+    let number = item.number;
+    let read = move |snapshot: &Snapshot<'_>| {
+        snapshot
+            .pull_requests_numbered(&std::collections::BTreeSet::from([number]))
+            .map(|held| !held.is_empty())
+    };
+    match reader.read_snapshot(&item.repository, read) {
+        Ok(true) => fetching.fetch_pull_request(item.repository.clone(), item.number),
+        _ => fetching.fetch_issue(item.repository.clone(), item.number),
     }
 }
 
@@ -4754,10 +4774,7 @@ fn send_edit_posted(
             }))
         }
         Err(write::SendFailure::Refused(problem)) if problem.kind == ErrorKind::NotFound => {
-            context
-                .refreshes
-                .fetching
-                .fetch_issue(item.repository.clone(), item.number);
+            refresh_item(&context.refreshes.fetching, reader, item);
             Err(Error::new(
                 ErrorKind::NotFound,
                 "This comment is no longer in the Conversation. Your edit was not saved.",

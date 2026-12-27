@@ -1348,7 +1348,8 @@ export class PrFilesState {
   /** Saving draft `draft`'s edit from `original` is unsafe once GitHub's draft is gone, is no longer
    * Pending, or holds another body; undefined while it is still Pending with that text (#417). */
   editProblem(draft: string, original: string): string | undefined {
-    if (this.view?.state !== "ready") return undefined;
+    const view = this.view;
+    if (view?.state !== "ready" || view.threads.kind === "held_back") return undefined;
     const comment = this.threads.flatMap((thread) => thread.comments).find((one) => one.draft === draft);
     if (comment === undefined || comment.submission !== "pending") {
       return "This draft is no longer in your Pending review. Your edit is kept; reopen the PR to see your drafts.";
@@ -1423,8 +1424,10 @@ export class PrFilesState {
   get orphanSubmittedEdit(): { comment: string; original: string } | undefined {
     const edit = this.editSubmitted;
     if (edit === undefined) return undefined;
-    const shown = this.threads.some((thread) =>
-      thread.comments.some((one) => one.submission === "submitted" && one.posted === edit.comment),
+    const shown = this.threads.some(
+      (thread) =>
+        thread.id === edit.where?.thread ||
+        thread.comments.some((one) => one.submission === "submitted" && one.posted === edit.comment),
     );
     return shown ? undefined : edit;
   }
@@ -1433,7 +1436,8 @@ export class PrFilesState {
    * longer submitted, or holds another body; undefined while it is still submitted with that text
    * (#1327). */
   submittedEditProblem(comment: string, original: string): string | undefined {
-    if (this.view?.state !== "ready") return undefined;
+    const view = this.view;
+    if (view?.state !== "ready" || view.threads.kind === "held_back") return undefined;
     const held = this.threads
       .flatMap((thread) => thread.comments)
       .find((one) => one.submission === "submitted" && one.posted === comment);

@@ -6,7 +6,7 @@ use super::review_thread::{
 };
 use super::*;
 use crate::facts::issue_content::{Comment, CommentId, IssueComment};
-use crate::facts::pull_request_content::{Opening, Submission};
+use crate::facts::pull_request_content::{Opening, PullRequestContent, Submission};
 use crate::facts::pull_requests::NodeId;
 use crate::facts::unsent::{
     PendingCommentCheck, PendingWriteTarget, PostedId, UnsentKey, UnsentPlace, UnsentState,
@@ -81,6 +81,63 @@ fn seeded_submitted(name: &str) -> (Folders, TempPath) {
             ORIGINAL,
         )])],
         vec![],
+        None,
+    )
+}
+
+/// Seeds PR #8 with `comment` as its only Conversation comment, as a posted edit on a PR's
+/// Conversation finds it (#1327).
+fn seeded_pr_posted(name: &str, comment: IssueComment) -> (Folders, TempPath) {
+    let (folders, folder) = seeded_for_writes(name);
+    let db = Store::open(&folders.database()).unwrap();
+    db.save_pull_requests(&gcmon(), vec![crate::testing::pr_facts(8)])
+        .unwrap();
+    db.save_pull_request_content(
+        &gcmon(),
+        8,
+        (
+            PullRequestContent {
+                conversation: IssueContent {
+                    id: Some(NodeId::new("PR_8".to_owned())),
+                    comments: vec![comment],
+                    ..empty_conversation()
+                },
+                reviews: vec![],
+                earlier_reviews: 0,
+                head: None,
+                pending: vec![],
+                pending_review_id: None,
+            },
+            hours_ago(1),
+        ),
+    )
+    .unwrap();
+    db.close();
+    (folders, folder)
+}
+
+/// Sends a posted edit of `comment` on PR #8.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a posted edit test sends the item, comment, original text, new text, revision and time together"
+)]
+fn send_pr_posted_edit(
+    session: &Session,
+    comment: &str,
+    original: &str,
+    body: &str,
+    revision: i64,
+    sent_at: OffsetDateTime,
+) -> Result<(), Error> {
+    session.fetching().edit_posted_comment(
+        (gcmon(), 8),
+        (
+            PostedId::new(comment),
+            original.to_owned(),
+            body.to_owned(),
+            UnsentRevision::new(revision),
+            sent_at,
+        ),
         None,
     )
 }
@@ -1166,6 +1223,112 @@ fn a_not_found_posted_edit_reads_the_item_again_and_keeps_the_unsent_text() {
         operations,
         ["Viewer", "UpdateIssueComment", "FetchIssueContent"],
         "the item is read again"
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_not_found_posted_edit_on_a_pr_conversation_reads_the_pr_again_and_keeps_the_unsent_text() {
+    let (folders, _folder) =
+        seeded_pr_posted("pr-posted-not-found", posted_comment(POSTED, ORIGINAL));
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    posted_text(&folders, POSTED, EDITED, 1);
+    let gone = || {
+        erring(
+            json!({ "updateIssueComment": { "issueComment": Value::Null } }),
+            ("NOT_FOUND", "Could not find issueComment"),
+            json!(["updateIssueComment", "issueComment"]),
+        )
+    };
+    let (session, changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            gone(),
+            pull_request_answer(pr_content(&json!({})), RATE_LIMIT),
+        ],
+    );
+    let place = posted_place(POSTED);
+
+    let problem = send_pr_posted_edit(&session, POSTED, ORIGINAL, EDITED, 1, sent_at).unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::NotFound);
+    assert_eq!(
+        problem.message,
+        "This comment is no longer in the Conversation. Your edit was not saved."
+    );
+    expect_written_change(&changes);
+    let saved = saved_text(&session, &place).unwrap();
+    assert_eq!(
+        (saved.revision, saved.state),
+        (
+            UnsentRevision::new(1),
+            UnsentState::Draft {
+                body: EDITED.to_owned(),
+                not_sent: false,
+                needs_placement: false,
+            }
+        ),
+        "the edit stays editable"
+    );
+    let operations = asked_operations(&asked);
+    assert_eq!(
+        operations,
+        ["Viewer", "UpdateIssueComment", "FetchPullRequestContent"],
+        "the PR is read again as a PR, with no issue read in between"
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_posted_edit_on_a_pr_conversation_read_back_as_gone_reads_the_pr_again() {
+    let (folders, _folder) =
+        seeded_pr_posted("pr-posted-readback-gone", posted_comment(POSTED, ORIGINAL));
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    posted_text(&folders, POSTED, EDITED, 1);
+    let (session, _changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            Err(Unreachable::WriteOutcomeUnknown),
+            answer(json!({ "node": Value::Null }), RATE_LIMIT),
+            pull_request_answer(pr_content(&json!({})), RATE_LIMIT),
+        ],
+    );
+    let place = posted_place(POSTED);
+
+    let problem = send_pr_posted_edit(&session, POSTED, ORIGINAL, EDITED, 1, sent_at).unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::WriteRefused);
+    assert_eq!(
+        problem.message,
+        "This comment is no longer in the Conversation. Your edit was not saved."
+    );
+    let saved = saved_text(&session, &place).unwrap();
+    assert_eq!(
+        (saved.revision, saved.state),
+        (
+            UnsentRevision::new(1),
+            UnsentState::Draft {
+                body: EDITED.to_owned(),
+                not_sent: true,
+                needs_placement: false,
+            }
+        ),
+        "the edit stays available, marked not sent"
+    );
+    let operations = asked_operations(&asked);
+    assert!(
+        operations
+            .iter()
+            .any(|operation| operation == "FetchPullRequestContent"),
+        "the PR is read again as a PR"
+    );
+    assert!(
+        !operations
+            .iter()
+            .any(|operation| operation == "FetchIssueContent"),
+        "no issue read happens for a PR number"
     );
     session.stop(PLENTY);
 }

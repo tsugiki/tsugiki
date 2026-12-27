@@ -979,8 +979,8 @@ const openingComment = (changes: Partial<ThreadComment> = {}): ThreadComment =>
     ...changes,
   }) as ThreadComment;
 
-const fakeFiles = (opening: ThreadComment) =>
-  ({
+const fakeFiles = (opening: ThreadComment) => {
+  const files = {
     isOwnSubmitted: (comment: { author: string | null; submission: string }) =>
       comment.submission === "submitted" &&
       comment.author !== null &&
@@ -988,11 +988,20 @@ const fakeFiles = (opening: ThreadComment) =>
     submittedEditProblem: () => undefined,
     unsentSubmitted: () => undefined,
     noteSubmittedUnsent: vi.fn(),
+    editSubmitted: undefined as { comment: string; original: string } | undefined,
+    openSubmittedEdit: vi.fn((comment: string, original: string) => {
+      files.editSubmitted = { comment, original };
+    }),
+    closeSubmittedEdit: vi.fn(() => {
+      files.editSubmitted = undefined;
+    }),
     threads: [{ comments: [opening] }],
     view: { state: "ready" },
     repository: "owner/project",
     number: 11,
-  }) as unknown as PrFilesState;
+  };
+  return files as unknown as PrFilesState;
+};
 
 it("offers Edit on the viewer's own submitted comment in the Conversation and saves it", async () => {
   updateSubmitted.mockReset();
@@ -1036,6 +1045,41 @@ it("offers Edit on the viewer's own submitted comment in the Conversation and sa
       expect.any(Function),
     ),
   );
+});
+
+it("closes the Files tab's submitted edit when the Conversation's save succeeds", async () => {
+  updateSubmitted.mockReset();
+  updateSubmitted.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValue(done);
+  const files = fakeFiles(openingComment());
+  files.editSubmitted = { comment: "PRRC_9", original: "Old text" };
+  const content = reviewed([
+    review({
+      author: "octocat",
+      threads: [thread({ opening_comment: openingComment() })],
+    }),
+  ]);
+  render(Conversation, {
+    content,
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "pull_request",
+    viewer: "octocat",
+    diff: files,
+  });
+
+  await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  expect(files.openSubmittedEdit).toHaveBeenCalledWith("PRRC_9", "Old text", false);
+  const form = await screen.findByRole("form", { name: "Edit comment" });
+  const box = within(form).getByRole("textbox") as HTMLTextAreaElement;
+  await fireEvent.input(box, { target: { value: "New text" } });
+  await fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+
+  await waitFor(() => expect(files.editSubmitted).toBeUndefined());
+  expect(files.closeSubmittedEdit).toHaveBeenCalled();
 });
 
 it("shows no Edit on a submitted comment by another author in the Conversation", () => {

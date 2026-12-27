@@ -320,6 +320,47 @@ it("offers a Read-only submitted comment no Edit or GitHub link without the PR's
   expect(screen.queryByRole("button", { name: "Open on GitHub to edit" })).toBeNull();
 });
 
+it("keeps a shifted-in reply visible when the submitted edit's comment is gone", () => {
+  const diff = {
+    editDraft: undefined,
+    editSubmitted: {
+      comment: "PRRC_9",
+      original: "Old text",
+      where: { thread: "T1", at: 0 },
+    },
+    canOpenEdit: () => false,
+    canOpenReply: () => false,
+    isOwnSubmitted: () => false,
+    submittedEditProblem: () =>
+      "This comment is no longer in the PR. Your edit is kept; reopen the PR to see it.",
+    unsentSubmitted: () => undefined,
+    noteSubmittedUnsent: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+  } as unknown as PrFilesState;
+  render(ReviewThread, {
+    thread: thread({
+      comments: [
+        comment({
+          submission: "submitted",
+          posted: "PRRC_10",
+          author: "some-reviewer",
+          body: "Other reply",
+          body_html: "<p>Other reply</p>",
+        }),
+      ],
+    }),
+    folded: false,
+    now: NOW,
+    ontoggle: vi.fn(),
+    onlink: vi.fn(),
+    onperson: vi.fn(),
+    diff,
+  });
+  expect(screen.getByText("Other reply")).toBeTruthy();
+  expect(screen.getAllByRole("form", { name: "Edit comment" })).toHaveLength(1);
+});
+
 it("offers a Read-only draft no Edit or GitHub link without the PR's address", () => {
   const diff = {
     editDraft: undefined,

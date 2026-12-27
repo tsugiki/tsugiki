@@ -142,12 +142,12 @@
   }
 
   /** Whether the comment at `at` shows the submitted edit composer (#1327): the comment whose node ID
-   * the edit names, or the place it opened at once a refresh drops it. */
+   * the edit names, or the place it opened at once a refresh drops it, unless another submitted
+   * comment shifted into that place. */
   function editingSubmitted(comment: DiffThread["comments"][number], at: number) {
     const edit = diff?.editSubmitted;
     if (edit === undefined) return false;
-    if (comment.posted !== undefined && comment.posted !== null && comment.posted === edit.comment)
-      return true;
+    if (comment.posted !== undefined && comment.posted !== null) return comment.posted === edit.comment;
     return edit.where?.thread === thread.id && edit.where.at === at;
   }
 

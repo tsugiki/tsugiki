@@ -205,10 +205,7 @@
         {#if pendingHint !== undefined}
           <span class="aside">{pendingHint}</span>
         {/if}
-        {#if uncertainStatus && view.status.kind === "uncertain"}
-          <button type="button" onclick={() => void clearDraft()}>Discard</button>
-        {/if}
-        {#if showDiscard}
+        {#if showDiscard || (uncertainStatus && view.status.kind === "uncertain")}
           <button type="button" onclick={() => void clearDraft()}>Discard</button>
         {/if}
         {#if oncancel !== undefined}

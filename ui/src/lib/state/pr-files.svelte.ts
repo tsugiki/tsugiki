@@ -354,10 +354,9 @@ export class PrFilesState {
     }));
     const composer = this.composer;
     // An inline composer for a stranded target gives way to the stranded composer above its file
-    // (#1333); `openLine`/`dragLines` do not open one, and this keeps a composer opened before the
-    // stranding from showing beside it.
-    const strandedKeys = new SvelteSet(this.stranded.map((entry) => newThreadKey(entry.target)));
-    if (ready && composer !== undefined && !strandedKeys.has(newThreadKey(composer.target))) {
+    // (#1333); `openLine`/`dragLines` do not open one, and `#settleComposer` closes one opened
+    // before the stranding, so this guard only keeps a stale one from showing.
+    if (ready && composer !== undefined && !this.#strandedAt(composer.target)) {
       threads = withUnder(threads, {
         at: { kind: "row", row: composer.row },
         places: this.#measured.get(this.#key(COMPOSER_ID)) ?? COMPOSER_ROWS,
@@ -894,6 +893,8 @@ export class PrFilesState {
     // The threads the tab showed with the same diff, whose lines it has opened.
     const before = anew ? [] : this.threads;
     this.view = answer;
+    // A read can strand the open composer's target (#1333): settle it as the read lands.
+    this.#settleComposer();
     await this.#accept(answer);
     this.#reconcileViewed(question, answer);
     // The newer diff shows the same file, wherever it lists it.
@@ -1229,6 +1230,31 @@ export class PrFilesState {
     return this.stranded.some((entry) => sameTarget(entry.target, target));
   }
 
+  /** Whether either end line of `target` is a stranded single-line target (#1333). The test runs
+   * against the stranded entries' own targets, so a range that starts or ends on a stranded draft's
+   * line is refused, as a click on that line is. */
+  #touchesStranded(target: NewThreadTarget): boolean {
+    if (this.#strandedAt(target)) return true;
+    if (target.kind !== "line" || target.start === null) return false;
+    const startsHere: NewThreadTarget = {
+      kind: "line",
+      path: target.path,
+      side: target.start.side,
+      line: target.start.line,
+      start: null,
+      head: target.head,
+    };
+    const endsHere: NewThreadTarget = {
+      kind: "line",
+      path: target.path,
+      side: target.side,
+      line: target.line,
+      start: null,
+      head: target.head,
+    };
+    return this.#strandedAt(startsHere) || this.#strandedAt(endsHere);
+  }
+
   /** The stranded entry a line click places (#1331): the composer from `#editingStranded`, the one
    * the user used last, when one waits; otherwise the single waiting entry, which is also the only
    * choice in a Read-only Repository, whose composers take no edit and claim only on mount.
@@ -1283,10 +1309,14 @@ export class PrFilesState {
       }
     }
     if (readOnly && !hasText(this.unsentFor(chosen))) return;
-    // A stranded target has its composer above the file (#1333): a click or Shift-range on its own
-    // line is not a placement, and a second inline composer would share the stranded draft's Unsent
-    // place.
-    if (this.#strandedAt(chosen)) return;
+    // A stranded line has its composer above the file (#1333): a click on it, or a Shift-range that
+    // starts or ends on it, opens no inline composer, which would share the stranded draft's Unsent
+    // place. The click still moves the anchor, as a plain click does, so a later Shift-click ranges
+    // from this line.
+    if (this.#touchesStranded(chosen)) {
+      this.#anchor = { row, target };
+      return;
+    }
     if (nextAnchor !== undefined) this.#anchor = nextAnchor;
     this.#showComposer(at, chosen);
   }
@@ -1314,9 +1344,13 @@ export class PrFilesState {
     }
     const dragged = this.#dragged(from, start, to, toPicked);
     if (readOnly && !hasText(this.unsentFor(dragged.target))) return;
-    // A drag whose range is a stranded target opens no inline composer (#1333), as a click on that
-    // target does not.
-    if (this.#strandedAt(dragged.target)) return;
+    // A drag on a stranded line, or whose range starts or ends on one, opens no inline composer
+    // (#1333), as a click on that line does not. The drag still moves the anchor to its start, as a
+    // drag that opened a composer does.
+    if (this.#touchesStranded(dragged.target)) {
+      this.#anchor = { row: from, target: start };
+      return;
+    }
     this.#anchor = { row: from, target: start };
     this.#showComposer(dragged.row, dragged.target);
   }
@@ -1349,6 +1383,16 @@ export class PrFilesState {
   /** Keeps the saved state a composer handed over before a read brings it back in the view. */
   noteLineUnsent(target: NewThreadTarget, saved: SavedUnsent) {
     this.#lineSaved.set(newThreadKey(target), saved);
+    // A note can strand the open composer's own target (#1333): settle it here, where the saved
+    // state changes, so no hidden composer later resurrects beside the stranded one.
+    this.#settleComposer();
+  }
+
+  /** Closes the inline composer when its target is stranded (#1333). The stranded composer above
+   * the file is the one place for that text; a composer left set would disagree with the tab and
+   * could reappear when the stranded entry leaves. */
+  #settleComposer() {
+    if (this.composer !== undefined && this.#strandedAt(this.composer.target)) this.closeComposer();
   }
 
   /** Stranded drafts on files the current diff no longer has, which the tab shows above the diff (#420). */

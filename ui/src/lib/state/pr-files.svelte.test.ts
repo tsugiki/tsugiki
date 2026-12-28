@@ -920,7 +920,83 @@ it("opens no inline composer for a stranded draft's own line on a Shift-range or
   expect(files.stranded).toHaveLength(1);
 });
 
-it("hides an inline composer already open when its target becomes stranded (#1333)", async () => {
+it("moves the range anchor to a blocked stranded line, and refuses a range touching it (#1333)", async () => {
+  const strandedHere = {
+    kind: "line",
+    path: "NEWS",
+    side: "RIGHT",
+    line: 11,
+    start: null,
+    head: "abc",
+  } as const;
+  const files = await loaded(
+    readyFiles(CHUNK, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        {
+          target: strandedHere,
+          saved: { revision: 1, state: { kind: "stranded", body: "Here", not_sent: false } },
+        },
+      ],
+    }),
+  );
+  core.pullRequestRows.mockResolvedValue(
+    ok([
+      { kind: "file", path: "NEWS", old_path: null, change: { kind: "lines", added: 3, removed: 0 } },
+      { kind: "added", new: 10, text: "row 0" },
+      { kind: "added", new: 11, text: "row 1" },
+      { kind: "added", new: 12, text: "row 2" },
+    ]),
+  );
+  files.need(0, 10);
+  await vi.waitFor(() => expect(files.row(3)).toBeDefined());
+  core.moveUnsentText.mockResolvedValue(ok(2));
+
+  // Click 10 by Shift, so the waiting draft is not placed there, then click the stranded line 11:
+  // the blocked click opens nothing, but moves the anchor there.
+  files.openLine(1, false, undefined, true);
+  expect(files.composer?.target).toEqual({
+    kind: "line",
+    path: "NEWS",
+    side: "RIGHT",
+    line: 10,
+    start: null,
+    head: "abc",
+  });
+  files.openLine(2);
+  await nextTask();
+  expect(core.moveUnsentText).not.toHaveBeenCalled();
+  // The composer at 10 stays open, as a blocked click elsewhere leaves it; no second one opens.
+  expect(files.composer?.target).toEqual({
+    kind: "line",
+    path: "NEWS",
+    side: "RIGHT",
+    line: 10,
+    start: null,
+    head: "abc",
+  });
+
+  // Shift-click 12 ranges from the stranded line, so the range opens no inline composer either.
+  files.closeComposer();
+  files.openLine(3, false, undefined, true);
+  await nextTask();
+  expect(files.composer).toBeUndefined();
+  expect(files.stranded).toHaveLength(1);
+
+  // A drag from the stranded line to 12 is a range touching it: refused the same way.
+  files.dragLines(2, undefined, 3, undefined);
+  await nextTask();
+  expect(files.composer).toBeUndefined();
+  expect(core.moveUnsentText).not.toHaveBeenCalled();
+
+  // Anchored at 11 by the blocked drag, a Shift-click on 10 also ranges from the stranded line.
+  files.openLine(1, false, undefined, true);
+  await nextTask();
+  expect(files.composer).toBeUndefined();
+  expect(files.stranded).toHaveLength(1);
+});
+
+it("closes an inline composer already open when its target becomes stranded (#1333)", async () => {
   const target = {
     kind: "line",
     path: "NEWS",
@@ -947,15 +1023,22 @@ it("hides an inline composer already open when its target becomes stranded (#133
   expect(files.composer).toEqual({ row: 1, target });
   expect(files.layout.threadAt(COMPOSER_ID)).toBeDefined();
 
-  // The target strands: the layout no longer mounts the inline composer beside the stranded one.
-  files.noteLineUnsent(target, {
-    revision: 1,
-    state: { kind: "stranded", body: "Stranded", not_sent: false },
-  });
-  files.strandLocally(target, {
-    revision: 1,
-    state: { kind: "stranded", body: "Stranded", not_sent: false },
-  });
+  // A read strands the target, with no local stranding to close the composer for it: the tab settles
+  // the composer itself, so none stays set to resurrect beside the stranded one.
+  core.pullRequestFiles.mockResolvedValueOnce(
+    ok(
+      readyFiles(CHUNK, {
+        files: [diffFile("NEWS", 0)],
+        unsent: [
+          {
+            target,
+            saved: { revision: 1, state: { kind: "stranded", body: "Stranded", not_sent: false } },
+          },
+        ],
+      }),
+    ),
+  );
+  await files.ask();
   await nextTask();
   expect(files.composer).toBeUndefined();
   expect(files.layout.threadAt(COMPOSER_ID)).toBeUndefined();

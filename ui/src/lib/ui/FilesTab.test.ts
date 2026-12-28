@@ -5268,6 +5268,22 @@ describe("the new review thread composer", () => {
   it("never shows two stranded drafts on different files as two composers for one place (#1333)", async () => {
     const move = vi.mocked(moveUnsentText);
     const number = nextNumber();
+    const changedRows: DiffRow[] = [
+      {
+        kind: "file",
+        path: "news.txt",
+        old_path: "notes.txt",
+        change: { kind: "lines", added: 1, removed: 1 },
+      },
+      { kind: "hunk", text: "@@ -1,2 +1,2 @@" },
+      { kind: "context", old: 1, new: 1, text: "Notes" },
+      { kind: "removed", old: 2, text: "old line" },
+      { kind: "added", new: 2, text: "new line" },
+      { kind: "file", path: "ast.py", old_path: null, change: { kind: "lines", added: 1, removed: 0 } },
+      { kind: "hunk", text: "@@ -8,1 +8,2 @@" },
+      { kind: "added", new: 2, text: "ast line" },
+    ];
+    core.pullRequestRows.mockResolvedValue(ok(changedRows));
     const first = {
       kind: "line",
       path: "news.txt",
@@ -5278,7 +5294,7 @@ describe("the new review thread composer", () => {
     } as const;
     const second = {
       kind: "line",
-      path: "a.py",
+      path: "ast.py",
       side: "RIGHT",
       line: 2,
       start: null,
@@ -5289,15 +5305,14 @@ describe("the new review thread composer", () => {
       state: { kind: "stranded", body, not_sent: false },
     });
     const files = await tab(number).shown(
-      ready(rows.length, {
+      ready(changedRows.length, {
         files: [
           diffFile("news.txt", 0, {
             old_path: "notes.txt",
             change: { kind: "lines", added: 1, removed: 1 },
             columns: 8,
           }),
-          diffFile("logo.png", 5, { change: { kind: "binary" }, columns: 19 }),
-          diffFile("a.py", 7, { change: { kind: "lines", added: 0, removed: 0 }, columns: 8 }),
+          diffFile("ast.py", 5, { change: { kind: "lines", added: 1, removed: 0 }, columns: 8 }),
         ],
         unsent: [
           { target: first, saved: saved("First file words") },
@@ -5307,11 +5322,13 @@ describe("the new review thread composer", () => {
     );
     await vi.waitFor(() => {
       expect(files.stranded).toHaveLength(2);
-      expect(lines()[4]).toBe("2+new line");
+      expect(lines()).toContain("2+new line");
+      expect(lines()).toContain("2+ast line");
       expect(
         screen.getAllByRole<HTMLTextAreaElement>("textbox", { name: "Comment" }).map((one) => one.value),
       ).toContain("First file words");
     });
+
     // Claim the first file's composer, as its mount does when it is the last mounted; either way, its
     // own line is no placement for it.
     const firstBox = screen
@@ -5327,9 +5344,25 @@ describe("the new review thread composer", () => {
     expect(files.composer).toBeUndefined();
     expect(files.layout.threadAt(strandedId(newThreadKey(first)))).toBeDefined();
     expect(files.layout.threadAt(COMPOSER_ID)).toBeUndefined();
+
+    // The second file's stranded line is the same: no inline composer opens there either.
+    const secondBox = screen
+      .getAllByRole<HTMLTextAreaElement>("textbox", { name: "Comment" })
+      .find((one) => one.value === "Second file words")!;
+    await fireEvent.focus(secondBox);
+    await tick();
+    await fireEvent.click(commentButton("2+ast line")!);
+    await tick();
+    expect(move).not.toHaveBeenCalled();
+    expect(files.composer).toBeUndefined();
+    expect(files.layout.threadAt(strandedId(newThreadKey(second)))).toBeDefined();
+    expect(files.layout.threadAt(COMPOSER_ID)).toBeUndefined();
     expect(
       screen.getAllByRole<HTMLTextAreaElement>("textbox", { name: "Comment" }).map((one) => one.value),
     ).toContain("First file words");
+    expect(
+      screen.getAllByRole<HTMLTextAreaElement>("textbox", { name: "Comment" }).map((one) => one.value),
+    ).toContain("Second file words");
   });
 
   it("gives way without asking the Store when the stranded text was cleared", async () => {

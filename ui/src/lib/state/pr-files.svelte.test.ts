@@ -600,6 +600,76 @@ it("places nothing when the flush finds the stranded text cleared, and flushes o
   expect(files.composer).toBeUndefined();
 });
 
+it("keys a refused placement's reason to the stranded composer it refused, and clears it with that composer (#1334)", async () => {
+  const first = { kind: "line", path: "NEWS", side: "RIGHT", line: 1, start: null, head: "abc" } as const;
+  const second = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
+  const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 5, start: null, head: "abc" } as const;
+  const files = await loaded(
+    readyFiles(1, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        {
+          target: first,
+          saved: { revision: 1, state: { kind: "stranded", body: "First", not_sent: false } },
+        },
+        {
+          target: second,
+          saved: { revision: 1, state: { kind: "stranded", body: "Second", not_sent: false } },
+        },
+      ],
+    }),
+  );
+  core.moveUnsentText.mockResolvedValue(refused("That line already holds a draft."));
+
+  await files.placeStranded(files.stranded[0]!, elsewhere, 0);
+
+  // The refusal belongs to the first stranded composer alone; the second's shows none.
+  expect(core.moveUnsentText).toHaveBeenCalledTimes(1);
+  expect(files.placementProblem(first)).toBe("That line already holds a draft.");
+  expect(files.placementProblem(second)).toBeUndefined();
+
+  // Dismissing that composer clears its stored problem, so no stale reason greets the next draft.
+  files.dismissStranded(first);
+  expect(files.placementProblem(first)).toBeUndefined();
+
+  // A fresh stranding clears that stored problem (#1334).
+  core.moveUnsentText.mockResolvedValue(refused("That line already holds a draft."));
+  files.dismissStranded(second);
+  await files.placeStranded(
+    { target: second, saved: { revision: 1, state: { kind: "stranded", body: "Second", not_sent: false } } },
+    elsewhere,
+    0,
+  );
+  expect(files.placementProblem(second)).toBe("That line already holds a draft.");
+  files.strandLocally(second, {
+    revision: 2,
+    state: { kind: "stranded", body: "Second, stranded again", not_sent: false },
+  });
+  expect(files.placementProblem(second)).toBeUndefined();
+});
+
+it("clears a refused placement's reason on a successful placement, and opens the composer at the new place (#1334)", async () => {
+  const target = { kind: "line", path: "NEWS", side: "RIGHT", line: 1, start: null, head: "abc" } as const;
+  const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
+  const files = await loaded(
+    readyFiles(1, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        { target, saved: { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } },
+      ],
+    }),
+  );
+  core.moveUnsentText.mockResolvedValueOnce(refused("That line already holds a draft."));
+  await files.placeStranded(files.stranded[0]!, elsewhere, 0);
+  expect(files.placementProblem(target)).toBe("That line already holds a draft.");
+
+  core.moveUnsentText.mockResolvedValue(ok(2));
+  await files.placeStranded(files.stranded[0]!, elsewhere, 0);
+
+  expect(files.placementProblem(target)).toBeUndefined();
+  expect(files.composer?.target).toEqual(elsewhere);
+});
+
 it("places nothing for a claim its composer left with, once the claimed composer unmounts", async () => {
   const first = {
     kind: "line",

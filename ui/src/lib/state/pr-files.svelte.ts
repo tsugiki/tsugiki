@@ -547,8 +547,13 @@ export class PrFilesState {
 
   /** New-thread targets a composer stranded locally, by their key (#420). */
   #strandedLocal = new SvelteMap<string, NewThreadTarget>();
-  /** Why the last placement of stranded text was refused, shown at its composer (#420). */
-  placementProblem = $state<string>();
+  /** Refusals of stranded placements, by source target key (#420, #1334). */
+  #placementProblem = new SvelteMap<string, string>();
+
+  /** The refusal of `target`'s placement, when placing its stranded text was refused (#420, #1334). */
+  placementProblem(target: NewThreadTarget): string | undefined {
+    return this.#placementProblem.get(newThreadKey(target));
+  }
   /** The flush each open stranded composer's registered, by its target's key, so a click on a line
    * number can save that composer's latest edit before the Store moves its text (#420). */
   #flushStranded = new SvelteMap<string, () => Promise<void>>();
@@ -1156,15 +1161,18 @@ export class PrFilesState {
   strandLocally(target: NewThreadTarget, saved: SavedUnsent) {
     const key = newThreadKey(target);
     this.#strandedLocal.set(key, target);
+    this.#placementProblem.delete(key);
     this.noteLineUnsent(target, saved);
     this.closeComposer();
-    this.placementProblem = undefined;
   }
 
   /** Hides the stranded composer for `target` in this tab, keeping its Unsent text (#420). A read that
-   * still carries the mark brings it back, as a restart does. */
+   * still carries the mark brings it back, as a restart does. Its placement refusal clears with it
+   * (#1334). */
   dismissStranded(target: NewThreadTarget) {
-    this.#dismissedStranded.add(newThreadKey(target));
+    const key = newThreadKey(target);
+    this.#dismissedStranded.add(key);
+    this.#placementProblem.delete(key);
   }
 
   /** Stranded targets dismissed in this tab (#420). */
@@ -1194,11 +1202,11 @@ export class PrFilesState {
         revision,
       );
       if (answer.status === "error") {
-        this.placementProblem = answer.error.message;
+        this.#placementProblem.set(newThreadKey(entry.target), answer.error.message);
         return;
       }
       const landed = answer.data;
-      this.placementProblem = undefined;
+      this.#placementProblem.delete(newThreadKey(entry.target));
       this.#dismissedStranded.delete(newThreadKey(entry.target));
       this.noteLineUnsent(entry.target, { revision: revision + 1, state: { kind: "empty" } });
       this.noteLineUnsent(destination, {

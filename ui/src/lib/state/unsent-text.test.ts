@@ -12,7 +12,15 @@ it("counts Unsent text that is a draft with words or a check in flight, and noth
       state: { kind: "draft", body: "Some words", not_sent: false },
     }),
     hasText({ revision: 1, state: { kind: "checking", body: "" } }),
-  ]).toEqual([false, false, false, true, true]);
+    hasText({
+      revision: 1,
+      state: { kind: "stranded", body: "Some words", not_sent: false },
+    }),
+    hasText({
+      revision: 1,
+      state: { kind: "stranded", body: "", not_sent: false },
+    }),
+  ]).toEqual([false, false, false, true, true, true, false]);
 });
 
 it("matches the core's changed-lines refusal word for word, so stranding still triggers", () => {

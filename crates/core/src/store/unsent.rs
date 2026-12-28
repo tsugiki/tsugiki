@@ -87,6 +87,7 @@ pub(super) fn save(
                  not_sent = 0,
                  needs_placement = CASE
                      WHEN excluded.body IS NULL THEN 0
+                     WHEN unsent_text.body IS NULL THEN 0
                      ELSE unsent_text.needs_placement
                  END
              WHERE excluded.revision > unsent_text.revision",
@@ -255,18 +256,25 @@ fn write_moved(
 }
 
 /// Marks the Unsent text at `place` in `repository` as waiting for placement (#420), when it still holds
-/// `revision`. A changed line refuses; an uncheckable one doesn't reach here.
+/// `revision`. A changed line refuses; an uncheckable one doesn't reach here. Only a new review thread
+/// with saved text can wait for placement, so any other place, and a cleared tombstone, stays unflagged.
 pub(super) fn mark_needs_placement(
     connection: &Connection,
     key: &UnsentKey,
     revision: UnsentRevision,
 ) -> rusqlite::Result<()> {
+    if !matches!(key.place, UnsentPlace::NewThread { .. }) {
+        return Ok(());
+    }
     let (repository, place) = (&key.repository, &key.place);
     connection
         .execute(
             "UPDATE unsent_text
              SET needs_placement = 1
-             WHERE repository = :repository AND place = :place AND revision = :revision",
+             WHERE repository = :repository
+               AND place = :place
+               AND revision = :revision
+               AND body IS NOT NULL",
             named_params! {
                 ":repository": repository,
                 ":place": PlaceColumn(place.clone()),

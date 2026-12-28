@@ -1741,8 +1741,12 @@ fn a_failed_transaction_keeps_the_stranded_text_at_its_source() {
     db.close();
 }
 
-/// A pending check at `revision` carrying `body`, as a send commits before transport (#394).
+/// A pending check at `revision` carrying `body`, as a send commits before transport (#394). `key` is a
+/// new-thread place, so the check targets that thread, as recovery writes it (#401).
 fn check_at(key: UnsentKey, revision: UnsentRevision, body: &str) -> PendingCommentCheck {
+    let UnsentPlace::NewThread { target, .. } = key.place.clone() else {
+        panic!("check_at only builds new-thread checks");
+    };
     let now = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
     PendingCommentCheck {
         key,
@@ -1753,12 +1757,17 @@ fn check_at(key: UnsentKey, revision: UnsentRevision, body: &str) -> PendingComm
         sent_at: now,
         body: body.to_owned(),
         close: None,
-        target: PendingWriteTarget::Conversation,
+        target: PendingWriteTarget::NewThread {
+            target: target.clone(),
+            target_branch: Some("main".to_owned()),
+        },
     }
 }
 
 /// Seeds a stranded new-thread draft at revision 1 cleared at revision 2, with the placement flag still
 /// set on the empty tombstone, as a clear wrote it before the flag was dropped on empty text (#1332).
+/// The flagged tombstone is a row only the old build could write, so the seed sets the flag on the
+/// tombstone row directly; every write since then leaves a cleared place unflagged.
 fn seed_cleared_stranded(db: &OpenStore, source: &UnsentKey) {
     db.store
         .save_unsent_text(source.clone(), Some("Stranded".to_owned()), rev(1))
@@ -1769,9 +1778,102 @@ fn seed_cleared_stranded(db: &OpenStore, source: &UnsentKey) {
     db.store
         .save_unsent_text(source.clone(), None, rev(2))
         .unwrap();
+    let place = serde_json::to_string(&source.place).unwrap();
+    db.store
+        .call(move |connection| {
+            connection
+                .execute(
+                    "UPDATE unsent_text SET needs_placement = 1
+                     WHERE repository = 'python/cpython' AND place = ?1 AND revision = 2",
+                    [place],
+                )
+                .map(drop)
+        })
+        .unwrap()
+        .unwrap();
+}
+
+#[test]
+fn retyping_on_a_pre_fix_flagged_tombstone_saves_a_plain_draft() {
+    let db = OpenStore::new("unsent-retype-tombstone");
+    let (source, destination) = placement_keys();
+    seed_cleared_stranded(&db, &source);
+
+    // The tombstone still carries the old build's flag, but the place held no text when the fresh text
+    // landed on it, so the save drops the flag instead of stranding the retype (#1332).
+    db.store
+        .save_unsent_text(source.clone(), Some("Fresh words".to_owned()), rev(3))
+        .unwrap();
+    assert_eq!(
+        read_place(&db, &source),
+        Some(SavedUnsent {
+            revision: rev(3),
+            state: UnsentState::Draft {
+                body: "Fresh words".to_owned(),
+                not_sent: false,
+            },
+        })
+    );
+
+    // Undo's restore onto the same kind of tombstone goes through that save, so it strands nothing either.
+    seed_cleared_stranded(&db, &destination);
+    let restored = db
+        .unsent_writer
+        .restore_text(destination.clone(), "Restored words".to_owned())
+        .unwrap();
+    assert_eq!(restored, rev(3));
+    assert_eq!(
+        read_place(&db, &destination),
+        Some(SavedUnsent {
+            revision: rev(3),
+            state: UnsentState::Draft {
+                body: "Restored words".to_owned(),
+                not_sent: false,
+            },
+        })
+    );
+    db.close();
+}
+
+#[test]
+fn marking_placement_needs_saved_new_thread_text() {
+    let db = OpenStore::new("unsent-mark-guards");
+    let (source, _destination) = placement_keys();
+    let conversation = UnsentKey::conversation(cpython(), 42);
+
+    // A cleared tombstone holds no text to strand, so marking its revision flags nothing.
+    db.store
+        .save_unsent_text(source.clone(), None, rev(2))
+        .unwrap();
     db.unsent_writer
         .mark_needs_placement(source.clone(), rev(2))
         .unwrap();
+    assert_eq!(
+        read_place(&db, &source),
+        Some(SavedUnsent {
+            revision: rev(2),
+            state: UnsentState::Empty,
+        })
+    );
+
+    // A Conversation place cannot strand either: marking its text leaves a plain draft.
+    db.store
+        .save_unsent_text(conversation.clone(), Some("A comment".to_owned()), rev(1))
+        .unwrap();
+    db.unsent_writer
+        .mark_needs_placement(conversation.clone(), rev(1))
+        .unwrap();
+    assert_eq!(
+        read_place(&db, &conversation),
+        Some(SavedUnsent {
+            revision: rev(1),
+            state: UnsentState::Draft {
+                body: "A comment".to_owned(),
+                not_sent: false,
+            },
+        })
+    );
+    db.close();
 }
 
 #[test]

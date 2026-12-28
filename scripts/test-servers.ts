@@ -10,7 +10,16 @@
 // `npm run cargo-test` and `npm run rust-coverage` do. Alone, it prints the paths to set them to.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 /** An archive for one platform: its name and its SHA-256, from the release's checksums. */
@@ -111,11 +120,25 @@ function find(folder: string, name: string): string | undefined {
   return undefined;
 }
 
-/** Fetches and unpacks `tool`, unless it is there already, and returns its program's path. */
+/**
+ * Fetches and unpacks `tool`, unless it is there already, and returns its program's path. Off Windows
+ * its program gets the exec bit either way, so a copy unpacked before this fix starts again.
+ */
 async function fetchTool(tool: Tool): Promise<string> {
   const folder = folderOf(tool);
   const program = join(folder, tool.program);
-  if (existsSync(program)) return program;
+  if (existsSync(program)) {
+    // Only a program with no exec bit needs chmod, and a filesystem that refuses it (a read-only mount,
+    // exFAT) still returns the path a test may already be able to start.
+    if (process.platform !== "win32" && (statSync(program).mode & 0o111) === 0) {
+      try {
+        chmodSync(program, 0o755);
+      } catch {
+        console.log(`${tool.name} is already in ${folder}, and can't be made executable there.`);
+      }
+    }
+    return program;
+  }
   const platform = `${process.platform}-${process.arch}`;
   const archive = tool.archives[platform];
   if (archive === undefined) throw new Error(`No ${tool.name} archive is pinned for ${platform}.`);
@@ -139,6 +162,9 @@ async function fetchTool(tool: Tool): Promise<string> {
   const found = find(unpacked, name);
   if (found === undefined) throw new Error(`${archive.name} holds no ${name}.`);
   rmSync(folder, { recursive: true, force: true });
+  // Off Windows an unpacked program needs its exec bit, or the tests that start it get permission denied.
+  // tar keeps the archive's, but unzip through writeFileSync does not always.
+  if (process.platform !== "win32") chmodSync(found, 0o755);
   if (tool.folder) {
     // The program sits as deep in the archive's folder as in the one it unpacks to.
     const depth = tool.program.split(/[\\/]/).length;

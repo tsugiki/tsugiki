@@ -36,10 +36,11 @@ label it carries. Follow `AGENTS.md`, with these changes for a run of slots:
   you waiting on it with nothing running.
 - Read a gate's own exit code: never pipe `just ticket-gates` through `tail`, since a pipeline reports the
   last command's status and a failure then reads as 0.
-- Allow 0.5px when you compare where an element sits on the screen: macOS's WebKit puts it a fraction of a
-  pixel off.
+- Allow 0.5px when you compare where an element sits on the screen: macOS's and Linux's WebKit put it a
+  fraction of a pixel off.
 - Read each item you put behind `#[cfg(unix)]` or `cfg(not(windows))` against the lints in `Cargo.toml` and
-  `clippy.toml`, such as a `bool` parameter: Windows clippy never compiles it, so only macOS's CI would fail.
+  `clippy.toml`, such as a `bool` parameter: Windows clippy never compiles it, so only the macOS and Linux CI
+  would fail.
 - To show that a test catches the bug, make it fail by taking out the fix itself, then put the fix back.
   Don't break the setup around the fix, such as a settings key the code reads: the test then fails for
   that reason alone.
@@ -62,7 +63,7 @@ fixes on their own. Reread `.temp/pr-body.md` after each round, and update it wh
 Run `just ticket-gates` once the session says to; it lets one agent run them at a time. Fix the gate that
 fails and rerun `just ticket-gates` until it passes.
 
-Then read your diff for what only macOS's CI catches, as `AGENTS.md` says.
+Then read your diff for what only a non-Windows CI catches, as `AGENTS.md` says.
 
 ### After another ticket merges
 

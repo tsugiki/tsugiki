@@ -4678,7 +4678,7 @@ export type ServerProblem_Deserialize =
 { kind: "stopped"; code?: number | null; stderr_tail: string } | 
 /**
  *  clangd's own headers, such as `stddef.h`, aren't in `lib\clang\<N>\include` beside its folder, as
- *  when only `clangd.exe` was unpacked from its archive.
+ *  when only the `clangd` program (with `.exe` on Windows) was unpacked from its archive.
  */
 { kind: "built_in_headers_missing" } | 
 /**
@@ -4707,7 +4707,7 @@ export type ServerProblem_Serialize =
 { kind: "stopped"; code: number | null; stderr_tail: string } | 
 /**
  *  clangd's own headers, such as `stddef.h`, aren't in `lib\clang\<N>\include` beside its folder, as
- *  when only `clangd.exe` was unpacked from its archive.
+ *  when only the `clangd` program (with `.exe` on Windows) was unpacked from its archive.
  */
 { kind: "built_in_headers_missing" } | 
 /**

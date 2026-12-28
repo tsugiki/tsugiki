@@ -1,7 +1,7 @@
 # Testing: replayed GitHub, built git repos, and full coverage
 
-Tests are built in layers. Fast ones run on every PR on Windows and macOS. The slow, live ones run before a
-release. Coverage is held at 100%, and CI fails below it.
+Tests are built in layers. Fast ones run on every PR on Windows, macOS and Linux. The slow, live ones run
+before a release. Coverage is held at 100%, and CI fails below it.
 
 - **GitHub.** The GitHub client talks through a small transport trait, and tests swap in a replayer that
   answers each GraphQL query from recorded JSON. A `record` mode of the same client captures real responses
@@ -33,9 +33,10 @@ release. Coverage is held at 100%, and CI fails below it.
 
 ## Coverage
 
-- Rust: 100% of lines and functions with `cargo-llvm-cov` on stable Rust, checked on Windows and on macOS
-  separately. Code behind `#[cfg(windows)]` isn't in macOS's build, so it only counts on Windows. Code built
-  on both has to be reached on both, or be excluded. Branch coverage would need nightly, and
+- Rust: 100% of lines and functions with `cargo-llvm-cov` on stable Rust, checked on Windows, on macOS and
+  on Linux separately. Code behind `#[cfg(windows)]` isn't in the macOS or Linux build, so it only counts on
+  Windows, and Linux, another unix, measures the `cfg(unix)` paths Windows skips. Code built on more than
+  one OS has to be reached on each, or be excluded. Branch coverage would need nightly, and
   [ADR 0007](0007-core-library-and-thin-tauri-app.md) pins stable.
 - TypeScript: 100% of lines, branches, functions and statements, measured by Vitest.
 - Excluded, in one config per language, each with a reason: the generated bindings, `crates/app`'s Tauri
@@ -80,15 +81,22 @@ release. Coverage is held at 100%, and CI fails below it.
   looked at, and `timeout-minutes` doesn't extend that wait. A Free org also gets 5 macOS runners at a time,
   shared across its runs. The cost is that a failure shows as a step of that job, with no separate check on
   the PR.
+- On those same pushes, on Linux: what can differ there, as steps of one job beside the macOS one — clippy,
+  Vitest, Playwright on WebKit, and both coverage gates (#1340). Linux is not a target; the leg exists
+  because its runners are faster, cheaper and more available than macOS ones, so their result shows sooner
+  than the macOS job's, which still runs them in full and stays required. The query-plan check from
+  [ADR 0017](0017-performance-budgets-codspeed-gates-prs-the-window-is-measured-before-release.md) is a test
+  in the core, so it runs with `rust-coverage` on all three OSes. The Windows and macOS gates stay for their
+  platform-specific lines. It installs the GTK and WebKitGTK headers Tauri's Linux build links, and
+  Playwright's system dependencies with its browser.
 - On those same pushes and PRs, on Linux: `cargo deny` and `cargo machete`. They build nothing, so one OS is
   enough. A weekly run also checks for new advisories, so one still reaches us in a week with no PRs.
 - On every PR, on Linux: the CodSpeed benchmarks
-  ([ADR 0017](0017-performance-budgets-codspeed-gates-prs-the-window-is-measured-before-release.md)). The
-  query-plan check from that ADR is a test in the core, so it runs on Windows and macOS. The UI benchmarks
-  run on every PR, since the check the ruleset requires comes from CodSpeed's app, which no job of ours can
-  report in place of. tsugiki-core's benchmarks run when the PR changes what they read, counted against its
-  base and not since its last run: CodSpeed fills a benchmark a run skips with the base's figure, so a
-  benchmark the PR changed must run on each push.
+  ([ADR 0017](0017-performance-budgets-codspeed-gates-prs-the-window-is-measured-before-release.md)). The UI
+  benchmarks run on every PR, since the check the ruleset requires comes from CodSpeed's app, which no job of
+  ours can report in place of. tsugiki-core's benchmarks run when the PR changes what they read, counted
+  against its base and not since its last run: CodSpeed fills a benchmark a run skips with the base's figure,
+  so a benchmark the PR changed must run on each push.
 - Before a release (in the release workflow, and runnable by hand): the CPython mirror suite, the smoke tests
   on Windows, a check that live GitHub responses still match the recorded fixtures (read-only), the macOS
   checklist (once the maintainer takes macOS on, as ADR 0012 says), and the performance budgets measured in

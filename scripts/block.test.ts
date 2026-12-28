@@ -222,3 +222,12 @@ test("prints gh's own reason and stops when the POST fails and no edge shows", a
   );
   expect(console.error).toHaveBeenCalledWith("HTTP 403: Resource not accessible by integration");
 });
+
+test("stops without printing anything extra when the POST fails with no stderr", async () => {
+  github({ issues: { 1340: ticket, 1339: blocker }, post: { status: 1 } });
+
+  await expect(block("1340", "1339")).rejects.toThrow(
+    "Could not make #1339 block #1340, and GitHub shows no such edge.",
+  );
+  expect(console.error).not.toHaveBeenCalled();
+});

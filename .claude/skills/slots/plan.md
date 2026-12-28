@@ -35,6 +35,9 @@ merges them one at a time.
 - Put the ticket that edits the most shared files in the earliest run it can go in, so later tickets build
   on it instead of merging it.
 
+An unattended run is N=1: one ticket per run, in `## Slots` table order, skipping a ticket the
+defaults park and any ticket still blocked. The pairing rules above apply only to a run the user sits in on.
+
 ### 4. Write the plan
 
 Show the user the slots. Once they agree, write them into the milestone's description:

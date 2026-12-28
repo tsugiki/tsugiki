@@ -5,9 +5,10 @@ step 1 of [SKILL.md](SKILL.md) found a merged blocker that built part of the tic
 
 ---
 
-You build ticket #<n>, "<title>", in the worktree `<path>` on branch `<branch>`. Other tickets build in other
-worktrees at the same time, all from the same commit on the milestone branch; leave their worktrees and the
-main checkout alone. The integrating session merges each ticket's PR into the milestone branch one at a time.
+You build ticket #<n>, "<title>", in the worktree `<path>` on branch `<branch>`. The previous ticket has
+merged into the milestone branch (or parked), so this branch starts from the milestone branch's head; leave
+the main checkout and any other worktrees alone. The integrating session merges each ticket's PR into the
+milestone branch one at a time.
 
 Read `AGENTS.md`, the ticket (`gh issue view <n> --comments`) and the `docs/devel/` file of each `area:*`
 label it carries. Follow `AGENTS.md`, with these changes for a run of slots:
@@ -65,15 +66,19 @@ fails and rerun `just ticket-gates` until it passes.
 
 Then read your diff for what only a non-Windows CI catches, as `AGENTS.md` says.
 
-### After another ticket merges
+### After `main` moves mid-run
 
-After the session says another ticket merged into the milestone branch, run `git fetch origin`, then
+While this run builds, `main` can move: a dependabot bump or a hotfix. The session merges `origin/main`
+into `milestone/<version>`, pushes it, and tells you. Then run `git fetch origin`, then
 `git merge origin/milestone/<version>`. Fix the conflicts, then rerun the Vitest files and crate tests
 either branch touched — `just vitest-file <file>` for each, and `just test-crate <crate>` for each crate.
 A merge with no conflict can still break: a function's new signature, a new argument, a test that mocks a
 command's old answer. If both branches changed the generated bindings, run `just bindings`. Report the
 conflicts and each break you fixed. Don't rerun `just ticket-gates` unless the session asks: CI runs the
 gates on the push.
+
+In a parallel run (N=2), the same applies after another ticket merges into the milestone branch while this
+one is still building.
 
 ### What a blocker built
 

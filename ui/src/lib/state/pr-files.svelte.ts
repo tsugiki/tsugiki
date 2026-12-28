@@ -1237,9 +1237,10 @@ export class PrFilesState {
     if (readOnly) {
       return entries.find((entry) => !sameTarget(entry.target, target));
     }
-    return entries.length === 1 && entries[0] !== undefined && !sameTarget(entries[0].target, target)
-      ? entries[0]
-      : undefined;
+    if (entries.length !== 1) return undefined;
+    // Length one gives the entry; the assertion answers the type checker, which indexes unchecked.
+    const only = entries[0]!;
+    return sameTarget(only.target, target) ? undefined : only;
   }
 
   /** Opens the composer under row `row`, unless it is already open there. `picked` is the half a

@@ -83,6 +83,8 @@ describe("baseFromPr", () => {
   it("gives undefined for the output of no open PR", () => {
     expect(baseFromPr("")).toBeUndefined();
     expect(baseFromPr("not json")).toBeUndefined();
+    expect(baseFromPr('{"baseRefName":""}')).toBeUndefined();
+    expect(baseFromPr("{}")).toBeUndefined();
   });
 });
 

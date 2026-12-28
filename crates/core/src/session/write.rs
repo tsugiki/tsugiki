@@ -2161,6 +2161,173 @@ pub fn record_fixture_edit_draft(github: &GitHub, path: &std::path::Path) -> Res
     result
 }
 
+/// Records an edit of a posted Conversation comment on the fixture PR through the live write path
+/// (#1327, #1329). The comment is the viewer's own first Conversation comment among the last 30 the
+/// fixture read returned; each run edits that real comment to "Fixture edited comment.".
+///
+/// # Errors
+///
+/// Returns an error when no Conversation comment by the viewer is among the last 30 the fixture read
+/// returned (`NotFound`), or when GitHub or the store fails while editing and saving it.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the recording is one end-to-end scenario: find the comment, open the store, edit through \
+              the live path and save, kept together so the order reads in one place"
+)]
+#[cfg(any(test, feature = "testing"))]
+pub fn record_fixture_edit_posted(github: &GitHub, path: &std::path::Path) -> Result<(), Error> {
+    const FIXTURE_PR: u32 = 1173;
+    const EDITED: &str = "Fixture edited comment.";
+    let repository = RepositoryName::parse("tsugiki/tsugiki")?;
+    let item = Item {
+        repository,
+        number: FIXTURE_PR,
+    };
+    let read = github.pull_request_content(&item.repository, item.number)?;
+    let viewer = github.viewer()?;
+    let comment = read
+        .content
+        .conversation
+        .comments
+        .iter()
+        .find_map(|comment| {
+            (comment.comment.author.as_ref() == Some(&viewer.login))
+                .then(|| comment.node.clone())
+                .flatten()
+        })
+        .ok_or_else(|| {
+            Error::new(
+                ErrorKind::NotFound,
+                "No Conversation comment by the viewer is among the fixture PR's last 30 comments. \
+                 Post one on the fixture PR first.",
+            )
+        })?;
+    let store = Store::open(path)?;
+    let (to_open, reader) = crate::store::reader();
+    let open = to_open.open(path)?;
+    let settings = crate::testing::listed(Vec::new());
+    let mut board = StatusBoard::quiet();
+    let saved = store
+        .save_pull_request_read(
+            &item.repository,
+            item.number,
+            (read.content, read.updated_at, read.merge),
+        )
+        .map(|_| ());
+    let result = saved.and_then(|()| {
+        let mut env = WriteEnv {
+            github,
+            settings: &settings,
+            store: &store,
+            reader: &reader,
+            board: &mut board,
+        };
+        let accepted = update_issue_comment(
+            &mut env,
+            (&item, &comment, EDITED),
+            |_, _| Ok(()),
+            |_, _| {},
+        )
+        .map_err(SendFailure::problem)?;
+        let place = UnsentPlace::PostedEdit { comment };
+        save_posted_edit(
+            &store,
+            &item,
+            accepted,
+            (&place, UnsentRevision::new(1), OffsetDateTime::now_utc()),
+        )
+    });
+    open.close();
+    store.close();
+    result
+}
+
+/// Records an edit of a submitted review comment on the fixture PR through the live write path
+/// (#1327, #1329). The comment is the viewer's own first submitted comment among the last 100
+/// Reviews and last 100 threads (the first 100 comments of each) the fixture read returned; each
+/// run edits that real comment to "Fixture edited submitted comment.".
+///
+/// # Errors
+///
+/// Returns an error when no submitted review comment by the viewer is among those Reviews and
+/// threads the read returned (`NotFound`), or when GitHub or the store fails while editing and
+/// saving it.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the recording is one end-to-end scenario: find the comment, open the store, edit through \
+              the live path and save, kept together so the order reads in one place"
+)]
+#[cfg(any(test, feature = "testing"))]
+pub fn record_fixture_edit_submitted(github: &GitHub, path: &std::path::Path) -> Result<(), Error> {
+    const FIXTURE_PR: u32 = 1173;
+    const EDITED: &str = "Fixture edited submitted comment.";
+    let repository = RepositoryName::parse("tsugiki/tsugiki")?;
+    let item = Item {
+        repository,
+        number: FIXTURE_PR,
+    };
+    let read = github.pull_request_content(&item.repository, item.number)?;
+    let viewer = github.viewer()?;
+    let comment = read
+        .content
+        .reviews
+        .iter()
+        .flat_map(|review| review.threads.iter())
+        .flat_map(|thread| thread.comments.iter())
+        .find_map(|comment| {
+            (comment.submission == Submission::Submitted
+                && comment.comment.author.as_ref() == Some(&viewer.login))
+            .then(|| comment.posted.clone())
+            .flatten()
+        })
+        .ok_or_else(|| {
+            Error::new(
+                ErrorKind::NotFound,
+                "No submitted review comment by the viewer is among the fixture PR's last 100 \
+                 Reviews and last 100 threads. Submit one on the fixture PR first.",
+            )
+        })?;
+    let store = Store::open(path)?;
+    let (to_open, reader) = crate::store::reader();
+    let open = to_open.open(path)?;
+    let settings = crate::testing::listed(Vec::new());
+    let mut board = StatusBoard::quiet();
+    let saved = store
+        .save_pull_request_read(
+            &item.repository,
+            item.number,
+            (read.content, read.updated_at, read.merge),
+        )
+        .map(|_| ());
+    let result = saved.and_then(|()| {
+        let mut env = WriteEnv {
+            github,
+            settings: &settings,
+            store: &store,
+            reader: &reader,
+            board: &mut board,
+        };
+        let accepted = update_submitted_review_comment(
+            &mut env,
+            (&item, &comment, EDITED),
+            |_, _| Ok(()),
+            |_, _| {},
+        )
+        .map_err(SendFailure::problem)?;
+        let place = UnsentPlace::SubmittedEdit { comment };
+        save_review_write(
+            &store,
+            &item,
+            accepted,
+            (&place, UnsentRevision::new(1), OffsetDateTime::now_utc()),
+        )
+        .map(|_| ())
+    });
+    open.close();
+    store.close();
+    result
+}
+
 /// Records an edit of the fixture PR's title and description through the live write path (#1328): it
 /// changes both, records that answer, then changes them back, so the fixture PR reads as it did. The
 /// restoring edit goes through `restore`, which the recording caller gives a transport that records

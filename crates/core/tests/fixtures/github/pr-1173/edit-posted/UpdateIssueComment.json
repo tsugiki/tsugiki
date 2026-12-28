@@ -1,0 +1,23 @@
+{
+  "body": {
+    "data": {
+      "updateIssueComment": {
+        "issueComment": {
+          "author": {
+            "login": "octocat"
+          },
+          "body": "Fixture edited comment.",
+          "bodyHTML": "<p dir=\"auto\">Fixture edited comment.</p>",
+          "createdAt": "2026-11-29T06:32:28Z",
+          "fullDatabaseId": "7251916634",
+          "id": "IC_kwDOVfKsgM8AAAABsD93Wg",
+          "isMinimized": false,
+          "minimizedReason": null
+        }
+      }
+    }
+  },
+  "query": "mutation UpdateIssueComment($input: UpdateIssueCommentInput!) { updateIssueComment(input: $input) { issueComment { ...ConversationComment } } } fragment ConversationComment on IssueComment { id fullDatabaseId body author { login } createdAt bodyHTML isMinimized minimizedReason }",
+  "reset": 1798473598,
+  "status": 200
+}

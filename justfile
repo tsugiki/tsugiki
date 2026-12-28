@@ -236,6 +236,14 @@ record-discard-review:
 record-edit-draft:
     npm run record -- edit-draft
 
+# Record an edit of a posted Conversation comment on the fixture PR
+record-edit-posted:
+    npm run record -- edit-posted
+
+# Record an edit of a submitted review comment on the fixture PR
+record-edit-submitted:
+    npm run record -- edit-submitted
+
 # Record an edit of the fixture PR's title and description, putting them back after
 record-edit-item:
     npm run record -- edit-item

@@ -43,6 +43,9 @@ use crate::workbench::Asked;
 
 mod review_lines;
 pub(crate) use review_lines::PreparedNewThread;
+// Re-exported so the one spelling is crate::fetching::ReturnedPlacement everywhere,
+// matching check_returned_review_thread's return below; review_lines itself stays private.
+pub(crate) use review_lines::ReturnedPlacement;
 use review_lines::ReviewLines;
 
 pub(crate) const NOT_CONNECTED: &str =
@@ -1041,7 +1044,7 @@ impl Fetching {
         placed: &ThreadLine,
         store: &StoreHandle,
         changes: Announced<Change>,
-    ) -> review_lines::ReturnedPlacement {
+    ) -> ReturnedPlacement {
         review_lines::check_returned(
             self.review_lines.as_ref(),
             &self.mirrors,

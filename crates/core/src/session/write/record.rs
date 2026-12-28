@@ -1,6 +1,6 @@
 //! The live recording of write fixtures: each recorder reads the fixture PR, opens a scratch
-//! store and saves the read, then runs one live write through the accepted-write path in
-//! [`super`] and saves its answer, so the recording harness lives beside the senders it
+//! store and saves the read, then runs its live writes through the accepted-write path in
+//! [`super`] and saves the answers, so the recording harness lives beside the senders it
 //! exercises rather than at the end of them. [`record_fixture_comment`] and its siblings are
 //! re-exported from [`super`] under the recording gate, so the `record` example and the
 //! recording recipes keep calling them where they did.

@@ -44,6 +44,18 @@ use crate::store::{
 
 use super::read_only::{ThreadParts, mark_token_read_only};
 
+#[cfg(any(test, feature = "testing"))]
+mod record;
+
+#[cfg(any(test, feature = "testing"))]
+pub use record::{
+    record_fixture_comment, record_fixture_comment_now, record_fixture_direct_submit,
+    record_fixture_discard, record_fixture_edit_draft, record_fixture_edit_item,
+    record_fixture_edit_posted, record_fixture_edit_submitted, record_fixture_file_viewed,
+    record_fixture_review_reply, record_fixture_review_thread, record_fixture_submit,
+    record_fixture_thread_resolution,
+};
+
 /// A write to item `number` of `repository`, whose payload asks for `selection`.
 pub struct ItemWrite<'a> {
     pub repository: RepositoryName,
@@ -1461,18 +1473,6 @@ fn refused(why: Unwritable, repository: &RepositoryName, number: u32) -> Error {
     };
     Error::new(kind, &format!("Tsugiki sent nothing, as {why}."))
 }
-
-#[cfg(any(test, feature = "testing"))]
-mod record;
-
-#[cfg(any(test, feature = "testing"))]
-pub use record::{
-    record_fixture_comment, record_fixture_comment_now, record_fixture_direct_submit,
-    record_fixture_discard, record_fixture_edit_draft, record_fixture_edit_item,
-    record_fixture_edit_posted, record_fixture_edit_submitted, record_fixture_file_viewed,
-    record_fixture_review_reply, record_fixture_review_thread, record_fixture_submit,
-    record_fixture_thread_resolution,
-};
 
 #[cfg(test)]
 mod tests;

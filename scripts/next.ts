@@ -1,9 +1,10 @@
 // `just next` lists the open tickets of the earliest open milestone that has any, the release being built,
-// so a session can pick its next ticket in one step. A ticket prints under the blockers it has in the
+// so a session can pick its next ticket in one step. `just next 0.3.13` lists that milestone's open tickets
+// instead, named by title or number, open or closed. A ticket prints under the blockers it has in the
 // milestone, and the ones ready for an agent come first: `tickets.ts` holds that order.
 import { BLOCKED_BY, type BlockedBy, cutWarning, openBlockers } from "./blockers.ts";
-import { currentMilestone, openMilestones } from "./releasing.ts";
-import { gh } from "./run.ts";
+import { currentMilestone, findMilestone, openMilestones } from "./releasing.ts";
+import { gh, stop } from "./run.ts";
 import { type Ticket, ticketLines } from "./tickets.ts";
 
 interface Milestone {
@@ -60,14 +61,32 @@ function openIssues(milestone: Milestone): Repository {
   return (JSON.parse(reply) as { data: { repository: Repository } }).data.repository;
 }
 
-const listed = JSON.parse(
-  gh("api", "repos/{owner}/{repo}/milestones?state=open&per_page=100"),
-) as Milestone[];
+const args = process.argv.slice(2);
+if (args.length > 1) {
+  stop(`just next takes one milestone, not ${args.map((arg) => JSON.stringify(arg)).join(" ")}`);
+}
+const [requested] = args;
+if (requested === "") {
+  stop("Usage: `just next` or `just next <milestone>`, a title or a number, such as `just next 0.3.13`.");
+}
 
-// The current milestone comes from the summaries, once, so `just next` and the base decisions agree on
-// which release is being built. Only its tickets are then fetched in full.
-const current = currentMilestone(openMilestones());
-const milestone = current === undefined ? undefined : listed.find((entry) => entry.title === current.title);
+// Without an argument, the current milestone comes from the open summaries, one call, so `just next` and the
+// base decisions agree on which release is being built. Only its tickets are then fetched in full. A named
+// milestone is looked up in every milestone, open or closed, paged.
+let milestone: Milestone | undefined;
+if (requested === undefined) {
+  milestone = currentMilestone(openMilestones());
+} else {
+  const listed = (
+    JSON.parse(
+      gh("api", "repos/{owner}/{repo}/milestones?state=all&per_page=100", "--paginate", "--slurp"),
+    ) as Milestone[][]
+  ).flat();
+  milestone = findMilestone(listed, requested);
+  if (milestone === undefined) {
+    stop(`No milestone titled or numbered ${requested}.`);
+  }
+}
 if (milestone !== undefined) {
   const repository = openIssues(milestone);
   const issues = repository.milestone.issues;

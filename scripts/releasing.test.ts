@@ -10,6 +10,7 @@ import {
   byVersion,
   currentMilestone,
   currentMilestoneVersion,
+  findMilestone,
   isMilestoneBranch,
   isReleaseBranch,
   isoDate,
@@ -438,8 +439,8 @@ describe("openMilestones", () => {
           repository: {
             milestones: {
               nodes: [
-                { title: "0.3.13", issues: { totalCount: 8 } },
-                { title: "security", issues: { totalCount: 0 } },
+                { number: 9, title: "0.3.13", issues: { totalCount: 8 } },
+                { number: 4, title: "security", issues: { totalCount: 0 } },
               ],
             },
           },
@@ -447,13 +448,34 @@ describe("openMilestones", () => {
       }),
     );
     expect(openMilestones()).toEqual([
-      { title: "0.3.13", open: true, openIssues: 8 },
-      { title: "security", open: true, openIssues: 0 },
+      { number: 9, title: "0.3.13", open: true, openIssues: 8 },
+      { number: 4, title: "security", open: true, openIssues: 0 },
     ]);
     const call = vi.mocked(gh).mock.calls[0];
     expect(call?.slice(0, 2)).toEqual(["api", "graphql"]);
     // Issues only, as `just next` reads them: REST's open_issues would count open PRs too.
     expect(call?.at(-1)).toContain("issues(states: OPEN) { totalCount }");
+  });
+});
+
+describe("findMilestone", () => {
+  const milestones = [
+    { number: 1, title: "2" },
+    { number: 2, title: "0.3.13" },
+  ];
+
+  it("finds a milestone by its title", () => {
+    expect(findMilestone(milestones, "0.3.13")).toEqual({ number: 2, title: "0.3.13" });
+  });
+
+  it("finds a milestone by its number when no title matches", () => {
+    expect(findMilestone(milestones, "2")).toEqual({ number: 1, title: "2" });
+    expect(findMilestone(milestones, "1")).toEqual({ number: 1, title: "2" });
+  });
+
+  it("returns undefined for a title or number no milestone has", () => {
+    expect(findMilestone(milestones, "0.3.14")).toBeUndefined();
+    expect(findMilestone(milestones, "9")).toBeUndefined();
   });
 });
 

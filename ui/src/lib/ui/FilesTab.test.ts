@@ -4392,7 +4392,7 @@ describe("the new review thread composer", () => {
     const readOnly = { read_only: ["token" as const], connection: "online" as const };
     const saved = (body: string): SavedUnsent => ({
       revision: 1,
-      state: { kind: "draft", body, not_sent: false, needs_placement: false },
+      state: { kind: "draft", body, not_sent: false },
     });
     const rangeTarget = {
       kind: "line",
@@ -4685,7 +4685,7 @@ describe("the new review thread composer", () => {
 
     const newer: SavedUnsent = {
       revision: 4,
-      state: { kind: "draft", body: "From store", not_sent: false, needs_placement: false },
+      state: { kind: "draft", body: "From store", not_sent: false },
     };
     core.pullRequestFiles.mockResolvedValueOnce(
       ok(ready(rows.length, { unsent: [{ target: addedTarget, saved: newer }] })),
@@ -4696,7 +4696,7 @@ describe("the new review thread composer", () => {
     cleanup();
     const saved: SavedUnsent = {
       revision: 3,
-      state: { kind: "draft", body: "From store", not_sent: false, needs_placement: false },
+      state: { kind: "draft", body: "From store", not_sent: false },
     };
     await tab(number).shown(ready(rows.length, { unsent: [{ target: addedTarget, saved }] }));
     await vi.waitFor(() => {
@@ -4824,7 +4824,7 @@ describe("the new review thread composer", () => {
     } as const;
     const saved: SavedUnsent = {
       revision: 3,
-      state: { kind: "draft", body: "Range words", not_sent: false, needs_placement: true },
+      state: { kind: "stranded", body: "Range words", not_sent: false },
     };
     const files = await tab(number).shown(ready(rows.length, { unsent: [{ target: rangeTarget, saved }] }));
     await vi.waitFor(() => {
@@ -4850,7 +4850,7 @@ describe("the new review thread composer", () => {
     const number = nextNumber();
     const saved: SavedUnsent = {
       revision: 1,
-      state: { kind: "draft", body: "Stranded words", not_sent: false, needs_placement: true },
+      state: { kind: "stranded", body: "Stranded words", not_sent: false },
     };
     const files = await tab(number).shown(ready(rows.length, { unsent: [{ target: addedTarget, saved }] }));
     await vi.waitFor(() => {
@@ -4891,7 +4891,7 @@ describe("the new review thread composer", () => {
     } as const;
     const saved: SavedUnsent = {
       revision: 1,
-      state: { kind: "draft", body: "Recovered words", not_sent: false, needs_placement: true },
+      state: { kind: "stranded", body: "Recovered words", not_sent: false },
     };
     const files = await tab(number).shown(ready(rows.length, { unsent: [{ target: goneTarget, saved }] }));
     await vi.waitFor(() => {
@@ -4923,7 +4923,7 @@ describe("the new review thread composer", () => {
     } as const;
     const saved: SavedUnsent = {
       revision: 1,
-      state: { kind: "draft", body: "Recovered words", not_sent: false, needs_placement: true },
+      state: { kind: "stranded", body: "Recovered words", not_sent: false },
     };
     const files = await tab(number).shown(ready(rows.length, { unsent: [{ target: goneTarget, saved }] }));
     await vi.waitFor(() => {
@@ -4941,7 +4941,7 @@ describe("the new review thread composer", () => {
     const number = nextNumber();
     const saved: SavedUnsent = {
       revision: 1,
-      state: { kind: "draft", body: "Hidden words", not_sent: false, needs_placement: true },
+      state: { kind: "stranded", body: "Hidden words", not_sent: false },
     };
     const files = await tab(number).shown(ready(rows.length, { unsent: [{ target: addedTarget, saved }] }));
     await vi.waitFor(() => {
@@ -4959,7 +4959,7 @@ describe("the new review thread composer", () => {
     const number = nextNumber();
     const saved: SavedUnsent = {
       revision: 1,
-      state: { kind: "draft", body: "Cleared words", not_sent: false, needs_placement: true },
+      state: { kind: "stranded", body: "Cleared words", not_sent: false },
     };
     const files = await tab(number).shown(ready(rows.length, { unsent: [{ target: addedTarget, saved }] }));
     await vi.waitFor(() => {
@@ -4982,7 +4982,7 @@ describe("the new review thread composer", () => {
     const number = nextNumber();
     const saved: SavedUnsent = {
       revision: 1,
-      state: { kind: "draft", body: "Once words", not_sent: false, needs_placement: true },
+      state: { kind: "stranded", body: "Once words", not_sent: false },
     };
     const files = await tab(number).shown(ready(rows.length, { unsent: [{ target: addedTarget, saved }] }));
     await vi.waitFor(() => {
@@ -5002,7 +5002,7 @@ describe("the new review thread composer", () => {
     const number = nextNumber();
     const saved: SavedUnsent = {
       revision: 1,
-      state: { kind: "draft", body: "Dragged words", not_sent: false, needs_placement: true },
+      state: { kind: "stranded", body: "Dragged words", not_sent: false },
     };
     const files = await tab(number).shown(ready(rows.length, { unsent: [{ target: addedTarget, saved }] }));
     await vi.waitFor(() => {
@@ -5031,7 +5031,7 @@ describe("the new review thread composer", () => {
     } as const;
     const saved: SavedUnsent = {
       revision: 1,
-      state: { kind: "draft", body: "Side words", not_sent: false, needs_placement: true },
+      state: { kind: "stranded", body: "Side words", not_sent: false },
     };
     core.pullRequestRows.mockResolvedValue(ok(changed));
     const files = (
@@ -5083,7 +5083,7 @@ describe("the new review thread composer", () => {
     } as const;
     const saved: SavedUnsent = {
       revision: 1,
-      state: { kind: "draft", body: "Left words", not_sent: false, needs_placement: true },
+      state: { kind: "stranded", body: "Left words", not_sent: false },
     };
     core.pullRequestRows.mockResolvedValue(ok(changed));
     const files = (
@@ -5248,7 +5248,7 @@ describe("the new review thread composer", () => {
     const readOnly = { read_only: ["token" as const], connection: "online" as const };
     const saved: SavedUnsent = {
       revision: 2,
-      state: { kind: "draft", body: "Saved note", not_sent: false, needs_placement: false },
+      state: { kind: "draft", body: "Saved note", not_sent: false },
     };
     const answer = ready(rows.length, { unsent: [{ target: addedTarget, saved }] });
     const number = nextNumber();
@@ -5450,7 +5450,7 @@ describe("the review thread reply composer", () => {
     cleanup();
     const saved: SavedUnsent = {
       revision: 2,
-      state: { kind: "draft", body: "Saved reply", not_sent: false, needs_placement: false },
+      state: { kind: "draft", body: "Saved reply", not_sent: false },
     };
     await show(
       nextNumber(),
@@ -5515,7 +5515,7 @@ describe("the review thread reply composer", () => {
     cleanup();
     const restored: SavedUnsent = {
       revision: 3,
-      state: { kind: "draft", body: "From store", not_sent: false, needs_placement: false },
+      state: { kind: "draft", body: "From store", not_sent: false },
     };
     await show(
       nextNumber(),
@@ -5707,7 +5707,7 @@ describe("editing a draft comment", () => {
     cleanup();
     const restored: SavedUnsent = {
       revision: 3,
-      state: { kind: "draft", body: "From store", not_sent: false, needs_placement: false },
+      state: { kind: "draft", body: "From store", not_sent: false },
     };
     await show(
       nextNumber(),
@@ -6072,7 +6072,7 @@ describe("editing a draft comment", () => {
     cleanup();
     const saved: SavedUnsent = {
       revision: 2,
-      state: { kind: "draft", body: "Saved edit", not_sent: false, needs_placement: false },
+      state: { kind: "draft", body: "Saved edit", not_sent: false },
     };
     await show(
       nextNumber(),
@@ -6308,7 +6308,7 @@ describe("editing a submitted comment", () => {
     cleanup();
     const saved: SavedUnsent = {
       revision: 2,
-      state: { kind: "draft", body: "Saved edit", not_sent: false, needs_placement: false },
+      state: { kind: "draft", body: "Saved edit", not_sent: false },
     };
     const { files: restored } = await shownView(
       ready(rows.length, {

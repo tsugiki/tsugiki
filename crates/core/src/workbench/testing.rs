@@ -238,7 +238,6 @@ impl ViewWorld {
         let draft = |body: &str| UnsentState::Draft {
             body: body.to_owned(),
             not_sent: false,
-            needs_placement: false,
         };
         assert_eq!(
             unsent_title.map(|saved| (saved.revision, saved.state)),

@@ -131,7 +131,7 @@ it("debounces saves at 500 ms and flushes pending edits on blur and window close
 it("restores saved text from the view model and ignores delayed reads with older revisions", async () => {
   const initial: SavedUnsent = {
     revision: 3,
-    state: { kind: "draft", body: "Restored draft", not_sent: false, needs_placement: false },
+    state: { kind: "draft", body: "Restored draft", not_sent: false },
   };
   const { rerender } = render(ConversationComposer, { ...issue, number: 62, unsent: initial });
   const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
@@ -143,7 +143,7 @@ it("restores saved text from the view model and ignores delayed reads with older
   await rerender({
     unsent: {
       revision: 3,
-      state: { kind: "draft", body: "Restored draft", not_sent: false, needs_placement: false },
+      state: { kind: "draft", body: "Restored draft", not_sent: false },
     },
   });
   expect(box.value).toBe("Newer local edit");
@@ -153,7 +153,7 @@ it("restores saved text from the view model and ignores delayed reads with older
   await rerender({
     unsent: {
       revision: 4,
-      state: { kind: "draft", body: "Newer local edit", not_sent: false, needs_placement: false },
+      state: { kind: "draft", body: "Newer local edit", not_sent: false },
     },
   });
   expect(box.value).toBe("");
@@ -162,7 +162,7 @@ it("restores saved text from the view model and ignores delayed reads with older
   await rerender({
     unsent: {
       revision: 6,
-      state: { kind: "draft", body: "From store", not_sent: false, needs_placement: false },
+      state: { kind: "draft", body: "From store", not_sent: false },
     },
   });
   expect(box.value).toBe("From store");
@@ -191,7 +191,7 @@ it("restores a persisted uncertain check locked after restart and updates when r
   await rerender({
     unsent: {
       revision: 5,
-      state: { kind: "draft", body: "Pending after restart", not_sent: true, needs_placement: false },
+      state: { kind: "draft", body: "Pending after restart", not_sent: true },
     },
   });
   expect(box.readOnly).toBe(false);
@@ -374,7 +374,7 @@ it("keeps the comment and skips closing when read-back reports the comment was r
     ...props,
     unsent: {
       revision: 1,
-      state: { kind: "draft", body: "  Thanks\n", not_sent: true, needs_placement: false },
+      state: { kind: "draft", body: "  Thanks\n", not_sent: true },
     },
   });
   expect((await screen.findByRole("alert")).textContent?.trim()).toBe("Not sent");
@@ -480,7 +480,7 @@ it("clears the composer on remount when a send finished while away, and when the
     ...propsA,
     unsent: {
       revision: 1,
-      state: { kind: "draft", body: "  Thanks\n", not_sent: false, needs_placement: false },
+      state: { kind: "draft", body: "  Thanks\n", not_sent: false },
     },
   });
   expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" }).value).toBe("");
@@ -494,7 +494,7 @@ it("clears the composer on remount when a send finished while away, and when the
     ...propsB,
     unsent: {
       revision: 4,
-      state: { kind: "draft", body: "Racing", not_sent: false, needs_placement: false },
+      state: { kind: "draft", body: "Racing", not_sent: false },
     },
   });
   const boxB = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
@@ -525,7 +525,7 @@ it("clears the composer on remount when a send finished while away, and when the
     ...propsC,
     unsent: {
       revision: 4,
-      state: { kind: "draft", body: "Later edit", not_sent: false, needs_placement: false },
+      state: { kind: "draft", body: "Later edit", not_sent: false },
     },
   });
   expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" }).value).toBe("Later edit");
@@ -594,7 +594,7 @@ it("hides the empty composer in a Read-only Repository and opens restored Unsent
   await rerender({
     unsent: {
       revision: 3,
-      state: { kind: "draft", body: "  Restored text\n", not_sent: false, needs_placement: false },
+      state: { kind: "draft", body: "  Restored text\n", not_sent: false },
     },
   });
   const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
@@ -721,7 +721,6 @@ it("keeps a persisted read-back check locked in a Read-only Repository until rec
         kind: "draft",
         body: "In flight before settings change",
         not_sent: true,
-        needs_placement: false,
       },
     },
   });

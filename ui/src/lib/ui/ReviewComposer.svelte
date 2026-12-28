@@ -171,7 +171,7 @@
     if (draft.status.kind !== "refused" || draft.status.message !== CHANGED_LINES) return;
     diff.strandLocally(target, {
       revision: draft.revision,
-      state: { kind: "draft", body: draft.body, not_sent: false, needs_placement: true },
+      state: { kind: "stranded", body: draft.body, not_sent: false },
     });
   }
   onDestroy(() => {

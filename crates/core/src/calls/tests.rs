@@ -1032,7 +1032,6 @@ fn saving_unsent_text_goes_straight_to_the_store_without_using_the_session_threa
             state: UnsentState::Draft {
                 body: "Direct to Store".to_owned(),
                 not_sent: false,
-                needs_placement: false,
             },
         })
     );
@@ -1158,7 +1157,6 @@ fn moving_stranded_text_refuses_bad_places_and_places_good_ones() {
             state: UnsentState::Draft {
                 body: "Keep me".to_owned(),
                 not_sent: false,
-                needs_placement: false,
             },
         })
     );
@@ -1253,7 +1251,6 @@ fn post_comment_enforces_the_utf8_byte_limit_while_unsent_text_keeps_oversized_d
             state: UnsentState::Draft {
                 body: over_multibyte,
                 not_sent: false,
-                needs_placement: false,
             },
         })
     );

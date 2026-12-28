@@ -462,7 +462,6 @@ fn a_comment_now_with_a_pending_review_sends_nothing_and_keeps_its_text() {
         UnsentState::Draft {
             body: "Looks good".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(asked_operations(&asked), ["Viewer"]);
@@ -544,7 +543,6 @@ fn a_null_comment_now_answer_reads_back_instead_of_refusing() {
         UnsentState::Draft {
             body: "Looks good".to_owned(),
             not_sent: true,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -798,7 +796,6 @@ fn a_lost_comment_now_does_not_match_an_older_comment() {
         UnsentState::Draft {
             body: "Looks good".to_owned(),
             not_sent: true,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -883,7 +880,6 @@ fn a_lost_comment_now_without_a_prior_review_does_not_match_an_intervening_one()
         UnsentState::Draft {
             body: "Looks good".to_owned(),
             not_sent: true,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -1195,7 +1191,6 @@ fn a_lost_comment_now_reply_that_is_nowhere_keeps_its_text() {
         UnsentState::Draft {
             body: "Thanks".to_owned(),
             not_sent: true,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -1273,7 +1268,6 @@ fn a_comment_now_review_read_back_that_git_hub_no_longer_returns_keeps_its_text(
         UnsentState::Draft {
             body: "Looks good".to_owned(),
             not_sent: true,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -1357,7 +1351,6 @@ fn a_comment_now_read_back_with_no_stored_facts_keeps_its_text() {
         UnsentState::Draft {
             body: "Looks good".to_owned(),
             not_sent: true,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -1503,7 +1496,6 @@ fn a_comment_now_with_a_kept_pending_draft_and_no_review_id_sends_nothing() {
         UnsentState::Draft {
             body: "Looks good".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(asked_operations(&asked), ["Viewer"]);
@@ -1553,7 +1545,6 @@ fn a_comment_now_without_a_read_of_the_pr_sends_nothing() {
         UnsentState::Draft {
             body: "Looks good".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(asked_operations(&asked), ["Viewer"]);

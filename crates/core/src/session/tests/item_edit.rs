@@ -426,7 +426,6 @@ fn an_item_edit_read_back_that_finds_another_text_or_no_item_keeps_both_unsent_t
                     UnsentState::Draft {
                         body: body.to_owned(),
                         not_sent: true,
-                        needs_placement: false,
                     },
                 ),
                 "{name}: the edit stays available, marked not sent"
@@ -520,7 +519,6 @@ fn accepted_item_edit_keeps_newer_local_revisions_and_only_clears_the_submitted_
                 UnsentState::Draft {
                     body: body.to_owned(),
                     not_sent: false,
-                    needs_placement: false,
                 },
             )
         );
@@ -664,7 +662,6 @@ fn an_item_edit_the_store_cannot_save_reports_unknown_and_keeps_its_checking_tex
             UnsentState::Draft {
                 body: NEW_TITLE.to_owned(),
                 not_sent: false,
-                needs_placement: false,
             },
         )
     );
@@ -752,7 +749,6 @@ fn a_not_found_item_edit_reads_the_item_again_and_keeps_both_unsent_texts() {
                 UnsentState::Draft {
                     body: body.to_owned(),
                     not_sent: false,
-                    needs_placement: false,
                 },
             ),
             "the edit stays editable"
@@ -787,7 +783,6 @@ fn a_refused_item_edit_keeps_both_unsent_texts_editable() {
                 UnsentState::Draft {
                     body: body.to_owned(),
                     not_sent: false,
-                    needs_placement: false,
                 },
             ),
             "the edit stays editable"
@@ -951,7 +946,6 @@ fn a_stored_item_edit_check_for_an_item_tsugiki_no_longer_holds_settles_both_pla
             UnsentState::Draft {
                 body: NEW_TITLE.to_owned(),
                 not_sent: false,
-                needs_placement: false,
             },
         )
     );

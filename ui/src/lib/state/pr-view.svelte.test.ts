@@ -257,7 +257,7 @@ describe("PrViewState", () => {
       ...view,
       unsent: {
         revision: 1,
-        state: { kind: "draft", body: "Still typing", not_sent: false, needs_placement: false },
+        state: { kind: "draft", body: "Still typing", not_sent: false },
       },
     };
     const conversation = state.hasUnsentText;
@@ -268,7 +268,7 @@ describe("PrViewState", () => {
           target: { kind: "file", path: "Lib/ast.py" },
           saved: {
             revision: 1,
-            state: { kind: "draft", body: "A thread", not_sent: false, needs_placement: false },
+            state: { kind: "draft", body: "A thread", not_sent: false },
           },
         },
       ],
@@ -283,7 +283,7 @@ describe("PrViewState", () => {
             thread: "T1",
             saved: {
               revision: 1,
-              state: { kind: "draft", body: "A reply", not_sent: false, needs_placement: false },
+              state: { kind: "draft", body: "A reply", not_sent: false },
             },
           },
         ],
@@ -298,7 +298,7 @@ describe("PrViewState", () => {
           draft: "PRRC_1",
           saved: {
             revision: 1,
-            state: { kind: "draft", body: "An edit", not_sent: false, needs_placement: false },
+            state: { kind: "draft", body: "An edit", not_sent: false },
           },
         },
       ],
@@ -316,7 +316,7 @@ describe("PrViewState", () => {
     const state = new PrViewState("python/cpython", 11, undefined, new PanesState());
     const at = (revision: number, body: string): SavedUnsent => ({
       revision,
-      state: { kind: "draft", body, not_sent: false, needs_placement: false },
+      state: { kind: "draft", body, not_sent: false },
     });
     const remote = at(2, "From the read");
     state.view = { ...view, unsent_submit: remote };
@@ -530,7 +530,7 @@ describe("PrViewState", () => {
     const draft = (revision: number, body: string) =>
       ({
         revision,
-        state: { kind: "draft", body, not_sent: false, needs_placement: false },
+        state: { kind: "draft", body, not_sent: false },
       }) as const;
     expect(state.hasPostedEditText).toBe(false);
     expect(state.hasSubmittedEditText).toBe(false);
@@ -666,7 +666,7 @@ describe("PrViewState", () => {
           comment: "PRRC_9",
           saved: {
             revision: 1,
-            state: { kind: "draft", body: "Saved edit", not_sent: false, needs_placement: false },
+            state: { kind: "draft", body: "Saved edit", not_sent: false },
           },
         },
       ],

@@ -1161,7 +1161,6 @@ fn a_null_new_thread_or_reply_refuses_and_keeps_the_text_and_last_seen() {
         UnsentState::Draft {
             body: "Looks good".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -1207,7 +1206,6 @@ fn a_null_new_thread_or_reply_refuses_and_keeps_the_text_and_last_seen() {
         UnsentState::Draft {
             body: "Thanks".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -1644,7 +1642,6 @@ fn read_back_rejects_another_author_older_comment_or_wrong_anchor() {
             UnsentState::Draft {
                 body: "Looks good".to_owned(),
                 not_sent: true,
-                needs_placement: false,
             },
             "{name}"
         );
@@ -1727,7 +1724,6 @@ fn read_back_rejects_another_author_older_comment_or_another_thread() {
             UnsentState::Draft {
                 body: "Thanks".to_owned(),
                 not_sent: true,
-                needs_placement: false,
             },
             "{name}"
         );
@@ -1942,7 +1938,6 @@ fn a_rate_limited_reply_check_stays_locked_until_it_finds_no_match() {
         UnsentState::Draft {
             body: "Thanks".to_owned(),
             not_sent: true,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -2018,7 +2013,6 @@ fn failed_sending_commit_for_review_writes_keeps_both_texts_and_sends_no_mutatio
             state: UnsentState::Draft {
                 body: "Looks good".to_owned(),
                 not_sent: false,
-                needs_placement: false,
             },
         })
     );
@@ -2029,7 +2023,6 @@ fn failed_sending_commit_for_review_writes_keeps_both_texts_and_sends_no_mutatio
             state: UnsentState::Draft {
                 body: "Thanks".to_owned(),
                 not_sent: false,
-                needs_placement: false,
             },
         })
     );
@@ -2132,7 +2125,6 @@ fn a_write_queued_behind_another_is_refused_when_the_repository_turns_read_only(
         UnsentState::Draft {
             body: "Second".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     drop(assert_only_operation(&asked, "AddPullRequestReviewThread"));
@@ -2387,7 +2379,6 @@ fn a_retry_checks_for_the_pending_review_of_an_unresolved_start_before_starting_
         UnsentState::Draft {
             body: "Thanks".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
 
@@ -2566,7 +2557,6 @@ fn a_reply_keeps_the_started_review_and_unsent_text_when_the_reply_fails() {
         UnsentState::Draft {
             body: "Thanks".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -2663,7 +2653,6 @@ fn a_reply_stays_unsent_when_github_closes_the_review_between_the_writes() {
         UnsentState::Draft {
             body: "Thanks".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -2687,10 +2676,6 @@ fn a_reply_stays_unsent_when_github_closes_the_review_between_the_writes() {
     session.stop(PLENTY);
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
-)]
 #[test]
 fn a_reply_reports_two_review_starts_with_unknown_outcomes() {
     let (folders, _folder) = seeded_pr(
@@ -2733,7 +2718,6 @@ fn a_reply_reports_two_review_starts_with_unknown_outcomes() {
         UnsentState::Draft {
             body: "Thanks".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -2798,7 +2782,6 @@ fn a_reply_keeps_a_started_review_when_saving_its_sending_record_fails() {
         UnsentState::Draft {
             body: "Thanks".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -2856,7 +2839,6 @@ fn a_reply_refuses_when_the_started_review_is_not_pending() {
         UnsentState::Draft {
             body: "Thanks".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -2917,7 +2899,6 @@ fn a_reply_keeps_the_start_refusal_when_the_pending_review_check_fails() {
         UnsentState::Draft {
             body: "Thanks".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert!(changes.try_recv().is_err());
@@ -3072,7 +3053,6 @@ fn a_reply_whose_review_is_no_longer_pending_reconciles_with_github() {
             UnsentState::Draft {
                 body: "Thanks".to_owned(),
                 not_sent: false,
-                needs_placement: false,
             },
             "{name}"
         );
@@ -3137,7 +3117,6 @@ fn a_reply_reports_a_started_review_the_store_cannot_save() {
         UnsentState::Draft {
             body: "Thanks".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -3198,7 +3177,6 @@ fn a_reply_reports_a_stale_review_the_store_cannot_clear() {
         UnsentState::Draft {
             body: "Thanks".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -3263,7 +3241,6 @@ fn a_not_found_reply_keeps_a_pending_review_that_is_still_open() {
         UnsentState::Draft {
             body: "Thanks".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert!(changes.try_recv().is_err());
@@ -3313,7 +3290,6 @@ fn success_preserves_text_newer_than_the_submitted_revision() {
         UnsentState::Draft {
             body: "Newer".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     let read = session
@@ -3496,7 +3472,6 @@ fn replays_the_scripted_review_reply_and_null_fixtures() {
         UnsentState::Draft {
             body: "Looks good".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -3536,7 +3511,6 @@ fn replays_the_scripted_review_reply_and_null_fixtures() {
         UnsentState::Draft {
             body: "Thanks".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -4059,10 +4033,9 @@ fn changed_selected_and_interior_lines_refuse_without_writing() {
         assert_eq!(saved.revision, UnsentRevision::new(1));
         assert_eq!(
             saved.state,
-            UnsentState::Draft {
+            UnsentState::Stranded {
                 body: body.to_owned(),
                 not_sent: false,
-                needs_placement: true,
             }
         );
     }
@@ -4093,10 +4066,9 @@ fn a_selection_outside_the_new_diff_refuses_without_writing() {
         saved_text(&session, &new_thread_place(&target))
             .unwrap()
             .state,
-        UnsentState::Draft {
+        UnsentState::Stranded {
             body: "Looks good".to_owned(),
             not_sent: false,
-            needs_placement: true,
         }
     );
     session.stop(PLENTY);
@@ -4131,7 +4103,6 @@ fn an_unavailable_mirror_refuses_and_keeps_the_text() {
         UnsentState::Draft {
             body: "Looks good".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     session.stop(PLENTY);

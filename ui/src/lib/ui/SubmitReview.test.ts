@@ -43,7 +43,7 @@ const pendingReview = (drafts: PendingDraft[] = [draft()], id: string | null = "
 
 const saved = (body: string, revision = 1): SavedUnsent => ({
   revision,
-  state: { kind: "draft", body, not_sent: false, needs_placement: false },
+  state: { kind: "draft", body, not_sent: false },
 });
 
 /** The form with a PR whose view holds `options`. */
@@ -366,7 +366,7 @@ it("restores the summary as Unsent text and saves edits under the PR's Submit su
   await fireEvent.input(box, { target: { value: "A newer summary" } });
   expect(pr.noteSubmitUnsent).toHaveBeenCalledWith({
     revision: 5,
-    state: { kind: "draft", body: "A newer summary", not_sent: false, needs_placement: false },
+    state: { kind: "draft", body: "A newer summary", not_sent: false },
   });
   await fireEvent.blur(box);
   expect(save).toHaveBeenCalledExactlyOnceWith(submitKey(pr.number), "A newer summary", 5);

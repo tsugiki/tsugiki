@@ -86,7 +86,10 @@ export class UnsentDraft {
     }
     if (this.saved != null && this.saved.revision === this.revision) {
       if (this.saved.state.kind === "checking") return { kind: "checking" };
-      if (this.saved.state.kind === "draft" && this.saved.state.not_sent) {
+      if (
+        (this.saved.state.kind === "draft" || this.saved.state.kind === "stranded") &&
+        this.saved.state.not_sent
+      ) {
         return { kind: "refused", message: "Not sent", resetsAt: null };
       }
     }
@@ -140,14 +143,10 @@ export class UnsentDraft {
       state:
         this.body === ""
           ? ({ kind: "empty" } as const)
-          : ({
-              kind: "draft",
-              body: this.body,
-              not_sent: false,
-              // A live edit of stranded text keeps it stranded (#420); any other composer isn't.
-              needs_placement:
-                this.saved?.state.kind === "draft" ? this.saved.state.needs_placement === true : false,
-            } as const),
+          : // A live edit of stranded text keeps it stranded (#420); any other composer is a plain draft.
+            this.saved?.state.kind === "stranded"
+            ? ({ kind: "stranded", body: this.body, not_sent: false } as const)
+            : ({ kind: "draft", body: this.body, not_sent: false } as const),
     };
     this.saved = value;
     this.#onsaved?.(value);

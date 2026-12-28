@@ -545,7 +545,6 @@ fn a_posted_edit_read_back_that_finds_another_text_or_no_comment_keeps_the_unsen
                 UnsentState::Draft {
                     body: EDITED.to_owned(),
                     not_sent: true,
-                    needs_placement: false,
                 },
             ),
             "{name}: the edit stays available, marked not sent"
@@ -604,7 +603,6 @@ fn a_submitted_edit_read_back_that_finds_another_text_or_no_comment_keeps_the_un
                 UnsentState::Draft {
                     body: EDITED.to_owned(),
                     not_sent: true,
-                    needs_placement: false,
                 },
             ),
             "{name}: the edit stays available, marked not sent"
@@ -692,7 +690,6 @@ fn accepted_posted_edit_keeps_a_newer_local_edit_and_only_clears_the_submitted_r
             UnsentState::Draft {
                 body: "Newer edit".to_owned(),
                 not_sent: false,
-                needs_placement: false,
             },
         )
     );
@@ -1189,7 +1186,6 @@ fn a_not_found_posted_edit_reads_the_item_again_and_keeps_the_unsent_text() {
             UnsentState::Draft {
                 body: EDITED.to_owned(),
                 not_sent: false,
-                needs_placement: false,
             }
         ),
         "the edit stays editable"
@@ -1242,7 +1238,6 @@ fn a_not_found_posted_edit_on_a_pr_conversation_reads_the_pr_again_and_keeps_the
             UnsentState::Draft {
                 body: EDITED.to_owned(),
                 not_sent: false,
-                needs_placement: false,
             }
         ),
         "the edit stays editable"
@@ -1288,7 +1283,6 @@ fn a_posted_edit_on_a_pr_conversation_read_back_as_gone_reads_the_pr_again() {
             UnsentState::Draft {
                 body: EDITED.to_owned(),
                 not_sent: true,
-                needs_placement: false,
             }
         ),
         "the edit stays available, marked not sent"
@@ -1345,7 +1339,6 @@ fn a_not_found_submitted_edit_reads_the_pr_again_and_keeps_the_unsent_text() {
             UnsentState::Draft {
                 body: EDITED.to_owned(),
                 not_sent: false,
-                needs_placement: false,
             }
         ),
         "the edit stays editable"
@@ -1383,7 +1376,6 @@ fn a_refused_posted_edit_keeps_the_unsent_text_editable() {
             UnsentState::Draft {
                 body: EDITED.to_owned(),
                 not_sent: false,
-                needs_placement: false,
             }
         ),
         "the edit stays editable"
@@ -1413,7 +1405,6 @@ fn a_refused_submitted_edit_keeps_the_unsent_text_editable() {
             UnsentState::Draft {
                 body: EDITED.to_owned(),
                 not_sent: false,
-                needs_placement: false,
             }
         ),
         "the edit stays editable"

@@ -1035,15 +1035,15 @@ fn unsent_text_restores_per_conversation_and_repository_across_restart() {
         .unwrap();
     assert_eq!(
         cpython_issue["unsent"],
-        json!({ "revision": 1, "state": { "kind": "draft", "body": "cpython issue 7", "not_sent": false, "needs_placement": false } })
+        json!({ "revision": 1, "state": { "kind": "draft", "body": "cpython issue 7", "not_sent": false } })
     );
     assert_eq!(
         cpython_pr["unsent"],
-        json!({ "revision": 1, "state": { "kind": "draft", "body": "cpython pr 8", "not_sent": false, "needs_placement": false } })
+        json!({ "revision": 1, "state": { "kind": "draft", "body": "cpython pr 8", "not_sent": false } })
     );
     assert_eq!(
         gcmon_issue["unsent"],
-        json!({ "revision": 1, "state": { "kind": "draft", "body": "gcmon issue 7", "not_sent": false, "needs_placement": false } })
+        json!({ "revision": 1, "state": { "kind": "draft", "body": "gcmon issue 7", "not_sent": false } })
     );
 
     // Clearing the box and receiving a delayed older save leaves it empty.

@@ -377,7 +377,6 @@ fn not_found_reads_the_pr_again_reports_it_and_keeps_the_summary() {
         UnsentState::Draft {
             body: SUMMARY.to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -427,7 +426,6 @@ fn a_refused_submit_keeps_the_summary_and_sends_nothing_more() {
         UnsentState::Draft {
             body: SUMMARY.to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -586,7 +584,6 @@ fn an_unknown_submit_is_read_back_by_the_reviews_state_and_never_sent_twice() {
             UnsentState::Draft {
                 body: SUMMARY.to_owned(),
                 not_sent: true,
-                needs_placement: false,
             },
             "{name}"
         );
@@ -724,7 +721,6 @@ fn a_submit_without_a_read_pending_review_is_refused_before_transport() {
         UnsentState::Draft {
             body: SUMMARY.to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     session.stop(PLENTY);
@@ -761,7 +757,6 @@ fn a_submit_for_a_review_other_than_the_one_read_is_refused_before_transport() {
         UnsentState::Draft {
             body: SUMMARY.to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     session.stop(PLENTY);
@@ -796,7 +791,6 @@ fn success_preserves_a_newer_summary_edit() {
         UnsentState::Draft {
             body: "Edited after".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     session.stop(PLENTY);
@@ -982,7 +976,6 @@ fn replays_the_submit_recordings_and_the_not_found_fixture() {
         UnsentState::Draft {
             body: SUMMARY.to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert!(changes.try_recv().is_err());
@@ -1335,7 +1328,6 @@ fn a_confirmed_read_back_without_the_prs_facts_settles_unlocked_and_sends_nothin
         UnsentState::Draft {
             body: SUMMARY.to_owned(),
             not_sent: true,
-            needs_placement: false,
         },
         "the settled check leaves the summary editable"
     );
@@ -2106,7 +2098,6 @@ fn a_direct_submit_is_refused_when_a_refresh_revealed_a_pending_review() {
         UnsentState::Draft {
             body: SUMMARY.to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     session.stop(PLENTY);
@@ -2145,7 +2136,6 @@ fn a_direct_submit_is_refused_when_a_kept_pending_draft_has_no_review_id() {
         UnsentState::Draft {
             body: SUMMARY.to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     session.stop(PLENTY);
@@ -2179,7 +2169,6 @@ fn a_refused_direct_submit_keeps_the_summary_and_sends_nothing_more() {
         UnsentState::Draft {
             body: SUMMARY.to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -2287,7 +2276,6 @@ fn an_unknown_direct_submit_is_read_back_after_its_baseline_and_never_sent_twice
         UnsentState::Draft {
             body: SUMMARY.to_owned(),
             not_sent: true,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -2387,7 +2375,6 @@ fn a_direct_submit_without_a_read_conversation_is_refused_before_transport() {
         UnsentState::Draft {
             body: SUMMARY.to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     session.stop(PLENTY);
@@ -2418,7 +2405,6 @@ fn a_direct_submit_whose_baseline_review_has_no_id_is_refused_before_transport()
         UnsentState::Draft {
             body: SUMMARY.to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     session.stop(PLENTY);

@@ -1030,7 +1030,7 @@ it("shows no title or description Edit on a Read-only Repository, and opens save
       ...editableView("The raw description"),
       unsent_title: {
         revision: 1,
-        state: { kind: "draft", body: "Saved title", not_sent: false, needs_placement: false },
+        state: { kind: "draft", body: "Saved title", not_sent: false },
       },
     }),
   );

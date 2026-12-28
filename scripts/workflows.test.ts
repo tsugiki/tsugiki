@@ -113,8 +113,8 @@ describe("CI's jobs", () => {
 
   it("gate the heavy jobs in both the workflow and CI passed's table, and only those", () => {
     // A heavy job is one whose `if:` conjoins the heavy clause at the top level, so the job can skip on a
-    // per-ticket run. The macos job requires heavy inside one parenthesised arm or rust outright, so it can
-    // skip on a per-ticket run either way; the table carries it as a binary arm, not heavy_job.
+    // per-ticket run. The macos and linux jobs require heavy inside one parenthesised arm or rust outright,
+    // so each can skip on a per-ticket run either way; the table carries them as binary arms, not heavy_job.
     const heavyOf = (job: string): boolean => {
       const condition = jobIf(CI_JOBS.get(job) ?? []) ?? "";
       const clause = "needs.changes.outputs.heavy == 'true'";
@@ -139,12 +139,14 @@ describe("CI's jobs", () => {
     expect(heavyOf("rust")).toBe(false);
     expect(heavyOf("ui")).toBe(false);
     expect(heavyOf("macos")).toBe(false);
+    expect(heavyOf("linux")).toBe(false);
   });
 
-  it("accepts a skipped macos job on a UI-only per-ticket run, and rejects it on a heavy run", () => {
-    const macos = passed.find((line) => /^\s+macos\)/.test(line)) ?? "";
+  it("accepts a skipped macos or linux job on a UI-only per-ticket run, and rejects it on a heavy run", () => {
+    const macos = passed.find((line) => /^\s+macos/.test(line)) ?? "";
     expect(macos).toContain('reads=\'"rust", "ui", "e2e"\'');
     expect(macos).toContain("macos_skip=true");
+    expect(macos).toContain("linux");
     // The macos arm matches HEAVY too, so `skipped true true` is accepted only when HEAVY is false.
     const caseAt = passed.findIndex((line) => line.includes('case "$result $listed $heavy_listed $HEAVY"'));
     expect(caseAt).toBeGreaterThan(-1);
@@ -180,28 +182,51 @@ describe("the milestone branch flow", () => {
     );
   });
 
-  it("skips the macos job when it would run no step: not heavy, and no rust", () => {
-    const macos = CI_JOBS.get("macos") ?? [];
-    const condition = macos.find((line) =>
+  it.each(["macos", "linux"])("skips the %s job when it would run no step: not heavy, and no rust", (job) => {
+    const lines = CI_JOBS.get(job) ?? [];
+    const condition = lines.find((line) =>
       line.includes("contains(fromJSON(needs.changes.outputs.jobs), 'rust')"),
     );
     expect(condition).toBeDefined();
     // The UI and e2e arms run only on a heavy run, whose steps they gate; rust runs either way.
-    expect(macos.join("\n")).toContain("needs.changes.outputs.heavy == 'true'");
-    expect(macos.join("\n")).toContain("contains(fromJSON(needs.changes.outputs.jobs), 'ui')");
-    expect(macos.join("\n")).toContain("contains(fromJSON(needs.changes.outputs.jobs), 'e2e')");
+    expect(lines.join("\n")).toContain("needs.changes.outputs.heavy == 'true'");
+    expect(lines.join("\n")).toContain("contains(fromJSON(needs.changes.outputs.jobs), 'ui')");
+    expect(lines.join("\n")).toContain("contains(fromJSON(needs.changes.outputs.jobs), 'e2e')");
   });
 
-  it("gates the macos job's heavy steps on HEAVY_STEPS", () => {
-    const macos = CI_JOBS.get("macos") ?? [];
-    expect(macos.some((line) => line.includes("HEAVY_STEPS:"))).toBe(true);
+  it.each(["macos", "linux"])("gates the %s job's heavy steps on HEAVY_STEPS", (job) => {
+    const lines = CI_JOBS.get(job) ?? [];
+    expect(lines.some((line) => line.includes("HEAVY_STEPS:"))).toBe(true);
     for (const step of ["rust-coverage", "vitest", "Playwright webkit"]) {
-      const at = macos.findIndex((line) => line.trim() === `- name: ${step}`);
+      const at = lines.findIndex((line) => line.trim() === `- name: ${step}`);
       expect(at, step).toBeGreaterThan(-1);
-      expect(macos[at + 1] ?? "", step).toContain("HEAVY_STEPS");
+      expect(lines[at + 1] ?? "", step).toContain("HEAVY_STEPS");
     }
-    const clippyAt = macos.findIndex((line) => line.trim() === "- name: clippy");
-    expect(macos[clippyAt + 1] ?? "").not.toContain("HEAVY_STEPS");
+    const clippyAt = lines.findIndex((line) => line.trim() === "- name: clippy");
+    expect(lines[clippyAt + 1] ?? "").not.toContain("HEAVY_STEPS");
+  });
+
+  it("runs the platform-neutral gates on Linux with the same flags as macOS, and installs what their builds need", () => {
+    const platformNeutral = (job: string): string[] =>
+      (CI_JOBS.get(job) ?? []).filter((line) =>
+        ["runs-on:", "run: npm run clippy", "run: npm run rust-coverage", "run: npm run vitest"].some(
+          (prefix) => line.trim().startsWith(prefix),
+        ),
+      );
+    // The runner is the only difference: ubuntu-latest in the linux job, macos-latest in the macos one.
+    expect(platformNeutral("linux").map((line) => line.trim())).toEqual([
+      "runs-on: ubuntu-latest",
+      "run: npm run clippy",
+      "run: npm run rust-coverage",
+      "run: npm run vitest",
+    ]);
+    expect(platformNeutral("macos")).toHaveLength(4);
+    const linux = (CI_JOBS.get("linux") ?? []).join("\n");
+    // The GTK and WebKitGTK headers Tauri's Linux build links, and the browser's system dependencies.
+    expect(linux).toContain("libwebkit2gtk-4.1-dev");
+    expect(linux).toContain("npx playwright install --with-deps webkit");
+    expect(linux).toContain("name: rust-ubuntu-latest");
+    expect(linux).toContain("name: typescript-ubuntu-latest");
   });
 });
 
@@ -237,7 +262,7 @@ describe("pinned tools", () => {
     for (const tool of ["cargo-llvm-cov", "nextest"]) {
       expect(pins(CI, tool), tool).toHaveLength(1);
     }
-    for (const job of ["rust-coverage", "macos"]) {
+    for (const job of ["rust-coverage", "macos", "linux"]) {
       const tools = (CI_JOBS.get(job) ?? []).filter((line) => line.trim().startsWith("tool: "));
       expect(
         tools.map((line) => line.trim()),

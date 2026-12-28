@@ -37,8 +37,8 @@ above, and run `cargo check`. If `just ship --release` can't push or open the PR
 The milestone's own work lands on `milestone/X.Y.Z` first (#1339): tickets branch from it and merge into it
 one at a time through one serial queue, and it merges to `main` when the milestone is complete, before the
 version bump above. Bring `main`'s dependabot bumps and hotfixes into it as they land, and run the heavy
-gates — `just rust-coverage`, `just vitest`, the full Playwright suite and macOS CI — at its midpoint and
-before it merges. A PR against `main` keeps the old flow, for hotfixes.
+gates — `just rust-coverage`, `just vitest`, the full Playwright suite, macOS CI and the Linux leg — at its
+midpoint and before it merges. A PR against `main` keeps the old flow, for hotfixes.
 
 ## 2. Tag it
 

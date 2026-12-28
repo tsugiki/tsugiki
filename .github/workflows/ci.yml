@@ -1,7 +1,9 @@
 # The checks of ADR 0009, on every push to main, and on each push to a PR the checks that read what changed.
 # On Windows each is its own job, and a job's name is the npm script it runs, so a PR shows what failed and
-# where. macOS runs only what can differ there, as steps of one job: GitHub cancels a macOS job that waits too
-# long for a runner, and the more jobs a run has, the likelier that gets (ADR 0009).
+# where. macOS and Linux run only what can differ there, as steps of one job each: GitHub cancels a macOS job
+# that waits too long for a runner, and the more jobs a run has, the likelier that gets (ADR 0009). Linux runs
+# the same platform-neutral gates as macOS on cheaper, more available runners, so a heavy run waits for a
+# macOS runner only for what is macOS's own (#1340).
 name: CI
 
 on:
@@ -344,6 +346,101 @@ jobs:
           include-hidden-files: true
           if-no-files-found: ignore
 
+  # What can differ on Linux, as steps of one job, beside the macOS one: the platform-neutral gates (clippy,
+  # both coverage gates, and Playwright on WebKit) on a cheaper, more available runner, without waiting for a
+  # macOS one (#1340). A failed check doesn't stop the checks after it. As on Windows and macOS, Rust's
+  # coverage gate runs the tests and the bindings check. The Rust steps run when `jobs` lists `rust`, the UI
+  # ones when it lists `ui`, and the Playwright ones when it lists `e2e`; the heavy steps run only on a heavy
+  # run (#1339). Linux is another unix, so its coverage measures the `cfg(unix)` paths Windows skips; it is
+  # not a target (docs/scope.md).
+  linux:
+    name: checks (ubuntu-latest)
+    needs: [changes]
+    # Skipped when it would run no step, as the macOS job is: every UI and Playwright step is heavy-gated, so
+    # on a per-ticket run only the Rust steps remain, and a UI-only change has none.
+    if: >-
+      ${{ contains(fromJSON(needs.changes.outputs.jobs), 'rust') ||
+      (needs.changes.outputs.heavy == 'true' &&
+      (contains(fromJSON(needs.changes.outputs.jobs), 'ui') ||
+      contains(fromJSON(needs.changes.outputs.jobs), 'e2e'))) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      RUST_STEPS: ${{ contains(fromJSON(needs.changes.outputs.jobs), 'rust') }}
+      UI_STEPS: ${{ contains(fromJSON(needs.changes.outputs.jobs), 'ui') }}
+      E2E_STEPS: ${{ contains(fromJSON(needs.changes.outputs.jobs), 'e2e') }}
+      HEAVY_STEPS: ${{ needs.changes.outputs.heavy == 'true' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Install the Rust toolchain from rust-toolchain.toml
+        if: ${{ env.RUST_STEPS == 'true' }}
+        run: rustup toolchain install
+      # The crates Tauri's Linux build links: the GTK and WebKitGTK development headers and what pkg-config
+      # asks them for, and unzip for the language-server tests' archives (scripts/test-servers.ts).
+      - name: Install the system packages the Rust build needs
+        if: ${{ env.RUST_STEPS == 'true' }}
+        run: >
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev libssl-dev build-essential
+          pkg-config unzip
+      - if: ${{ env.RUST_STEPS == 'true' }}
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: ${{ env.LLVM_COV_TOOL }}, ${{ env.NEXTEST_TOOL }}
+          fallback: none
+      - if: ${{ env.RUST_STEPS == 'true' }}
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: linux
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: npm ci
+      - if: ${{ env.E2E_STEPS == 'true' && env.HEAVY_STEPS == 'true' }}
+        run: npx playwright install --with-deps webkit
+      - name: clippy
+        if: ${{ !cancelled() && env.RUST_STEPS == 'true' }}
+        run: npm run clippy
+      - name: rust-coverage
+        if: ${{ !cancelled() && env.RUST_STEPS == 'true' && env.HEAVY_STEPS == 'true' }}
+        run: npm run rust-coverage
+      # Also when a gate fails: that's when the uncovered lines are worth seeing.
+      - if: ${{ !cancelled() && env.RUST_STEPS == 'true' && env.HEAVY_STEPS == 'true' }}
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: target/coverage/lcov.info
+          disable_search: true
+          flags: rust
+          name: rust-ubuntu-latest
+      - name: vitest
+        if: ${{ !cancelled() && env.UI_STEPS == 'true' && env.HEAVY_STEPS == 'true' }}
+        run: npm run vitest
+      - if: ${{ !cancelled() && env.UI_STEPS == 'true' && env.HEAVY_STEPS == 'true' }}
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: .temp/vitest-coverage/lcov.info
+          disable_search: true
+          flags: typescript
+          name: typescript-ubuntu-latest
+      - name: Playwright webkit
+        if: ${{ !cancelled() && env.E2E_STEPS == 'true' && env.HEAVY_STEPS == 'true' }}
+        run: npm run e2e -w ui -- --project=webkit
+      - name: Keep the Playwright traces of a failed run
+        if: ${{ failure() && env.E2E_STEPS == 'true' && env.HEAVY_STEPS == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-webkit-ubuntu-latest
+          path: .temp/playwright-results
+          # The folder's name starts with a dot, which upload-artifact skips unless told otherwise.
+          include-hidden-files: true
+          if-no-files-found: ignore
+
   # What can differ on macOS, as steps of one job so a run needs one macOS runner. A failed check doesn't stop
   # the checks after it. As on Windows, Rust's coverage gate runs the tests and the bindings check. The Rust
   # steps run when `jobs` lists `rust`, the UI ones when it lists `ui`, and the Playwright ones when it lists
@@ -445,13 +542,15 @@ jobs:
       - ui
       - playwright
       - macos
+      - linux
     runs-on: ubuntu-latest
     steps:
       # A job may skip only when `changes` left out of `jobs` what it reads, or — for a heavy job on a
-      # per-ticket run — when `heavy` is false (#1339). The dupes job reads Rust and the UI, the macOS job
-      # those and Playwright, and the jobs with no `if:` always run. A job this table doesn't name fails it,
-      # so a new one gets a line. A heavy job's arm ends in `heavy_job=true`; the macos arm also sets
-      # `macos_skip=true`, which lets it skip on a per-ticket run (heavy false) when `rust` is absent.
+      # per-ticket run — when `heavy` is false (#1339). The dupes job reads Rust and the UI, the macOS and
+      # Linux jobs those and Playwright, and the jobs with no `if:` always run. A job this table doesn't name
+      # fails it, so a new one gets a line. A heavy job's arm ends in `heavy_job=true`; the macos and linux
+      # arms also set `macos_skip=true`, which lets them skip on a per-ticket run (heavy false) when `rust`
+      # is absent.
       - name: Every job succeeded, or skipped because the change doesn't reach what it reads
         env:
           JOBS: ${{ needs.changes.outputs.jobs }}
@@ -470,7 +569,7 @@ jobs:
               ui) reads='"ui"'; heavy_job=false; macos_skip=false ;;
               playwright) reads='"e2e"'; heavy_job=true; macos_skip=false ;;
               dupes) reads='"rust", "ui"'; heavy_job=false; macos_skip=false ;;
-              macos) reads='"rust", "ui", "e2e"'; heavy_job=false; macos_skip=true ;;
+              macos | linux) reads='"rust", "ui", "e2e"'; heavy_job=false; macos_skip=true ;;
               *) echo "CI passed doesn't know what $job reads"; exit 1 ;;
             esac
             listed=$(jq -r "[\"always\"] + . | any(.[]; IN($reads))" <<< "$JOBS")
@@ -478,9 +577,9 @@ jobs:
             if [ "$heavy_job" = true ] && [ "$HEAVY" != "true" ]; then
               heavy_listed=false
             fi
-            # The macos job skips on a per-ticket run when rust is absent: its UI and Playwright steps are
-            # heavy-gated, so a UI-only ticket has no step for it to run. `macos_skip` names that arm; the
-            # case matches HEAVY too, so a heavy run can't accept the skip.
+            # The macos and linux jobs skip on a per-ticket run when rust is absent: their UI and Playwright
+            # steps are heavy-gated, so a UI-only ticket has no step for them to run. `macos_skip` names those
+            # arms; the case matches HEAVY too, so a heavy run can't accept the skip.
             if [ "$macos_skip" = true ]; then
               case "$result $listed $heavy_listed $HEAVY" in
                 "success "* | "skipped false "* | "skipped true true false") ;;

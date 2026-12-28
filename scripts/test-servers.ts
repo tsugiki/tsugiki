@@ -10,7 +10,16 @@
 // `npm run cargo-test` and `npm run rust-coverage` do. Alone, it prints the paths to set them to.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 /** An archive for one platform: its name and its SHA-256, from the release's checksums. */
@@ -139,6 +148,9 @@ async function fetchTool(tool: Tool): Promise<string> {
   const found = find(unpacked, name);
   if (found === undefined) throw new Error(`${archive.name} holds no ${name}.`);
   rmSync(folder, { recursive: true, force: true });
+  // Off Windows an unpacked program needs its exec bit, or the tests that start it get permission denied.
+  // tar keeps the archive's, but unzip through writeFileSync does not always.
+  if (process.platform !== "win32") chmodSync(found, 0o755);
   if (tool.folder) {
     // The program sits as deep in the archive's folder as in the one it unpacks to.
     const depth = tool.program.split(/[\\/]/).length;

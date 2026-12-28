@@ -120,11 +120,17 @@ function find(folder: string, name: string): string | undefined {
   return undefined;
 }
 
-/** Fetches and unpacks `tool`, unless it is there already, and returns its program's path. */
+/**
+ * Fetches and unpacks `tool`, unless it is there already, and returns its program's path. Off Windows
+ * its program gets the exec bit either way, so a copy unpacked before this fix starts again.
+ */
 async function fetchTool(tool: Tool): Promise<string> {
   const folder = folderOf(tool);
   const program = join(folder, tool.program);
-  if (existsSync(program)) return program;
+  if (existsSync(program)) {
+    if (process.platform !== "win32") chmodSync(program, 0o755);
+    return program;
+  }
   const platform = `${process.platform}-${process.arch}`;
   const archive = tool.archives[platform];
   if (archive === undefined) throw new Error(`No ${tool.name} archive is pinned for ${platform}.`);

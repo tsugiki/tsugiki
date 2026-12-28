@@ -2,8 +2,8 @@
 # On Windows each is its own job, and a job's name is the npm script it runs, so a PR shows what failed and
 # where. macOS and Linux run only what can differ there, as steps of one job each: GitHub cancels a macOS job
 # that waits too long for a runner, and the more jobs a run has, the likelier that gets (ADR 0009). Linux runs
-# the same platform-neutral gates as macOS on cheaper, more available runners, so a heavy run waits for a
-# macOS runner only for what is macOS's own (#1340).
+# the same platform-neutral gates as macOS on cheaper, more available runners, so their result shows sooner
+# than the macOS job's, which is unchanged (#1340).
 name: CI
 
 on:
@@ -347,9 +347,10 @@ jobs:
           if-no-files-found: ignore
 
   # What can differ on Linux, as steps of one job, beside the macOS one: the platform-neutral gates (clippy,
-  # both coverage gates, and Playwright on WebKit) on a cheaper, more available runner, without waiting for a
-  # macOS one (#1340). A failed check doesn't stop the checks after it. As on Windows and macOS, Rust's
-  # coverage gate runs the tests and the bindings check. The Rust steps run when `jobs` lists `rust`, the UI
+  # both coverage gates, and Playwright on WebKit) on a cheaper, more available runner, so their result shows
+  # sooner than the macOS job's, which still runs them in full (#1340). A failed check doesn't stop the checks
+  # after it. As on Windows and macOS, Rust's coverage gate runs the tests and the bindings check. The Rust
+  # steps run when `jobs` lists `rust`, the UI
   # ones when it lists `ui`, and the Playwright ones when it lists `e2e`; the heavy steps run only on a heavy
   # run (#1339). Linux is another unix, so its coverage measures the `cfg(unix)` paths Windows skips; it is
   # not a target (docs/scope.md).

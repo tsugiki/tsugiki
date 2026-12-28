@@ -127,10 +127,16 @@ describe("CI's jobs", () => {
       );
       return depth === 0;
     };
+    // The arm names its jobs before `)`, joined by ` | ` when several share one arm, as `macos | linux` do.
     const heavyInTable = (job: string): boolean =>
-      passed.some(
-        (line) => new RegExp(`^\\s+${job}\\)(?! shares\\b)`).test(line) && line.includes("heavy_job=true"),
-      );
+      passed.some((line) => {
+        const names = /^\s+([\w| -]+)\)/.exec(line)?.[1] ?? "";
+        const listed = names
+          .split("|")
+          .map((name) => name.trim())
+          .filter((name) => name !== "" && !name.startsWith("shares"));
+        return listed.includes(job) && line.includes("heavy_job=true");
+      });
     for (const job of needs) {
       expect(heavyOf(job), job).toBe(heavyInTable(job));
     }
@@ -207,20 +213,28 @@ describe("the milestone branch flow", () => {
   });
 
   it("runs the platform-neutral gates on Linux with the same flags as macOS, and installs what their builds need", () => {
-    const platformNeutral = (job: string): string[] =>
-      (CI_JOBS.get(job) ?? []).filter((line) =>
-        ["runs-on:", "run: npm run clippy", "run: npm run rust-coverage", "run: npm run vitest"].some(
-          (prefix) => line.trim().startsWith(prefix),
-        ),
-      );
+    const platformNeutral = (job: string, runner: string): string[] =>
+      (CI_JOBS.get(job) ?? [])
+        .filter((line) =>
+          [
+            "runs-on:",
+            "run: npm run clippy",
+            "run: npm run rust-coverage",
+            "run: npm run vitest",
+            "run: npm run e2e -w ui -- --project=webkit",
+          ].some((prefix) => line.trim().startsWith(prefix)),
+        )
+        .map((line) => line.trim().replace(runner, "RUNNER"));
     // The runner is the only difference: ubuntu-latest in the linux job, macos-latest in the macos one.
-    expect(platformNeutral("linux").map((line) => line.trim())).toEqual([
-      "runs-on: ubuntu-latest",
+    const expected = [
+      "runs-on: RUNNER",
       "run: npm run clippy",
       "run: npm run rust-coverage",
       "run: npm run vitest",
-    ]);
-    expect(platformNeutral("macos")).toHaveLength(4);
+      "run: npm run e2e -w ui -- --project=webkit",
+    ];
+    expect(platformNeutral("linux", "ubuntu-latest")).toEqual(expected);
+    expect(platformNeutral("macos", "macos-latest")).toEqual(expected);
     const linux = (CI_JOBS.get("linux") ?? []).join("\n");
     // The GTK and WebKitGTK headers Tauri's Linux build links, and the browser's system dependencies.
     expect(linux).toContain("libwebkit2gtk-4.1-dev");

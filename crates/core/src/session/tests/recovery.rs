@@ -203,7 +203,6 @@ fn transport_sees_sending_committed_before_mutation_and_refusal_clears_it() {
             state: UnsentState::Draft {
                 body: "Before transport".to_owned(),
                 not_sent: false,
-                needs_placement: false,
             },
         })
     );
@@ -284,7 +283,6 @@ fn failed_sending_store_commit_keeps_text_and_produces_zero_mutations() {
             state: UnsentState::Draft {
                 body: "Keep me".to_owned(),
                 not_sent: false,
-                needs_placement: false,
             },
         })
     );
@@ -408,7 +406,6 @@ fn assert_stage_outcome(session: &Session, verdict: RecoveryVerdict, sent_at: Of
                     state: UnsentState::Draft {
                         body: "Crash draft".to_owned(),
                         not_sent: true,
-                        needs_placement: false,
                     },
                 })
             );
@@ -796,7 +793,6 @@ fn refused_or_unconfirmed_comment_and_close_leaves_item_open() {
             state: UnsentState::Draft {
                 body: "Lost dup".to_owned(),
                 not_sent: true,
-                needs_placement: false,
             },
         })
     );

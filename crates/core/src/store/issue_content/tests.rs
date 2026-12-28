@@ -219,7 +219,6 @@ fn an_accepted_posted_edit_replaces_the_comment_and_clears_only_its_revision() {
         UnsentState::Draft {
             body: "Newer edit".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
 
@@ -518,7 +517,6 @@ fn an_accepted_item_edit_replaces_the_title_and_description_and_clears_both_revi
         UnsentState::Draft {
             body: "Newer title".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
 

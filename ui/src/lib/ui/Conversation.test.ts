@@ -675,7 +675,7 @@ it("keeps a hidden comment open through a read that brings a newer comment", asy
 
 const savedDraft = (body: string): SavedUnsent => ({
   revision: 1,
-  state: { kind: "draft", body, not_sent: false, needs_placement: false },
+  state: { kind: "draft", body, not_sent: false },
 });
 
 const ownComment = {

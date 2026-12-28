@@ -484,7 +484,6 @@ fn an_edit_read_back_that_finds_another_text_or_no_draft_keeps_the_unsent_edit()
                 UnsentState::Draft {
                     body: EDITED.to_owned(),
                     not_sent: true,
-                    needs_placement: false,
                 },
             ),
             "{name}: the edit stays available, marked not sent"
@@ -541,7 +540,6 @@ fn a_not_found_edit_reads_the_pr_again_and_keeps_the_unsent_text() {
         UnsentState::Draft {
             body: EDITED.to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     expect_written_change(&changes);
@@ -575,7 +573,6 @@ fn a_refused_edit_keeps_the_unsent_text_editable() {
         UnsentState::Draft {
             body: EDITED.to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(

@@ -333,16 +333,16 @@ describe("IssueViewState", () => {
 
     state.noteUnsent({
       revision: 3,
-      state: { kind: "draft", body: "Local edit", not_sent: false, needs_placement: false },
+      state: { kind: "draft", body: "Local edit", not_sent: false },
     });
     // An older local note is ignored.
     state.noteUnsent({
       revision: 2,
-      state: { kind: "draft", body: "Stale note", not_sent: false, needs_placement: false },
+      state: { kind: "draft", body: "Stale note", not_sent: false },
     });
     expect(state.view?.unsent).toEqual({
       revision: 3,
-      state: { kind: "draft", body: "Local edit", not_sent: false, needs_placement: false },
+      state: { kind: "draft", body: "Local edit", not_sent: false },
     });
 
     // A read returning an older revision preserves the newer local Unsent text.
@@ -351,7 +351,7 @@ describe("IssueViewState", () => {
         ...view("Updated"),
         unsent: {
           revision: 2,
-          state: { kind: "draft", body: "Older", not_sent: false, needs_placement: false },
+          state: { kind: "draft", body: "Older", not_sent: false },
         },
       }),
     );
@@ -361,7 +361,7 @@ describe("IssueViewState", () => {
     });
     expect(state.view?.unsent).toEqual({
       revision: 3,
-      state: { kind: "draft", body: "Local edit", not_sent: false, needs_placement: false },
+      state: { kind: "draft", body: "Local edit", not_sent: false },
     });
 
     // A read returning a newer revision replaces it.
@@ -384,7 +384,7 @@ describe("IssueViewState", () => {
     const draft = (revision: number, body: string) =>
       ({
         revision,
-        state: { kind: "draft", body, not_sent: false, needs_placement: false },
+        state: { kind: "draft", body, not_sent: false },
       }) as const;
     state.notePostedEditUnsent("IC_1", draft(2, "Local edit"));
     expect(state.postedEditUnsent("IC_1")).toEqual(draft(2, "Local edit"));
@@ -430,7 +430,7 @@ describe("IssueViewState", () => {
     const draft = (revision: number, body: string) =>
       ({
         revision,
-        state: { kind: "draft", body, not_sent: false, needs_placement: false },
+        state: { kind: "draft", body, not_sent: false },
       }) as const;
     state.noteItemTitleUnsent(draft(2, "Local title"));
     expect(state.itemTitleUnsent()).toEqual(draft(2, "Local title"));

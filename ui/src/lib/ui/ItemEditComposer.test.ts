@@ -77,7 +77,7 @@ it("closes on Cancel, and on Discard clears the other field's text too", async (
     onunsentBody: noteBody,
     unsentBody: {
       revision: 1,
-      state: { kind: "draft", body: "A saved description", not_sent: false, needs_placement: false },
+      state: { kind: "draft", body: "A saved description", not_sent: false },
     },
     repositoryState: { read_only: ["token"], connection: "online" },
   });
@@ -111,7 +111,7 @@ it("rejects typing in the read-only Title beside the description", async () => {
     mode: "body",
     unsentTitle: {
       revision: 1,
-      state: { kind: "draft", body: "Saved title", not_sent: false, needs_placement: false },
+      state: { kind: "draft", body: "Saved title", not_sent: false },
     },
     repositoryState: { read_only: ["token"], connection: "online" },
   });
@@ -132,7 +132,7 @@ it("copies the title on a Read-only title edit", async () => {
     mode: "title",
     unsentTitle: {
       revision: 1,
-      state: { kind: "draft", body: "Saved title", not_sent: false, needs_placement: false },
+      state: { kind: "draft", body: "Saved title", not_sent: false },
     },
     repositoryState: { read_only: ["token"], connection: "online" },
   });
@@ -174,7 +174,7 @@ it("keeps the composer open on a refused save, and bumps an untouched title's re
     originalTitle: "",
     unsentTitle: {
       revision: 0,
-      state: { kind: "draft", body: "A title", not_sent: false, needs_placement: false },
+      state: { kind: "draft", body: "A title", not_sent: false },
     },
     onclose,
   });

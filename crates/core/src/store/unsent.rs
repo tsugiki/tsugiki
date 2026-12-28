@@ -85,7 +85,11 @@ pub(super) fn save(
                  body = excluded.body,
                  revision = excluded.revision,
                  not_sent = 0,
-                 needs_placement = unsent_text.needs_placement
+                 needs_placement = CASE
+                     WHEN excluded.body IS NULL THEN 0
+                     WHEN unsent_text.body IS NULL THEN 0
+                     ELSE unsent_text.needs_placement
+                 END
              WHERE excluded.revision > unsent_text.revision",
             named_params! {
                 ":repository": key.repository,
@@ -252,18 +256,25 @@ fn write_moved(
 }
 
 /// Marks the Unsent text at `place` in `repository` as waiting for placement (#420), when it still holds
-/// `revision`. A changed line refuses; an uncheckable one doesn't reach here.
+/// `revision`. A changed line refuses; an uncheckable one doesn't reach here. Only a new review thread
+/// with saved text can wait for placement, so any other place, and a cleared tombstone, stays unflagged.
 pub(super) fn mark_needs_placement(
     connection: &Connection,
     key: &UnsentKey,
     revision: UnsentRevision,
 ) -> rusqlite::Result<()> {
+    if !matches!(key.place, UnsentPlace::NewThread { .. }) {
+        return Ok(());
+    }
     let (repository, place) = (&key.repository, &key.place);
     connection
         .execute(
             "UPDATE unsent_text
              SET needs_placement = 1
-             WHERE repository = :repository AND place = :place AND revision = :revision",
+             WHERE repository = :repository
+               AND place = :place
+               AND revision = :revision
+               AND body IS NOT NULL",
             named_params! {
                 ":repository": repository,
                 ":place": PlaceColumn(place.clone()),
@@ -279,6 +290,8 @@ pub(super) fn read(
     repository: &RepositoryName,
     place: &UnsentPlace,
 ) -> rusqlite::Result<Option<SavedUnsent>> {
+    // Only a new review thread can wait for placement (#420), so only it reads its flag back.
+    let stranded = matches!(place, UnsentPlace::NewThread { .. });
     let place = PlaceColumn(place.clone());
     let params = named_params! { ":repository": repository, ":place": place };
     let saved: Option<(Option<String>, UnsentRevision, bool, bool)> = connection
@@ -313,15 +326,15 @@ pub(super) fn read(
             state: UnsentState::Checking { body },
         }));
     }
+    // No Unsent text carries no placement flag, and no place but a new review thread carries one.
     Ok(
         saved.map(|(body, revision, not_sent, needs_placement)| SavedUnsent {
             revision,
             state: match body {
-                Some(body) => UnsentState::Draft {
-                    body,
-                    not_sent,
-                    needs_placement,
-                },
+                Some(body) if stranded && needs_placement => {
+                    UnsentState::Stranded { body, not_sent }
+                }
+                Some(body) => UnsentState::Draft { body, not_sent },
                 None => UnsentState::Empty,
             },
         }),
@@ -704,6 +717,7 @@ fn save_check_text(
                  END,
                  needs_placement = CASE
                      WHEN excluded.revision > unsent_text.revision THEN 0
+                     WHEN unsent_text.body IS NULL THEN 0
                      ELSE unsent_text.needs_placement
                  END",
             named_params! {

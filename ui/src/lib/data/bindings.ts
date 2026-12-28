@@ -5735,12 +5735,15 @@ export type UnsentState =
 /**  Editable Unsent text saved in the Store. */
 { kind: "draft"; body: string; 
 /**  True when a read-back for this revision finished and found no matching comment on GitHub. */
-not_sent: boolean; 
+not_sent: boolean } | 
 /**
- *  True when the line this text anchors to changed in a newer push, so the text keeps its old
- *  anchor until the user places it again (#420). Only a new review thread carries it.
+ *  A new review thread's Unsent text whose line changed in a newer push, so the text keeps its old
+ *  anchor until the user places it again (#420). Only a new review thread can strand, so only it
+ *  reads back this way.
  */
-needs_placement: boolean } | 
+{ kind: "stranded"; body: string; 
+/**  True when a read-back for this revision finished and found no matching comment on GitHub. */
+not_sent: boolean } | 
 /**  A send for this revision had an uncertain outcome and waits for read-back to confirm or clear it. */
 { kind: "checking"; body: string };
 

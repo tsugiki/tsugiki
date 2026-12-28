@@ -1152,7 +1152,7 @@ export class PrFilesState {
       await this.#flushStranded.get(newThreadKey(entry.target))?.();
       const current = this.unsentFor(entry.target) as SavedUnsent;
       // Cleared (or started checking) text has nothing to place: the stranded composer gives way.
-      if (current.state.kind !== "draft") return;
+      if (current.state.kind !== "draft" && current.state.kind !== "stranded") return;
       const { revision } = current;
       const { body } = current.state;
       const answer = await moveUnsentText(
@@ -1170,7 +1170,7 @@ export class PrFilesState {
       this.noteLineUnsent(entry.target, { revision: revision + 1, state: { kind: "empty" } });
       this.noteLineUnsent(destination, {
         revision: landed,
-        state: { kind: "draft", body, not_sent: false, needs_placement: false },
+        state: { kind: "draft", body, not_sent: false },
       });
       this.#anchor = undefined;
       this.#showComposer(row, destination);

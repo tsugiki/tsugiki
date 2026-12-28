@@ -86,7 +86,10 @@ export class UnsentDraft {
     }
     if (this.saved != null && this.saved.revision === this.revision) {
       if (this.saved.state.kind === "checking") return { kind: "checking" };
-      if (this.saved.state.kind === "draft" && this.saved.state.not_sent) {
+      if (
+        (this.saved.state.kind === "draft" || this.saved.state.kind === "stranded") &&
+        this.saved.state.not_sent
+      ) {
         return { kind: "refused", message: "Not sent", resetsAt: null };
       }
     }
@@ -114,7 +117,17 @@ export class UnsentDraft {
   /** Takes the saved state the view now holds. A newer revision replaces newer edits; delayed reads of
    * older revisions change nothing. */
   follow(incoming: SavedUnsent | null | undefined): void {
-    this.saved = incoming;
+    // Held stranded text keeps its saved state against a delayed read at an older-or-equal revision —
+    // or of nothing at all: a demotion to a draft would let the next edit re-enable Send at the old
+    // anchor, and a rollback would show the text from before the last edit (#1332). Only a new
+    // thread's stranded saved state is held back; every other composer's follow keeps its behaviour.
+    const demotesStranded = untrack(
+      () =>
+        this.key.kind === "new_thread" &&
+        this.saved?.state.kind === "stranded" &&
+        (incoming == null || incoming.revision <= this.revision),
+    );
+    if (!demotesStranded) this.saved = incoming;
     if (incoming == null) return;
     untrack(() => {
       if (incoming.revision <= this.revision) return;
@@ -140,14 +153,11 @@ export class UnsentDraft {
       state:
         this.body === ""
           ? ({ kind: "empty" } as const)
-          : ({
-              kind: "draft",
-              body: this.body,
-              not_sent: false,
-              // A live edit of stranded text keeps it stranded (#420); any other composer isn't.
-              needs_placement:
-                this.saved?.state.kind === "draft" ? this.saved.state.needs_placement === true : false,
-            } as const),
+          : // A live edit of stranded text keeps it stranded (#420), on a new thread's key alone; any
+            // other composer is a plain draft.
+            this.key.kind === "new_thread" && this.saved?.state.kind === "stranded"
+            ? ({ kind: "stranded", body: this.body, not_sent: false } as const)
+            : ({ kind: "draft", body: this.body, not_sent: false } as const),
     };
     this.saved = value;
     this.#onsaved?.(value);

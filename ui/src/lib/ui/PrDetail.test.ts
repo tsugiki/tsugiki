@@ -389,7 +389,7 @@ it("opens a saved submitted edit in a Read-only Repository's Conversation", asyn
           comment: "PRRC_9",
           saved: {
             revision: 1,
-            state: { kind: "draft", body: "Saved edit", not_sent: false, needs_placement: false },
+            state: { kind: "draft", body: "Saved edit", not_sent: false },
           },
         },
       ],
@@ -1361,7 +1361,7 @@ it("keeps the rail open when the Pending review goes while the PR has Unsent tex
     pending_review: null,
     unsent: {
       revision: 1,
-      state: { kind: "draft", body: "Still typing", not_sent: false, needs_placement: false },
+      state: { kind: "draft", body: "Still typing", not_sent: false },
     },
   };
   await tick();
@@ -1381,7 +1381,7 @@ it("keeps the rail open while the Submit summary holds Unsent text, then closes 
   await tick();
   state.noteSubmitUnsent({
     revision: 1,
-    state: { kind: "draft", body: "A summary", not_sent: false, needs_placement: false },
+    state: { kind: "draft", body: "A summary", not_sent: false },
   });
 
   state.view = { ...state.view!, pending_review: null };
@@ -1407,7 +1407,7 @@ it("stops waiting to close the rail once the user closes it while Unsent text re
   await tick();
   state.noteSubmitUnsent({
     revision: 1,
-    state: { kind: "draft", body: "A summary", not_sent: false, needs_placement: false },
+    state: { kind: "draft", body: "A summary", not_sent: false },
   });
   state.view = { ...state.view!, pending_review: null };
   await tick();
@@ -1433,7 +1433,7 @@ it("keeps the rail open when the Pending review goes while a Files composer hold
           target: { kind: "file", path: "Lib/ast.py" },
           saved: {
             revision: 1,
-            state: { kind: "draft", body: "A file draft", not_sent: false, needs_placement: false },
+            state: { kind: "draft", body: "A file draft", not_sent: false },
           },
         },
       ],
@@ -1464,7 +1464,7 @@ it("keeps the rail open when the Pending review goes while a Files composer hold
 
   state.files.noteLineUnsent(
     { kind: "line", path: "Lib/ast.py", side: "RIGHT", line: 2, start: null, head: "abc" },
-    { revision: 1, state: { kind: "draft", body: "A new thread", not_sent: false, needs_placement: false } },
+    { revision: 1, state: { kind: "draft", body: "A new thread", not_sent: false } },
   );
   state.view = { ...state.view!, pending_review: null };
   await tick();

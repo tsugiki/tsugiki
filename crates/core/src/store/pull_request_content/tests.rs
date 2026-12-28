@@ -967,7 +967,6 @@ fn an_accepted_write_preserves_newer_text_and_a_later_last_seen() {
         Some(UnsentState::Draft {
             body: "newer".to_owned(),
             not_sent: false,
-            needs_placement: false,
         })
     );
     let activity = db.reader.work_facts(&cpython()).unwrap().activity;
@@ -2215,7 +2214,6 @@ fn a_submitted_save_older_than_the_held_facts_commits_nothing() {
         Some(UnsentState::Draft {
             body: "Summary".to_owned(),
             not_sent: false,
-            needs_placement: false,
         })
     );
     db.close();
@@ -3041,7 +3039,6 @@ fn a_draft_edit_keeps_a_newer_unsent_revision_and_an_opening_hidden_reason() {
         Some(UnsentState::Draft {
             body: "Newer edit".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }),
         "the accepted revision clears only its own text"
     );
@@ -3187,7 +3184,6 @@ fn a_comment_now_save_older_than_the_held_facts_commits_nothing() {
         Some(UnsentState::Draft {
             body: "A note".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }),
         "nothing commits, so the text stands"
     );

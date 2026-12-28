@@ -54,7 +54,6 @@ fn assert_summary_stays(session: &Session) {
         UnsentState::Draft {
             body: SUMMARY.to_owned(),
             not_sent: false,
-            needs_placement: false,
         },
         "the PR's Unsent summary stays"
     );

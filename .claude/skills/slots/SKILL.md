@@ -11,12 +11,14 @@ the same commit on the milestone branch, and the integrating session merges them
 replaces the wave skill (#1339).
 
 An **unattended run** is N=1, one ticket at a time, with nobody at the keyboard. It starts from a kickoff
-message that approves the run's tickets, and takes the defaults below instead of the user checks the steps
-name. A ticket the defaults park keeps its branch, PR and worktree, and the run moves to the next ticket
-in the `## Slots` table; the park and its reason go in the slot log. The run also leaves a ticket whose
-blocker in the run has not landed yet, and takes the next ready one instead. An unattended run does not
-merge the milestone branch to `main`, open a PR against `main`, force-push, or run `just smoke`. Those
-stay manual.
+message that approves the run's remaining tickets in the `## Slots` table, and takes the defaults below
+instead of the user checks the steps name. A ticket the defaults park keeps whatever step 2 had already
+made for it (its branch, PR and worktree, or nothing yet), and the run moves to the next ticket in the
+table; the park and its reason go in the slot log. A ticket whose blocker in the run has not landed yet
+waits in the table: the run revisits it once that blocker merges by re-running step 1 for it, parks it if
+the blocker parks, and loops until no ready ticket remains. An
+unattended run does not merge the milestone branch to `main`, open a PR against `main`, force-push, or run
+`just smoke`. Those stay manual.
 
 The milestone's description holds what belongs to that release: a `## Slots` table and a `## Slot log`. This
 skill holds the procedure. The session that runs the slots is the only one that edits the milestone's
@@ -42,14 +44,17 @@ Each step below names its user check first, then the unattended default that rep
 
 | Check | Unattended default |
 |---|---|
-| A ticket is blocked by a ticket outside the run | Park it and its dependents; take the next ready ticket from the Slots table. A ticket blocked by another ticket in the run starts after that ticket merges, as in step 1. |
+| A ticket is blocked by a ticket outside the run | Park it and its dependents; take the next ready ticket from the Slots table. A ticket blocked by another ticket in the run starts after that ticket merges. |
 | A merged blocker built part of the ticket | Fill in [builder.md](builder.md)'s "What a blocker built" and build the rest. A ticket its blockers finished parks, so the user can close it. |
 | A ticket duplicates machinery the code already has | Park it; the log names the machinery it repeats. |
-| A finding the builder declined, whose reason the session doesn't accept | Park the ticket. A third review round unattended runs only when a fix added a mechanism of its own, as in step 4. |
-| A shared-cause bug in behaviour other features share | The builder fixes only what the ticket adds, the way the code already works, and files a ticket for the cause in the milestone being built. |
-| A CI gate fails, then fails again after one fix round | Park the ticket with the gate's log linked in the slot log. |
+| A finding the builder declined, whose reason the session doesn't accept | Park the ticket. |
+| Round 2's fixes added a mechanism of its own, such as a new table, channel or type | Park the ticket for a third review round (step 4): a break in a new mechanism surfaces only there. |
+| The ticket can't be tested at the boundary its acceptance criteria name | Park it; the builder's layer-slice report (builder.md) names the boundary it could reach. |
+| A shared-cause bug in behaviour other features share | Park the ticket. The session files a ticket for the one rule in the milestone being built and logs its number with the park reason; the user picks the rule there. |
+| CI fails on the first push, then on the one fix push that follows | Park the ticket with the gate's log linked in the slot log. A push that only merges `origin/milestone/<version>` after another ticket lands does not count as the fix push. |
+| `just ticket-gates` fails twice on the same gate | The builder stops and reports the gate and its log; the session parks the ticket. |
 | A fix that needs a force push | Park the ticket; the force-push ban stands. |
-| A PR that changes what `just smoke` covers | Skip the smoke run; log it as deferred for the user. |
+| A PR that changes what `just smoke` covers | Park the PR unmerged; the user runs smoke, then merges. |
 
 ### 1. Check the tickets
 
@@ -112,7 +117,8 @@ reviewed to the branch's head, before any merge of the milestone branch, and ask
 fix brought in, or a finding a fix left half done. Name the findings already declined or kept in its prompt,
 so it doesn't raise them again. Run a third round only when a fix added a mechanism of its own, such as a new
 table, channel or type that other code goes through: in 0.3.2 a third round found a break only in such a
-mechanism, and cleanups elsewhere. An unattended run runs a third round only in that case too.
+mechanism, and cleanups elsewhere. An unattended run parks a ticket instead of running that third round;
+the user runs it, or judges the mechanism, on return.
 
 When a round's findings share one cause, or a fix brings one in, ask the builder to change the cause once
 and send no fix for each case: from 0.3.3 to 0.3.5, each such fix opened a new case. The causes so far,
@@ -135,7 +141,7 @@ Two kinds of finding would grow a fix past its ticket, so hold each back from th
 - Take a bug of the ticket's own whose cause lies in behaviour other features share to the user first, since
   they may want one rule for that behaviour, built in a ticket of its own. Then either the builder fixes only
   what the ticket adds, the way the code already works, and that ticket takes the cause, or the user widens
-  the ticket. Unattended, the first of those is the default (see the defaults table).
+  the ticket. Unattended, the ticket parks (see the defaults table).
 
 Then tell it to run its per-ticket gates, `just ticket-gates`. Let one agent run them at a time, since they
 run the full lint and type checks. `just ticket-gates` runs no Playwright, so the builder also runs the e2e
@@ -150,7 +156,8 @@ and its body from the file the builder keeps. Report the PR and, once it finishe
 and write the result into the log. If CI fails, send the failed gate's log to the agent; it fixes the gate
 and reruns only that gate, and you push again with `just ship`. A force push needs the user's say each time.
 An unattended run waits for the checks itself, acts on the result, and writes it into the log instead of
-reporting it; a gate that fails again after one fix round parks the ticket.
+reporting it. Its budget is one fix push after the first failure; if that push's CI also fails, the ticket
+parks (see the defaults table).
 
 A PR that changes the gates ships with `just ship --check`, as AGENTS.md says. Start no agent's
 `just ticket-gates` while it runs, since its `just check` runs the same suites.
@@ -159,12 +166,15 @@ The integrating session merges one ticket at a time into the milestone branch. T
 branch to `main` when the milestone is complete. Stop at the report. An unattended run merges a green ticket
 PR into `milestone/<version>` itself (`gh pr merge --squash`); the milestone branch to `main` merge and any
 PR against `main` stay manual. If the branch gained commits after the push CI greened on, `just ship` runs
-the gates for the milestone branch again before the merge; use it for that merge.
+the gates for the milestone branch again before the merge; use it for that merge. After each unattended
+merge, wait for that commit's milestone-branch push CI before making the next worktree: a red run parks the
+remaining tickets and stops the run, with the milestone branch left for the user.
 
 If a PR changes what `just smoke` covers (AGENTS.md names the files), ask the user before running it, and
 run it only while no agent is building. First check that no Tsugiki is running: the single-instance lock
-makes the run's Tsugiki exit at once with code 0, before any check. An unattended run skips the smoke run
-and logs it as deferred.
+makes the run's Tsugiki exit at once with code 0, before any check. An unattended run parks before the merge
+(see the defaults table): on return the user runs smoke on the parked PR and merges it, and the run log
+names its dependents, which wait for that merge the way they wait for an in-run blocker.
 
 ### 6. After each merge
 
@@ -200,7 +210,9 @@ The run's entry in `## Slot log` takes this form:
 Build and review: #a <build minutes> build, <review minutes> review. <For each ticket, its review rounds
 and how many findings each found; findings an agent declined.>
 
-CI: <which PRs passed on the first push; each failure and its cause.>
+CI: <which PRs passed on the first push; each failure and its cause. Per ticket, its fix pushes spent and
+its `just ticket-gates` failures per gate, updated as each retry happens, so a resumed session keeps the
+counts.>
 
 Merge conflicts, merged in the order #x, #y:
 
@@ -208,20 +220,24 @@ Merge conflicts, merged in the order #x, #y:
 
 Follow-ups: <tickets filed from the reviews, and their milestone.>
 
-Parked: <each ticket the defaults parked, its reason, and that its branch, PR and worktree are left for the
-user.>
+Parked: <each ticket the defaults parked and its reason. A park in step 1 created nothing; a later park
+leaves the branch, PR and worktree it had made for the user.>
 ```
 
 After the last merge:
 
 1. Check the milestone branch's push CI on the last merge commit: when tickets merge back to back, a later
-   PR's CI ran before the earlier one landed, so that run is the first over the combined tree.
+   PR's CI ran before the earlier one landed, so that run is the first over the combined tree. Unattended,
+   a red run parks the whole run: log it, start no further ticket, and leave the milestone branch for the
+   user.
 2. Fill in the follow-ups, and cut the parts of the form the run had nothing for.
-3. Fill in the row's `End` cell with the last merge's local time and date, as `12-27 20:05`, and update the
-   row's Tickets if a slot changed hands; move a ticket the run couldn't start to a later run's row.
-4. If the run taught something that holds for the next one, add it to this skill in a PR, as a rule with
+3. Fill in the row's `End` cell with the last merge's local time and date, as `12-27 20:05`.
+4. Update the row's Tickets if a slot changed hands. A later row takes a ticket the run could not start:
+   blocked from outside the run and its dependents, finished by its blockers, or waiting on an in-run
+   blocker that parked. A ticket parked after its build started keeps its row, with the park in the log.
+5. If the run taught something that holds for the next one, add it to this skill in a PR, as a rule with
    its reason in one clause. The story of how the run learned it stays in the slot log.
-5. Remove each merged ticket's worktree with `just worktree-remove <n>`, which deletes its builds and, once
+6. Remove each merged ticket's worktree with `just worktree-remove <n>`, which deletes its builds and, once
    its PR has merged, its local branch. A parked ticket's worktree stays.
 
 Done when the entry follows the form, with unused parts cut. Each merged ticket's worktree is then removed;

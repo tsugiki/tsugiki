@@ -2855,6 +2855,47 @@ fn the_edit_draft_recording_replays_as_an_accepted_edit() {
 }
 
 #[test]
+fn the_edit_posted_recording_replays_as_an_accepted_edit() {
+    use crate::facts::issue_content::CommentId;
+    use crate::github::issue_content::{UPDATED_ISSUE_COMMENT, UpdatedIssueCommentAnswer};
+
+    let comment = PostedId::new("IC_kwDOVfKsgM8AAAABsD93Wg");
+    let write = crate::github::Write::UpdateIssueComment {
+        comment: tsugiki_token::NodeId::new("IC_kwDOVfKsgM8AAAABsD93Wg".to_owned()),
+        body: "Fixture edited comment.".to_owned(),
+    };
+    let data = replay_review_write("edit-posted", &write, UPDATED_ISSUE_COMMENT);
+    let answer: UpdatedIssueCommentAnswer = serde_json::from_value(data).unwrap();
+    let accepted = answer
+        .accepted((&comment, "Fixture edited comment."))
+        .unwrap();
+    assert_eq!(accepted.body, "Fixture edited comment.");
+    assert_eq!(accepted.node, Some(comment));
+    assert_eq!(accepted.id, Some(CommentId::new(7_251_916_634)));
+}
+
+#[test]
+fn the_edit_submitted_recording_replays_as_an_accepted_edit() {
+    let posted = PostedId::new("PRRC_kwDOVfKsgM8AAAABKIiJuA");
+    let write = crate::github::Write::UpdatePullRequestReviewComment {
+        comment: tsugiki_token::NodeId::new("PRRC_kwDOVfKsgM8AAAABKIiJuA".to_owned()),
+        body: "Fixture edited submitted comment.".to_owned(),
+    };
+    let data = replay_review_write("edit-submitted", &write, UPDATED_REVIEW_COMMENT);
+    let answer: UpdatedReviewCommentAnswer = serde_json::from_value(data).unwrap();
+    let accepted = answer
+        .accepted_submitted((&posted, "Fixture edited submitted comment."))
+        .unwrap();
+    let AcceptedReviewWrite::SubmittedEdit { comment } = accepted else {
+        panic!("the recording is a submitted edit");
+    };
+    assert_eq!(comment.body, "Fixture edited submitted comment.");
+    assert_eq!(comment.posted, Some(posted));
+    assert_eq!(comment.id, Some(ThreadCommentId::new(4_975_004_088)));
+    assert_eq!(comment.submission, Submission::Submitted);
+}
+
+#[test]
 fn the_edit_item_recording_replays_as_an_accepted_edit() {
     use crate::github::issue_content::{UPDATED_PULL_REQUEST, UpdatedPullRequestAnswer};
 

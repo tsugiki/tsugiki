@@ -1,0 +1,30 @@
+{
+  "body": {
+    "data": {
+      "updatePullRequestReviewComment": {
+        "pullRequestReviewComment": {
+          "author": {
+            "login": "octocat"
+          },
+          "body": "Fixture edited submitted comment.",
+          "bodyHTML": "<p dir=\"auto\">Fixture edited submitted comment.</p>",
+          "bodyText": "Fixture edited submitted comment.",
+          "createdAt": "2026-12-18T08:39:08Z",
+          "diffHunk": "@@ -0,0 +1,2 @@\n+This file gives the GitHub write fixture a known diff.\n+Tsugiki maintainers use the open pull request to record responses for replay tests.",
+          "fullDatabaseId": "4975004088",
+          "id": "PRRC_kwDOVfKsgM8AAAABKIiJuA",
+          "isMinimized": false,
+          "minimizedReason": null,
+          "pullRequestReview": {
+            "id": "PRR_kwDOVfKsgM8AAAABfegkkw",
+            "state": "COMMENTED"
+          },
+          "state": "SUBMITTED"
+        }
+      }
+    }
+  },
+  "query": "mutation UpdatePullRequestReviewComment($input: UpdatePullRequestReviewCommentInput!) { updatePullRequestReviewComment(input: $input) { pullRequestReviewComment { ...WrittenReviewComment } } } fragment WrittenReviewComment on PullRequestReviewComment { id body fullDatabaseId state pullRequestReview { id state } author { login } createdAt bodyHTML bodyText isMinimized minimizedReason diffHunk }",
+  "reset": 1798473598,
+  "status": 200
+}

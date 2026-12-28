@@ -1461,6 +1461,204 @@ fn the_edit_draft_recorder_reports_a_missing_draft_and_a_refused_write() {
     assert_eq!(result.unwrap_err().kind, ErrorKind::WriteRefused);
 }
 
+/// GitHub's answer to `Viewer` for `octocat`, the stand-in the fixture seeds name.
+fn viewer_answer() -> Result<Reply, Unreachable> {
+    answer(json!({ "viewer": { "login": "octocat" } }), RATE_LIMIT)
+}
+
+/// The fixture PR as a read answers it with the viewer's own Conversation comment (#1327).
+fn fixture_pr_posted() -> Value {
+    pr_content(&json!({
+        "comments": {
+            "totalCount": 1,
+            "nodes": [{
+                "id": "IC_fixture",
+                "fullDatabaseId": "11",
+                "body": "Conversation write fixture.",
+                "author": { "login": "octocat" },
+                "createdAt": "2026-11-01T09:00:00Z",
+                "bodyHTML": "<p>Conversation write fixture.</p>",
+                "isMinimized": false,
+                "minimizedReason": null,
+            }],
+        },
+    }))
+}
+
+/// The fixture PR as a read answers it with the viewer's own submitted review comment (#1327).
+fn fixture_pr_submitted() -> Value {
+    pr_content(&json!({
+        "reviews": {
+            "totalCount": 1,
+            "nodes": [{
+                "id": "R_submitted",
+                "author": { "login": "octocat" },
+                "state": "COMMENTED",
+                "submittedAt": "2026-11-01T09:00:00Z",
+                "bodyHTML": "<p>Notes</p>",
+                "isMinimized": false,
+                "minimizedReason": null,
+                "commit": { "oid": "0123abcdef" },
+            }],
+        },
+        "reviewThreads": { "nodes": [{
+            "id": "PRRT_fixture",
+            "path": "test-fixture.txt",
+            "line": 1,
+            "originalLine": 1,
+            "diffSide": "RIGHT",
+            "subjectType": "LINE",
+            "isResolved": false,
+            "viewerCanResolve": true,
+            "viewerCanUnresolve": false,
+            "isOutdated": false,
+            "comments": {
+                "totalCount": 1,
+                "nodes": [{
+                    "id": "PRRC_fixture",
+                    "body": "Submitted note",
+                    "fullDatabaseId": "91",
+                    "state": "SUBMITTED",
+                    "pullRequestReview": { "id": "R_submitted", "state": "COMMENTED" },
+                    "author": { "login": "octocat" },
+                    "createdAt": "2026-11-01T09:00:00Z",
+                    "bodyHTML": "<p>Submitted note</p>",
+                    "bodyText": "Submitted note",
+                    "isMinimized": false,
+                    "minimizedReason": null,
+                    "diffHunk": "@@ -0,0 +1 @@\n+Hello",
+                }],
+            },
+        }] },
+    }))
+}
+
+/// GitHub's answer to `updateIssueComment` for the fixture comment with `body`.
+fn updated_issue_answer(body: &str) -> Result<Reply, Unreachable> {
+    answer(
+        json!({ "updateIssueComment": { "issueComment": {
+            "id": "IC_fixture",
+            "fullDatabaseId": "11",
+            "body": body,
+            "author": { "login": "octocat" },
+            "createdAt": "2026-11-01T09:00:00Z",
+            "bodyHTML": format!("<p>{body}</p>"),
+            "isMinimized": false,
+            "minimizedReason": null,
+        } } }),
+        RATE_LIMIT,
+    )
+}
+
+/// GitHub's answer to `updatePullRequestReviewComment` for the fixture submitted comment with `body`.
+fn updated_submitted_answer(body: &str) -> Result<Reply, Unreachable> {
+    let mut comment = written_comment("91", "R_submitted", "COMMENTED", body);
+    comment["id"] = json!("PRRC_fixture");
+    comment["body"] = json!(body);
+    answer(
+        json!({ "updatePullRequestReviewComment": { "pullRequestReviewComment": comment } }),
+        RATE_LIMIT,
+    )
+}
+
+#[test]
+fn the_recording_path_edits_a_fixture_posted_comment() {
+    let folder = crate::testing::temp_path("record-fixture-edit-posted");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (transport, asked) = Scripted::new(vec![
+        pull_request_answer(fixture_pr_posted(), RATE_LIMIT),
+        viewer_answer(),
+        updated_issue_answer("Fixture edited comment."),
+    ]);
+
+    record_fixture_edit_posted(&github(transport), &folder.join("store.db")).unwrap();
+
+    let (read, variables) = asked.recv().unwrap();
+    assert_eq!(read, "FetchPullRequestContent");
+    assert_eq!(variables["number"], 1173);
+    let (read, _) = asked.recv().unwrap();
+    assert_eq!(read, "Viewer");
+    let (write, variables) = asked.recv().unwrap();
+    assert_eq!(write, "UpdateIssueComment");
+    assert_eq!(
+        variables,
+        json!({ "input": {
+            "id": "IC_fixture",
+            "body": "Fixture edited comment.",
+        } })
+    );
+}
+
+#[test]
+fn the_edit_posted_recorder_reports_a_missing_comment_and_a_refused_write() {
+    let folder = crate::testing::temp_path("record-fixture-edit-posted-problems");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (missing, _) = Scripted::new(vec![
+        pull_request_answer(pr_content(&json!({})), RATE_LIMIT),
+        viewer_answer(),
+    ]);
+    let problem =
+        record_fixture_edit_posted(&github(missing), &folder.join("no-comment.db")).unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::NotFound);
+
+    let (refused, _) = Scripted::new(vec![
+        pull_request_answer(fixture_pr_posted(), RATE_LIMIT),
+        viewer_answer(),
+        replied(403, "Forbidden"),
+    ]);
+    let result = record_fixture_edit_posted(&github(refused), &folder.join("refused.db"));
+    assert_eq!(result.unwrap_err().kind, ErrorKind::WriteRefused);
+}
+
+#[test]
+fn the_recording_path_edits_a_fixture_submitted_comment() {
+    let folder = crate::testing::temp_path("record-fixture-edit-submitted");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (transport, asked) = Scripted::new(vec![
+        pull_request_answer(fixture_pr_submitted(), RATE_LIMIT),
+        viewer_answer(),
+        updated_submitted_answer("Fixture edited submitted comment."),
+    ]);
+
+    record_fixture_edit_submitted(&github(transport), &folder.join("store.db")).unwrap();
+
+    let (read, variables) = asked.recv().unwrap();
+    assert_eq!(read, "FetchPullRequestContent");
+    assert_eq!(variables["number"], 1173);
+    let (read, _) = asked.recv().unwrap();
+    assert_eq!(read, "Viewer");
+    let (write, variables) = asked.recv().unwrap();
+    assert_eq!(write, "UpdatePullRequestReviewComment");
+    assert_eq!(
+        variables,
+        json!({ "input": {
+            "pullRequestReviewCommentId": "PRRC_fixture",
+            "body": "Fixture edited submitted comment.",
+        } })
+    );
+}
+
+#[test]
+fn the_edit_submitted_recorder_reports_a_missing_comment_and_a_refused_write() {
+    let folder = crate::testing::temp_path("record-fixture-edit-submitted-problems");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (missing, _) = Scripted::new(vec![
+        pull_request_answer(pr_content(&json!({})), RATE_LIMIT),
+        viewer_answer(),
+    ]);
+    let problem =
+        record_fixture_edit_submitted(&github(missing), &folder.join("no-comment.db")).unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::NotFound);
+
+    let (refused, _) = Scripted::new(vec![
+        pull_request_answer(fixture_pr_submitted(), RATE_LIMIT),
+        viewer_answer(),
+        replied(403, "Forbidden"),
+    ]);
+    let result = record_fixture_edit_submitted(&github(refused), &folder.join("refused.db"));
+    assert_eq!(result.unwrap_err().kind, ErrorKind::WriteRefused);
+}
+
 const FIXTURE_NODE: &str = "PR_kwDOVfKsgM8AAAABSrOHKQ";
 
 /// GitHub's answer to `updatePullRequest` for the fixture PR with `title` and `body`.

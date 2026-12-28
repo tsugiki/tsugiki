@@ -10,7 +10,7 @@ use tsugiki_token::{
 
 use super::*;
 use crate::error::{Error, ErrorKind};
-use crate::github::issue_content::ADDED_COMMENT;
+use crate::github::issue_content::{ADDED_COMMENT, UPDATED_ISSUE_COMMENT};
 use crate::github::pull_request_content::{
     ADDED_REVIEW_REPLY, ADDED_REVIEW_THREAD, COMMENTED_REVIEW_PAYLOAD, DELETED_REVIEW, FILE_VIEWED,
     STARTED_REVIEW, THREAD_STATE, UPDATED_REVIEW_COMMENT, commented_review_fragments,
@@ -220,6 +220,13 @@ fn each_recorded_request_passes_the_token_crates_check_for_its_operation() {
                 body: Some(body.clone()),
             },
             crate::github::issue_content::UPDATED_PULL_REQUEST,
+        ),
+        (
+            Write::UpdateIssueComment {
+                comment: TokenNodeId::new("IC_1".to_owned()),
+                body: body.clone(),
+            },
+            UPDATED_ISSUE_COMMENT,
         ),
     ]
     .map(|(write, selection)| {

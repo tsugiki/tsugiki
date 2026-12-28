@@ -4763,6 +4763,113 @@ describe("the new review thread composer", () => {
     await vi.waitFor(() => expect(composer()).toBeNull());
   });
 
+  it("places the stranded text whose composer is open, not the first stranded one, on a line click", async () => {
+    const move = vi.mocked(moveUnsentText);
+    const number = nextNumber();
+    const first = {
+      kind: "line",
+      path: "news.txt",
+      side: "RIGHT",
+      line: 3,
+      start: null,
+      head: "def5678",
+    } as const;
+    const second = {
+      kind: "line",
+      path: "news.txt",
+      side: "RIGHT",
+      line: 4,
+      start: null,
+      head: "def5678",
+    } as const;
+    const savedFirst: SavedUnsent = {
+      revision: 1,
+      state: { kind: "stranded", body: "First words", not_sent: false },
+    };
+    const savedSecond: SavedUnsent = {
+      revision: 1,
+      state: { kind: "stranded", body: "Second words", not_sent: false },
+    };
+    const files = await tab(number).shown(
+      ready(rows.length, {
+        unsent: [
+          { target: first, saved: savedFirst },
+          { target: second, saved: savedSecond },
+        ],
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(files.stranded).toHaveLength(2);
+      expect(lines()[4]).toBe("2+new line");
+      expect(
+        screen.getAllByRole<HTMLTextAreaElement>("textbox", { name: "Comment" }).map((one) => one.value),
+      ).toContain("Second words");
+    });
+    // The user edits the second stranded composer, then clicks a line: that text moves, not the first.
+    const secondBox = screen
+      .getAllByRole<HTMLTextAreaElement>("textbox", { name: "Comment" })
+      .find((one) => one.value === "Second words")!;
+    await fireEvent.input(secondBox, { target: { value: "Second, edited" } });
+    await tick();
+    expect(
+      files.stranded.find((entry) => entry.target.kind === "line" && entry.target.line === 4)?.saved.revision,
+    ).toBe(2);
+
+    await fireEvent.click(commentButton("2+new line")!);
+    await vi.waitFor(() => expect(move).toHaveBeenCalledTimes(1));
+    expect(move).toHaveBeenCalledWith(keyFor(number, second), keyFor(number, addedTarget), 2);
+    await vi.waitFor(() => expect(files.composer?.target).toEqual(addedTarget));
+    expect(
+      screen.getAllByRole<HTMLTextAreaElement>("textbox", { name: "Comment" }).map((one) => one.value),
+    ).toContain("Second, edited");
+    expect(files.stranded).toHaveLength(1);
+    expect(files.stranded[0]?.target).toEqual(first);
+  });
+
+  it("places nothing on a line click until one of two stranded composers is edited", async () => {
+    const move = vi.mocked(moveUnsentText);
+    const number = nextNumber();
+    const first = {
+      kind: "line",
+      path: "news.txt",
+      side: "RIGHT",
+      line: 3,
+      start: null,
+      head: "def5678",
+    } as const;
+    const second = {
+      kind: "line",
+      path: "news.txt",
+      side: "RIGHT",
+      line: 4,
+      start: null,
+      head: "def5678",
+    } as const;
+    const saved = (body: string): SavedUnsent => ({
+      revision: 1,
+      state: { kind: "stranded", body, not_sent: false },
+    });
+    const files = await tab(number).shown(
+      ready(rows.length, {
+        unsent: [
+          { target: first, saved: saved("First words") },
+          { target: second, saved: saved("Second words") },
+        ],
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(files.stranded).toHaveLength(2);
+      expect(lines()[4]).toBe("2+new line");
+    });
+
+    // Neither composer is being edited, so a click opens a fresh composer and moves nothing.
+    await fireEvent.click(commentButton("2+new line")!);
+    await tick();
+    expect(move).not.toHaveBeenCalled();
+    expect(files.composer?.target).toEqual(addedTarget);
+    expect(files.stranded).toHaveLength(2);
+  });
+
   it("strands the text at its old lines after a changed-lines refusal, and places it on a clicked line", async () => {
     const post = vi.mocked(postReviewThread);
     const move = vi.mocked(moveUnsentText);

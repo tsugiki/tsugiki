@@ -1065,7 +1065,7 @@ fn send_new_thread(
         context
             .refreshes
             .fetching
-            .check_review_thread_head(item, &target)?;
+            .check_review_thread_head(item, &anchor, revision, &target)?;
         let sending = PendingCommentCheck {
             key: key.clone(),
             revision,
@@ -1325,7 +1325,7 @@ fn send_comment_now_thread(
         context
             .refreshes
             .fetching
-            .check_review_thread_head(item, &target)?;
+            .check_review_thread_head(item, &anchor, revision, &target)?;
         let sending = PendingCommentCheck {
             key: key.clone(),
             revision,

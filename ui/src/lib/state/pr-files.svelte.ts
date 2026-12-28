@@ -550,6 +550,10 @@ export class PrFilesState {
   /** The flush each open stranded composer's registered, by its target's key, so a click on a line
    * number can save that composer's latest edit before the Store moves its text (#420). */
   #flushStranded = new SvelteMap<string, () => Promise<void>>();
+  /** The stranded composer with the newest edit, by its target's key and that edit's revision
+   * (#1331). All stranded composers stay mounted above their files, so a line click needs this to
+   * pick one. */
+  #editingStranded = $state<{ key: string; revision: number }>();
 
   /** Registers `flush` as `target`'s stranded composer's way to save its latest edit, and returns its
    * unregister (#420). */
@@ -558,7 +562,16 @@ export class PrFilesState {
     this.#flushStranded.set(key, flush);
     return () => {
       if (this.#flushStranded.get(key) === flush) this.#flushStranded.delete(key);
+      if (this.#editingStranded?.key === key) this.#editingStranded = undefined;
     };
+  }
+
+  /** Notes `target`'s stranded composer took an edit at `revision` (#1331), so a line click places
+   * that composer's text. The claim moves with the newest revision. */
+  noteStrandedEdit(target: NewThreadTarget, revision: number) {
+    const key = newThreadKey(target);
+    if (this.#editingStranded !== undefined && revision <= this.#editingStranded.revision) return;
+    this.#editingStranded = { key, revision };
   }
 
   /** Whether a placement of stranded text is already in flight (#420). */
@@ -1189,6 +1202,25 @@ export class PrFilesState {
     this.composer = { row, target };
   }
 
+  /** The stranded entry a line click places (#1331): the composer from `#editingStranded` when the
+   * user edited one, otherwise the single waiting entry. With several waiting and no edit yet, the
+   * click places nothing; the user edits one first. Registered flushes can't pick one, because all
+   * stranded composers stay mounted. */
+  #toPlace(target: NewThreadTarget) {
+    const entries = this.stranded;
+    const editingKey = this.#editingStranded?.key;
+    const editing =
+      editingKey === undefined
+        ? undefined
+        : entries.find((entry) => newThreadKey(entry.target) === editingKey);
+    if (editing !== undefined) {
+      return sameTarget(editing.target, target) ? undefined : editing;
+    }
+    return entries.length === 1 && entries[0] !== undefined && !sameTarget(entries[0].target, target)
+      ? entries[0]
+      : undefined;
+  }
+
   /** Opens the composer under row `row`, unless it is already open there. `picked` is the half a
    * side-by-side number was clicked in, which says the target's side. With `shift`, it extends a range
    * from the last commentable line clicked, or starts a single-line anchor where they are not in one hunk
@@ -1197,10 +1229,11 @@ export class PrFilesState {
     const target = this.lineTarget(row, picked);
     if (target === undefined) return;
     // A plain click on a commentable line places stranded text there, on that single line (#420); a
-    // range gesture (Shift, drag) opens a fresh composer as usual.
+    // range gesture (Shift, drag) opens a fresh composer as usual. It places the stranded text whose
+    // composer the user is using, or the only waiting one (#1331).
     if (!shift) {
-      const entry = this.stranded[0];
-      if (entry !== undefined && !sameTarget(entry.target, target)) {
+      const entry = this.#toPlace(target);
+      if (entry !== undefined) {
         void this.placeStranded(entry, target, row);
         return;
       }
@@ -1233,10 +1266,11 @@ export class PrFilesState {
     const start = this.lineTarget(from, fromPicked);
     if (start === undefined) return;
     // While stranded text waits, a drag's press on a line number places it on that single line (#420),
-    // as a click does. A drag to other lines still opens a range composer.
+    // as a click does, placing the same stranded text a click would (#1331). A drag to other lines
+    // still opens a range composer.
     if (from !== to) {
-      const entry = this.stranded[0];
-      if (entry !== undefined && !sameTarget(entry.target, start)) {
+      const entry = this.#toPlace(start);
+      if (entry !== undefined) {
         void this.placeStranded(entry, start, from);
         return;
       }

@@ -100,7 +100,11 @@
     else if (target.kind === "submitted_edit") {
       diff.noteSubmittedUnsent(target.comment, state);
       diff.noteSubmittedEditUnsent?.(target.comment, state);
-    } else diff.noteLineUnsent(target, state);
+    } else {
+      diff.noteLineUnsent(target, state);
+      // This composer took an edit, so a line click places its stranded text (#1331).
+      if (needsPlacement(state)) diff.noteStrandedEdit(target, state.revision);
+    }
   };
   const draft = new UnsentDraft(id, key, untrack(saved), keep, original);
   const view = $derived(composerView(draft, repositoryState, diff.repository));

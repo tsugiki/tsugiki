@@ -4076,6 +4076,50 @@ fn a_selection_outside_the_new_diff_refuses_without_writing() {
 }
 
 #[test]
+fn a_head_moved_at_send_time_strands_the_text_without_writing_to_github() {
+    // The diff showed `old_head` and the thread was prepared for it; the Store's latest head moved to
+    // a push past that again before `before_send` ran (#1331), so the send-time check refuses as
+    // changed and the text strands at its old anchor, and nothing reaches GitHub.
+    let pr = LocalPr::build("moved-at-send", BASE_FILE, OLD_FILE, SHIFTED_FILE);
+    seed_local_pr(&pr.folders, &pr.old_head, "main");
+    let (_, _, _sent_at) = mark_for_write_tests(&pr.folders);
+    let target = line_target(&pr.old_head, Side::Right, 7, None);
+    draft_new_thread(&pr.folders, &target, "Looks good", 1);
+    let mirrors = pr.start_mirrors();
+    let (session, changes, asked) =
+        local_session(pr.folders.clone(), mirrors.requests(), vec![signed_in()]);
+    let item = Item {
+        repository: gcmon(),
+        number: 8,
+    };
+    let revision = UnsentRevision::new(1);
+    // The Store's head moves past the prepared target, as a push landing between prepare and send.
+    seed_local_pr(&pr.folders, &pr.new_head, "main");
+    let problem = session
+        .fetching()
+        .check_review_thread_head(&item, &target, revision, &target)
+        .unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::Conflict);
+    assert_eq!(problem.message, "These lines changed in the newer push.");
+    assert!(changes.try_recv().is_err());
+    let (operation, _) = asked.recv_timeout(WAIT).unwrap();
+    assert_eq!(operation, "Viewer");
+    assert!(asked.try_recv().is_err());
+    assert_eq!(
+        saved_text(&session, &new_thread_place(&target))
+            .unwrap()
+            .state,
+        UnsentState::Stranded {
+            body: "Looks good".to_owned(),
+            not_sent: false,
+        }
+    );
+    session.stop(PLENTY);
+    mirrors.stop_cleanly(PLENTY);
+}
+
+#[test]
 fn an_unavailable_mirror_refuses_and_keeps_the_text() {
     let pr = LocalPr::build("unavailable", BASE_FILE, OLD_FILE, SHIFTED_FILE);
     seed_local_pr(&pr.folders, &pr.new_head, "main");

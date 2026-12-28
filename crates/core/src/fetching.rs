@@ -1021,13 +1021,35 @@ impl Fetching {
     }
 
     /// Refuses a new review thread whose selected head moved in the Store since `Fetching` prepared it
-    /// (#401).
+    /// (#401). A head that moved is a changed refusal (#1331), and the caller strands the Unsent text
+    /// at its old anchor (#420) before this answers, as `send_review_thread` strands a mapped refusal.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the item, its anchor and mapped target, and the Unsent revision a moved head strands"
+    )]
     pub(crate) fn check_review_thread_head(
         &self,
         item: &Item,
+        anchor: &NewThreadTarget,
+        revision: UnsentRevision,
         target: &NewThreadTarget,
     ) -> Result<(), Error> {
-        review_lines::check_head(self.review_lines.as_ref(), item, target)
+        match review_lines::check_head(self.review_lines.as_ref(), item, target) {
+            Ok(()) => Ok(()),
+            Err(refusal) => {
+                if refusal.strands() {
+                    self.mark_stranded(
+                        &UnsentKey::new_thread(
+                            item.repository.clone(),
+                            item.number,
+                            anchor.clone(),
+                        ),
+                        revision,
+                    );
+                }
+                Err(refusal.error())
+            }
+        }
     }
 
     /// The line check to save on a new review thread after GitHub accepted it (#401).

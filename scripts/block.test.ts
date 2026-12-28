@@ -1,6 +1,11 @@
+import { spawnSync } from "node:child_process";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { attempt, run } from "./run.ts";
+
+vi.mock("node:child_process", () => ({
+  spawnSync: vi.fn(),
+}));
 
 vi.mock("./run.ts", () => ({
   attempt: vi.fn(),
@@ -16,7 +21,11 @@ beforeEach(() => {
   vi.resetModules();
   vi.mocked(attempt).mockReset();
   vi.mocked(run).mockReset();
+  vi.mocked(spawnSync).mockReset();
   vi.spyOn(console, "log").mockImplementation(() => undefined);
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  // The pause between reads is real time; the tests count it instead of waiting.
+  vi.spyOn(Atomics, "wait").mockReturnValue("timed-out");
 });
 
 afterEach(() => {
@@ -30,33 +39,41 @@ async function block(...args: string[]): Promise<void> {
   await import("./block.ts");
 }
 
+interface Blocker {
+  number: number;
+  id: number;
+}
+
 interface Answers {
   /** The issue reads by number; a number left out is one GitHub doesn't have. */
   issues: Record<number, unknown>;
-  /** The blockers of the ticket, one entry per read the script makes, in the order it makes them. */
-  pages: { number: number; id: number }[][];
-  /** Whether the POST succeeds; a failed POST reads as `undefined`, as `attempt` returns it. */
-  post?: boolean;
+  /**
+   * The blocker reads the script makes, in order. Each read is the pages GitHub gives for it, as `--slurp`
+   * joins them. A read past these sees one empty page.
+   */
+  reads?: Blocker[][][];
+  /** The POST's exit status and stderr; zero is a success. */
+  post?: { status: number; stderr?: string };
 }
 
-/** Answers `gh` the way GitHub does for `block`: issue reads by number, the blocker pages, and the POST. */
-function github({ issues, pages, post = true }: Answers): void {
+/** Answers `gh` the way GitHub does for `block`: the issue reads, the blocker reads and the POST. */
+function github({ issues, reads = [], post = { status: 0 } }: Answers): void {
+  let read = 0;
+  vi.mocked(run).mockImplementation(() => JSON.stringify(reads[read++] ?? [[]]));
   vi.mocked(attempt).mockImplementation((_command, ...args) => {
-    if (args.includes("POST")) {
-      return post ? "{}" : undefined;
-    }
     const number = Number(/issues\/(\d+)$/.exec(args[1] ?? "")?.[1]);
     const answer = issues[number];
     return answer === undefined ? undefined : JSON.stringify(answer);
   });
-  for (const blockers of pages) {
-    // `--slurp` gives one array of pages, here a single page.
-    vi.mocked(run).mockReturnValueOnce(JSON.stringify([blockers]));
-  }
+  vi.mocked(spawnSync).mockReturnValue({
+    status: post.status,
+    stderr: post.stderr ?? "",
+  } as unknown as ReturnType<typeof spawnSync>);
 }
 
 const ticket = { number: 1340, id: 11 };
 const blocker = { number: 1339, id: 7316267906 };
+const postEndpoint = "repos/{owner}/{repo}/issues/1340/dependencies/blocked_by";
 
 test.each([
   [],
@@ -77,35 +94,39 @@ test("refuses a ticket named as its own blocker before calling GitHub", async ()
 });
 
 test("refuses a blocker number GitHub has no issue for", async () => {
-  github({ issues: { 1340: ticket }, pages: [] });
+  github({ issues: { 1340: ticket } });
 
   await expect(block("1340", "999")).rejects.toThrow("No issue #999 in this repository");
   expect(run).not.toHaveBeenCalled();
 });
 
 test("refuses a ticket number GitHub has no issue for", async () => {
-  github({ issues: { 1339: blocker }, pages: [] });
+  github({ issues: { 1339: blocker } });
 
   await expect(block("1340", "1339")).rejects.toThrow("No issue #1340 in this repository");
   expect(run).not.toHaveBeenCalled();
 });
 
 test("refuses a pull request in place of the blocker", async () => {
-  github({ issues: { 1340: ticket, 1341: { number: 1341, id: 9, pull_request: {} } }, pages: [] });
+  github({ issues: { 1340: ticket, 1341: { number: 1341, id: 9, pull_request: {} } } });
 
   await expect(block("1340", "1341")).rejects.toThrow("#1341 is a pull request, not an issue.");
   expect(run).not.toHaveBeenCalled();
 });
 
 test("refuses a pull request in place of the ticket", async () => {
-  github({ issues: { 1340: { number: 1340, id: 11, pull_request: {} }, 1339: blocker }, pages: [] });
+  github({ issues: { 1340: { number: 1340, id: 11, pull_request: {} }, 1339: blocker } });
 
   await expect(block("1340", "1339")).rejects.toThrow("#1340 is a pull request, not an issue.");
   expect(run).not.toHaveBeenCalled();
 });
 
-test("reads the blockers of the ticket from its blocked_by endpoint, every page", async () => {
-  github({ issues: { 1340: ticket, 1339: blocker }, pages: [[{ number: 1300, id: 1 }]] });
+test("reads the blockers from the blocked_by endpoint and searches every page of them", async () => {
+  github({
+    issues: { 1340: ticket, 1339: blocker },
+    // The blocker is on the second page only, so a script that read just the first would add the edge again.
+    reads: [[[{ number: 1300, id: 1 }], [blocker]]],
+  });
 
   await block("1340", "1339");
 
@@ -117,81 +138,87 @@ test("reads the blockers of the ticket from its blocked_by endpoint, every page"
     "--slurp",
     "repos/{owner}/{repo}/issues/1340/dependencies/blocked_by",
   );
+  expect(spawnSync).not.toHaveBeenCalled();
+  expect(console.log).toHaveBeenCalledWith("#1340 is already blocked by #1339");
 });
 
-test("adds the edge when the blocker is missing, and says so", async () => {
-  github({ issues: { 1340: ticket, 1339: blocker }, pages: [[{ number: 1300, id: 1 }]] });
-
-  await block("1340", "1339");
-
-  expect(attempt).toHaveBeenLastCalledWith(
-    "gh",
-    "api",
-    "-X",
-    "POST",
-    "repos/{owner}/{repo}/issues/1340/dependencies/blocked_by",
-    "-F",
-    "issue_id=7316267906",
-  );
-  expect(console.log).toHaveBeenCalledWith("#1340 blocked by #1339");
-});
-
-test("reports an edge that is there already, without adding it again", async () => {
+test("adds the edge when the blocker is missing, and reports it once GitHub shows it", async () => {
   github({
     issues: { 1340: ticket, 1339: blocker },
-    pages: [
-      [
-        { number: 1300, id: 1 },
-        { number: 1339, id: 7316267906 },
-      ],
-    ],
+    reads: [[[{ number: 1300, id: 1 }]], [[{ number: 1300, id: 1 }, blocker]]],
   });
 
   await block("1340", "1339");
 
-  expect(run).toHaveBeenCalledTimes(1);
-  expect(vi.mocked(attempt).mock.calls.some((args) => args.includes("POST"))).toBe(false);
-  expect(console.log).toHaveBeenCalledWith("#1340 is already blocked by #1339");
+  expect(spawnSync).toHaveBeenCalledWith(
+    "gh",
+    ["api", "-X", "POST", postEndpoint, "-F", "issue_id=7316267906"],
+    { encoding: "utf8" },
+  );
+  expect(console.log).toHaveBeenCalledWith("#1340 blocked by #1339");
+});
+
+test("waits and reads again when GitHub shows the new edge only on a later read", async () => {
+  github({
+    issues: { 1340: ticket, 1339: blocker },
+    reads: [[[]], [[]], [[blocker]]],
+  });
+
+  await block("1340", "1339");
+
+  // The read before the POST, then one that misses, then the one that shows it: one pause between reads.
+  expect(Atomics.wait).toHaveBeenCalledTimes(1);
+  expect(console.log).toHaveBeenCalledWith("#1340 blocked by #1339");
+});
+
+test("stops when the POST succeeds but GitHub never shows the edge", async () => {
+  github({ issues: { 1340: ticket, 1339: blocker } });
+
+  await expect(block("1340", "1339")).rejects.toThrow(
+    "GitHub doesn't show #1339 blocking #1340 after adding it",
+  );
+  expect(Atomics.wait).toHaveBeenCalledTimes(2);
+  expect(console.log).not.toHaveBeenCalled();
 });
 
 test("adds the edge when a blocker elsewhere shares the number but not the id", async () => {
   // Issue 1339 of another repository is blocking #1340, under its own database id.
-  github({ issues: { 1340: ticket, 1339: blocker }, pages: [[{ number: 1339, id: 5 }]] });
+  github({
+    issues: { 1340: ticket, 1339: blocker },
+    reads: [[[{ number: 1339, id: 5 }]], [[blocker]]],
+  });
 
   await block("1340", "1339");
 
-  expect(attempt).toHaveBeenLastCalledWith(
+  expect(spawnSync).toHaveBeenCalledWith(
     "gh",
-    "api",
-    "-X",
-    "POST",
-    "repos/{owner}/{repo}/issues/1340/dependencies/blocked_by",
-    "-F",
-    "issue_id=7316267906",
+    ["api", "-X", "POST", postEndpoint, "-F", "issue_id=7316267906"],
+    { encoding: "utf8" },
   );
   expect(console.log).toHaveBeenCalledWith("#1340 blocked by #1339");
 });
 
-test("reports the edge when a concurrent block made it after the first read", async () => {
+test("reports the edge when a concurrent block made it after a failed POST", async () => {
   github({
     issues: { 1340: ticket, 1339: blocker },
-    pages: [[{ number: 1300, id: 1 }], [{ number: 1339, id: 7316267906 }]],
-    post: false,
+    reads: [[[]], [[blocker]]],
+    post: { status: 1, stderr: "HTTP 422: already exists" },
   });
 
   await block("1340", "1339");
 
   expect(console.log).toHaveBeenCalledWith("#1340 is already blocked by #1339");
+  expect(console.error).not.toHaveBeenCalled();
 });
 
-test("stops when the POST fails and the edge is still missing", async () => {
+test("prints gh's own reason and stops when the POST fails and no edge shows", async () => {
   github({
     issues: { 1340: ticket, 1339: blocker },
-    pages: [[{ number: 1300, id: 1 }], [{ number: 1300, id: 1 }]],
-    post: false,
+    post: { status: 1, stderr: "HTTP 403: Resource not accessible by integration" },
   });
 
   await expect(block("1340", "1339")).rejects.toThrow(
     "Could not make #1339 block #1340, and GitHub shows no such edge.",
   );
+  expect(console.error).toHaveBeenCalledWith("HTTP 403: Resource not accessible by integration");
 });

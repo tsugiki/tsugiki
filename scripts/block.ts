@@ -1,7 +1,9 @@
 // `just block <ticket> <blocker>` makes <blocker> block <ticket> in GitHub's native issue dependencies, the
 // edges `just next` and `just tree` read. It adds the edge when it is missing and says so when it is there
 // already. Both numbers must be issues of this repository, not pull requests, and a ticket can't block
-// itself.
+// itself. Every write is read back before the script reports it.
+import { spawnSync } from "node:child_process";
+
 import { attempt, run, stop } from "./run.ts";
 
 interface Issue {
@@ -10,6 +12,11 @@ interface Issue {
   id: number;
   pull_request?: unknown;
 }
+
+/** How many times the edges are read after a write, and how long to wait between two reads, for GitHub. */
+const READS_AFTER_WRITE = 3;
+const PAUSE_MS = 500;
+const pauseCell = new Int32Array(new SharedArrayBuffer(4));
 
 /** Whether `arg` is an issue number: digits with no zero first, and a value JavaScript holds exactly. */
 function isIssueNumber(arg: string): boolean {
@@ -61,24 +68,51 @@ issueOf(ticket);
 const blockerIssue = issueOf(blocker);
 const hasEdge = (): boolean => blockerIdsOf(ticket).includes(blockerIssue.id);
 
-const present = hasEdge();
-// A POST that fails may still have lost a race to a concurrent `just block`, which made the same edge: the
-// edge is re-read before the failure counts.
-const added =
-  !present &&
-  attempt(
-    "gh",
-    "api",
-    "-X",
-    "POST",
-    `repos/{owner}/{repo}/issues/${String(ticket)}/dependencies/blocked_by`,
-    "-F",
-    `issue_id=${String(blockerIssue.id)}`,
-  ) !== undefined;
-if (added) {
-  console.log(`#${String(ticket)} blocked by #${String(blocker)}`);
-} else if (present || hasEdge()) {
+/** Whether GitHub shows the edge, read up to `READS_AFTER_WRITE` times, pausing between two reads. */
+function edgeShown(): boolean {
+  for (let read = 0; read < READS_AFTER_WRITE; read++) {
+    if (read > 0) {
+      Atomics.wait(pauseCell, 0, 0, PAUSE_MS);
+    }
+    if (hasEdge()) {
+      return true;
+    }
+  }
+  return false;
+}
+
+if (hasEdge()) {
   console.log(`#${String(ticket)} is already blocked by #${String(blocker)}`);
 } else {
-  stop(`Could not make #${String(blocker)} block #${String(ticket)}, and GitHub shows no such edge.`);
+  const post = spawnSync(
+    "gh",
+    [
+      "api",
+      "-X",
+      "POST",
+      `repos/{owner}/{repo}/issues/${String(ticket)}/dependencies/blocked_by`,
+      "-F",
+      `issue_id=${String(blockerIssue.id)}`,
+    ],
+    { encoding: "utf8" },
+  );
+  if (post.status === 0) {
+    // A success counts only once GitHub shows the edge: a concurrent `just block` may have removed it again.
+    if (!edgeShown()) {
+      stop(
+        `GitHub doesn't show #${String(blocker)} blocking #${String(ticket)} after adding it: run ` +
+          `\`just block ${String(ticket)} ${String(blocker)}\` again to check.`,
+      );
+    }
+    console.log(`#${String(ticket)} blocked by #${String(blocker)}`);
+  } else if (edgeShown()) {
+    // A POST that failed still counts as done when a concurrent `just block` made the same edge.
+    console.log(`#${String(ticket)} is already blocked by #${String(blocker)}`);
+  } else {
+    // gh's own reason, such as a permission or a 422, is the most useful line the maintainer can read.
+    if (post.stderr.trim() !== "") {
+      console.error(post.stderr.trim());
+    }
+    stop(`Could not make #${String(blocker)} block #${String(ticket)}, and GitHub shows no such edge.`);
+  }
 }

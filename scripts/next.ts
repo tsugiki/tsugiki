@@ -61,16 +61,20 @@ function openIssues(milestone: Milestone): Repository {
   return (JSON.parse(reply) as { data: { repository: Repository } }).data.repository;
 }
 
-const [requested = "", ...extra] = process.argv.slice(2);
-if (extra.length > 0) {
-  stop(`just next takes one milestone, not ${extra.join(", ")}`);
+const args = process.argv.slice(2);
+if (args.length > 1) {
+  stop(`just next takes one milestone, not ${args.map((arg) => JSON.stringify(arg)).join(" ")}`);
+}
+const [requested] = args;
+if (requested === "") {
+  stop("Usage: `just next` or `just next <milestone>`, a title or a number, such as `just next 0.3.13`.");
 }
 
 // Without an argument, the current milestone comes from the open summaries, one call, so `just next` and the
 // base decisions agree on which release is being built. Only its tickets are then fetched in full. A named
 // milestone is looked up in every milestone, open or closed, paged.
 let milestone: Milestone | undefined;
-if (requested === "") {
+if (requested === undefined) {
   milestone = currentMilestone(openMilestones());
 } else {
   const listed = (

@@ -56,7 +56,7 @@ release:
 # List the open tickets of the earliest open milestone, each under its blockers, ready for an agent first;
 # `just next 0.3.13` lists that milestone's instead, by title or number
 next milestone="":
-    node scripts/next.ts {{quote(milestone)}}
+    node scripts/next.ts {{ if milestone == "" { "" } else { quote(milestone) } }}
 
 # Make <blocker> block <ticket> in GitHub's issue dependencies, unless it does already: `just block 1340 1339`
 block ticket blocker:

@@ -55,11 +55,17 @@ interface Node {
  */
 function github(open: { number: number; title: string; openIssues: number }[], listed: Node[] = []): void {
   vi.mocked(gh).mockImplementation((...args) => {
-    if (args.includes("--paginate")) {
+    // Routed by the endpoint of a REST call, or the field a GraphQL query selects. A call that matches
+    // neither fails the test, rather than getting another call's answer.
+    const endpoint = args.find((arg) => arg.startsWith("repos/"));
+    if (endpoint !== undefined) {
+      if (endpoint !== "repos/{owner}/{repo}/milestones?state=all&per_page=100") {
+        throw new Error(`unexpected REST call to ${endpoint}`);
+      }
       return JSON.stringify([listed]);
     }
     const query = args.find((arg) => arg.startsWith("query=")) ?? "";
-    if (query.includes("milestones(first")) {
+    if (query.includes("milestones(first: 100, states: OPEN)")) {
       return JSON.stringify({
         data: {
           repository: {
@@ -73,6 +79,9 @@ function github(open: { number: number; title: string; openIssues: number }[], l
           },
         },
       });
+    }
+    if (!query.includes("milestone(number: $number)")) {
+      throw new Error(`unexpected GraphQL query ${query}`);
     }
     return JSON.stringify({
       data: {
@@ -172,9 +181,16 @@ test("stops with a message for a milestone no title or number names", async () =
   expect(issueQueries()).toEqual([]);
 });
 
-test("stops, naming them, when more than one milestone is given", async () => {
+test("stops, naming the requested milestone and the extra one, when more than one is given", async () => {
   github([], [{ number: 8, title: "0.3.12" }]);
 
-  await expect(next("0.3.12", "oops")).rejects.toThrow("just next takes one milestone, not oops");
+  await expect(next("0.3.12", "oops")).rejects.toThrow('just next takes one milestone, not "0.3.12" "oops"');
+  expect(gh).not.toHaveBeenCalled();
+});
+
+test("treats a present but empty milestone as usage, not as no argument", async () => {
+  github([{ number: 9, title: "0.3.13", openIssues: 1 }]);
+
+  await expect(next("")).rejects.toThrow("Usage: `just next` or `just next <milestone>`");
   expect(gh).not.toHaveBeenCalled();
 });

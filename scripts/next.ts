@@ -61,22 +61,24 @@ function openIssues(milestone: Milestone): Repository {
   return (JSON.parse(reply) as { data: { repository: Repository } }).data.repository;
 }
 
-// Every milestone, open or closed, paged, so a named one is found whatever its state.
-const milestones = (
-  JSON.parse(
-    gh("api", "repos/{owner}/{repo}/milestones?state=all&per_page=100", "--paginate", "--slurp"),
-  ) as Milestone[][]
-).flat();
+const [requested = "", ...extra] = process.argv.slice(2);
+if (extra.length > 0) {
+  stop(`just next takes one milestone, not ${extra.join(", ")}`);
+}
 
-// Without an argument, the current milestone comes from the summaries, once, so `just next` and the base
-// decisions agree on which release is being built. Only its tickets are then fetched in full.
-const requested = process.argv[2] ?? "";
+// Without an argument, the current milestone comes from the open summaries, one call, so `just next` and the
+// base decisions agree on which release is being built. Only its tickets are then fetched in full. A named
+// milestone is looked up in every milestone, open or closed, paged.
 let milestone: Milestone | undefined;
 if (requested === "") {
-  const current = currentMilestone(openMilestones());
-  milestone = current === undefined ? undefined : milestones.find((entry) => entry.title === current.title);
+  milestone = currentMilestone(openMilestones());
 } else {
-  milestone = findMilestone(milestones, requested);
+  const listed = (
+    JSON.parse(
+      gh("api", "repos/{owner}/{repo}/milestones?state=all&per_page=100", "--paginate", "--slurp"),
+    ) as Milestone[][]
+  ).flat();
+  milestone = findMilestone(listed, requested);
   if (milestone === undefined) {
     stop(`No milestone titled or numbered ${requested}.`);
   }

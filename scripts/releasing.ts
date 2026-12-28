@@ -240,16 +240,22 @@ export function branchBase(
   return milestoneBaseFor(fetch, exists, branch, askMain);
 }
 
+/** An open milestone with its number, for the calls that name a milestone by number. */
+export interface OpenMilestone extends MilestoneSummary {
+  number: number;
+}
+
 /**
  * The open milestones GitHub answered, as `milestoneBaseFor` reads them. The count is open issues only,
  * as `just next` reads it: GitHub's REST `open_issues` counts open pull requests too, and a milestone
  * holding none but PRs is not the release being built.
  */
-export function openMilestones(): MilestoneSummary[] {
+export function openMilestones(): OpenMilestone[] {
   const query = `query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     milestones(first: 100, states: OPEN) {
       nodes {
+        number
         title
         issues(states: OPEN) { totalCount }
       }
@@ -261,11 +267,12 @@ export function openMilestones(): MilestoneSummary[] {
   ) as {
     data: {
       repository: {
-        milestones: { nodes: { title: string; issues: { totalCount: number } }[] };
+        milestones: { nodes: { number: number; title: string; issues: { totalCount: number } }[] };
       };
     };
   };
   return reply.data.repository.milestones.nodes.map((milestone) => ({
+    number: milestone.number,
     title: milestone.title,
     open: true,
     openIssues: milestone.issues.totalCount,

@@ -439,8 +439,8 @@ describe("openMilestones", () => {
           repository: {
             milestones: {
               nodes: [
-                { title: "0.3.13", issues: { totalCount: 8 } },
-                { title: "security", issues: { totalCount: 0 } },
+                { number: 9, title: "0.3.13", issues: { totalCount: 8 } },
+                { number: 4, title: "security", issues: { totalCount: 0 } },
               ],
             },
           },
@@ -448,8 +448,8 @@ describe("openMilestones", () => {
       }),
     );
     expect(openMilestones()).toEqual([
-      { title: "0.3.13", open: true, openIssues: 8 },
-      { title: "security", open: true, openIssues: 0 },
+      { number: 9, title: "0.3.13", open: true, openIssues: 8 },
+      { number: 4, title: "security", open: true, openIssues: 0 },
     ]);
     const call = vi.mocked(gh).mock.calls[0];
     expect(call?.slice(0, 2)).toEqual(["api", "graphql"]);

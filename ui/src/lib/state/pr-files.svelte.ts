@@ -550,28 +550,36 @@ export class PrFilesState {
   /** The flush each open stranded composer's registered, by its target's key, so a click on a line
    * number can save that composer's latest edit before the Store moves its text (#420). */
   #flushStranded = new SvelteMap<string, () => Promise<void>>();
-  /** The stranded composer with the newest edit, by its target's key and that edit's revision
-   * (#1331). All stranded composers stay mounted above their files, so a line click needs this to
-   * pick one. */
-  #editingStranded = $state<{ key: string; revision: number }>();
+  /** The stranded composer the user used last, by its target's key and a sequence stamp (#1331).
+   * All stranded composers stay mounted above their files, so a line click needs this to pick one.
+   * The stamp is a running count over claims, not a composer's Unsent revision: revisions count per
+   * place, so a stale high-revision composer would otherwise beat a fresh edit in a low-revision
+   * one, and a claim from long ago would beat the composer the user is in now. */
+  #editingStranded = $state<{ key: string; sequence: number }>();
+  /** The stamp counter for stranded claims in this tab (#1331). */
+  #strandedClaims = 0;
 
   /** Registers `flush` as `target`'s stranded composer's way to save its latest edit, and returns its
-   * unregister (#420). */
+   * unregister (#420). The unregister clears the placement claim only when the claim still belongs
+   * to this registration's mount: a newer claim elsewhere, taken while this composer stayed up,
+   * keeps it (#1331). */
   registerStrandedFlush(target: NewThreadTarget, flush: () => Promise<void>): () => void {
     const key = newThreadKey(target);
     this.#flushStranded.set(key, flush);
+    const mounted = this.#strandedClaims;
     return () => {
       if (this.#flushStranded.get(key) === flush) this.#flushStranded.delete(key);
-      if (this.#editingStranded?.key === key) this.#editingStranded = undefined;
+      if (this.#editingStranded?.key === key && this.#editingStranded.sequence <= mounted) {
+        this.#editingStranded = undefined;
+      }
     };
   }
 
-  /** Notes `target`'s stranded composer took an edit at `revision` (#1331), so a line click places
-   * that composer's text. The claim moves with the newest revision. */
-  noteStrandedEdit(target: NewThreadTarget, revision: number) {
-    const key = newThreadKey(target);
-    if (this.#editingStranded !== undefined && revision <= this.#editingStranded.revision) return;
-    this.#editingStranded = { key, revision };
+  /** Claims `target`'s stranded composer as the one a line click places (#1331): on its mount, on
+   * focus, and on each edit, so the newest use wins whatever the composers' Unsent revisions are. */
+  noteStrandedEdit(target: NewThreadTarget) {
+    this.#strandedClaims += 1;
+    this.#editingStranded = { key: newThreadKey(target), sequence: this.#strandedClaims };
   }
 
   /** Whether a placement of stranded text is already in flight (#420). */
@@ -1202,11 +1210,13 @@ export class PrFilesState {
     this.composer = { row, target };
   }
 
-  /** The stranded entry a line click places (#1331): the composer from `#editingStranded` when the
-   * user edited one, otherwise the single waiting entry. With several waiting and no edit yet, the
-   * click places nothing; the user edits one first. Registered flushes can't pick one, because all
-   * stranded composers stay mounted. */
-  #toPlace(target: NewThreadTarget) {
+  /** The stranded entry a line click places (#1331): the composer from `#editingStranded`, the one
+   * the user used last, when one waits; otherwise the single waiting entry, which is also the only
+   * choice in a Read-only Repository, whose composers take no edit and claim only on mount.
+   * Clicking the claimed entry's own line places nothing, as it did before #1331: the text already
+   * sits at that anchor, and the click's fresh composer below is the way to write there. With
+   * several waiting and none claimed, the click places nothing. */
+  #toPlace(target: NewThreadTarget, readOnly = false) {
     const entries = this.stranded;
     const editingKey = this.#editingStranded?.key;
     const editing =
@@ -1215,6 +1225,9 @@ export class PrFilesState {
         : entries.find((entry) => newThreadKey(entry.target) === editingKey);
     if (editing !== undefined) {
       return sameTarget(editing.target, target) ? undefined : editing;
+    }
+    if (readOnly) {
+      return entries.find((entry) => !sameTarget(entry.target, target));
     }
     return entries.length === 1 && entries[0] !== undefined && !sameTarget(entries[0].target, target)
       ? entries[0]
@@ -1232,7 +1245,7 @@ export class PrFilesState {
     // range gesture (Shift, drag) opens a fresh composer as usual. It places the stranded text whose
     // composer the user is using, or the only waiting one (#1331).
     if (!shift) {
-      const entry = this.#toPlace(target);
+      const entry = this.#toPlace(target, readOnly);
       if (entry !== undefined) {
         void this.placeStranded(entry, target, row);
         return;
@@ -1269,7 +1282,7 @@ export class PrFilesState {
     // as a click does, placing the same stranded text a click would (#1331). A drag to other lines
     // still opens a range composer.
     if (from !== to) {
-      const entry = this.#toPlace(start);
+      const entry = this.#toPlace(start, readOnly);
       if (entry !== undefined) {
         void this.placeStranded(entry, start, from);
         return;

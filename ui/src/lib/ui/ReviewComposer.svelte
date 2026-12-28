@@ -103,7 +103,7 @@
     } else {
       diff.noteLineUnsent(target, state);
       // This composer took an edit, so a line click places its stranded text (#1331).
-      if (needsPlacement(state)) diff.noteStrandedEdit(target, state.revision);
+      if (needsPlacement(state)) diff.noteStrandedEdit(target);
     }
   };
   const draft = new UnsentDraft(id, key, untrack(saved), keep, original);
@@ -161,9 +161,11 @@
   // on one, so the flush below can register under it without re-narrowing the live target.
   const home = untrack(() => (initial.kind === "line" || initial.kind === "file" ? initial : undefined));
   // A click on a commentable line places this stranded text there (#420): register the flush that saves
-  // the latest edit before the Store moves the text.
+  // the latest edit before the Store moves the text. Mounting claims this composer as the one a line
+  // click places (#1331), so opening or reading it counts as using it, before any edit.
   $effect(() => {
     if (!stranded) return undefined;
+    diff.noteStrandedEdit(home as NewThreadTarget);
     return diff.registerStrandedFlush(home as NewThreadTarget, () => draft.flushSave());
   });
   // A changed-lines refusal strands the text at once, without waiting for a read (#420): keep the text,

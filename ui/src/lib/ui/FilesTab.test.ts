@@ -4763,7 +4763,7 @@ describe("the new review thread composer", () => {
     await vi.waitFor(() => expect(composer()).toBeNull());
   });
 
-  it("places the stranded text whose composer is open, not the first stranded one, on a line click", async () => {
+  it("places the stranded text whose composer the user edited last, not the first stranded one, on a line click", async () => {
     const move = vi.mocked(moveUnsentText);
     const number = nextNumber();
     const first = {
@@ -4782,8 +4782,10 @@ describe("the new review thread composer", () => {
       start: null,
       head: "def5678",
     } as const;
+    // The first entry's revision counts edits at its own place, so it sits above the second's edited
+    // revision; recency of use, not that magnitude, picks (#1331).
     const savedFirst: SavedUnsent = {
-      revision: 1,
+      revision: 9,
       state: { kind: "stranded", body: "First words", not_sent: false },
     };
     const savedSecond: SavedUnsent = {
@@ -4805,7 +4807,8 @@ describe("the new review thread composer", () => {
         screen.getAllByRole<HTMLTextAreaElement>("textbox", { name: "Comment" }).map((one) => one.value),
       ).toContain("Second words");
     });
-    // The user edits the second stranded composer, then clicks a line: that text moves, not the first.
+    // The user edits the second stranded composer, then clicks a line: that text moves, not the first,
+    // even though the first place's revision is higher.
     const secondBox = screen
       .getAllByRole<HTMLTextAreaElement>("textbox", { name: "Comment" })
       .find((one) => one.value === "Second words")!;
@@ -4826,7 +4829,58 @@ describe("the new review thread composer", () => {
     expect(files.stranded[0]?.target).toEqual(first);
   });
 
-  it("places nothing on a line click until one of two stranded composers is edited", async () => {
+  it("places the stranded text whose composer the user edited last on a drag, not the first stranded one", async () => {
+    const move = vi.mocked(moveUnsentText);
+    const number = nextNumber();
+    const first = {
+      kind: "line",
+      path: "news.txt",
+      side: "RIGHT",
+      line: 3,
+      start: null,
+      head: "def5678",
+    } as const;
+    const second = {
+      kind: "line",
+      path: "news.txt",
+      side: "RIGHT",
+      line: 4,
+      start: null,
+      head: "def5678",
+    } as const;
+    const saved = (body: string, revision: number): SavedUnsent => ({
+      revision,
+      state: { kind: "stranded", body, not_sent: false },
+    });
+    const files = await tab(number).shown(
+      ready(rows.length, {
+        unsent: [
+          { target: first, saved: saved("First words", 9) },
+          { target: second, saved: saved("Second words", 1) },
+        ],
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(files.stranded).toHaveLength(2);
+      expect(lines()[4]).toBe("2+new line");
+    });
+    const secondBox = screen
+      .getAllByRole<HTMLTextAreaElement>("textbox", { name: "Comment" })
+      .find((one) => one.value === "Second words")!;
+    await fireEvent.input(secondBox, { target: { value: "Second, edited" } });
+    await tick();
+
+    await fireEvent.pointerDown(commentButton("11 Notes", 1)!, { button: 0 });
+    await fireEvent.pointerOver(commentButton("2+new line")!);
+    await fireEvent.pointerUp(window);
+    await vi.waitFor(() => expect(move).toHaveBeenCalledTimes(1));
+    expect(move).toHaveBeenCalledWith(keyFor(number, second), keyFor(number, contextTarget), 2);
+    await vi.waitFor(() => expect(files.composer?.target).toEqual(contextTarget));
+    expect(files.stranded).toHaveLength(1);
+    expect(files.stranded[0]?.target).toEqual(first);
+  });
+
+  it("claims a stranded composer on mount, so a click places it before any edit", async () => {
     const move = vi.mocked(moveUnsentText);
     const number = nextNumber();
     const first = {
@@ -4860,14 +4914,67 @@ describe("the new review thread composer", () => {
     await vi.waitFor(() => {
       expect(files.stranded).toHaveLength(2);
       expect(lines()[4]).toBe("2+new line");
+      expect(
+        screen.getAllByRole<HTMLTextAreaElement>("textbox", { name: "Comment" }).map((one) => one.value),
+      ).toContain("Second words");
     });
 
-    // Neither composer is being edited, so a click opens a fresh composer and moves nothing.
+    // No edit: mounting claimed one of the two composers, so its text moves on the click. The tab
+    // decides the last mount; either waiting draft may be placed, and one stays waiting.
     await fireEvent.click(commentButton("2+new line")!);
-    await tick();
-    expect(move).not.toHaveBeenCalled();
-    expect(files.composer?.target).toEqual(addedTarget);
-    expect(files.stranded).toHaveLength(2);
+    await vi.waitFor(() => expect(move).toHaveBeenCalledTimes(1));
+    const placedSource = move.mock.calls[0]?.[0];
+    const placedTarget = placedSource?.kind === "new_thread" ? placedSource.target : undefined;
+    expect(placedTarget).toEqual(expect.objectContaining({ line: expect.any(Number) }));
+    expect(move).toHaveBeenCalledWith(expect.anything(), keyFor(number, addedTarget), 1);
+    await vi.waitFor(() => expect(files.composer?.target).toEqual(addedTarget));
+    expect(files.stranded).toHaveLength(1);
+    expect(files.stranded[0]?.target).not.toEqual(placedTarget);
+  });
+
+  it("places stranded text on a line click in a Read-only Repository with two stranded drafts", async () => {
+    const move = vi.mocked(moveUnsentText);
+    const readOnly = { read_only: ["token" as const], connection: "online" as const };
+    const number = nextNumber();
+    const first = {
+      kind: "line",
+      path: "gone.txt",
+      side: "RIGHT",
+      line: 9,
+      start: null,
+      head: "def5678",
+    } as const;
+    const second = {
+      kind: "line",
+      path: "news.txt",
+      side: "RIGHT",
+      line: 3,
+      start: null,
+      head: "def5678",
+    } as const;
+    const saved = (body: string): SavedUnsent => ({
+      revision: 1,
+      state: { kind: "stranded", body, not_sent: false },
+    });
+    const files = await tab(number).shown(
+      ready(rows.length, {
+        unsent: [
+          { target: first, saved: saved("Orphan words") },
+          { target: second, saved: saved("Second words") },
+        ],
+      }),
+      readOnly,
+    );
+    await vi.waitFor(() => {
+      expect(files.stranded).toHaveLength(2);
+      expect(lines()[4]).toBe("2+new line");
+    });
+
+    // A Read-only composer takes no edit. The click still places a waiting draft.
+    await fireEvent.click(commentButton("2+new line")!);
+    await vi.waitFor(() => expect(move).toHaveBeenCalledTimes(1));
+    expect(move).toHaveBeenCalledWith(expect.anything(), keyFor(number, addedTarget), 1);
+    await vi.waitFor(() => expect(files.composer?.target).toEqual(addedTarget));
   });
 
   it("strands the text at its old lines after a changed-lines refusal, and places it on a clicked line", async () => {

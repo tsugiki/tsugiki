@@ -128,7 +128,15 @@ async function fetchTool(tool: Tool): Promise<string> {
   const folder = folderOf(tool);
   const program = join(folder, tool.program);
   if (existsSync(program)) {
-    if (process.platform !== "win32") chmodSync(program, 0o755);
+    // Only a program with no exec bit needs chmod, and a filesystem that refuses it (a read-only mount,
+    // exFAT) still returns the path a test may already be able to start.
+    if (process.platform !== "win32" && (statSync(program).mode & 0o111) === 0) {
+      try {
+        chmodSync(program, 0o755);
+      } catch {
+        console.log(`${tool.name} is already in ${folder}, and can't be made executable there.`);
+      }
+    }
     return program;
   }
   const platform = `${process.platform}-${process.arch}`;

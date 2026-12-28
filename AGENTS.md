@@ -39,9 +39,10 @@ to `main`: `just rust-coverage`, `just vitest`, the full Playwright suite, macOS
 smoke when the release needs it — the heavy gates `just check` runs. CI splits the same way: a ticket PR
 against the milestone branch runs no heavy job, and a PR to `main` or a push to the milestone branch runs
 them all. The Linux leg (`checks (ubuntu-latest)` in `ci.yml`) runs the platform-neutral gates — clippy,
-both coverage gates, and Playwright on WebKit — on `ubuntu-latest`, so their result shows sooner than the
-macOS job's, which still runs them in full. It is a CI leg only, not a target: Linux is another unix, so its
-coverage measures the `cfg(unix)` paths Windows skips, and Windows and macOS keep their own coverage gates
+Vitest, both coverage gates, and Playwright on WebKit — on `ubuntu-latest`, so their result shows sooner
+than the macOS job's, which still runs them in full. It is a CI leg only, not a target: Linux is another
+unix, so its coverage measures the `cfg(unix)` paths Windows skips, and Windows and macOS keep their own
+coverage gates
 for the lines only they build.
 
 While you work, run single test files with `just vitest-file <file>`, their paths relative to `ui/`, the

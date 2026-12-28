@@ -3,11 +3,11 @@
 
 /**
  * What a CI job reads, which decides when it runs. `rust` is rustfmt, Clippy and the Rust tests with their
- * coverage gate, on Windows and macOS, and with clippy and the coverage gate on Linux (#1340).
+ * coverage gate on Windows; macOS and Linux run clippy and both coverage gates, and no rustfmt (#1340).
  * `dependencies` is cargo-deny and cargo-machete. `ui` is ESLint, Prettier, svelte-check, token-deps and
- * Vitest, on Windows and macOS; Linux runs Vitest only, on a heavy run. `e2e` is the Playwright specs, on
- * Windows, macOS and Linux: each path `ui` reads, but no script. The dupes gate reads both `rust` and `ui`,
- * so either runs it.
+ * Vitest on Windows; macOS and Linux run Vitest only, on a heavy run. `e2e` is the Playwright specs, on
+ * Windows in Chromium and WebKit and on macOS and Linux in WebKit: each path `ui` reads, but no script.
+ * The dupes gate reads both `rust` and `ui`, so either runs it.
  */
 export type Job = "rust" | "dependencies" | "ui" | "e2e";
 

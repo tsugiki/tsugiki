@@ -127,14 +127,12 @@ describe("CI's jobs", () => {
       );
       return depth === 0;
     };
-    // The arm names its jobs before `)`, joined by ` | ` when several share one arm, as `macos | linux` do.
+    // The arm names its jobs before `)`, joined by ` | ` when several share one arm, as `macos | linux` do,
+    // or as words a shares arm writes, whose `shares` is no job name.
     const heavyInTable = (job: string): boolean =>
       passed.some((line) => {
         const names = /^\s+([\w| -]+)\)/.exec(line)?.[1] ?? "";
-        const listed = names
-          .split("|")
-          .map((name) => name.trim())
-          .filter((name) => name !== "" && !name.startsWith("shares"));
+        const listed = names.split(/[\s|]+/).filter((name) => name !== "" && name !== "shares");
         return listed.includes(job) && line.includes("heavy_job=true");
       });
     for (const job of needs) {
@@ -212,25 +210,39 @@ describe("the milestone branch flow", () => {
     expect(lines[clippyAt + 1] ?? "").not.toContain("HEAVY_STEPS");
   });
 
-  it("runs the platform-neutral gates on Linux with the same flags as macOS, and installs what their builds need", () => {
-    const platformNeutral = (job: string, runner: string): string[] =>
-      (CI_JOBS.get(job) ?? [])
-        .filter((line) =>
-          [
-            "runs-on:",
-            "run: npm run clippy",
-            "run: npm run rust-coverage",
-            "run: npm run vitest",
-            "run: npm run e2e -w ui -- --project=webkit",
-          ].some((prefix) => line.trim().startsWith(prefix)),
-        )
-        .map((line) => line.trim().replace(runner, "RUNNER"));
+  it("runs the platform-neutral gates on Linux with the same flags and step conditions as macOS, and installs what their builds need", () => {
+    // Each gate's command and the `if:` that gates it, in order, so the two jobs cannot drift apart on
+    // either. The Codecov steps' `if:`s start a step, `- if:`, which the same filter catches.
+    const platformNeutral = (job: string, runner: string): string[] => {
+      const lines = CI_JOBS.get(job) ?? [];
+      const picked: string[] = [];
+      for (const line of lines) {
+        const trimmed = line.trim().replace(/^- if:/, "if:");
+        if (
+          trimmed.startsWith("runs-on:") ||
+          trimmed.startsWith("if: ${{ !cancelled()") ||
+          trimmed.startsWith("run: npm run clippy") ||
+          trimmed.startsWith("run: npm run rust-coverage") ||
+          trimmed.startsWith("run: npm run vitest") ||
+          trimmed.startsWith("run: npm run e2e -w ui -- --project=webkit")
+        ) {
+          picked.push(trimmed.replace(runner, "RUNNER"));
+        }
+      }
+      return picked;
+    };
     // The runner is the only difference: ubuntu-latest in the linux job, macos-latest in the macos one.
     const expected = [
       "runs-on: RUNNER",
+      "if: ${{ !cancelled() && env.RUST_STEPS == 'true' }}",
       "run: npm run clippy",
+      "if: ${{ !cancelled() && env.RUST_STEPS == 'true' && env.HEAVY_STEPS == 'true' }}",
       "run: npm run rust-coverage",
+      "if: ${{ !cancelled() && env.RUST_STEPS == 'true' && env.HEAVY_STEPS == 'true' }}",
+      "if: ${{ !cancelled() && env.UI_STEPS == 'true' && env.HEAVY_STEPS == 'true' }}",
       "run: npm run vitest",
+      "if: ${{ !cancelled() && env.UI_STEPS == 'true' && env.HEAVY_STEPS == 'true' }}",
+      "if: ${{ !cancelled() && env.E2E_STEPS == 'true' && env.HEAVY_STEPS == 'true' }}",
       "run: npm run e2e -w ui -- --project=webkit",
     ];
     expect(platformNeutral("linux", "ubuntu-latest")).toEqual(expected);

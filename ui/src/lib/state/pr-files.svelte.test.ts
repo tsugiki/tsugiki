@@ -80,6 +80,7 @@ const core = vi.hoisted(() => {
     cancelHighlights: vi.fn<(ticket: number) => Promise<void>>(),
     pullRequestRow: vi.fn<(line: DiffLine) => Promise<unknown>>(),
     setFileViewed: vi.fn(),
+    moveUnsentText: vi.fn(),
     cloning: vi.fn(),
     mirrorStates: vi.fn(),
     mirrorsHeld: vi.fn(),
@@ -111,6 +112,7 @@ vi.mock("$lib/data/bindings", async () => {
       cancelHighlights: core.cancelHighlights,
       pullRequestRow: core.pullRequestRow,
       setFileViewed: core.setFileViewed,
+      moveUnsentText: core.moveUnsentText,
       acceptDiff: core.acceptDiff,
       cloning: core.cloning,
       mirrorStates: core.mirrorStates,
@@ -593,6 +595,351 @@ it("places nothing when the flush finds the stranded text cleared, and flushes o
   expect(staleFlush).not.toHaveBeenCalled();
   expect(flush).toHaveBeenCalledTimes(1);
   expect(files.composer).toBeUndefined();
+});
+
+it("places nothing for a claim its composer left with, once the claimed composer unmounts", async () => {
+  const first = {
+    kind: "line",
+    path: "NEWS",
+    side: "RIGHT",
+    line: 1,
+    start: null,
+    head: "abc",
+  } as const;
+  const second = {
+    kind: "line",
+    path: "NEWS",
+    side: "RIGHT",
+    line: 2,
+    start: null,
+    head: "abc",
+  } as const;
+  const files = await loaded(
+    readyFiles(CHUNK, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        {
+          target: first,
+          saved: { revision: 1, state: { kind: "stranded", body: "First", not_sent: false } },
+        },
+        {
+          target: second,
+          saved: { revision: 1, state: { kind: "stranded", body: "Second", not_sent: false } },
+        },
+      ],
+    }),
+  );
+  core.pullRequestRows.mockResolvedValue(
+    ok([
+      { kind: "file", path: "NEWS", old_path: null, change: { kind: "lines", added: 1, removed: 0 } },
+      { kind: "added", new: 5, text: "row 0" },
+    ]),
+  );
+  files.need(0, 1);
+  await vi.waitFor(() => expect(files.row(1)).toBeDefined());
+  core.moveUnsentText.mockResolvedValue(ok(2));
+
+  // The first composer claims itself by use after the second mounted, then unmounts.
+  files.registerStrandedFlush(second, async () => {});
+  const dropFirst = files.registerStrandedFlush(first, async () => {
+    files.noteLineUnsent(first, {
+      revision: 2,
+      state: { kind: "stranded", body: "First edited", not_sent: false },
+    });
+  });
+  files.noteStrandedEdit(first);
+  dropFirst();
+
+  // With the claimed composer gone and two waiting, the click places nothing.
+  await vi.waitFor(() => expect(files.row(1)).toEqual({ kind: "added", new: 5, text: "row 0" }));
+  expect(files.lineTarget(1)).toEqual({
+    kind: "line",
+    path: "NEWS",
+    side: "RIGHT",
+    line: 5,
+    start: null,
+    head: "abc",
+  });
+  files.openLine(1);
+  await nextTask();
+  expect(core.moveUnsentText).not.toHaveBeenCalled();
+  expect(files.stranded.map((entry) => entry.target)).toEqual([first, second]);
+});
+
+it("keeps the claim when another composer claimed after it unmounted", async () => {
+  const first = {
+    kind: "line",
+    path: "NEWS",
+    side: "RIGHT",
+    line: 1,
+    start: null,
+    head: "abc",
+  } as const;
+  const second = {
+    kind: "line",
+    path: "NEWS",
+    side: "RIGHT",
+    line: 2,
+    start: null,
+    head: "abc",
+  } as const;
+  const files = await loaded(
+    readyFiles(CHUNK, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        {
+          target: first,
+          saved: { revision: 1, state: { kind: "stranded", body: "First", not_sent: false } },
+        },
+        {
+          target: second,
+          saved: { revision: 1, state: { kind: "stranded", body: "Second", not_sent: false } },
+        },
+      ],
+    }),
+  );
+  core.pullRequestRows.mockResolvedValue(
+    ok([
+      { kind: "file", path: "NEWS", old_path: null, change: { kind: "lines", added: 1, removed: 0 } },
+      { kind: "added", new: 5, text: "row 0" },
+    ]),
+  );
+  files.need(0, 1);
+  await vi.waitFor(() => expect(files.row(1)).toBeDefined());
+  core.moveUnsentText.mockResolvedValue(ok(2));
+
+  const dropFirst = files.registerStrandedFlush(first, async () => {});
+  files.registerStrandedFlush(second, async () => {});
+  files.noteStrandedEdit(first);
+  files.noteStrandedEdit(second);
+  dropFirst();
+
+  // The second composer claimed after the first, so the click still places the second's text.
+  await vi.waitFor(() => expect(files.row(1)).toEqual({ kind: "added", new: 5, text: "row 0" }));
+  expect(files.lineTarget(1)).toEqual({
+    kind: "line",
+    path: "NEWS",
+    side: "RIGHT",
+    line: 5,
+    start: null,
+    head: "abc",
+  });
+  files.openLine(1);
+  await vi.waitFor(() => expect(core.moveUnsentText).toHaveBeenCalledTimes(1));
+  expect(core.moveUnsentText).toHaveBeenCalledWith(
+    { repository: "python/cpython", kind: "new_thread", number: 11, target: second },
+    {
+      repository: "python/cpython",
+      kind: "new_thread",
+      number: 11,
+      target: { kind: "line", path: "NEWS", side: "RIGHT", line: 5, start: null, head: "abc" },
+    },
+    1,
+  );
+});
+
+it("places a waiting draft on a Read-only click when no composer has claimed, stepping past the clicked line", async () => {
+  const first = {
+    kind: "line",
+    path: "NEWS",
+    side: "RIGHT",
+    line: 5,
+    start: null,
+    head: "abc",
+  } as const;
+  const second = {
+    kind: "line",
+    path: "NEWS",
+    side: "RIGHT",
+    line: 2,
+    start: null,
+    head: "abc",
+  } as const;
+  const files = await loaded(
+    readyFiles(CHUNK, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        {
+          target: first,
+          saved: { revision: 1, state: { kind: "stranded", body: "First", not_sent: false } },
+        },
+        {
+          target: second,
+          saved: { revision: 1, state: { kind: "stranded", body: "Second", not_sent: false } },
+        },
+      ],
+    }),
+  );
+  core.pullRequestRows.mockResolvedValue(
+    ok([
+      { kind: "file", path: "NEWS", old_path: null, change: { kind: "lines", added: 1, removed: 0 } },
+      { kind: "added", new: 5, text: "row 0" },
+    ]),
+  );
+  files.need(0, 1);
+  await vi.waitFor(() => expect(files.row(1)).toBeDefined());
+  core.moveUnsentText.mockResolvedValue(ok(2));
+
+  // No stranded composer here claimed itself, so the Read-only click steps past the clicked line's own
+  // draft and places the other waiting one (#1331).
+  files.openLine(1, true);
+  await vi.waitFor(() => expect(core.moveUnsentText).toHaveBeenCalledTimes(1));
+  expect(core.moveUnsentText).toHaveBeenCalledWith(
+    { repository: "python/cpython", kind: "new_thread", number: 11, target: second },
+    { repository: "python/cpython", kind: "new_thread", number: 11, target: first },
+    1,
+  );
+});
+
+it("places the only waiting draft on a click away from its line when nothing is claimed", async () => {
+  const away = {
+    kind: "line",
+    path: "NEWS",
+    side: "RIGHT",
+    line: 2,
+    start: null,
+    head: "abc",
+  } as const;
+  const files = await loaded(
+    readyFiles(CHUNK, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        {
+          target: away,
+          saved: { revision: 1, state: { kind: "stranded", body: "Away", not_sent: false } },
+        },
+      ],
+    }),
+  );
+  core.pullRequestRows.mockResolvedValue(
+    ok([
+      { kind: "file", path: "NEWS", old_path: null, change: { kind: "lines", added: 1, removed: 0 } },
+      { kind: "added", new: 5, text: "row 0" },
+    ]),
+  );
+  files.need(0, 1);
+  await vi.waitFor(() => expect(files.row(1)).toBeDefined());
+  core.moveUnsentText.mockResolvedValue(ok(2));
+
+  // One draft waits, on another line; the click places it at the clicked line (#1331).
+  files.openLine(1);
+  await vi.waitFor(() => expect(core.moveUnsentText).toHaveBeenCalledTimes(1));
+  expect(core.moveUnsentText).toHaveBeenCalledWith(
+    { repository: "python/cpython", kind: "new_thread", number: 11, target: away },
+    {
+      repository: "python/cpython",
+      kind: "new_thread",
+      number: 11,
+      target: { kind: "line", path: "NEWS", side: "RIGHT", line: 5, start: null, head: "abc" },
+    },
+    1,
+  );
+});
+
+it("places nothing when the only waiting draft already sits at the clicked line and nothing is claimed", async () => {
+  const here = {
+    kind: "line",
+    path: "NEWS",
+    side: "RIGHT",
+    line: 5,
+    start: null,
+    head: "abc",
+  } as const;
+  const files = await loaded(
+    readyFiles(CHUNK, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        {
+          target: here,
+          saved: { revision: 1, state: { kind: "stranded", body: "Here", not_sent: false } },
+        },
+      ],
+    }),
+  );
+  core.pullRequestRows.mockResolvedValue(
+    ok([
+      { kind: "file", path: "NEWS", old_path: null, change: { kind: "lines", added: 1, removed: 0 } },
+      { kind: "added", new: 5, text: "row 0" },
+    ]),
+  );
+  files.need(0, 1);
+  await vi.waitFor(() => expect(files.row(1)).toBeDefined());
+  core.moveUnsentText.mockResolvedValue(ok(2));
+
+  // The one waiting draft sits at the clicked line, so the click places nothing and opens the composer
+  // there instead (#1331).
+  files.openLine(1);
+  await nextTask();
+  expect(core.moveUnsentText).not.toHaveBeenCalled();
+  expect(files.composer).toEqual({ row: 1, target: here });
+  expect(files.stranded).toHaveLength(1);
+});
+
+it("places nothing on a line click when no stranded text waits and nothing is claimed", async () => {
+  const files = await loaded(
+    readyFiles(CHUNK, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [],
+    }),
+  );
+  core.pullRequestRows.mockResolvedValue(
+    ok([
+      { kind: "file", path: "NEWS", old_path: null, change: { kind: "lines", added: 1, removed: 0 } },
+      { kind: "added", new: 5, text: "row 0" },
+    ]),
+  );
+  files.need(0, 1);
+  await vi.waitFor(() => expect(files.row(1)).toBeDefined());
+  core.moveUnsentText.mockResolvedValue(ok(2));
+
+  // Nothing waits, so the picker finds no single entry and the click opens a fresh composer (#1331).
+  files.openLine(1);
+  await nextTask();
+  expect(core.moveUnsentText).not.toHaveBeenCalled();
+  expect(files.composer).toEqual({
+    row: 1,
+    target: { kind: "line", path: "NEWS", side: "RIGHT", line: 5, start: null, head: "abc" },
+  });
+});
+
+it("places nothing when the claimed composer already sits at the clicked line", async () => {
+  const here = {
+    kind: "line",
+    path: "NEWS",
+    side: "RIGHT",
+    line: 5,
+    start: null,
+    head: "abc",
+  } as const;
+  const files = await loaded(
+    readyFiles(CHUNK, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        {
+          target: here,
+          saved: { revision: 1, state: { kind: "stranded", body: "Here", not_sent: false } },
+        },
+      ],
+    }),
+  );
+  core.pullRequestRows.mockResolvedValue(
+    ok([
+      { kind: "file", path: "NEWS", old_path: null, change: { kind: "lines", added: 1, removed: 0 } },
+      { kind: "added", new: 5, text: "row 0" },
+    ]),
+  );
+  files.need(0, 1);
+  await vi.waitFor(() => expect(files.row(1)).toBeDefined());
+  core.moveUnsentText.mockResolvedValue(ok(2));
+
+  // The claimed composer's own line: it already sits there, so the click places nothing and opens the
+  // composer at that line instead (#1331).
+  files.registerStrandedFlush(here, async () => {});
+  files.noteStrandedEdit(here);
+  files.openLine(1);
+  await nextTask();
+  expect(core.moveUnsentText).not.toHaveBeenCalled();
+  expect(files.composer).toEqual({ row: 1, target: here });
 });
 
 it("says why it can't listen", async () => {

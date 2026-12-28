@@ -4075,6 +4075,173 @@ fn a_selection_outside_the_new_diff_refuses_without_writing() {
     mirrors.stop_cleanly(PLENTY);
 }
 
+/// Moves #8's stored head to `head` the first time GitHub is asked for anything, the Viewer
+/// sign-in ask between prepare and `before_send`, then answers through `inner` (#1331). The send
+/// announces itself in flight before `before_send` runs, so a send prepared at the old head meets the
+/// moved head at its send-time
+/// check, as a push landing between prepare and send would move it. The move goes through a second
+/// connection on the same file: the session's Store holds the lock, and opening a second Store here
+/// would be refused as another Tsugiki.
+struct HeadMovedOnAsk {
+    inner: Scripted,
+    database: PathBuf,
+    head: CommitSha,
+    moved: std::sync::atomic::AtomicBool,
+}
+
+impl HeadMovedOnAsk {
+    fn new(database: PathBuf, head: CommitSha, script: Scripted) -> Self {
+        Self {
+            inner: script,
+            database,
+            head,
+            moved: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+}
+
+/// Moves #8's stored head in `database` to `head` through a second connection on the same file. A
+/// test only, and only because the session's own Store holds the database lock.
+#[expect(
+    clippy::disallowed_types,
+    reason = "the session's Store holds the lock, so the move reaches the file through a second connection"
+)]
+fn move_stored_head(database: &Path, head: &CommitSha) {
+    let connection = rusqlite::Connection::open(database).unwrap();
+    connection
+        .pragma_update(None, "busy_timeout", 10_000)
+        .unwrap();
+    let updated = connection
+        .execute(
+            "UPDATE pull_requests SET head = ?1 WHERE repository = ?2 AND number = 8",
+            rusqlite::params![head.as_str(), gcmon().to_string()],
+        )
+        .unwrap();
+    assert_eq!(updated, 1);
+}
+
+impl Transport for HeadMovedOnAsk {
+    fn post(&self, token: &Token, request: &Request<'_>) -> Result<Reply, Unreachable> {
+        if !self.moved.swap(true, Ordering::SeqCst) {
+            move_stored_head(&self.database, &self.head.clone());
+        }
+        self.inner.post(token, request)
+    }
+
+    fn write(
+        &self,
+        token: &Token,
+        writable: &crate::read_only::WritableRepository,
+        sent: (&crate::github::Write, crate::github::Selection<'_>),
+    ) -> Result<Reply, Unreachable> {
+        self.inner.write(token, writable, sent)
+    }
+}
+
+#[test]
+fn a_head_moved_at_send_time_strands_the_text_without_writing_to_github() {
+    // Through the real send path (#1331 review): the thread was prepared by mapping its old anchor
+    // (`old_head`, line 7) to `new_head` line 9, then the Store's head moved past `new_head` before
+    // `before_send` ran, so the send-time check refuses as changed against the mapped target and
+    // strands the text at that anchor. Anchor and mapped target differ here, so swapping them (or
+    // the revision) at either `before_send` call site would strand at the mapped target, or not at
+    // all, and this would fail.
+    let pr = LocalPr::build("moved-at-send", BASE_FILE, OLD_FILE, SHIFTED_FILE);
+    pr.seed_new();
+    seed_local_pr(&pr.folders, &pr.new_head, "main");
+    let (_, _, sent_at) = mark_for_write_tests(&pr.folders);
+    let anchor = line_target(&pr.old_head, Side::Right, 7, None);
+    let mapped = line_target(&pr.new_head, Side::Right, 9, None);
+    draft_new_thread(&pr.folders, &anchor, "Looks good", 1);
+    let mirrors = pr.start_mirrors();
+    let (script, asked) = Scripted::new(vec![signed_in(), signed_in()]);
+    // The head moves past the head the send was mapped to, as a push landing between prepare and send.
+    let later = CommitSha::parse("3333333333333333333333333333333333333333").unwrap();
+    let transport = HeadMovedOnAsk::new(pr.folders.database(), later, script);
+    let connections = Connections::new(
+        access(transport),
+        mirrors.requests(),
+        listed(vec![plain_gcmon()]),
+    );
+    let (board, changes) = changes_board();
+    let session = Session::start(board, Ok(pr.folders.clone()), connections, HOURLY);
+
+    let problem = send_new_thread_in(
+        &session,
+        &anchor,
+        ("Looks good", 1),
+        SendMode::PendingReview,
+        sent_at,
+    )
+    .unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::Conflict);
+    assert_eq!(problem.message, "These lines changed in the newer push.");
+    assert!(changes.try_recv().is_err());
+    assert_eq!(asked_operations(&asked), ["Viewer"]);
+    assert_eq!(
+        saved_text(&session, &new_thread_place(&anchor))
+            .unwrap()
+            .state,
+        UnsentState::Stranded {
+            body: "Looks good".to_owned(),
+            not_sent: false,
+        }
+    );
+    assert_eq!(saved_text(&session, &new_thread_place(&mapped)), None);
+    session.stop(PLENTY);
+    mirrors.stop_cleanly(PLENTY);
+}
+
+#[test]
+fn a_head_moved_at_send_time_strands_a_comment_now_without_writing_to_github() {
+    // The Comment now send shares the closure (#1331 review): prepared at `old_head`, refused at
+    // send time after the head moves, stranded at the anchor, and no mutation reaches GitHub.
+    let pr = LocalPr::build(
+        "moved-at-send-comment-now",
+        BASE_FILE,
+        OLD_FILE,
+        SHIFTED_FILE,
+    );
+    seed_local_pr(&pr.folders, &pr.old_head, "main");
+    let (_, _, sent_at) = mark_for_write_tests(&pr.folders);
+    let target = line_target(&pr.old_head, Side::Right, 7, None);
+    draft_new_thread(&pr.folders, &target, "Looks good", 1);
+    let (script, asked) = Scripted::new(vec![signed_in(), signed_in()]);
+    let transport = HeadMovedOnAsk::new(pr.folders.database(), pr.new_head.clone(), script);
+    let connections = Connections::new(
+        access(transport),
+        HeardRequests::new().0,
+        listed(vec![plain_gcmon()]),
+    );
+    let (board, changes) = changes_board();
+    let session = Session::start(board, Ok(pr.folders.clone()), connections, HOURLY);
+
+    let problem = send_new_thread_in(
+        &session,
+        &target,
+        ("Looks good", 1),
+        SendMode::CommentNow,
+        sent_at,
+    )
+    .unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::Conflict);
+    assert_eq!(problem.message, "These lines changed in the newer push.");
+    assert!(changes.try_recv().is_err());
+    assert_eq!(asked_operations(&asked), ["Viewer"]);
+    assert_eq!(
+        saved_text(&session, &new_thread_place(&target))
+            .unwrap()
+            .state,
+        UnsentState::Stranded {
+            body: "Looks good".to_owned(),
+            not_sent: false,
+        }
+    );
+    session.stop(PLENTY);
+}
+
 #[test]
 fn an_unavailable_mirror_refuses_and_keeps_the_text() {
     let pr = LocalPr::build("unavailable", BASE_FILE, OLD_FILE, SHIFTED_FILE);

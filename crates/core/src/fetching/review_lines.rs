@@ -133,23 +133,26 @@ pub(crate) fn prepare(
 }
 
 /// Refuses a mutation whose target head no longer matches the Store's latest PR head, when the head moved
-/// while the target was mapped. Reads only the Store, so the GitHub thread stays free.
+/// while the target was mapped. Reads only the Store, so the GitHub thread stays free. A moved head is a
+/// changed refusal, which strands the Unsent text (#420, #1331); a missing head is unchecked, which keeps
+/// its place (#401).
 pub(crate) fn check_head(
     lines: Option<&ReviewLines>,
     item: &Item,
     target: &NewThreadTarget,
-) -> Result<(), Error> {
+) -> Result<(), PrepareRefusal> {
     let NewThreadTarget::Line { head, .. } = target else {
         return Ok(());
     };
-    let lines = lines.ok_or_else(|| PrepareRefusal::Unchecked.error())?;
+    let lines = lines.ok_or(PrepareRefusal::Unchecked)?;
     let stored = lines
         .reader
         .pull_request_head(&item.repository, item.number)
         .unwrap_or(None);
     match stored.and_then(|stored| stored.head) {
         Some(latest) if latest == *head => Ok(()),
-        Some(_) | None => Err(PrepareRefusal::Unchecked.error()),
+        Some(_) => Err(PrepareRefusal::Changed),
+        None => Err(PrepareRefusal::Unchecked),
     }
 }
 

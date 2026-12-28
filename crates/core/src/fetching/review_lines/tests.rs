@@ -253,7 +253,7 @@ fn prepare_refuses_when_the_mirror_cannot_read_the_mapping() {
 }
 
 #[test]
-fn check_head_refuses_a_moved_or_missing_head() {
+fn check_head_strands_on_a_moved_head_and_stays_unchecked_on_a_missing_one() {
     let bench = Bench::new("check-head");
     let repository = cpython();
     let number = 8;
@@ -266,19 +266,24 @@ fn check_head_refuses_a_moved_or_missing_head() {
     let latest = sha_of('b');
     let wanted = target("a.txt", Side::Right, 2, &old);
 
+    // No head is stored, so the line can't be checked (#401).
+    assert_eq!(
+        check_head(Some(&lines), &item, &wanted).unwrap_err(),
+        PrepareRefusal::Unchecked
+    );
     assert_eq!(
         check_head(Some(&lines), &item, &wanted)
             .unwrap_err()
+            .error()
             .message,
         UNCHECKED_LINE
     );
     seed_facts(&bench, &repository, (number, Some(latest.clone()), "main"));
-    assert_eq!(
-        check_head(Some(&lines), &item, &wanted)
-            .unwrap_err()
-            .message,
-        UNCHECKED_LINE
-    );
+    // The head moved after the target was prepared, so the text strands for re-placement (#420, #1331).
+    let moved = check_head(Some(&lines), &item, &wanted).unwrap_err();
+    assert_eq!(moved, PrepareRefusal::Changed);
+    assert!(moved.strands());
+    assert_eq!(moved.error().message, CHANGED_LINES);
     let fresh = target("a.txt", Side::Right, 2, &latest);
     check_head(Some(&lines), &item, &fresh).unwrap();
     check_head(
@@ -290,7 +295,10 @@ fn check_head_refuses_a_moved_or_missing_head() {
     )
     .unwrap();
     assert_eq!(
-        check_head(None, &item, &wanted).unwrap_err().message,
+        check_head(None, &item, &wanted)
+            .unwrap_err()
+            .error()
+            .message,
         UNCHECKED_LINE
     );
     bench.close();

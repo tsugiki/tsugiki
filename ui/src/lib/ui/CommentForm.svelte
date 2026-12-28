@@ -38,6 +38,7 @@
     onsecond,
     oncancel,
     oncleared,
+    onfocus,
     children,
   }: {
     draft: UnsentDraft;
@@ -75,6 +76,8 @@
     onsecond?: (() => void) | undefined;
     oncancel?: (() => void) | undefined;
     oncleared?: (() => void) | undefined;
+    /** The box took focus: a stranded composer claims itself for placement (#1331). */
+    onfocus?: (() => void) | undefined;
     children?: Snippet | undefined;
   } = $props();
 
@@ -155,6 +158,7 @@
           type="text"
           value={draft.body}
           readonly={view.locked || view.readOnly}
+          onfocus={() => onfocus?.()}
           oninput={(event) => {
             if (view.locked || view.readOnly) {
               event.currentTarget.value = draft.body;
@@ -172,6 +176,7 @@
           readonly={view.locked || view.readOnly}
           aria-invalid={view.tooLong}
           aria-describedby={view.size.kind === "under" ? undefined : counterId}
+          onfocus={() => onfocus?.()}
           oninput={(event) => {
             if (view.locked || view.readOnly) {
               event.currentTarget.value = draft.body;

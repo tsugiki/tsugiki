@@ -8,10 +8,12 @@ import type { PeekLayout } from "$lib/state/peek";
 import type { RepositoryState } from "$lib/state/repository-state.svelte";
 import {
   CHUNK,
+  COMPOSER_ID,
   COMPOSER_ROWS,
   DiffViewChoice,
   newThreadKey,
   PrFilesState,
+  strandedId,
   type DiffFile,
   type DiffRow,
   type DiffThread,
@@ -5220,6 +5222,114 @@ describe("the new review thread composer", () => {
     await tick();
     expect(box()).toBeNull();
     expect(files.stranded).toHaveLength(0);
+  });
+
+  it("opens no second inline composer for a stranded draft's own line, on a click, Shift-click, or drag (#1333)", async () => {
+    const move = vi.mocked(moveUnsentText);
+    const number = nextNumber();
+    const saved: SavedUnsent = {
+      revision: 1,
+      state: { kind: "stranded", body: "Here words", not_sent: false },
+    };
+    const files = await tab(number).shown(ready(rows.length, { unsent: [{ target: addedTarget, saved }] }));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+      expect(box()!.value).toBe("Here words");
+    });
+    expect(files.stranded).toHaveLength(1);
+    expect(files.composer).toBeUndefined();
+
+    // A plain click on the stranded draft's own line places nothing and opens no second composer.
+    await fireEvent.click(commentButton("2+new line")!);
+    await tick();
+    expect(move).not.toHaveBeenCalled();
+    expect(files.composer).toBeUndefined();
+    expect(screen.getAllByRole<HTMLTextAreaElement>("textbox", { name: "Comment" })).toHaveLength(1);
+    expect(box()!.value).toBe("Here words");
+
+    // A Shift-click and a drag that stays on that line are the same target: still no second composer.
+    await fireEvent.click(commentButton("2+new line")!, { shiftKey: true });
+    await tick();
+    expect(files.composer).toBeUndefined();
+    await fireEvent.pointerDown(commentButton("2+new line")!, { button: 0 });
+    await fireEvent.pointerUp(window);
+    await tick();
+    expect(files.composer).toBeUndefined();
+    expect(screen.getAllByRole<HTMLTextAreaElement>("textbox", { name: "Comment" })).toHaveLength(1);
+
+    // A click on a different line still places the text there in one move.
+    await fireEvent.click(commentButton("11 Notes", 1)!);
+    await vi.waitFor(() => expect(move).toHaveBeenCalledTimes(1));
+    expect(move).toHaveBeenCalledWith(keyFor(number, addedTarget), keyFor(number, contextTarget), 1);
+    await vi.waitFor(() => expect(files.composer?.target).toEqual(contextTarget));
+    expect(files.stranded).toHaveLength(0);
+  });
+
+  it("never shows two stranded drafts on different files as two composers for one place (#1333)", async () => {
+    const move = vi.mocked(moveUnsentText);
+    const number = nextNumber();
+    const first = {
+      kind: "line",
+      path: "news.txt",
+      side: "RIGHT",
+      line: 2,
+      start: null,
+      head: "abc",
+    } as const;
+    const second = {
+      kind: "line",
+      path: "a.py",
+      side: "RIGHT",
+      line: 2,
+      start: null,
+      head: "abc",
+    } as const;
+    const saved = (body: string): SavedUnsent => ({
+      revision: 1,
+      state: { kind: "stranded", body, not_sent: false },
+    });
+    const files = await tab(number).shown(
+      ready(rows.length, {
+        files: [
+          diffFile("news.txt", 0, {
+            old_path: "notes.txt",
+            change: { kind: "lines", added: 1, removed: 1 },
+            columns: 8,
+          }),
+          diffFile("logo.png", 5, { change: { kind: "binary" }, columns: 19 }),
+          diffFile("a.py", 7, { change: { kind: "lines", added: 0, removed: 0 }, columns: 8 }),
+        ],
+        unsent: [
+          { target: first, saved: saved("First file words") },
+          { target: second, saved: saved("Second file words") },
+        ],
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(files.stranded).toHaveLength(2);
+      expect(lines()[4]).toBe("2+new line");
+      expect(
+        screen.getAllByRole<HTMLTextAreaElement>("textbox", { name: "Comment" }).map((one) => one.value),
+      ).toContain("First file words");
+    });
+    // Claim the first file's composer, as its mount does when it is the last mounted; either way, its
+    // own line is no placement for it.
+    const firstBox = screen
+      .getAllByRole<HTMLTextAreaElement>("textbox", { name: "Comment" })
+      .find((one) => one.value === "First file words")!;
+    await fireEvent.focus(firstBox);
+    await tick();
+
+    // Each file keeps its stranded composer; clicking the first file's own line opens no inline one.
+    await fireEvent.click(commentButton("2+new line")!);
+    await tick();
+    expect(move).not.toHaveBeenCalled();
+    expect(files.composer).toBeUndefined();
+    expect(files.layout.threadAt(strandedId(newThreadKey(first)))).toBeDefined();
+    expect(files.layout.threadAt(COMPOSER_ID)).toBeUndefined();
+    expect(
+      screen.getAllByRole<HTMLTextAreaElement>("textbox", { name: "Comment" }).map((one) => one.value),
+    ).toContain("First file words");
   });
 
   it("gives way without asking the Store when the stranded text was cleared", async () => {

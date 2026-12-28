@@ -353,7 +353,11 @@ export class PrFilesState {
       block: { kind: "thread", thread, index },
     }));
     const composer = this.composer;
-    if (ready && composer !== undefined) {
+    // An inline composer for a stranded target gives way to the stranded composer above its file
+    // (#1333); `openLine`/`dragLines` do not open one, and this keeps a composer opened before the
+    // stranding from showing beside it.
+    const strandedKeys = new SvelteSet(this.stranded.map((entry) => newThreadKey(entry.target)));
+    if (ready && composer !== undefined && !strandedKeys.has(newThreadKey(composer.target))) {
       threads = withUnder(threads, {
         at: { kind: "row", row: composer.row },
         places: this.#measured.get(this.#key(COMPOSER_ID)) ?? COMPOSER_ROWS,
@@ -362,8 +366,7 @@ export class PrFilesState {
       });
     }
     if (ready) {
-      // A stranded draft's composer sits above its file's threads, at the file's header row (#420). The
-      // inline composer for its old target, if one somehow still shows, gives way to it.
+      // A stranded draft's composer sits above its file's threads, at the file's header row (#420).
       for (const entry of this.stranded) {
         if (entry.file === undefined) continue;
         const file = view.files[entry.file] as DiffFile;
@@ -1208,8 +1211,10 @@ export class PrFilesState {
     }
   }
 
-  /** Shows the composer under row `row` for `target`, unless it is already open there. */
+  /** Shows the composer under row `row` for `target`, unless it is already open there, or the target is
+   * stranded (#1333). The stranded composer above the file is the one place for that text. */
   #showComposer(row: number, target: NewThreadTarget) {
+    if (this.#strandedAt(target)) return;
     if (this.composer?.row === row && sameTarget(this.composer.target, target)) return;
     this.#measured.delete(this.#key(COMPOSER_ID));
     this.replyThread = undefined;
@@ -1218,12 +1223,18 @@ export class PrFilesState {
     this.composer = { row, target };
   }
 
+  /** Whether `target` is stranded, waiting for placement (#1333). Its composer above the file is the
+   * only one for that text, so no inline composer opens for the same target. */
+  #strandedAt(target: NewThreadTarget): boolean {
+    return this.stranded.some((entry) => sameTarget(entry.target, target));
+  }
+
   /** The stranded entry a line click places (#1331): the composer from `#editingStranded`, the one
    * the user used last, when one waits; otherwise the single waiting entry, which is also the only
    * choice in a Read-only Repository, whose composers take no edit and claim only on mount.
    * Clicking the claimed entry's own line places nothing, as it did before #1331: the text already
-   * sits at that anchor, and the click's fresh composer below is the way to write there. With
-   * several waiting and none claimed, the click places nothing. */
+   * sits at that anchor, and the stranded composer above the file is the one place for that text
+   * (#1333). With several waiting and none claimed, the click places nothing. */
   #toPlace(target: NewThreadTarget, readOnly = false) {
     const entries = this.stranded;
     const editingKey = this.#editingStranded?.key;
@@ -1272,6 +1283,10 @@ export class PrFilesState {
       }
     }
     if (readOnly && !hasText(this.unsentFor(chosen))) return;
+    // A stranded target has its composer above the file (#1333): a click or Shift-range on its own
+    // line is not a placement, and a second inline composer would share the stranded draft's Unsent
+    // place.
+    if (this.#strandedAt(chosen)) return;
     if (nextAnchor !== undefined) this.#anchor = nextAnchor;
     this.#showComposer(at, chosen);
   }
@@ -1299,6 +1314,9 @@ export class PrFilesState {
     }
     const dragged = this.#dragged(from, start, to, toPicked);
     if (readOnly && !hasText(this.unsentFor(dragged.target))) return;
+    // A drag whose range is a stranded target opens no inline composer (#1333), as a click on that
+    // target does not.
+    if (this.#strandedAt(dragged.target)) return;
     this.#anchor = { row: from, target: start };
     this.#showComposer(dragged.row, dragged.target);
   }

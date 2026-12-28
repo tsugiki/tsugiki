@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   branchJobs,
@@ -8,7 +8,16 @@ import {
   gateFailureExcerpt,
   partitionGates,
 } from "./gate-summary.ts";
+import { attempt } from "./run.ts";
 import { EVERY_JOB } from "./scope.ts";
+
+vi.mock("./run.ts", () => ({
+  attempt: vi.fn(),
+}));
+
+beforeEach(() => {
+  vi.mocked(attempt).mockReset();
+});
 
 describe("branchJobs", () => {
   /** A git that names `branch` and lists `changed` on every other command. */
@@ -112,6 +121,35 @@ describe("branchJobs", () => {
       throw new Error("not a git repository");
     };
     expect(branchJobs(runGit, () => [])).toEqual(EVERY_JOB);
+  });
+
+  it("reads the base recorded on the branch through git config, and asks nothing for an unnamed one", () => {
+    const seen: string[][] = [];
+    const git = (...args: string[]) => {
+      seen.push(args);
+      if (args[0] === "branch" && args[1] === "--show-current") return "1342-hotfix";
+      if (args[0] === "diff") return "crates/core/src/lib.rs\n";
+      return "";
+    };
+    vi.mocked(attempt).mockReturnValue("main");
+    expect(branchJobs(git, () => [])).toEqual(["rust", "dependencies"]);
+    expect(attempt).toHaveBeenCalledExactlyOnceWith(
+      "git",
+      "config",
+      "--get",
+      "branch.1342-hotfix.tsugiki-base",
+    );
+    expect(seen).toContainEqual(["diff", "--no-renames", "--name-only", "--merge-base", "origin/main"]);
+
+    // A detached HEAD names no branch, so there is no config to read for it.
+    const unnamed = (...args: string[]) => {
+      if (args[0] === "branch") return "";
+      if (args[0] === "diff") return "crates/core/src/lib.rs\n";
+      return "";
+    };
+    vi.mocked(attempt).mockClear();
+    branchJobs(unnamed, () => []);
+    expect(attempt).not.toHaveBeenCalledWith("git", "config", "--get", expect.anything());
   });
 });
 

@@ -43,7 +43,10 @@ use crate::workbench::Asked;
 
 mod review_lines;
 use review_lines::ReviewLines;
-pub(crate) use review_lines::{PreparedNewThread, ReturnedPlacement};
+pub(crate) use review_lines::PreparedNewThread;
+// Re-exported so the one spelling is crate::fetching::ReturnedPlacement everywhere,
+// matching check_returned_review_thread's return below; review_lines itself stays private.
+pub(crate) use review_lines::ReturnedPlacement;
 
 pub(crate) const NOT_CONNECTED: &str =
     "Tsugiki isn't connected to GitHub. The status bar says why.";
@@ -1041,7 +1044,7 @@ impl Fetching {
         placed: &ThreadLine,
         store: &StoreHandle,
         changes: Announced<Change>,
-    ) -> review_lines::ReturnedPlacement {
+    ) -> ReturnedPlacement {
         review_lines::check_returned(
             self.review_lines.as_ref(),
             &self.mirrors,

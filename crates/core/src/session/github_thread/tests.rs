@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::read_back::{ActiveWrite, PendingFollowUpClose, stand_latest_review};
+use super::read_back::{
+    ActiveWrite, CheckOutcome as ReadBackOutcome, PendingFollowUpClose, stand_latest_review,
+};
 use super::*;
 use crate::facts::CommitSha;
 use crate::facts::checks::{Check, CheckOutcome, PrChecks};
@@ -484,7 +486,7 @@ fn pending_comment_checks_skip_other_places_and_report_store_errors() {
             reader: &db.reader,
         })
         .unwrap();
-    let super::read_back::CheckOutcome::Done { result, .. } = checked else {
+    let ReadBackOutcome::Done { result, .. } = checked else {
         panic!("the comment check should finish");
     };
     assert_eq!(result.unwrap_err().message, "Not sent");

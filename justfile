@@ -28,18 +28,20 @@ merged branch="":
     node scripts/merged.ts {{quote(branch)}}
 
 # It names the branch `<ticket>-<slug>`, from the ticket's title unless you name the slug, runs npm ci and
-# copies target/tools. It refuses while CARGO_TARGET_DIR is set.
-# Make .temp/wt-<ticket> on a new branch off origin/main, ready to build the ticket
-worktree ticket slug="":
-    node scripts/worktree.ts add {{quote(ticket)}} {{quote(slug)}}
+# copies target/tools. It refuses while CARGO_TARGET_DIR is set. `--main` asks for main, for a hotfix.
+# Make .temp/wt-<ticket> on a new branch off the milestone branch when it exists, else main, ready to build
+# the ticket
+worktree ticket slug="" *args:
+    node scripts/worktree.ts add {{quote(ticket)}} {{quote(slug)}} {{args}}
 
 # Delete .temp/wt-<ticket> with its builds, and its branch once the PR merged
 worktree-remove ticket:
     node scripts/worktree.ts remove {{quote(ticket)}}
 
 # `just ship body.md` takes the PR's body from a file
-# `--check` runs `just check` in place of `just quick`, and `--release` ships a release/ branch: ask first.
-# Run `just quick`, then push the branch and open its PR
+# `--check` runs `just check` in place of `just quick`, `--main` targets main for a hotfix, and `--release`
+# ships a release/ branch: ask first. A ticket branch targets the milestone branch when it exists.
+# Run the gates for where the PR goes, then push the branch and open its PR
 ship *args:
     node scripts/ship.ts {{args}}{{native_exit}}
 
@@ -60,8 +62,7 @@ tree *tickets:
     node scripts/print-tree.ts {{tickets}}
 
 # Read a milestone's `## Waves` table back: `just waves` prints every wave of the release being built, and
-# `just waves 2` that wave. `just waves 2 0.3.7` reads that wave of the milestone named. `--bodies` adds each
-# ticket's title, state, labels and body, and `--json` prints the same for an agent.
+# `just waves 2` that wave. Kept for the milestones that had waves; new milestones don't plan any (#1339).
 waves *args:
     node scripts/print-waves.ts {{args}}
 
@@ -98,6 +99,15 @@ rust_gates := rust_test_gates + " deny machete"
 # one that changes only scripts and docs
 check:
     @node scripts/gate-run.ts check lint doc-width dupes svelte-check vitest {{rust_gates}} release-check e2e{{native_exit}}
+
+# The per-ticket gates a ticket runs before it enters the milestone branch (#1339): it compiles, the touched
+# crates' tests and touched Vitest files pass — that part is the builder's own run, with `just test-crate`
+# and `just vitest-file` — and then `just quick`, `just lint`, `just typecheck`, `just stale-bindings` and
+# `just dupes`. The heavy gates — `just rust-coverage`, the full Vitest run and the full Playwright suite —
+# run at the milestone's midpoint and before it merges to `main`, in `just check` and in CI's heavy runs.
+# Run the gates a ticket runs before it enters the milestone branch
+ticket-gates:
+    @node scripts/gate-run.ts ticket-gates quick lint typecheck stale-bindings{{native_exit}}
 
 # The fastest gates go first. The Vitest and Rust tests run in full: their coverage gates count every file,
 # so a change can fail them in a file it never touched.

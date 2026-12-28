@@ -1,34 +1,183 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   branchJobs,
+  branchJobsFrom,
   executeGatePlan,
   formatGateRunSummary,
   gateFailureExcerpt,
   partitionGates,
 } from "./gate-summary.ts";
+import { attempt } from "./run.ts";
 import { EVERY_JOB } from "./scope.ts";
 
+vi.mock("./run.ts", () => ({
+  attempt: vi.fn(),
+}));
+
+beforeEach(() => {
+  vi.mocked(attempt).mockReset();
+});
+
 describe("branchJobs", () => {
+  /** A git that names `branch` and lists `changed` on every other command. */
+  const gitOn = (branch: string, changed: string) => {
+    const runGit = (...args: string[]) => {
+      if (args[0] === "branch") return branch;
+      if (args[0] === "diff") return changed;
+      return "";
+    };
+    return runGit;
+  };
+
   it("runs every job on main", () => {
-    const runGit = (...args: string[]) => (args[0] === "branch" ? "main" : "");
-    expect(branchJobs(runGit, () => [])).toEqual(EVERY_JOB);
+    expect(branchJobs(gitOn("main", ""), () => [])).toEqual(EVERY_JOB);
   });
 
   it("asks scope.ts for a feature branch's changed and untracked files", () => {
-    const runGit = (...args: string[]) => {
-      if (args[0] === "branch") return "1180-summarize-preflight-check";
-      if (args[0] === "diff") return "scripts/gate-run.ts\n";
-      return "";
-    };
-    expect(branchJobs(runGit, () => ["scripts/gate-summary.ts"])).toEqual(["rust", "dependencies", "ui"]);
+    // No milestone branch on GitHub yet, so the base is main. Fakes keep the test off GitHub, which CI
+    // has no credentials for.
+    const fetch = () => [{ title: "0.3.13", open: true, openIssues: 8 }];
+    expect(
+      branchJobsFrom(
+        fetch,
+        () => false,
+        gitOn("1180-summarize-preflight-check", "scripts/gate-run.ts\n"),
+        () => ["scripts/gate-summary.ts"],
+      ),
+    ).toEqual(["rust", "dependencies", "ui"]);
   });
 
-  it("falls back to every job when git fails", () => {
+  it("diffs a hotfix branch from the base recorded on it, not from the milestone branch", () => {
+    const seen: string[][] = [];
+    const git = (...args: string[]) => {
+      seen.push(args);
+      if (args[0] === "branch" && args[1] === "--show-current") return "1342-hotfix";
+      if (args[0] === "diff") return "crates/core/src/lib.rs\n";
+      return "";
+    };
+    const fetch = () => [{ title: "0.3.13", open: true, openIssues: 8 }];
+    vi.mocked(attempt).mockReturnValue("main");
+    expect(
+      branchJobsFrom(
+        fetch,
+        () => true,
+        git,
+        () => [],
+      ),
+    ).toEqual(["rust", "dependencies"]);
+    expect(seen).toContainEqual(["diff", "--no-renames", "--name-only", "--merge-base", "origin/main"]);
+  });
+
+  it("diffs a ticket branch from the milestone branch of the release being built when one exists", () => {
+    const seen: string[][] = [];
+    const gitWithMilestone = (...args: string[]) => {
+      seen.push(args);
+      if (args[0] === "branch" && args[1] === "--show-current") return "1339-build-milestone-own";
+      if (args[0] === "diff") return "crates/core/src/lib.rs\n";
+      return "";
+    };
+    // The earliest open milestone with open tickets, as `just ship` picks it — not the latest remote
+    // milestone branch, which a stale `milestone/0.3.14` would otherwise win.
+    const fetch = () => [
+      { title: "0.3.14", open: true, openIssues: 3 },
+      { title: "0.3.13", open: true, openIssues: 8 },
+    ];
+    const exists = (version: string): boolean => version === "0.3.13" || version === "0.3.14";
+    expect(branchJobsFrom(fetch, exists, gitWithMilestone, () => [])).toEqual(["rust", "dependencies"]);
+    expect(seen).toContainEqual([
+      "diff",
+      "--no-renames",
+      "--name-only",
+      "--merge-base",
+      "origin/milestone/0.3.13",
+    ]);
+    // No milestone branch on GitHub: it diffs from main, as before.
+    expect(
+      branchJobsFrom(
+        fetch,
+        () => false,
+        gitWithMilestone,
+        () => [],
+      ),
+    ).toEqual(["rust", "dependencies"]);
+    expect(seen).toContainEqual(["diff", "--no-renames", "--name-only", "--merge-base", "origin/main"]);
+  });
+
+  it("runs every job when the milestone lookup fails", () => {
+    const deadFetch = (): { title: string; open: boolean; openIssues: number }[] => {
+      throw new Error("gh is signed out");
+    };
+    expect(
+      branchJobsFrom(
+        deadFetch,
+        () => false,
+        gitOn("1339-build-milestone-own", "crates/core/src/lib.rs\n"),
+        () => [],
+      ),
+    ).toEqual(EVERY_JOB);
+    expect(
+      branchJobsFrom(
+        () => [{ title: "0.3.13", open: true, openIssues: 8 }],
+        () => {
+          throw new Error("no network");
+        },
+        gitOn("1339-build-milestone-own", "crates/core/src/lib.rs\n"),
+        () => [],
+      ),
+    ).toEqual(EVERY_JOB);
+  });
+
+  it("runs every job on a milestone branch, whatever it changes", () => {
+    expect(branchJobs(gitOn("milestone/0.3.13", "ui/src/App.svelte\n"), () => [])).toEqual(EVERY_JOB);
+  });
+
+  it("runs every job when git fails", () => {
     const runGit = () => {
       throw new Error("not a git repository");
     };
     expect(branchJobs(runGit, () => [])).toEqual(EVERY_JOB);
+  });
+
+  it("reads the base recorded on the branch through git config, and asks nothing for an unnamed one", () => {
+    const seen: string[][] = [];
+    const git = (...args: string[]) => {
+      seen.push(args);
+      if (args[0] === "branch" && args[1] === "--show-current") return "1342-hotfix";
+      if (args[0] === "diff") return "crates/core/src/lib.rs\n";
+      return "";
+    };
+    vi.mocked(attempt).mockReturnValue("main");
+    expect(branchJobs(git, () => [])).toEqual(["rust", "dependencies"]);
+    expect(attempt).toHaveBeenCalledExactlyOnceWith(
+      "git",
+      "config",
+      "--get",
+      "branch.1342-hotfix.tsugiki-base",
+    );
+    expect(seen).toContainEqual(["diff", "--no-renames", "--name-only", "--merge-base", "origin/main"]);
+
+    // A detached HEAD names no branch, so there is no config to read for it.
+    const unnamed = (...args: string[]) => {
+      if (args[0] === "branch") return "";
+      if (args[0] === "diff") return "crates/core/src/lib.rs\n";
+      return "";
+    };
+    vi.mocked(attempt).mockClear();
+    branchJobs(unnamed, () => []);
+    expect(attempt).not.toHaveBeenCalledWith("git", "config", "--get", expect.anything());
+  });
+});
+
+describe("detached HEAD", () => {
+  it("runs every job, as main does", () => {
+    const unnamed = (...args: string[]) => {
+      if (args[0] === "branch") return "";
+      if (args[0] === "diff") return "crates/core/src/lib.rs\n";
+      return "";
+    };
+    expect(branchJobs(unnamed, () => [])).toEqual(EVERY_JOB);
+    expect(attempt).not.toHaveBeenCalledWith("git", "config", "--get", expect.anything());
   });
 });
 

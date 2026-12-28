@@ -10,6 +10,7 @@ import {
   workspaceVersion,
   workspaceVersionLine,
 } from "./release-notes.ts";
+import { attempt, gh, git } from "./run.ts";
 
 /** The clone's branch, whether it has changes, and the commits of HEAD and `origin/main`. */
 export interface Tree {
@@ -78,6 +79,191 @@ export function releaseBranch(version: string): string {
 /** Whether `branch` is a release branch, whatever version it names. */
 export function isReleaseBranch(branch: string): boolean {
   return branch.startsWith(RELEASE_BRANCHES);
+}
+
+/** The prefix of a milestone branch, the integration branch a milestone's tickets merge into (#1339). */
+const MILESTONE_BRANCHES = "milestone/";
+
+/** The branch a milestone's tickets integrate on, for `version`. */
+export function milestoneBranch(version: string): string {
+  return `${MILESTONE_BRANCHES}${version}`;
+}
+
+/** Whether `branch` is a milestone branch, whatever version it names. */
+export function isMilestoneBranch(branch: string): boolean {
+  return branch.startsWith(MILESTONE_BRANCHES);
+}
+
+/**
+ * A milestone as the callers that pick the current one read it: its title, and whether it has open tickets.
+ */
+export interface MilestoneSummary {
+  title: string;
+  open: boolean;
+  openIssues: number;
+}
+
+/**
+ * The earliest open milestone with open tickets, as `just next` picks it, or `undefined` when none has
+ * any. Callers pass what GitHub answered, so no caller asks GitHub twice.
+ */
+export function currentMilestone<T extends MilestoneSummary>(milestones: readonly T[]): T | undefined {
+  const [earliest] = [...milestones]
+    .filter((milestone) => milestone.open && milestone.openIssues > 0)
+    .sort((a, b) => byVersion(a.title, b.title));
+  return earliest;
+}
+
+/**
+ * The version of the release being built: `currentMilestone`'s title, or `undefined` when none has open
+ * tickets, or the earliest title isn't a version.
+ */
+export function currentMilestoneVersion(milestones: readonly MilestoneSummary[]): string | undefined {
+  const earliest = currentMilestone(milestones);
+  return earliest !== undefined && releaseVersion(earliest.title) !== undefined ? earliest.title : undefined;
+}
+
+/**
+ * The branch a ticket starts from and its PR targets: the milestone branch for the release being built when
+ * it exists, else `main`, which a hotfix targets. `main` when asked for it, from a release branch, which
+ * always targets `main`; `main` from a milestone branch, whose PR is the checkpoint that merges it there.
+ */
+export function milestoneBase(
+  version: string | undefined,
+  milestoneExists: boolean,
+  main: boolean,
+  branch = "",
+): string {
+  if (isMilestoneBranch(branch) || isReleaseBranch(branch)) {
+    return "main";
+  }
+  if (main || version === undefined || !milestoneExists) {
+    return "main";
+  }
+  return milestoneBranch(version);
+}
+
+/**
+ * The branch a ticket branch starts from and ships to, for the branch it runs on: the milestone branch for
+ * the release being built when it exists on GitHub, else `main`. From a milestone branch it is `main`, from
+ * a release branch `main`, and `--main` asks for `main`; none of those ask GitHub. `fetch` and `exists`
+ * ask GitHub and git; tests pass their own. A lookup that fails — no network, no `gh` credentials —
+ * targets `main`, as it did before the milestone branch existed.
+ */
+export function milestoneBaseFor(
+  fetch: () => readonly MilestoneSummary[],
+  exists: (version: string) => boolean,
+  branch: string,
+  askMain: boolean,
+): string {
+  if (askMain || isMilestoneBranch(branch) || isReleaseBranch(branch)) {
+    return "main";
+  }
+  try {
+    const version = currentMilestoneVersion(fetch());
+    return milestoneBase(version, version !== undefined && exists(version), askMain, branch);
+  } catch {
+    return "main";
+  }
+}
+
+/**
+ * The git config key a branch's base is recorded under, on the branch itself: `just worktree` writes it
+ * when it makes the branch, and `just ship` writes it for a branch made before the record existed. A
+ * `--main` hotfix branch would otherwise be rediscovered as milestone-targeting by every later reader —
+ * there is no marker distinguishing it from a milestone ticket branch.
+ */
+export function baseConfigKey(branch: string): string {
+  return `branch.${branch}.tsugiki-base`;
+}
+
+/**
+ * The base a local reader — `just check`'s branch scope and `just prose-check` — diffs `branch` against:
+ * `main` on `main`, a milestone branch, a release branch or a detached HEAD; else the base recorded on the
+ * branch when `just worktree` made it; else the milestone branch for the release being built when it
+ * exists; else `main`. `undefined` when the milestone lookup fails, so the reader doesn't diff against
+ * `main` and read the milestone's commits as the branch's own. `fetch` and `exists` ask GitHub and git;
+ * tests pass their own.
+ */
+export function branchDiffBase(
+  branch: string,
+  fetch: () => readonly MilestoneSummary[],
+  exists: (version: string) => boolean,
+): string | undefined {
+  try {
+    if (branch === "" || branch === "main" || isMilestoneBranch(branch) || isReleaseBranch(branch)) {
+      return "main";
+    }
+    const recorded = attempt("git", "config", "--get", baseConfigKey(branch));
+    if (recorded !== undefined && recorded !== "") {
+      return recorded;
+    }
+    const version = currentMilestoneVersion(fetch());
+    return milestoneBase(version, version !== undefined && exists(version), false, branch);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The base `branch` ships to: the one recorded on it when `just worktree` made it, else
+ * `milestoneBaseFor`'s decision. `recorded` reads git config; tests pass their own. `--main` asks for
+ * `main` ahead of the record, so an explicit ask always wins.
+ */
+export function branchBase(
+  recorded: string | undefined,
+  fetch: () => readonly MilestoneSummary[],
+  exists: (version: string) => boolean,
+  branch: string,
+  askMain: boolean,
+): string {
+  if (askMain) {
+    return "main";
+  }
+  if (recorded !== undefined && recorded !== "") {
+    return recorded;
+  }
+  return milestoneBaseFor(fetch, exists, branch, askMain);
+}
+
+/**
+ * The open milestones GitHub answered, as `milestoneBaseFor` reads them. The count is open issues only,
+ * as `just next` reads it: GitHub's REST `open_issues` counts open pull requests too, and a milestone
+ * holding none but PRs is not the release being built.
+ */
+export function openMilestones(): MilestoneSummary[] {
+  const query = `query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    milestones(first: 100, states: OPEN) {
+      nodes {
+        title
+        issues(states: OPEN) { totalCount }
+      }
+    }
+  }
+}`;
+  const reply = JSON.parse(
+    gh("api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-f", `query=${query}`),
+  ) as {
+    data: {
+      repository: {
+        milestones: { nodes: { title: string; issues: { totalCount: number } }[] };
+      };
+    };
+  };
+  return reply.data.repository.milestones.nodes.map((milestone) => ({
+    title: milestone.title,
+    open: true,
+    openIssues: milestone.issues.totalCount,
+  }));
+}
+
+/**
+ * Whether `version`'s milestone branch is on GitHub. Throws when git can't ask, so a caller doesn't mistake
+ * a failed lookup for a missing branch.
+ */
+export function milestoneBranchExists(version: string): boolean {
+  return git("ls-remote", "origin", `refs/heads/milestone/${version}`) !== "";
 }
 
 /** `cargoToml` with `version` in `[workspace.package]`, every other line as it was. */

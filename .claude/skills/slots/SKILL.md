@@ -1,0 +1,188 @@
+---
+name: slots
+description: >-
+  Build a milestone's tickets at once, one background agent per ticket, through a concurrency slot. Use when
+  the user asks to build several tickets of a milestone at once, or to run N tickets in parallel.
+---
+
+A **slot** is one ticket being built at the same time as the others. Start **N** tickets at once: **N=1** for
+the next milestone, and raise N to **2** for tickets whose predicted file sets are disjoint. All start from
+the same commit on the milestone branch, and the integrating session merges them one at a time. This skill
+replaces the wave skill (#1339).
+
+The milestone's description holds what belongs to that release: a `## Slots` table and a `## Slot log`. This
+skill holds the procedure. The session that runs the slots is the only one that edits the milestone's
+description.
+
+- To plan the slots of a milestone, follow [plan.md](plan.md).
+- To run the slots, follow the steps below.
+
+## Run the slots
+
+A run of slots can outlive a `/clear`, so keep its record in the milestone's description, not in the session:
+write each ticket's state and each merge into the `## Slot log` as it happens. A session that picks up a run
+halfway reads the log and goes on from there.
+
+Read the description with `gh api repos/tsugiki/tsugiki/milestones/<number> --jq .description`.
+Save the edited description in `.temp/scratchpad/` and publish it with
+`just milestone-description <number> <file>`.
+
+### 1. Check the tickets
+
+Take the tickets from the `## Slots` table. For each, check that it's open and list its open blockers with
+`just tree --up <n>`.
+
+A ticket blocked by a ticket outside the run can't start. Offer the user a ready ticket from a later slot
+for its place, one whose predicted files are disjoint from the others. A ticket blocked by another ticket
+in the run starts after that ticket merges into the milestone branch, never on a branch off it.
+
+For each ticket, read the PR body of each blocker that merged since the ticket was filed, its "What stays
+open" part included, since a ticket filed before its blocker merged can ask for work the blocker did on the
+way. `gh api repos/tsugiki/tsugiki/issues/<n>/dependencies/blocked_by` lists the blockers, closed ones too,
+and `gh issue view <blocker> --json closedByPullRequestsReferences` names the PR. Where a blocker built part
+of the ticket, or moved the code the ticket names, tell the user and fill in the "What a blocker built"
+section of [builder.md](builder.md). A ticket its blockers finished goes back to the user, not to a builder.
+
+A ticket that builds a view, reader or query path may duplicate machinery the code already has: #472's person
+view repeated the Inbox's typed search, and the user rejected it after the build. Check each such ticket
+against the existing machinery, and raise one that duplicates it with the user before a builder starts, so
+the build reuses the existing path.
+
+Done when the user has agreed to the run's tickets, each open and with no open blocker outside the run, and
+has heard what their merged blockers already built.
+
+### 2. Make the worktrees
+
+All the tickets start from the same commit on the milestone branch. For each ticket, run `just worktree <n>`,
+or `just worktree <n> <slug>` for a shorter branch name than the ticket's title gives. It branches from the
+milestone branch when it exists, else from `main`, and prints the worktree's path and branch, which the
+builder's prompt takes.
+
+Add the run's entry to `## Slot log`, from the form in step 7.
+
+Done when each ticket has a worktree with `node_modules` installed, and the log has the run's entry.
+
+### 3. Start the agents
+
+Start one background agent per ticket with the prompt in [builder.md](builder.md), its placeholders filled.
+Start them in one message so they run at the same time. Note the time each agent starts: the log's build
+minutes count from it to the message that reports the build done. Write that time in the table's `Start` cell,
+local time with the date, as `12-27 20:05`.
+
+### 4. Review each build
+
+Once an agent reports its build, note the time: the log's build minutes run to it. Run `/code-review` on
+its branch's diff over the milestone branch in its worktree. Send the findings to that agent with
+SendMessage. It fixes each or declines it with a reason; judge the reasons, and send back any you don't
+accept. Note the time each review round takes, from the `/code-review` prompt to the builder's report that
+its fixes are in, and how many findings each found: the log's review minutes.
+
+Review a build at most twice. The second round reviews only the fix commits, from the commit the first round
+reviewed to the branch's head, before any merge of the milestone branch, and asks for correctness: a bug a
+fix brought in, or a finding a fix left half done. Name the findings already declined or kept in its prompt,
+so it doesn't raise them again. Run a third round only when a fix added a mechanism of its own, such as a new
+table, channel or type that other code goes through: in 0.3.2 a third round found a break only in such a
+mechanism, and cleanups elsewhere.
+
+When a round's findings share one cause, or a fix brings one in, ask the builder to change the cause once
+and send no fix for each case: from 0.3.3 to 0.3.5, each such fix opened a new case. The causes so far,
+with the change to ask for, and the rule in AGENTS.md it follows where there is one:
+
+- Flags out of step: one value whose variants carry their data (make invalid states unrepresentable).
+- Code that guesses which async answer belongs to which action: remove the guess.
+- A second queue or scheduler beside one the code already has: fold its work into the existing one.
+- A second view or reader beside machinery the code already has: route the ticket through the existing one.
+- An owner's data reaching another thread out of save order: the owner sends it (one writer, many readers).
+- A ticket that only moves code, with bugs the milestone branch has too: keep its behaviour and file a
+  ticket for them.
+- Code working around an answer it didn't read in full: read it where it enters (parse at the boundary).
+
+Two kinds of finding would grow a fix past its ticket, so hold each back from the builder:
+
+- File a finding that asks for behaviour the ticket doesn't name as a ticket in the milestone being built,
+  without asking the user, since a fix for behaviour no ticket specified brings findings of its own. Send the
+  builder what the build gets wrong, or leaves out of what the ticket asks.
+- Take a bug of the ticket's own whose cause lies in behaviour other features share to the user first, since
+  they may want one rule for that behaviour, built in a ticket of its own. Then either the builder fixes only
+  what the ticket adds, the way the code already works, and that ticket takes the cause, or the user widens
+  the ticket.
+
+Then tell it to run its per-ticket gates, `just ticket-gates`. Let one agent run them at a time, since they
+run the full lint and type checks. `just ticket-gates` runs no Playwright, so the builder also runs the e2e
+specs that drive what it changed, as [builder.md](builder.md) says.
+
+Done when the agent reports the review fixed and its gates passed.
+
+### 5. Ship, one at a time
+
+From the worktree, run `just ship .temp/pr-body.md`. It takes the PR's title from the branch's first commit
+and its body from the file the builder keeps. Report the PR and, once it finishes, CI's result to the user,
+and write the result into the log. If CI fails, send the failed gate's log to the agent; it fixes the gate
+and reruns only that gate, and you push again with `just ship`. A force push needs the user's say each time.
+
+A PR that changes the gates ships with `just ship --check`, as AGENTS.md says. Start no agent's
+`just ticket-gates` while it runs, since its `just check` runs the same suites.
+
+The integrating session merges one ticket at a time into the milestone branch. The user merges the milestone
+branch to `main` when the milestone is complete. Stop at the report.
+
+If a PR changes what `just smoke` covers (AGENTS.md names the files), ask the user before running it, and
+run it only while no agent is building. First check that no Tsugiki is running: the single-instance lock
+makes the run's Tsugiki exit at once with code 0, before any check.
+
+### 6. After each merge
+
+Once a ticket merges into the milestone branch, tell each other ticket still open to merge
+`origin/milestone/<version>` and rerun its tests, as [builder.md](builder.md) says. Write into the log one
+line for each such merge: which files conflicted, how hard each was, and each break the tests found with no
+conflict.
+
+Once those tests pass, push with `just ship`, which runs `just quick` first: CI runs the per-ticket gates on
+the push. Ask for `just ticket-gates` again only when a resolution rewrote code, a moderate or hard
+conflict, where a failed CI round trip costs more than the run.
+
+When `main` moves while the milestone is being built — a dependabot bump or a hotfix — merge `origin/main`
+into `milestone/<version>` and push the merge from a checkout of that branch. Then tell each open ticket's
+builder to merge `origin/milestone/<version>` and rerun its tests, as after a ticket merge.
+
+After the last merge of a run, look for copies the tickets made of each other. Run `just dupes` against
+`origin/milestone/<version>` — in a scratch worktree of that branch, since the main checkout only pulls
+`main`, which doesn't hold the run's merges. Each PR passed against the milestone branch it started from,
+so a helper two tickets each wrote shows up only once both are in. Fold each copy it finds into one place
+both use, in one small PR against the milestone branch, and wait for it to merge before the next run
+starts. If a repeat has to stay, the PR adds it to `ALLOWED` in `scripts/copies.ts` with why.
+
+### 7. Close the run
+
+The run's entry in `## Slot log` takes this form:
+
+```
+### Slots: #a, #b
+
+<A ticket that took another's slot, and why.>
+
+Build and review: #a <build minutes> build, <review minutes> review. <For each ticket, its review rounds
+and how many findings each found; findings an agent declined.>
+
+CI: <which PRs passed on the first push; each failure and its cause.>
+
+Merge conflicts, merged in the order #x, #y:
+
+- #y after #x: <files>, none | easy | moderate | hard. <Breaks with no conflict.>
+
+Follow-ups: <tickets filed from the reviews, and their milestone.>
+```
+
+After the last merge:
+
+1. Check the milestone branch's push CI on the last merge commit: when tickets merge back to back, a later
+   PR's CI ran before the earlier one landed, so that run is the first over the combined tree.
+2. Fill in the follow-ups, and cut the parts of the form the run had nothing for.
+3. Fill in the row's `End` cell with the last merge's local time and date, as `12-27 20:05`, and update the
+   row's Tickets if a slot changed hands; move a ticket the run couldn't start to a later run's row.
+4. If the run taught something that holds for the next one, add it to this skill in a PR, as a rule with
+   its reason in one clause. The story of how the run learned it stays in the slot log.
+5. Remove each worktree with `just worktree-remove <n>`, which deletes its builds and, once its PR has
+   merged, its local branch.
+
+Done when the entry has every part of the form filled or cut, and no worktree of the run is left.

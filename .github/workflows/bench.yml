@@ -11,7 +11,7 @@ name: Benchmarks
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, "milestone/*"]
   # Lets CodSpeed run past commits, to build its first baseline.
   workflow_dispatch:
 
@@ -41,8 +41,8 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
-      # Writes `rust=true` or `rust=false`. A push to main or a run by hand runs them all, which keeps the
-      # baseline whole.
+      # Writes `rust=true` or `rust=false`. A push to main or to a milestone branch, or a run by hand, runs
+      # them all, which keeps the baseline whole.
       - name: Find whether tsugiki-core's benchmarks run
         id: scope
         env:

@@ -1,18 +1,47 @@
 // `just prose-check` lists lines to reread against /stop-slop: the comments, docstrings and Markdown this
-// branch adds compared with main. `just prose-check draft.md` reads the whole of a file, such as a PR body
-// you drafted. It always exits 0, because a match is a reason to look.
+// branch adds compared with its base — its milestone branch when it has one, else main. On `main` or a
+// milestone branch it diffs from `main`, whose checkpoint PR is the heavy run. `just prose-check draft.md`
+// reads the whole of a file, such as a PR body you drafted. It always exits 0, because a match is a
+// reason to look, and a diff it can't make reads as nothing added.
 import { existsSync, readFileSync } from "node:fs";
 
 import { isDocFile } from "./doc-lines.ts";
 import { addedLines, findings, RULES } from "./prose.ts";
-import { git, untracked } from "./run.ts";
+import { branchDiffBase, milestoneBranchExists, openMilestones } from "./releasing.ts";
+import { git, tryRun, untracked } from "./run.ts";
+
+/**
+ * The branch this branch diffs from, as `branchDiffBase` decides: the recorded base when `just worktree`
+ * made it — so a `--main` hotfix branch diffs from `main` — else the milestone branch when it exists, else
+ * `main`. `undefined` when the branch or its milestone lookup fails, so the run reads as nothing added.
+ */
+function base(): string | undefined {
+  try {
+    return branchDiffBase(git("branch", "--show-current"), openMilestones, milestoneBranchExists);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The lines this branch adds against `base`, or nothing when `base` is `undefined` (its lookup failed) or
+ * git can't diff against it — a milestone branch this clone never fetched. Falling back to `main` there
+ * would report the whole milestone's prose as this branch's, so the run reads as nothing added instead, as
+ * it always exits 0.
+ */
+function addedAgainst(base: string | undefined): string {
+  if (base === undefined) {
+    return "";
+  }
+  return tryRun("git", "diff", "--merge-base", `origin/${base}`, "--unified=0", "--no-color") ?? "";
+}
 
 /** The lines to read in each file. `undefined` means all of them. */
 function targets(named: string[]): Map<string, Set<number> | undefined> {
   if (named.length > 0) {
     return new Map(named.map((path) => [path, undefined]));
   }
-  const added = addedLines(git("diff", "--merge-base", "origin/main", "--unified=0", "--no-color"));
+  const added = addedLines(addedAgainst(base()));
   const lines = new Map<string, Set<number> | undefined>([...added].filter(([path]) => isDocFile(path)));
   const newFiles = untracked().filter(isDocFile);
   return new Map([...lines, ...newFiles.map((path): [string, undefined] => [path, undefined])]);

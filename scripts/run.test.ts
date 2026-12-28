@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { attempt, gh, git, messageOf, run, stop, untracked } from "./run.ts";
+import { attempt, gh, git, messageOf, run, stop, tryRun, untracked } from "./run.ts";
 
 const NODE = process.execPath;
 
@@ -49,6 +49,20 @@ describe("attempt", () => {
 
   it("gives `undefined` when the command fails", () => {
     expect(attempt(NODE, "-e", "process.exit(3)")).toBeUndefined();
+  });
+});
+
+describe("tryRun", () => {
+  it("gives the command's output", () => {
+    expect(tryRun(NODE, "-e", "console.log('out')")).toBe("out");
+  });
+
+  it("gives `undefined` when the command fails", () => {
+    expect(tryRun(NODE, "-e", "process.exit(3)")).toBeUndefined();
+  });
+
+  it("gives output past Node's default buffer of 1 MiB", () => {
+    expect(tryRun(NODE, "-e", "console.log('x'.repeat(2 * 1024 * 1024))")?.length).toBe(2 * 1024 * 1024);
   });
 });
 

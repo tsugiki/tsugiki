@@ -1,7 +1,7 @@
 // The decisions behind `just ship` and whether a branch's PR merged, kept apart from the git and GitHub calls
 // in ship.ts, merged.ts and worktree.ts so that tests can reach them.
 
-import { isReleaseBranch } from "./releasing.ts";
+import { isMilestoneBranch, isReleaseBranch } from "./releasing.ts";
 
 /**
  * The recipe `just ship` runs before it pushes: `quick` takes seconds, and `check`, which holds its gates,
@@ -13,19 +13,60 @@ export type ShipGates = "quick" | "check";
 export interface ShipArgs {
   gates: ShipGates;
   release: boolean;
+  main: boolean;
   bodyFile: string | undefined;
 }
 
-/** `just ship [--check] [--release] [body.md]`, or `undefined` for anything else, such as a mistyped flag. */
+/**
+ * `just ship [--check] [--release] [--main] [body.md]`, or `undefined` for anything else, such as a mistyped
+ * flag. `--release` and `--main` never go together: a release branch always targets `main`.
+ */
 export function shipArgs(args: string[]): ShipArgs | undefined {
-  const [bodyFile, ...extra] = args.filter((arg) => arg !== "--check" && arg !== "--release");
+  const [bodyFile, ...extra] = args.filter(
+    (arg) => arg !== "--check" && arg !== "--release" && arg !== "--main",
+  );
   if (bodyFile?.startsWith("-") || extra.length > 0) {
+    return undefined;
+  }
+  const release = args.includes("--release");
+  const main = args.includes("--main");
+  if (release && main) {
     return undefined;
   }
   return {
     gates: args.includes("--check") ? "check" : "quick",
-    release: args.includes("--release"),
+    release,
+    main,
     bodyFile,
+  };
+}
+
+/** The base `just ship` opens the PR against, and which gates it runs first, for the branch it runs on. */
+export interface ShipTarget {
+  base: string;
+  gates: ShipGates;
+}
+
+/**
+ * The inputs `shipTarget` decides from: the branch, its base, whether it's a release, and whether `--check`
+ * was given.
+ */
+export interface ShipInput {
+  branch: string;
+  base: string;
+  release: boolean;
+  check?: boolean;
+}
+
+/**
+ * Which gates run before the push from `input.branch`: the heavy gates on a milestone branch, whose PR to
+ * `main` is a checkpoint, or when `--check` named them; `quick` otherwise. Where the PR goes is its base,
+ * which `milestoneBaseFor` decides — this function reads only the gates.
+ */
+export function shipTarget(input: ShipInput): ShipTarget {
+  return {
+    base: input.base,
+    gates: input.check === true || isMilestoneBranch(input.branch) ? "check" : "quick",
   };
 }
 
@@ -65,6 +106,21 @@ const PR_FIELD_SET: Record<keyof Pr, true> = {
 
 /** The fields `gh pr view --json` takes to give a `Pr`. */
 export const PR_FIELDS = Object.keys(PR_FIELD_SET).join(",");
+
+/**
+ * The base the output of `gh pr view --json state,baseRefName` names, or `undefined` when the branch has
+ * no open PR — a closed or merged PR's base is not where a new PR goes.
+ */
+export function baseFromPr(output: string): string | undefined {
+  try {
+    const parsed = JSON.parse(output) as { state?: unknown; baseRefName?: unknown };
+    return parsed.state === "OPEN" && typeof parsed.baseRefName === "string" && parsed.baseRefName !== ""
+      ? parsed.baseRefName
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * Why `branch`, whose last commit is `tip`, doesn't count as merged by `pr`, or `undefined` when it does:

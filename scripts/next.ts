@@ -2,7 +2,7 @@
 // so a session can pick its next ticket in one step. A ticket prints under the blockers it has in the
 // milestone, and the ones ready for an agent come first: `tickets.ts` holds that order.
 import { BLOCKED_BY, type BlockedBy, cutWarning, openBlockers } from "./blockers.ts";
-import { byVersion } from "./releasing.ts";
+import { currentMilestone, openMilestones } from "./releasing.ts";
 import { gh } from "./run.ts";
 import { type Ticket, ticketLines } from "./tickets.ts";
 
@@ -60,15 +60,17 @@ function openIssues(milestone: Milestone): Repository {
   return (JSON.parse(reply) as { data: { repository: Repository } }).data.repository;
 }
 
-const milestones = JSON.parse(
+const listed = JSON.parse(
   gh("api", "repos/{owner}/{repo}/milestones?state=open&per_page=100"),
 ) as Milestone[];
-for (const milestone of milestones.sort((a, b) => byVersion(a.title, b.title))) {
+
+// The current milestone comes from the summaries, once, so `just next` and the base decisions agree on
+// which release is being built. Only its tickets are then fetched in full.
+const current = currentMilestone(openMilestones());
+const milestone = current === undefined ? undefined : listed.find((entry) => entry.title === current.title);
+if (milestone !== undefined) {
   const repository = openIssues(milestone);
   const issues = repository.milestone.issues;
-  if (issues.totalCount === 0) {
-    continue;
-  }
   const tickets: Ticket[] = issues.nodes.map((issue) => ({
     number: issue.number,
     title: issue.title,

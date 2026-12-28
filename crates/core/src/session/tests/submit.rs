@@ -292,7 +292,7 @@ fn each_choice_submits_and_leaves_the_review_requests_and_stale_views() {
             "{name}"
         );
         assert_eq!(
-            asked_operations(&asked),
+            asked_operations_through_fetch(&asked),
             [
                 "Viewer",
                 "SubmitPullRequestReview",

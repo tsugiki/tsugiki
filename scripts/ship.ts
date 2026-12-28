@@ -1,22 +1,30 @@
 // `just ship` pushes the branch and opens the PR, or says which PR the push updated. The branch's first
-// commit gives the PR its title and, without `just ship body.md`, its body.
-// Before each push it runs `just quick`, the gates that take seconds, and `just ship --check` runs
-// `just check` instead. Each run has its own output log. On failure ship prints the failed recipe and the
-// log's tail.
+// commit against its base gives the PR its title and, without `just ship body.md`, its body.
+// Before each push it runs the gates for where the PR goes: `just quick` on a ticket branch, `just check`
+// when `--check` names it or the branch is a milestone branch, whose PR to `main` is a checkpoint. Each run
+// has its own output log. On failure ship prints the failed recipe and the log's tail.
 // Ship a PR without `--check` and let CI run the gates, unless it changes the gates (AGENTS.md).
 // `just ship --release` is the only way it pushes a `release/` branch, since that push rehearses the release
 // on CI: ask the user first. It refuses unless the branch names Cargo.toml's version and `just release-check`
 // passes. A release PR that only sets the version ships with `just ship --release`, and CI runs the gates.
+// A ticket branch targets the milestone branch for the release being built when it exists, else `main`;
+// `--main` asks for `main`, for a hotfix.
 import { readFileSync, writeFileSync } from "node:fs";
 
 import { loggedCommand } from "./logged-command.ts";
-import { branchRefusal, failureLogPath, failureSummary, shipArgs } from "./pr.ts";
-import { shipRefusal } from "./releasing.ts";
+import { baseFromPr, branchRefusal, failureLogPath, failureSummary, shipArgs, shipTarget } from "./pr.ts";
+import {
+  baseConfigKey,
+  branchBase,
+  milestoneBranchExists,
+  openMilestones,
+  shipRefusal,
+} from "./releasing.ts";
 import { attempt, run, stop } from "./run.ts";
 
 const args = shipArgs(process.argv.slice(2));
-if (args === undefined) stop("Usage: `just ship [--check] [--release] [body.md]`.");
-const { gates, release, bodyFile } = args;
+if (args === undefined) stop("Usage: `just ship [--check] [--release] [--main] [body.md]`.");
+const { gates: asked, release, main, bodyFile } = args;
 
 const branch = run("git can't name the current branch.", "git", "branch", "--show-current");
 const refusal = branchRefusal(branch, release);
@@ -28,6 +36,26 @@ if (run("git status failed.", "git", "status", "--porcelain") !== "") {
 if (release) {
   const why = shipRefusal(branch, readFileSync("Cargo.toml", "utf8"), readFileSync("CHANGELOG.md", "utf8"));
   if (why !== undefined) stop(why);
+}
+// Where the PR goes: an open PR's base, when the branch already has one, so re-shipping never moves it;
+// else the base recorded on the branch when `just worktree` made it — so a `--main` hotfix branch ships
+// to `main` without `--main` being repeated — else the milestone branch for the release being built when
+// it exists, else `main`. A milestone branch ships its checkpoint PR to `main`, and a release branch
+// always ships to `main`, so neither asks GitHub for its base.
+const openPrBase = baseFromPr(
+  attempt("gh", "pr", "view", branch, "--json", "state,baseRefName", "--jq", "tojson") ?? "",
+);
+const recorded = attempt("git", "config", "--get", baseConfigKey(branch));
+const { base, gates } = shipTarget({
+  branch,
+  base: openPrBase ?? branchBase(recorded, openMilestones, milestoneBranchExists, branch, main || release),
+  release,
+  check: asked === "check",
+});
+// Same rule for a branch made before the base was recorded: after this ship it is on the branch. An open
+// PR's base is skipped too, so an inferred base is never written over the one GitHub already holds.
+if (openPrBase === undefined && recorded !== base) {
+  run("git couldn't record the branch's base.", "git", "config", baseConfigKey(branch), base);
 }
 const result = loggedCommand(`ship-${gates}`, "just", [gates], { stdin: "ignore" });
 const logPath = result.log;
@@ -68,9 +96,12 @@ const open = attempt(
 if (open !== undefined && open !== "") {
   console.log(`Pushed to ${open}`);
 } else {
+  // The milestone branch may exist on GitHub without this clone ever having fetched it. `ls-remote`
+  // found it but the local ref is missing, so fetch the base before reading commits against it.
+  run("git fetch failed.", "git", "fetch", "-q", "origin", base);
   // The branch's first commit names the PR; later ones tend to be fixes from review.
-  const first = run("git log failed.", "git", "rev-list", "--reverse", "origin/main..HEAD").split("\n")[0];
-  if (first === undefined || first === "") stop("The branch holds no commit that main lacks.");
+  const first = run("git log failed.", "git", "rev-list", "--reverse", `origin/${base}..HEAD`).split("\n")[0];
+  if (first === undefined || first === "") stop(`The branch holds no commit that ${base} lacks.`);
   const body = bodyFile ?? ".temp/ship-body.md";
   if (bodyFile === undefined) {
     writeFileSync(body, run("git log failed.", "git", "log", "-1", "--format=%b", first));
@@ -83,7 +114,7 @@ if (open !== undefined && open !== "") {
       "pr",
       "create",
       "--base",
-      "main",
+      base,
       "--head",
       branch,
       "--title",

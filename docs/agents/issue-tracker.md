@@ -33,6 +33,20 @@ file to `docs/devel/` also adds its label with `gh label create`.
 
 The labels on a ticket may change after it is filed. Go by the labels it has now.
 
+## Split tickets by behaviour
+
+A ticket delivers one behaviour a user can observe through the layers it needs. Split a ticket when its
+behaviour has independent parts, each with its own observation and test at the app boundary. Don't split by
+layer: a type, storage or token change with no consumer belongs to the ticket that consumes it.
+
+- `ready-for-agent` needs at least one acceptance criterion stated as something observable at the app
+  boundary.
+- The planning step that lists each ticket's files raises a ticket whose files lie in one crate or module
+  and whose only caller is another open ticket; the consumer ticket takes its body.
+- A builder that cannot write a test at the boundary its acceptance criteria name stops and reports the
+  ticket as a layer slice.
+- A follow-up ticket filed from a review follows the same rule.
+
 ## Pull requests as a triage surface
 
 **PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests;

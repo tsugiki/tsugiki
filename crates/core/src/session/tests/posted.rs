@@ -1293,17 +1293,8 @@ fn a_posted_edit_on_a_pr_conversation_read_back_as_gone_reads_the_pr_again() {
         ),
         "the edit stays available, marked not sent"
     );
-    let mut operations = Vec::new();
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    for (operation, _) in crate::deadline::received_until(&asked, until) {
-        let done = operation == "FetchPullRequestContent";
-        operations.push(operation);
-        if done {
-            break;
-        }
-    }
     assert_eq!(
-        operations,
+        asked_operations_through_fetch(&asked),
         [
             "Viewer",
             "UpdateIssueComment",

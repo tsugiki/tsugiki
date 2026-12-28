@@ -1,8 +1,15 @@
-// Planning and reporting for multi-gate recipes (`just preflight` and `just check`).
+// Planning and reporting for multi-gate recipes (`just ticket-gates`, `just preflight` and `just check`).
 import { stripVTControlCharacters } from "node:util";
 
 import type { TestOutput } from "./crate-test-summary.ts";
 import { keepLogTail, previewLine } from "./log-preview.ts";
+import {
+  type MilestoneSummary,
+  branchDiffBase,
+  isMilestoneBranch,
+  milestoneBranchExists,
+  openMilestones,
+} from "./releasing.ts";
 import { changedJobs, EVERY_JOB, type Git, type Job } from "./scope.ts";
 
 /** The gates CI can skip, each with CI's job for it. A gate not listed here always runs. */
@@ -14,16 +21,38 @@ export const JOB_OF: Readonly<Record<string, Job>> = {
   e2e: "e2e",
 };
 
-/** The jobs the branch needs since it left origin/main, or every job on main or when git can't say. */
-export function branchJobs(runGit: Git, listUntracked: () => string[]): readonly Job[] {
+/**
+ * The jobs the branch needs since it left its base, as `branchDiffBase` decides: main, a milestone branch
+ * and a detached HEAD run every job, since their PR to `main` is a checkpoint; a lookup that fails does
+ * too. `fetch` and `exists` ask GitHub and git; tests pass their own.
+ */
+export function branchJobsFrom(
+  fetch: () => readonly MilestoneSummary[],
+  exists: (version: string) => boolean,
+  runGit: Git,
+  listUntracked: () => string[],
+): readonly Job[] {
   try {
-    if (runGit("branch", "--show-current") === "main") {
+    const branch = runGit("branch", "--show-current");
+    if (branch === "" || branch === "main" || isMilestoneBranch(branch)) {
       return EVERY_JOB;
     }
-    return changedJobs(runGit, ["--merge-base", "origin/main"], listUntracked()).jobs;
+    const base = branchDiffBase(branch, fetch, exists);
+    if (base === undefined) {
+      return EVERY_JOB;
+    }
+    return changedJobs(runGit, ["--merge-base", `origin/${base}`], listUntracked()).jobs;
   } catch {
     return EVERY_JOB;
   }
+}
+
+/**
+ * The jobs the branch needs since it left its base, as `branchJobsFrom` decides with GitHub and git asked
+ * for real. A milestone branch runs every job: its PR to `main` is a checkpoint that runs the heavy gates.
+ */
+export function branchJobs(runGit: Git, listUntracked: () => string[]): readonly Job[] {
+  return branchJobsFrom(openMilestones, milestoneBranchExists, runGit, listUntracked);
 }
 
 export interface GatePlan {

@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   type Milestone,
   type Ticket,
-  currentMilestone,
   milestoneNamed,
   ticketQuery,
   ticketsIn,
@@ -61,29 +60,6 @@ describe("wavesArgs", () => {
       expect(wavesArgs(args)).toBeUndefined();
     },
   );
-});
-
-describe("currentMilestone", () => {
-  const milestone = (title: string, open: boolean, openIssues: number): Milestone => ({
-    title,
-    description: "",
-    open,
-    openIssues,
-  });
-
-  it("picks the earliest open milestone with open tickets", () => {
-    const milestones = [
-      milestone("0.4.0", true, 3),
-      milestone("0.3.7", true, 15),
-      milestone("0.3.8", true, 0),
-      milestone("0.3.6", false, 4),
-    ];
-    expect(currentMilestone(milestones)?.title).toBe("0.3.7");
-  });
-
-  it("finds none when every open milestone is empty", () => {
-    expect(currentMilestone([milestone("0.3.8", true, 0), milestone("0.3.7", false, 2)])).toBeUndefined();
-  });
 });
 
 describe("milestoneNamed", () => {

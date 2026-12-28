@@ -2,7 +2,9 @@
 // takes, and what it prints. The milestone's description holds the plan, so this reads the plan back instead
 // of copying a row by hand.
 
-import { byVersion } from "./releasing.ts";
+import { currentMilestone } from "./releasing.ts";
+
+export { currentMilestone };
 
 /** One row of the `## Waves` table: the wave's number and the tickets it holds. */
 export interface Wave {
@@ -69,13 +71,6 @@ export function wavesArgs(args: string[]): WavesArgs | undefined {
     bodies: args.includes("--bodies"),
     json: args.includes("--json"),
   };
-}
-
-/** The milestone with no version named: the earliest open one with open tickets, as `just next` picks it. */
-export function currentMilestone(milestones: Milestone[]): Milestone | undefined {
-  return milestones
-    .filter((milestone) => milestone.open && milestone.openIssues > 0)
-    .sort((a, b) => byVersion(a.title, b.title))[0];
 }
 
 /** The milestone titled `version`, open or closed, so a released plan stays readable. */

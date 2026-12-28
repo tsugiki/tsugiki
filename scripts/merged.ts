@@ -4,7 +4,7 @@
 // instead, and stops unless the PR is merged and holds the branch's last commit, so a commit that never
 // reached the PR stays.
 //
-// Run on main, as the wave's close runs it, it only pulls: main is no PR's branch, so it deletes nothing. A
+// Run on main, as a run of slots closes, it only pulls: main is no PR's branch, so it deletes nothing. A
 // branch a worktree has checked out stays, with the worktree named, since git can't delete it there;
 // `just worktree-remove` deletes both.
 import { execFileSync } from "node:child_process";

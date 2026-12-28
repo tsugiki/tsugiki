@@ -1,5 +1,6 @@
-// Runs `just preflight` or `just check` gate by gate, capturing all output in one unique log under
-// `.temp/scratchpad/` and printing a concise summary with completed, skipped and failed gates.
+// Runs `just preflight`, `just ticket-gates` or `just check` gate by gate, capturing all output in one
+// unique log under `.temp/scratchpad/` and printing a concise summary with completed, skipped and failed
+// gates.
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 
@@ -20,8 +21,8 @@ import {
 import { git, untracked } from "./run.ts";
 
 const [suite, ...gates] = process.argv.slice(2);
-if ((suite !== "preflight" && suite !== "check") || gates.length === 0) {
-  throw new Error("Expected preflight or check.");
+if ((suite !== "preflight" && suite !== "ticket-gates" && suite !== "check") || gates.length === 0) {
+  throw new Error("Expected preflight, ticket-gates or check.");
 }
 
 const log = createLogPath(suite);

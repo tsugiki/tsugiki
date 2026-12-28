@@ -1,12 +1,24 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { notesFor } from "./release-notes.ts";
 import {
+  type MilestoneSummary,
   type Tree,
+  baseConfigKey,
+  branchBase,
+  branchDiffBase,
   byVersion,
-  isoDate,
+  currentMilestone,
+  currentMilestoneVersion,
+  isMilestoneBranch,
   isReleaseBranch,
+  isoDate,
   mainCi,
+  milestoneBase,
+  milestoneBaseFor,
+  milestoneBranch,
+  milestoneBranchExists,
+  openMilestones,
   prepareRefusal,
   releaseBranch,
   releaseVersion,
@@ -15,6 +27,19 @@ import {
   withReleasedWip,
   withVersion,
 } from "./releasing.ts";
+import { attempt, gh, git } from "./run.ts";
+
+vi.mock("./run.ts", () => ({
+  gh: vi.fn(),
+  attempt: vi.fn(),
+  git: vi.fn(),
+}));
+
+beforeEach(() => {
+  vi.mocked(gh).mockReset();
+  vi.mocked(attempt).mockReset();
+  vi.mocked(git).mockReset();
+});
 
 const CARGO_TOML = `[workspace]
 members = ["crates/core"]
@@ -81,6 +106,192 @@ describe("releaseBranch", () => {
 
   it("tells another branch from a release branch", () => {
     expect(isReleaseBranch("860-fold-scripts")).toBe(false);
+  });
+});
+
+describe("milestoneBranch", () => {
+  it("names the integration branch after the version", () => {
+    expect(milestoneBranch("0.3.13")).toBe("milestone/0.3.13");
+    expect(isMilestoneBranch(milestoneBranch("0.3.13"))).toBe(true);
+  });
+
+  it("tells another branch from a milestone branch", () => {
+    expect(isMilestoneBranch("1339-build-milestone-own")).toBe(false);
+    expect(isMilestoneBranch("release/0.3.13")).toBe(false);
+    expect(isMilestoneBranch("main")).toBe(false);
+  });
+});
+
+describe("currentMilestoneVersion", () => {
+  const milestone = (title: string, open: boolean, openIssues: number) => ({ title, open, openIssues });
+
+  it("takes the earliest open milestone with open tickets, out of order", () => {
+    expect(
+      currentMilestoneVersion([
+        milestone("0.3.14", true, 3),
+        milestone("0.3.13", true, 8),
+        milestone("0.3.12", false, 4),
+      ]),
+    ).toBe("0.3.13");
+  });
+
+  it("skips an open milestone with no open tickets", () => {
+    expect(currentMilestoneVersion([milestone("0.3.13", true, 0), milestone("0.3.14", true, 2)])).toBe(
+      "0.3.14",
+    );
+  });
+
+  it("gives nothing when no open milestone has open tickets", () => {
+    expect(currentMilestoneVersion([milestone("0.3.13", false, 8)])).toBeUndefined();
+    expect(currentMilestoneVersion([])).toBeUndefined();
+  });
+
+  it("gives nothing for a title that isn't a version", () => {
+    expect(currentMilestoneVersion([milestone("Someday", true, 2)])).toBeUndefined();
+  });
+});
+
+describe("milestoneBase", () => {
+  it("targets the milestone branch that exists, unless asked for main", () => {
+    expect(milestoneBase("0.3.13", true, false)).toBe("milestone/0.3.13");
+    expect(milestoneBase("0.3.13", true, true)).toBe("main");
+  });
+
+  it("targets main when no milestone branch exists, or no version is current", () => {
+    expect(milestoneBase("0.3.13", false, false)).toBe("main");
+    expect(milestoneBase(undefined, true, false)).toBe("main");
+    expect(milestoneBase(undefined, false, false)).toBe("main");
+  });
+
+  it("targets main from a release branch, ahead of the milestone branch", () => {
+    expect(milestoneBase("0.3.13", true, false, "release/0.3.13")).toBe("main");
+  });
+
+  it("targets main from a milestone branch: its PR is the checkpoint that merges it there", () => {
+    expect(milestoneBase("0.3.13", true, false, "milestone/0.3.13")).toBe("main");
+    expect(milestoneBase("0.3.13", true, false, "release/0.3.13")).toBe("main");
+  });
+});
+
+describe("milestoneBaseFor", () => {
+  const fetch = (): MilestoneSummary[] => [{ title: "0.3.13", open: true, openIssues: 8 }];
+  const exists = (version: string): boolean => version === "0.3.13";
+
+  it("targets the milestone branch that exists", () => {
+    expect(milestoneBaseFor(fetch, exists, "1339-x", false)).toBe("milestone/0.3.13");
+  });
+
+  it("targets main when the branch doesn't exist, or when asked for it", () => {
+    expect(milestoneBaseFor(fetch, () => false, "1339-x", false)).toBe("main");
+    expect(milestoneBaseFor(fetch, exists, "1339-x", true)).toBe("main");
+  });
+
+  it("never asks GitHub from a milestone or release branch, and targets main from either", () => {
+    const neverFetch = (): MilestoneSummary[] => {
+      throw new Error("asked GitHub");
+    };
+    const neverExists = (): boolean => {
+      throw new Error("asked git");
+    };
+    expect(milestoneBaseFor(neverFetch, neverExists, "release/0.3.13", false)).toBe("main");
+    expect(milestoneBaseFor(neverFetch, neverExists, "milestone/0.3.13", false)).toBe("main");
+  });
+
+  it("targets main when the lookup fails, as it did before the milestone branch existed", () => {
+    const deadFetch = (): MilestoneSummary[] => {
+      throw new Error("gh is signed out");
+    };
+    const deadExists = (): boolean => {
+      throw new Error("no network");
+    };
+    expect(milestoneBaseFor(deadFetch, exists, "1339-x", false)).toBe("main");
+    expect(milestoneBaseFor(fetch, deadExists, "1339-x", false)).toBe("main");
+  });
+});
+
+describe("branchBase", () => {
+  const fetch = (): MilestoneSummary[] => [{ title: "0.3.13", open: true, openIssues: 8 }];
+  const exists = (version: string): boolean => version === "0.3.13";
+  const neverFetch = (): MilestoneSummary[] => {
+    throw new Error("asked GitHub");
+  };
+
+  it("names the config key a branch's base is recorded under", () => {
+    expect(baseConfigKey("1342-hotfix")).toBe("branch.1342-hotfix.tsugiki-base");
+  });
+
+  it("takes the recorded base ahead of any milestone branch that exists, without asking GitHub", () => {
+    expect(branchBase("main", neverFetch, exists, "1342-hotfix", false)).toBe("main");
+    expect(branchBase("milestone/0.3.13", neverFetch, exists, "1339-x", false)).toBe("milestone/0.3.13");
+  });
+
+  it("falls back to the milestone decision when nothing is recorded", () => {
+    expect(branchBase(undefined, fetch, exists, "1339-x", false)).toBe("milestone/0.3.13");
+    expect(branchBase("", fetch, exists, "1339-x", false)).toBe("milestone/0.3.13");
+    expect(branchBase(undefined, fetch, () => false, "1339-x", false)).toBe("main");
+  });
+
+  it("targets main when asked for it, ahead of the recorded base", () => {
+    expect(branchBase("milestone/0.3.13", neverFetch, exists, "1339-x", true)).toBe("main");
+  });
+});
+
+describe("branchDiffBase", () => {
+  const fetch = (): MilestoneSummary[] => [{ title: "0.3.13", open: true, openIssues: 8 }];
+  const exists = (version: string): boolean => version === "0.3.13";
+
+  it("diffs main, a milestone branch, a release branch and a detached HEAD from main, asking nothing", () => {
+    const neverFetch = (): MilestoneSummary[] => {
+      throw new Error("asked GitHub");
+    };
+    const neverExists = (): boolean => {
+      throw new Error("asked git");
+    };
+    for (const branch of ["", "main", "milestone/0.3.13", "release/0.3.13"]) {
+      expect(branchDiffBase(branch, neverFetch, neverExists), branch).toBe("main");
+    }
+    expect(attempt).not.toHaveBeenCalled();
+  });
+
+  it("takes the recorded base ahead of any milestone branch", () => {
+    vi.mocked(attempt).mockReturnValue("main");
+    expect(branchDiffBase("1342-hotfix", fetch, exists)).toBe("main");
+    expect(attempt).toHaveBeenCalledExactlyOnceWith("git", "config", "--get", baseConfigKey("1342-hotfix"));
+  });
+
+  it("falls back to the milestone branch when it exists, else main", () => {
+    expect(branchDiffBase("1339-x", fetch, exists)).toBe("milestone/0.3.13");
+    expect(branchDiffBase("1339-x", fetch, () => false)).toBe("main");
+  });
+
+  it("gives undefined when the milestone lookup fails", () => {
+    const deadFetch = (): MilestoneSummary[] => {
+      throw new Error("gh is signed out");
+    };
+    const deadExists = (): boolean => {
+      throw new Error("no network");
+    };
+    expect(branchDiffBase("1339-x", deadFetch, exists)).toBeUndefined();
+    expect(branchDiffBase("1339-x", fetch, deadExists)).toBeUndefined();
+  });
+});
+
+describe("currentMilestone", () => {
+  const milestone = (title: string, open: boolean, openIssues: number) => ({ title, open, openIssues });
+
+  it("picks the earliest open milestone with open tickets", () => {
+    expect(
+      currentMilestone([
+        milestone("0.4.0", true, 3),
+        milestone("0.3.7", true, 15),
+        milestone("0.3.8", true, 0),
+        milestone("0.3.6", false, 4),
+      ])?.title,
+    ).toBe("0.3.7");
+  });
+
+  it("finds none when every open milestone is empty", () => {
+    expect(currentMilestone([milestone("0.3.8", true, 0), milestone("0.3.7", false, 2)])).toBeUndefined();
   });
 });
 
@@ -216,5 +427,49 @@ describe("mainCi", () => {
     ["not json", "missing"],
   ] as const)("reads %s as %s", (listed, expected) => {
     expect(mainCi(listed)).toBe(expected);
+  });
+});
+
+describe("openMilestones", () => {
+  it("asks GraphQL for open milestones and their open-issue counts", () => {
+    vi.mocked(gh).mockReturnValue(
+      JSON.stringify({
+        data: {
+          repository: {
+            milestones: {
+              nodes: [
+                { title: "0.3.13", issues: { totalCount: 8 } },
+                { title: "security", issues: { totalCount: 0 } },
+              ],
+            },
+          },
+        },
+      }),
+    );
+    expect(openMilestones()).toEqual([
+      { title: "0.3.13", open: true, openIssues: 8 },
+      { title: "security", open: true, openIssues: 0 },
+    ]);
+    const call = vi.mocked(gh).mock.calls[0];
+    expect(call?.slice(0, 2)).toEqual(["api", "graphql"]);
+    // Issues only, as `just next` reads them: REST's open_issues would count open PRs too.
+    expect(call?.at(-1)).toContain("issues(states: OPEN) { totalCount }");
+  });
+});
+
+describe("milestoneBranchExists", () => {
+  it("is true when the branch ref is on GitHub, and false when it is not", () => {
+    vi.mocked(git).mockReturnValue("abc123\trefs/heads/milestone/0.3.13");
+    expect(milestoneBranchExists("0.3.13")).toBe(true);
+    expect(git).toHaveBeenCalledExactlyOnceWith("ls-remote", "origin", "refs/heads/milestone/0.3.13");
+    vi.mocked(git).mockReturnValue("");
+    expect(milestoneBranchExists("0.3.13")).toBe(false);
+  });
+
+  it("throws when git can't ask, so a caller doesn't read a missing branch", () => {
+    vi.mocked(git).mockImplementation(() => {
+      throw new Error("no network");
+    });
+    expect(() => milestoneBranchExists("0.3.13")).toThrow("no network");
   });
 });

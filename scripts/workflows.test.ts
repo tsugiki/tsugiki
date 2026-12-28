@@ -76,7 +76,7 @@ describe("CI's jobs", () => {
   /** The jobs of scope.ts each CI job reads, by `CI passed`'s case table. */
   const table = new Map(
     passed.flatMap((line) => {
-      const [, names = "", reads = ""] = /^\s+([\w| -]+)\) reads='(.+)' ;;$/.exec(line) ?? [];
+      const [, names = "", reads = ""] = /^\s+([\w| -]+)\) reads='([^']*)'/.exec(line) ?? [];
       const listed = [...reads.matchAll(/"(\w+)"/g)].map(([, name]) => name);
       return names.split("|").map((name) => [name.trim(), listed] as const);
     }),
@@ -101,16 +101,107 @@ describe("CI's jobs", () => {
     }
   });
 
-  it("ask only whether `changes` lists what they read", () => {
+  it("ask only whether `changes` lists what they read, and whether the run is heavy", () => {
     for (const job of needs) {
-      const left = (jobIf(CI_JOBS.get(job) ?? []) ?? "").replaceAll(LISTED, "");
-      expect(left, job).toMatch(/^\$\{\{[\s|]*\}\}$|^$/);
+      const left = (jobIf(CI_JOBS.get(job) ?? []) ?? "")
+        .replaceAll(LISTED, "")
+        .replaceAll(/needs\.changes\.outputs\.heavy == 'true'/g, "")
+        .replaceAll(/[()]/g, "");
+      expect(left, job).toMatch(/^\$\{\{[\s|&]*\}\}$|^$/);
     }
+  });
+
+  it("gate the heavy jobs in both the workflow and CI passed's table, and only those", () => {
+    // A heavy job is one whose `if:` conjoins the heavy clause at the top level, so the job can skip on a
+    // per-ticket run. The macos job requires heavy inside one parenthesised arm or rust outright, so it can
+    // skip on a per-ticket run either way; the table carries it as a binary arm, not heavy_job.
+    const heavyOf = (job: string): boolean => {
+      const condition = jobIf(CI_JOBS.get(job) ?? []) ?? "";
+      const clause = "needs.changes.outputs.heavy == 'true'";
+      const at = condition.indexOf(clause);
+      if (at === -1) return false;
+      const before = condition.slice(0, at);
+      const depth = [...before].reduce(
+        (depth, char) => depth + (char === "(" ? 1 : char === ")" ? -1 : 0),
+        0,
+      );
+      return depth === 0;
+    };
+    const heavyInTable = (job: string): boolean =>
+      passed.some(
+        (line) => new RegExp(`^\\s+${job}\\)(?! shares\\b)`).test(line) && line.includes("heavy_job=true"),
+      );
+    for (const job of needs) {
+      expect(heavyOf(job), job).toBe(heavyInTable(job));
+    }
+    expect(heavyOf("rust-coverage")).toBe(true);
+    expect(heavyOf("playwright")).toBe(true);
+    expect(heavyOf("rust")).toBe(false);
+    expect(heavyOf("ui")).toBe(false);
+    expect(heavyOf("macos")).toBe(false);
+  });
+
+  it("accepts a skipped macos job on a UI-only per-ticket run, and rejects it on a heavy run", () => {
+    const macos = passed.find((line) => /^\s+macos\)/.test(line)) ?? "";
+    expect(macos).toContain('reads=\'"rust", "ui", "e2e"\'');
+    expect(macos).toContain("macos_skip=true");
+    // The macos arm matches HEAVY too, so `skipped true true` is accepted only when HEAVY is false.
+    const caseAt = passed.findIndex((line) => line.includes('case "$result $listed $heavy_listed $HEAVY"'));
+    expect(caseAt).toBeGreaterThan(-1);
+    const end = passed.findIndex((line, at) => at > caseAt && line.trim() === "esac");
+    const arms = passed.slice(caseAt + 1, end);
+    expect(arms.some((line) => line.includes('"skipped true true false"'))).toBe(true);
+    expect(arms.some((line) => line.includes('"skipped true true"'))).toBe(false);
   });
 
   it("read each job scope.ts names, and nothing else", () => {
     const named = new Set(needs.flatMap(reads).filter((read) => read !== "always"));
     expect([...named].toSorted()).toEqual(EVERY_JOB.toSorted());
+  });
+});
+
+describe("the milestone branch flow", () => {
+  const text = CI.join("\n");
+
+  it("runs CI on pushes to main and to a milestone branch", () => {
+    expect(text).toContain('branches: [main, "milestone/*"]');
+  });
+
+  it("exports whether a run is heavy from the changes job", () => {
+    expect(text).toContain("heavy: ${{ steps.jobs.outputs.heavy }}");
+  });
+
+  it("gates the ui job's vitest step on a heavy run, and no other step in it", () => {
+    const ui = CI_JOBS.get("ui") ?? [];
+    const vitestSteps = ui.filter((line) => line.includes("!(matrix.check == 'vitest'"));
+    expect(vitestSteps).toHaveLength(1);
+    expect(ui.some((line) => line.includes("matrix.check == 'vitest' && needs.changes.outputs.heavy"))).toBe(
+      true,
+    );
+  });
+
+  it("skips the macos job when it would run no step: not heavy, and no rust", () => {
+    const macos = CI_JOBS.get("macos") ?? [];
+    const condition = macos.find((line) =>
+      line.includes("contains(fromJSON(needs.changes.outputs.jobs), 'rust')"),
+    );
+    expect(condition).toBeDefined();
+    // The UI and e2e arms run only on a heavy run, whose steps they gate; rust runs either way.
+    expect(macos.join("\n")).toContain("needs.changes.outputs.heavy == 'true'");
+    expect(macos.join("\n")).toContain("contains(fromJSON(needs.changes.outputs.jobs), 'ui')");
+    expect(macos.join("\n")).toContain("contains(fromJSON(needs.changes.outputs.jobs), 'e2e')");
+  });
+
+  it("gates the macos job's heavy steps on HEAVY_STEPS", () => {
+    const macos = CI_JOBS.get("macos") ?? [];
+    expect(macos.some((line) => line.includes("HEAVY_STEPS:"))).toBe(true);
+    for (const step of ["rust-coverage", "vitest", "Playwright webkit"]) {
+      const at = macos.findIndex((line) => line.trim() === `- name: ${step}`);
+      expect(at, step).toBeGreaterThan(-1);
+      expect(macos[at + 1] ?? "", step).toContain("HEAVY_STEPS");
+    }
+    const clippyAt = macos.findIndex((line) => line.trim() === "- name: clippy");
+    expect(macos[clippyAt + 1] ?? "").not.toContain("HEAVY_STEPS");
   });
 });
 
@@ -153,6 +244,13 @@ describe("pinned tools", () => {
         job,
       ).toEqual(["tool: ${{ env.LLVM_COV_TOOL }}, ${{ env.NEXTEST_TOOL }}"]);
     }
+  });
+
+  it("install nextest in the rust job for the stale-bindings check", () => {
+    const rust = CI_JOBS.get("rust") ?? [];
+    const at = rust.findIndex((line) => line.includes("matrix.check == 'stale-bindings'"));
+    expect(at).toBeGreaterThan(-1);
+    expect(rust.slice(at, at + 7).join("\n")).toContain("tool: ${{ env.NEXTEST_TOOL }}");
   });
 });
 

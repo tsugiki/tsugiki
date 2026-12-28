@@ -9,8 +9,7 @@ use crate::facts::pull_requests::{NodeId, SubmitEvent};
 use crate::facts::unsent::UnsentState;
 use crate::github::testing::{RATE_LIMIT, answer, erring, pr_content, pull_request_answer};
 use crate::github::{Reply, Unreachable};
-use std::sync::mpsc::Receiver;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const WAIT: Duration = Duration::from_secs(5);
 const PENDING: &str = "PRR_pending";
@@ -208,20 +207,6 @@ fn an_unknown_discard_still_pending_on_read_back_stays_visible_and_is_not_confir
     session.stop(PLENTY);
 }
 
-/// The operations `asked` hears through the queued `FetchPullRequestContent` after the read-back.
-fn operations_through_fetch(asked: &Receiver<(String, Value)>) -> Vec<String> {
-    let until = Instant::now() + WAIT;
-    let mut operations = Vec::new();
-    for (operation, _) in crate::deadline::received_until(asked, until) {
-        let done = operation == "FetchPullRequestContent";
-        operations.push(operation);
-        if done {
-            break;
-        }
-    }
-    operations
-}
-
 #[test]
 fn a_discard_submitted_on_github_reports_that_outcome_and_refreshes_the_pr() {
     let (folders, _folder) = seeded_discard("discard-submitted");
@@ -244,7 +229,7 @@ fn a_discard_submitted_on_github_reports_that_outcome_and_refreshes_the_pr() {
         "Your Pending review was submitted on GitHub."
     );
     assert_eq!(
-        operations_through_fetch(&asked),
+        asked_operations_through_fetch(&asked),
         [
             "Viewer",
             "DeletePullRequestReview",

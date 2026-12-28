@@ -30,6 +30,23 @@ export function attempt(command: string, ...args: string[]): string | undefined 
   }
 }
 
+/**
+ * Runs a command and returns its output, or `undefined` when it fails, for output that can run past Node's
+ * default buffer of 1 MiB, such as a whole diff. Unlike `attempt`, a buffer overflow reads as the command's
+ * output, not as its failure.
+ */
+export function tryRun(command: string, ...args: string[]): string | undefined {
+  try {
+    return execFileSync(command, args, {
+      encoding: "utf8",
+      maxBuffer: 2 ** 28,
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return undefined;
+  }
+}
+
 /** The message of a caught `cause`: an `Error`'s own, or anything else as text. */
 export function messageOf(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);

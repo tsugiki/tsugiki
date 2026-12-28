@@ -12,7 +12,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 
 import { loggedCommand } from "./logged-command.ts";
-import { branchRefusal, failureLogPath, failureSummary, shipArgs, shipTarget } from "./pr.ts";
+import { baseFromPr, branchRefusal, failureLogPath, failureSummary, shipArgs, shipTarget } from "./pr.ts";
 import {
   baseConfigKey,
   branchBase,
@@ -37,19 +37,24 @@ if (release) {
   const why = shipRefusal(branch, readFileSync("Cargo.toml", "utf8"), readFileSync("CHANGELOG.md", "utf8"));
   if (why !== undefined) stop(why);
 }
-// Where the PR goes: the base recorded on the branch when `just worktree` made it — so a `--main`
-// hotfix branch ships to `main` without `--main` being repeated — else the milestone branch for the
-// release being built when it exists, else `main`. A milestone branch ships its checkpoint PR to `main`,
-// and a release branch always ships to `main`, so neither asks GitHub for its base.
+// Where the PR goes: an open PR's base, when the branch already has one, so re-shipping never moves it;
+// else the base recorded on the branch when `just worktree` made it — so a `--main` hotfix branch ships
+// to `main` without `--main` being repeated — else the milestone branch for the release being built when
+// it exists, else `main`. A milestone branch ships its checkpoint PR to `main`, and a release branch
+// always ships to `main`, so neither asks GitHub for its base.
+const openPrBase = baseFromPr(
+  attempt("gh", "pr", "view", branch, "--json", "baseRefName", "--jq", "select(.baseRefName) | tojson") ?? "",
+);
 const recorded = attempt("git", "config", "--get", baseConfigKey(branch));
 const { base, gates } = shipTarget({
   branch,
-  base: branchBase(recorded, openMilestones, milestoneBranchExists, branch, main || release),
+  base: openPrBase ?? branchBase(recorded, openMilestones, milestoneBranchExists, branch, main || release),
   release,
   check: asked === "check",
 });
-// Same rule for a branch made before the base was recorded: after this ship it is on the branch.
-if (recorded !== base) {
+// Same rule for a branch made before the base was recorded: after this ship it is on the branch. An open
+// PR's base is skipped too, so an inferred base is never written over the one GitHub already holds.
+if (openPrBase === undefined && recorded !== base) {
   run("git couldn't record the branch's base.", "git", "config", baseConfigKey(branch), base);
 }
 const result = loggedCommand(`ship-${gates}`, "just", [gates], { stdin: "ignore" });

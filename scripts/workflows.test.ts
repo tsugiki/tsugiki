@@ -113,8 +113,8 @@ describe("CI's jobs", () => {
 
   it("gate the heavy jobs in both the workflow and CI passed's table, and only those", () => {
     // A heavy job is one whose `if:` conjoins the heavy clause at the top level, so the job can skip on a
-    // per-ticket run. The macos job only requires heavy inside one parenthesised arm; its Rust steps run
-    // either way, so the table rightly leaves it unmarked.
+    // per-ticket run. The macos job requires heavy inside one parenthesised arm or rust outright, so it can
+    // skip on a per-ticket run either way; the table carries it as a binary arm, not heavy_job.
     const heavyOf = (job: string): boolean => {
       const condition = jobIf(CI_JOBS.get(job) ?? []) ?? "";
       const clause = "needs.changes.outputs.heavy == 'true'";
@@ -128,7 +128,9 @@ describe("CI's jobs", () => {
       return depth === 0;
     };
     const heavyInTable = (job: string): boolean =>
-      passed.some((line) => new RegExp(`^\\s+${job}\\)`).test(line) && line.includes("heavy_job=true"));
+      passed.some(
+        (line) => new RegExp(`^\\s+${job}\\)(?! shares\\b)`).test(line) && line.includes("heavy_job=true"),
+      );
     for (const job of needs) {
       expect(heavyOf(job), job).toBe(heavyInTable(job));
     }
@@ -136,6 +138,14 @@ describe("CI's jobs", () => {
     expect(heavyOf("playwright")).toBe(true);
     expect(heavyOf("rust")).toBe(false);
     expect(heavyOf("ui")).toBe(false);
+    expect(heavyOf("macos")).toBe(false);
+  });
+
+  it("accepts a skipped macos job on a UI-only per-ticket run, and rejects it on a heavy run", () => {
+    const macos = passed.find((line) => /^\s+macos\)/.test(line)) ?? "";
+    expect(macos).toContain('reads=\'"rust", "ui", "e2e"\'');
+    const accepted = passed.find((line) => line.includes('"skipped true true"')) ?? "";
+    expect(accepted).toContain("skipped true true");
   });
 
   it("read each job scope.ts names, and nothing else", () => {

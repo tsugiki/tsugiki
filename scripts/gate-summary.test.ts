@@ -153,6 +153,18 @@ describe("branchJobs", () => {
   });
 });
 
+describe("detached HEAD", () => {
+  it("runs every job, as main does", () => {
+    const unnamed = (...args: string[]) => {
+      if (args[0] === "branch") return "";
+      if (args[0] === "diff") return "crates/core/src/lib.rs\n";
+      return "";
+    };
+    expect(branchJobs(unnamed, () => [])).toEqual(EVERY_JOB);
+    expect(attempt).not.toHaveBeenCalledWith("git", "config", "--get", expect.anything());
+  });
+});
+
 describe("partitionGates", () => {
   it("skips Rust gates in preflight for a UI-only branch while preserving order", () => {
     expect(partitionGates(["rustfmt", "clippy", "vitest", "rust-coverage"], ["ui", "e2e"])).toEqual({

@@ -38,7 +38,7 @@ export function branchJobsFrom(
 ): readonly Job[] {
   try {
     const branch = runGit("branch", "--show-current");
-    if (branch === "main" || isMilestoneBranch(branch)) {
+    if (branch === "" || branch === "main" || isMilestoneBranch(branch)) {
       return EVERY_JOB;
     }
     const base = branchBase(recorded(branch), fetch, exists, branch, false);
@@ -58,7 +58,7 @@ export function branchJobs(runGit: Git, listUntracked: () => string[]): readonly
 
 /** The base recorded on `branch`, or `undefined` when git has none for it. */
 function readRecordedBase(branch: string): string | undefined {
-  return branch === "" ? undefined : attempt("git", "config", "--get", baseConfigKey(branch));
+  return attempt("git", "config", "--get", baseConfigKey(branch));
 }
 
 export interface GatePlan {

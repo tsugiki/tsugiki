@@ -107,6 +107,18 @@ const PR_FIELD_SET: Record<keyof Pr, true> = {
 /** The fields `gh pr view --json` takes to give a `Pr`. */
 export const PR_FIELDS = Object.keys(PR_FIELD_SET).join(",");
 
+/** The base the output of `gh pr view --json baseRefName` names, or `undefined` when there is no open PR. */
+export function baseFromPr(output: string): string | undefined {
+  try {
+    const parsed = JSON.parse(output) as { baseRefName?: unknown };
+    return typeof parsed.baseRefName === "string" && parsed.baseRefName !== ""
+      ? parsed.baseRefName
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Why `branch`, whose last commit is `tip`, doesn't count as merged by `pr`, or `undefined` when it does:
  * when the PR is that branch's, has merged, and holds `tip`. PRs merge by squashing, so git alone can't tell.

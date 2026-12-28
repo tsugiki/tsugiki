@@ -119,8 +119,9 @@ jobs:
           key: pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}
       - run: npm run pre-commit
 
-  # `rust-coverage` runs every Rust test, the bindings check among them, so neither has a job of its own. Its
-  # log says whether a test failed or coverage fell short.
+  # `rust-coverage` runs every Rust test, the bindings check among them, so neither has a job of its own on a
+  # heavy run. Its log says whether a test failed or coverage fell short. A ticket PR against a milestone
+  # branch is not heavy, so it runs rustfmt, clippy and the bindings check here, as `just ticket-gates` does.
   rust:
     name: ${{ matrix.check }} (windows-latest)
     needs: [changes]
@@ -130,7 +131,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [rustfmt, clippy]
+        check: [rustfmt, clippy, stale-bindings]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -444,7 +445,8 @@ jobs:
       # A job may skip only when `changes` left out of `jobs` what it reads, or — for a heavy job on a
       # per-ticket run — when `heavy` is false (#1339). The dupes job reads Rust and the UI, the macOS job
       # those and Playwright, and the jobs with no `if:` always run. A job this table doesn't name fails it,
-      # so a new one gets a line. A heavy job's arm ends in `heavy_job=true`.
+      # so a new one gets a line. A heavy job's arm ends in `heavy_job=true`; the macos arm also sets
+      # `macos_skip=true`, which lets it skip on a per-ticket run when `rust` is absent.
       - name: Every job succeeded, or skipped because the change doesn't reach what it reads
         env:
           JOBS: ${{ needs.changes.outputs.jobs }}
@@ -456,14 +458,14 @@ jobs:
           results=$(jq -r 'to_entries[] | "\(.key) \(.value.result)"' <<< "$NEEDS")
           while read -r job result; do
             case "$job" in
-              changes | doc-width | pre-commit | release-check) reads='"always"'; heavy_job=false ;;
-              rust) reads='"rust"'; heavy_job=false ;;
-              rust-coverage) reads='"rust"'; heavy_job=true ;;
-              dependencies) reads='"dependencies"'; heavy_job=false ;;
-              ui) reads='"ui"'; heavy_job=false ;;
-              playwright) reads='"e2e"'; heavy_job=true ;;
-              dupes) reads='"rust", "ui"'; heavy_job=false ;;
-              macos) reads='"rust", "ui", "e2e"'; heavy_job=false ;;
+              changes | doc-width | pre-commit | release-check) reads='"always"'; heavy_job=false; macos_skip=false ;;
+              rust) reads='"rust"'; heavy_job=false; macos_skip=false ;;
+              rust-coverage) reads='"rust"'; heavy_job=true; macos_skip=false ;;
+              dependencies) reads='"dependencies"'; heavy_job=false; macos_skip=false ;;
+              ui) reads='"ui"'; heavy_job=false; macos_skip=false ;;
+              playwright) reads='"e2e"'; heavy_job=true; macos_skip=false ;;
+              dupes) reads='"rust", "ui"'; heavy_job=false; macos_skip=false ;;
+              macos) reads='"rust", "ui", "e2e"'; heavy_job=false; macos_skip=true ;;
               *) echo "CI passed doesn't know what $job reads"; exit 1 ;;
             esac
             listed=$(jq -r "[\"always\"] + . | any(.[]; IN($reads))" <<< "$JOBS")
@@ -471,8 +473,17 @@ jobs:
             if [ "$heavy_job" = true ] && [ "$HEAVY" != "true" ]; then
               heavy_listed=false
             fi
-            case "$result $listed $heavy_listed" in
-              "success "* | "skipped false "* | "skipped true false") ;;
-              *) echo "$job ended with: $result"; exit 1 ;;
-            esac
+            # The macos job skips on a per-ticket run when rust is absent: its UI and Playwright steps are
+            # heavy-gated, so a UI-only ticket has no step for it to run. `macos_skip` names that arm.
+            if [ "$macos_skip" = true ]; then
+              case "$result $listed $heavy_listed" in
+                "success "* | "skipped false "* | "skipped true false" | "skipped true true") ;;
+                *) echo "$job ended with: $result"; exit 1 ;;
+              esac
+            else
+              case "$result $listed $heavy_listed" in
+                "success "* | "skipped false "* | "skipped true false") ;;
+                *) echo "$job ended with: $result"; exit 1 ;;
+              esac
+            fi
           done <<< "$results"

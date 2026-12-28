@@ -14,7 +14,7 @@ import {
   milestoneBranchExists,
   openMilestones,
 } from "./releasing.ts";
-import { attempt, git, untracked } from "./run.ts";
+import { attempt, git, tryRun, untracked } from "./run.ts";
 
 /**
  * The branch this branch diffs from: the one recorded on it when `just worktree` made it — so a `--main`
@@ -24,7 +24,7 @@ import { attempt, git, untracked } from "./run.ts";
 function base(): string {
   try {
     const branch = git("branch", "--show-current");
-    if (branch === "" || isMilestoneBranch(branch)) {
+    if (branch === "" || branch === "main" || isMilestoneBranch(branch)) {
       return "main";
     }
     const recorded = attempt("git", "config", "--get", baseConfigKey(branch));
@@ -40,7 +40,7 @@ function base(): string {
  * as this branch's, so the run reads as nothing added instead, as it always exits 0.
  */
 function addedAgainst(base: string): string {
-  return attempt("git", "diff", "--merge-base", `origin/${base}`, "--unified=0", "--no-color") ?? "";
+  return tryRun("git", "diff", "--merge-base", `origin/${base}`, "--unified=0", "--no-color") ?? "";
 }
 
 /** The lines to read in each file. `undefined` means all of them. */

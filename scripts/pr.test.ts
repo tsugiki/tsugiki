@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   type Pr,
   type ShipInput,
+  baseFromPr,
   branchRefusal,
   failureLogPath,
   failureSummary,
@@ -71,6 +72,17 @@ describe("shipTarget", () => {
     expect(
       shipTarget(target({ branch: "release/0.3.13", base: "main", release: true, check: true })),
     ).toEqual({ base: "main", gates: "check" });
+  });
+});
+
+describe("baseFromPr", () => {
+  it("reads the open PR's base", () => {
+    expect(baseFromPr('{"baseRefName":"main"}')).toBe("main");
+  });
+
+  it("gives undefined for the output of no open PR", () => {
+    expect(baseFromPr("")).toBeUndefined();
+    expect(baseFromPr("not json")).toBeUndefined();
   });
 });
 

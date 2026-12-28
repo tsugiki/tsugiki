@@ -103,7 +103,7 @@ export const ALLOWED: readonly Allowed[] = [
   },
   {
     files: ["crates/core/src/session/tests.rs", "crates/core/src/session/tests/review_thread.rs"],
-    tokens: [67],
+    tokens: [82],
     why: "Two test transports forward a write to their scripted inner transport the same way (#1331); each adds its own post behaviour, read-only marking in one, a moved head in the other.",
   },
   {

@@ -4932,6 +4932,60 @@ describe("the new review thread composer", () => {
     expect(files.stranded[0]?.target).not.toEqual(placedTarget);
   });
 
+  it("places the stranded composer the user focused last, not the last mounted, on a line click", async () => {
+    const move = vi.mocked(moveUnsentText);
+    const number = nextNumber();
+    const first = {
+      kind: "line",
+      path: "news.txt",
+      side: "RIGHT",
+      line: 3,
+      start: null,
+      head: "def5678",
+    } as const;
+    const second = {
+      kind: "line",
+      path: "news.txt",
+      side: "RIGHT",
+      line: 4,
+      start: null,
+      head: "def5678",
+    } as const;
+    const saved = (body: string): SavedUnsent => ({
+      revision: 1,
+      state: { kind: "stranded", body, not_sent: false },
+    });
+    const files = await tab(number).shown(
+      ready(rows.length, {
+        unsent: [
+          { target: first, saved: saved("First words") },
+          { target: second, saved: saved("Second words") },
+        ],
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(files.stranded).toHaveLength(2);
+      expect(lines()[4]).toBe("2+new line");
+      expect(
+        screen.getAllByRole<HTMLTextAreaElement>("textbox", { name: "Comment" }).map((one) => one.value),
+      ).toContain("First words");
+    });
+
+    // Clicking into the first composer, without typing, claims it; the line click places its text.
+    const firstBox = screen
+      .getAllByRole<HTMLTextAreaElement>("textbox", { name: "Comment" })
+      .find((one) => one.value === "First words")!;
+    await fireEvent.focus(firstBox);
+    await tick();
+
+    await fireEvent.click(commentButton("2+new line")!);
+    await vi.waitFor(() => expect(move).toHaveBeenCalledTimes(1));
+    expect(move).toHaveBeenCalledWith(keyFor(number, first), keyFor(number, addedTarget), 1);
+    await vi.waitFor(() => expect(files.composer?.target).toEqual(addedTarget));
+    expect(files.stranded).toHaveLength(1);
+    expect(files.stranded[0]?.target).toEqual(second);
+  });
+
   it("places stranded text on a line click in a Read-only Repository with two stranded drafts", async () => {
     const move = vi.mocked(moveUnsentText);
     const readOnly = { read_only: ["token" as const], connection: "online" as const };

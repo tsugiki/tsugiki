@@ -4075,16 +4075,17 @@ fn a_selection_outside_the_new_diff_refuses_without_writing() {
     mirrors.stop_cleanly(PLENTY);
 }
 
-/// Moves #8's stored head to `head` the first time GitHub is asked for anything past the signed-in
-/// check, then answers through `inner` (#1331). The send announces itself in flight before
-/// `before_send` runs, so a send prepared at the old head meets the moved head at its send-time
+/// Moves #8's stored head to `head` the first time GitHub is asked for anything, the Viewer
+/// sign-in ask between prepare and `before_send`, then answers through `inner` (#1331). The send
+/// announces itself in flight before `before_send` runs, so a send prepared at the old head meets the
+/// moved head at its send-time
 /// check, as a push landing between prepare and send would move it. The move goes through a second
 /// connection on the same file: the session's Store holds the lock, and opening a second Store here
 /// would be refused as another Tsugiki.
 struct HeadMovedOnAsk {
     inner: Scripted,
     database: PathBuf,
-    head: std::sync::Mutex<CommitSha>,
+    head: CommitSha,
     moved: std::sync::atomic::AtomicBool,
 }
 
@@ -4093,7 +4094,7 @@ impl HeadMovedOnAsk {
         Self {
             inner: script,
             database,
-            head: std::sync::Mutex::new(head),
+            head,
             moved: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -4107,6 +4108,9 @@ impl HeadMovedOnAsk {
 )]
 fn move_stored_head(database: &Path, head: &CommitSha) {
     let connection = rusqlite::Connection::open(database).unwrap();
+    connection
+        .pragma_update(None, "busy_timeout", 10_000)
+        .unwrap();
     let updated = connection
         .execute(
             "UPDATE pull_requests SET head = ?1 WHERE repository = ?2 AND number = 8",
@@ -4119,12 +4123,7 @@ fn move_stored_head(database: &Path, head: &CommitSha) {
 impl Transport for HeadMovedOnAsk {
     fn post(&self, token: &Token, request: &Request<'_>) -> Result<Reply, Unreachable> {
         if !self.moved.swap(true, Ordering::SeqCst) {
-            let head = self
-                .head
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone();
-            move_stored_head(&self.database, &head);
+            move_stored_head(&self.database, &self.head.clone());
         }
         self.inner.post(token, request)
     }
@@ -4135,7 +4134,6 @@ impl Transport for HeadMovedOnAsk {
         writable: &crate::read_only::WritableRepository,
         sent: (&crate::github::Write, crate::github::Selection<'_>),
     ) -> Result<Reply, Unreachable> {
-        let (writable, sent) = (writable, sent);
         self.inner.write(token, writable, sent)
     }
 }

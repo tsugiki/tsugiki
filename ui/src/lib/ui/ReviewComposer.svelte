@@ -287,6 +287,7 @@
   onsecond={sendCommentNow}
   oncancel={cancel}
   oncleared={onclose}
+  onfocus={stranded ? () => diff.noteStrandedEdit(home as NewThreadTarget) : undefined}
 >
   {#if stranded}
     <p class="former">

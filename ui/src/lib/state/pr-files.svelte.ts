@@ -558,28 +558,36 @@ export class PrFilesState {
   #editingStranded = $state<{ key: string; sequence: number }>();
   /** The stamp counter for stranded claims in this tab (#1331). */
   #strandedClaims = 0;
+  /** Each mounted stranded composer's own latest claim stamp, by its target's key (#1331), so its
+   * unregister clears the placement claim only while the claim is still its own. */
+  #ownClaim = new SvelteMap<string, number>();
 
   /** Registers `flush` as `target`'s stranded composer's way to save its latest edit, and returns its
-   * unregister (#420). The unregister clears the placement claim only when the claim still belongs
-   * to this registration's mount: a newer claim elsewhere, taken while this composer stayed up,
-   * keeps it (#1331). */
+   * unregister (#420). The unregister clears the placement claim when the claim is still this
+   * composer's own, by key and sequence: a newer claim elsewhere keeps it (#1331). */
   registerStrandedFlush(target: NewThreadTarget, flush: () => Promise<void>): () => void {
     const key = newThreadKey(target);
     this.#flushStranded.set(key, flush);
-    const mounted = this.#strandedClaims;
     return () => {
       if (this.#flushStranded.get(key) === flush) this.#flushStranded.delete(key);
-      if (this.#editingStranded?.key === key && this.#editingStranded.sequence <= mounted) {
+      const own = this.#ownClaim.get(key);
+      this.#ownClaim.delete(key);
+      if (own !== undefined && this.#editingStranded?.key === key && this.#editingStranded.sequence === own) {
         this.#editingStranded = undefined;
       }
     };
   }
 
   /** Claims `target`'s stranded composer as the one a line click places (#1331): on its mount, on
-   * focus, and on each edit, so the newest use wins whatever the composers' Unsent revisions are. */
-  noteStrandedEdit(target: NewThreadTarget) {
+   * focus, and on each edit, so the newest use wins whatever the composers' Unsent revisions are.
+   * Returns the claim's sequence. */
+  noteStrandedEdit(target: NewThreadTarget): number {
+    const key = newThreadKey(target);
     this.#strandedClaims += 1;
-    this.#editingStranded = { key: newThreadKey(target), sequence: this.#strandedClaims };
+    const sequence = this.#strandedClaims;
+    this.#editingStranded = { key, sequence };
+    this.#ownClaim.set(key, sequence);
+    return sequence;
   }
 
   /** Whether a placement of stranded text is already in flight (#420). */

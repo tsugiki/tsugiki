@@ -15,7 +15,7 @@ import { cpSync, existsSync, realpathSync, rmSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 import { type Pr, PR_FIELDS, unmergedReason } from "./pr.ts";
-import { milestoneBaseFor, milestoneBranchExists, openMilestones } from "./releasing.ts";
+import { baseConfigKey, milestoneBaseFor, milestoneBranchExists, openMilestones } from "./releasing.ts";
 import { attempt, messageOf, run, stop } from "./run.ts";
 import {
   addRefusal,
@@ -116,6 +116,9 @@ function add(ticket: number, slug: string, askMain: boolean): void {
     path,
     `origin/${base}`,
   );
+  // Record the base on the branch itself, so ship, gate-summary and prose-check read the same answer
+  // later without asking GitHub again — and a `--main` hotfix branch stays one.
+  run("git couldn't record the branch's base.", "git", "-C", main, "config", baseConfigKey(branch), base);
   const tools = join(main, "target", "tools");
   if (existsSync(tools)) {
     // A folder test-servers.ts left half unpacked would only be unpacked again.

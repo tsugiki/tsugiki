@@ -104,14 +104,22 @@ export interface MilestoneSummary {
 }
 
 /**
- * The version of the release being built: the earliest open milestone with open tickets, as `just next`
- * lists it, or `undefined` when none has any, or the earliest title isn't a version. Callers pass what
- * GitHub answered, so no caller asks GitHub twice.
+ * The earliest open milestone with open tickets, as `just next` picks it, or `undefined` when none has
+ * any. Callers pass what GitHub answered, so no caller asks GitHub twice.
  */
-export function currentMilestoneVersion(milestones: readonly MilestoneSummary[]): string | undefined {
+export function currentMilestone<T extends MilestoneSummary>(milestones: readonly T[]): T | undefined {
   const [earliest] = [...milestones]
     .filter((milestone) => milestone.open && milestone.openIssues > 0)
     .sort((a, b) => byVersion(a.title, b.title));
+  return earliest;
+}
+
+/**
+ * The version of the release being built: `currentMilestone`'s title, or `undefined` when none has open
+ * tickets, or the earliest title isn't a version.
+ */
+export function currentMilestoneVersion(milestones: readonly MilestoneSummary[]): string | undefined {
+  const earliest = currentMilestone(milestones);
   return earliest !== undefined && releaseVersion(earliest.title) !== undefined ? earliest.title : undefined;
 }
 
@@ -157,6 +165,37 @@ export function milestoneBaseFor(
   } catch {
     return "main";
   }
+}
+
+/**
+ * The git config key a branch's base is recorded under, on the branch itself: `just worktree` writes it
+ * when it makes the branch, and `just ship` writes it for a branch made before the record existed. A
+ * `--main` hotfix branch would otherwise be rediscovered as milestone-targeting by every later reader —
+ * there is no marker distinguishing it from a milestone ticket branch.
+ */
+export function baseConfigKey(branch: string): string {
+  return `branch.${branch}.tsugiki-base`;
+}
+
+/**
+ * The base `branch` ships to: the one recorded on it when `just worktree` made it, else
+ * `milestoneBaseFor`'s decision. `recorded` reads git config; tests pass their own. `--main` asks for
+ * `main` ahead of the record, so an explicit ask always wins.
+ */
+export function branchBase(
+  recorded: string | undefined,
+  fetch: () => readonly MilestoneSummary[],
+  exists: (version: string) => boolean,
+  branch: string,
+  askMain: boolean,
+): string {
+  if (askMain) {
+    return "main";
+  }
+  if (recorded !== undefined && recorded !== "") {
+    return recorded;
+  }
+  return milestoneBaseFor(fetch, exists, branch, askMain);
 }
 
 /**

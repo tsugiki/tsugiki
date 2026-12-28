@@ -22,8 +22,8 @@
 //     doesn't change.
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 
-import { currentMilestoneVersion, isMilestoneBranch, milestoneBranch, openMilestones } from "./releasing.ts";
-import { attempt, git, stop } from "./run.ts";
+import { isMilestoneBranch } from "./releasing.ts";
+import { git, stop } from "./run.ts";
 import {
   cargoDiffArgs,
   changedJobs,
@@ -70,30 +70,12 @@ function prJobs(lastTested: string, record: string): { jobs: Job[]; heavy: boole
   writeFileSync(record, JSON.stringify({ head: git("rev-parse", "HEAD^2"), base }));
   const needed = narrowed(whole.jobs, since.jobs);
   // A ticket PR against a milestone branch runs only the per-ticket gates; a PR to main — a hotfix, the
-  // milestone's own checkpoint, a release — runs the heavy ones too. CI names the base branch in
-  // `GITHUB_BASE_REF`. Off CI this can only say, so it asks which branch is the current milestone and
-  // whether its tip is the base commit: any other milestone branch containing the base — main's commits
-  // land in every later one — would call a PR to main a ticket PR and skip its heavy gates. When the
-  // lookup fails or the tip differs, the run is heavy, never a thrown run.
+  // milestone's own checkpoint, a release — runs the heavy ones too. Only CI names the base branch, in
+  // `GITHUB_BASE_REF`, and only that naming is unambiguous: right after the milestone branch forks from
+  // main its tip is main's tip, so no git read off CI can tell a PR to main from one to the milestone
+  // branch. Off CI the run is heavy, never a thrown run.
   const envBase = process.env["GITHUB_BASE_REF"];
-  let baseBranch: string | undefined;
-  if (envBase !== undefined && envBase !== "") {
-    baseBranch = envBase;
-  } else {
-    try {
-      const version = currentMilestoneVersion(openMilestones());
-      if (version !== undefined) {
-        const candidate = milestoneBranch(version);
-        const tip = attempt("git", "rev-parse", `refs/remotes/origin/${candidate}`);
-        if (tip !== undefined && tip === base) {
-          baseBranch = candidate;
-        }
-      }
-    } catch {
-      baseBranch = undefined;
-    }
-  }
-  const heavy = baseBranch === undefined || !isMilestoneBranch(baseBranch);
+  const heavy = envBase === undefined || envBase === "" || !isMilestoneBranch(envBase);
   return { jobs: heavy ? needed : perTicketJobs(needed), heavy };
 }
 

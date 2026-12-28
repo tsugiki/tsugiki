@@ -24,8 +24,9 @@ label it carries. Follow `AGENTS.md`, with these changes for a run of slots:
   the keys, commands and components your branch touches. If the page calls a command it didn't call before,
   run every spec: `ui/e2e/mock-core.ts` rejects a command a test doesn't answer.
 - Before you report the build, run the tests of the files and crates you changed and the e2e specs that drive
-  them. Leave the full Vitest, the coverage gates, and Clippy across the workspace to the heavy gates at the
-  milestone's midpoint and before it merges to `main`: they run there, so a full run before it is spent twice.
+  them. Leave the full Vitest and the coverage gates to the heavy gates at the milestone's midpoint and
+  before it merges to `main`: they run there, so a full run before it is spent twice. Clippy is not one of
+  them: `just ticket-gates` runs `just typecheck`, which lints Rust, per ticket.
 - Run `just quick` before you report the build and after each round of fixes: it takes seconds, and it
   catches the formatting a review would otherwise spend a finding on.
 - Run `just lint` before you report the build and after each round of fixes too: `just quick` doesn't run
@@ -66,11 +67,12 @@ Then read your diff for what only macOS's CI catches, as `AGENTS.md` says.
 ### After another ticket merges
 
 After the session says another ticket merged into the milestone branch, run `git fetch origin`, then
-`git merge origin/milestone/<version>`. Fix the conflicts, then rerun `just vitest` and
-`just test-crate <crate>` for each crate either branch touched. A merge with no conflict can still break: a
-function's new signature, a new argument, a test that mocks a command's old answer. If both branches changed
-the generated bindings, run `just bindings`. Report the conflicts and each break you fixed. Don't rerun
-`just ticket-gates` unless the session asks: CI runs the gates on the push.
+`git merge origin/milestone/<version>`. Fix the conflicts, then rerun the Vitest files and crate tests
+either branch touched — `just vitest-file <file>` for each, and `just test-crate <crate>` for each crate.
+A merge with no conflict can still break: a function's new signature, a new argument, a test that mocks a
+command's old answer. If both branches changed the generated bindings, run `just bindings`. Report the
+conflicts and each break you fixed. Don't rerun `just ticket-gates` unless the session asks: CI runs the
+gates on the push.
 
 ### What a blocker built
 

@@ -7,36 +7,40 @@ import { existsSync, readFileSync } from "node:fs";
 
 import { isDocFile } from "./doc-lines.ts";
 import { addedLines, findings, RULES } from "./prose.ts";
-import { isMilestoneBranch, milestoneBaseFor, milestoneBranchExists, openMilestones } from "./releasing.ts";
+import {
+  baseConfigKey,
+  branchBase,
+  isMilestoneBranch,
+  milestoneBranchExists,
+  openMilestones,
+} from "./releasing.ts";
 import { attempt, git, untracked } from "./run.ts";
 
 /**
- * The branch this branch diffs from: `main` on `main` itself and on a milestone branch — their PRs target
- * it — else the milestone branch when it exists, else `main`.
+ * The branch this branch diffs from: the one recorded on it when `just worktree` made it — so a `--main`
+ * hotfix branch diffs from `main` — else the milestone branch when it exists, else `main`. On `main`
+ * itself and on a milestone branch it is `main`, whose checkpoint PR is the heavy run.
  */
 function base(): string {
   try {
     const branch = git("branch", "--show-current");
-    if (branch === "main" || branch === "" || isMilestoneBranch(branch)) {
+    if (branch === "" || isMilestoneBranch(branch)) {
       return "main";
     }
-    return milestoneBaseFor(openMilestones, milestoneBranchExists, branch, false);
+    const recorded = attempt("git", "config", "--get", baseConfigKey(branch));
+    return branchBase(recorded, openMilestones, milestoneBranchExists, branch, false);
   } catch {
     return "main";
   }
 }
 
 /**
- * The lines this branch adds against `base`, or against `main` when git can't diff against it — a
- * milestone branch this clone never fetched — rather than aborting a check that always exits 0.
+ * The lines this branch adds against `base`, or nothing when git can't diff against it — a milestone
+ * branch this clone never fetched. Falling back to `main` there would report the whole milestone's prose
+ * as this branch's, so the run reads as nothing added instead, as it always exits 0.
  */
 function addedAgainst(base: string): string {
-  const diff =
-    base === "main"
-      ? attempt("git", "diff", "--merge-base", "origin/main", "--unified=0", "--no-color")
-      : (attempt("git", "diff", "--merge-base", `origin/${base}`, "--unified=0", "--no-color") ??
-        attempt("git", "diff", "--merge-base", "origin/main", "--unified=0", "--no-color"));
-  return diff ?? "";
+  return attempt("git", "diff", "--merge-base", `origin/${base}`, "--unified=0", "--no-color") ?? "";
 }
 
 /** The lines to read in each file. `undefined` means all of them. */

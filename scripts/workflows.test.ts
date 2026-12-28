@@ -105,15 +105,27 @@ describe("CI's jobs", () => {
     for (const job of needs) {
       const left = (jobIf(CI_JOBS.get(job) ?? []) ?? "")
         .replaceAll(LISTED, "")
-        .replaceAll(/needs\.changes\.outputs\.heavy == 'true'/g, "");
+        .replaceAll(/needs\.changes\.outputs\.heavy == 'true'/g, "")
+        .replaceAll(/[()]/g, "");
       expect(left, job).toMatch(/^\$\{\{[\s|&]*\}\}$|^$/);
     }
   });
 
   it("gate the heavy jobs in both the workflow and CI passed's table, and only those", () => {
+    // A heavy job is one whose `if:` conjoins the heavy clause at the top level, so the job can skip on a
+    // per-ticket run. The macos job only requires heavy inside one parenthesised arm; its Rust steps run
+    // either way, so the table rightly leaves it unmarked.
     const heavyOf = (job: string): boolean => {
       const condition = jobIf(CI_JOBS.get(job) ?? []) ?? "";
-      return condition.includes("needs.changes.outputs.heavy == 'true'");
+      const clause = "needs.changes.outputs.heavy == 'true'";
+      const at = condition.indexOf(clause);
+      if (at === -1) return false;
+      const before = condition.slice(0, at);
+      const depth = [...before].reduce(
+        (depth, char) => depth + (char === "(" ? 1 : char === ")" ? -1 : 0),
+        0,
+      );
+      return depth === 0;
     };
     const heavyInTable = (job: string): boolean =>
       passed.some((line) => new RegExp(`^\\s+${job}\\)`).test(line) && line.includes("heavy_job=true"));
@@ -150,6 +162,18 @@ describe("the milestone branch flow", () => {
     expect(ui.some((line) => line.includes("matrix.check == 'vitest' && needs.changes.outputs.heavy"))).toBe(
       true,
     );
+  });
+
+  it("skips the macos job when it would run no step: not heavy, and no rust", () => {
+    const macos = CI_JOBS.get("macos") ?? [];
+    const condition = macos.find((line) =>
+      line.includes("contains(fromJSON(needs.changes.outputs.jobs), 'rust')"),
+    );
+    expect(condition).toBeDefined();
+    // The UI and e2e arms run only on a heavy run, whose steps they gate; rust runs either way.
+    expect(macos.join("\n")).toContain("needs.changes.outputs.heavy == 'true'");
+    expect(macos.join("\n")).toContain("contains(fromJSON(needs.changes.outputs.jobs), 'ui')");
+    expect(macos.join("\n")).toContain("contains(fromJSON(needs.changes.outputs.jobs), 'e2e')");
   });
 
   it("gates the macos job's heavy steps on HEAVY_STEPS", () => {

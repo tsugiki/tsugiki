@@ -4,7 +4,10 @@ import { notesFor } from "./release-notes.ts";
 import {
   type MilestoneSummary,
   type Tree,
+  baseConfigKey,
+  branchBase,
   byVersion,
+  currentMilestone,
   currentMilestoneVersion,
   isMilestoneBranch,
   isReleaseBranch,
@@ -200,6 +203,52 @@ describe("milestoneBaseFor", () => {
     };
     expect(milestoneBaseFor(deadFetch, exists, "1339-x", false)).toBe("main");
     expect(milestoneBaseFor(fetch, deadExists, "1339-x", false)).toBe("main");
+  });
+});
+
+describe("branchBase", () => {
+  const fetch = (): MilestoneSummary[] => [{ title: "0.3.13", open: true, openIssues: 8 }];
+  const exists = (version: string): boolean => version === "0.3.13";
+  const neverFetch = (): MilestoneSummary[] => {
+    throw new Error("asked GitHub");
+  };
+
+  it("names the config key a branch's base is recorded under", () => {
+    expect(baseConfigKey("1342-hotfix")).toBe("branch.1342-hotfix.tsugiki-base");
+  });
+
+  it("takes the recorded base ahead of any milestone branch that exists, without asking GitHub", () => {
+    expect(branchBase("main", neverFetch, exists, "1342-hotfix", false)).toBe("main");
+    expect(branchBase("milestone/0.3.13", neverFetch, exists, "1339-x", false)).toBe("milestone/0.3.13");
+  });
+
+  it("falls back to the milestone decision when nothing is recorded", () => {
+    expect(branchBase(undefined, fetch, exists, "1339-x", false)).toBe("milestone/0.3.13");
+    expect(branchBase("", fetch, exists, "1339-x", false)).toBe("milestone/0.3.13");
+    expect(branchBase(undefined, fetch, () => false, "1339-x", false)).toBe("main");
+  });
+
+  it("targets main when asked for it, ahead of the recorded base", () => {
+    expect(branchBase("milestone/0.3.13", neverFetch, exists, "1339-x", true)).toBe("main");
+  });
+});
+
+describe("currentMilestone", () => {
+  const milestone = (title: string, open: boolean, openIssues: number) => ({ title, open, openIssues });
+
+  it("picks the earliest open milestone with open tickets", () => {
+    expect(
+      currentMilestone([
+        milestone("0.4.0", true, 3),
+        milestone("0.3.7", true, 15),
+        milestone("0.3.8", true, 0),
+        milestone("0.3.6", false, 4),
+      ])?.title,
+    ).toBe("0.3.7");
+  });
+
+  it("finds none when every open milestone is empty", () => {
+    expect(currentMilestone([milestone("0.3.8", true, 0), milestone("0.3.7", false, 2)])).toBeUndefined();
   });
 });
 

@@ -13,7 +13,13 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 import { loggedCommand } from "./logged-command.ts";
 import { branchRefusal, failureLogPath, failureSummary, shipArgs, shipTarget } from "./pr.ts";
-import { milestoneBaseFor, milestoneBranchExists, openMilestones, shipRefusal } from "./releasing.ts";
+import {
+  baseConfigKey,
+  branchBase,
+  milestoneBranchExists,
+  openMilestones,
+  shipRefusal,
+} from "./releasing.ts";
 import { attempt, run, stop } from "./run.ts";
 
 const args = shipArgs(process.argv.slice(2));
@@ -31,15 +37,21 @@ if (release) {
   const why = shipRefusal(branch, readFileSync("Cargo.toml", "utf8"), readFileSync("CHANGELOG.md", "utf8"));
   if (why !== undefined) stop(why);
 }
-// The release being built, from GitHub's milestones: its branch, when it exists, is where a ticket's PR
-// goes. A milestone branch ships its checkpoint PR to `main`; a release branch ships to `main`; and
-// `--main` asks for `main`, so neither asks GitHub.
+// Where the PR goes: the base recorded on the branch when `just worktree` made it — so a `--main`
+// hotfix branch ships to `main` without `--main` being repeated — else the milestone branch for the
+// release being built when it exists, else `main`. A milestone branch ships its checkpoint PR to `main`,
+// and a release branch always ships to `main`, so neither asks GitHub for its base.
+const recorded = attempt("git", "config", "--get", baseConfigKey(branch));
 const { base, gates } = shipTarget({
   branch,
-  base: milestoneBaseFor(openMilestones, milestoneBranchExists, branch, main || release),
+  base: branchBase(recorded, openMilestones, milestoneBranchExists, branch, main || release),
   release,
   check: asked === "check",
 });
+// Same rule for a branch made before the base was recorded: after this ship it is on the branch.
+if (recorded !== base) {
+  run("git couldn't record the branch's base.", "git", "config", baseConfigKey(branch), base);
+}
 const result = loggedCommand(`ship-${gates}`, "just", [gates], { stdin: "ignore" });
 const logPath = result.log;
 const minutes = (Number(result.seconds) / 60).toFixed(1);

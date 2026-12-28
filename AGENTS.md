@@ -74,8 +74,9 @@ Put a follow-up ticket that a review or a build files in the milestone of the re
 To build several tickets of a milestone at once, one background agent per ticket, use the `slots` skill in
 `.claude/skills/slots/`.
 
-Run `just preflight`, the gates a first push most often fails on, before a first push where a CI round trip
-costs more, such as several tickets at once.
+Run `just ticket-gates` before a first push where a CI round trip costs more, such as several tickets at
+once. On `main` and on a milestone branch, run `just preflight` instead: it runs the heavy gates those
+branches' pushes rehearse.
 
 Ship a PR that changes the gates themselves, the `justfile`, `scripts/` or `.github/workflows/`, with
 `just ship --check`, which runs `just check` before the push. `just next` lists the open tickets of the

@@ -345,10 +345,14 @@ jobs:
   macos:
     name: checks (macos-latest)
     needs: [changes]
+    # Skipped when it would run no step: every UI and Playwright step is heavy-gated, so on a per-ticket run
+    # only the Rust steps remain, and a UI-only change has none. Running just `npm ci` there risks a failure
+    # that blocks CI passed over steps that never ran.
     if: >-
       ${{ contains(fromJSON(needs.changes.outputs.jobs), 'rust') ||
-      contains(fromJSON(needs.changes.outputs.jobs), 'ui') ||
-      contains(fromJSON(needs.changes.outputs.jobs), 'e2e') }}
+      (needs.changes.outputs.heavy == 'true' &&
+      (contains(fromJSON(needs.changes.outputs.jobs), 'ui') ||
+      contains(fromJSON(needs.changes.outputs.jobs), 'e2e'))) }}
     runs-on: macos-latest
     timeout-minutes: 60
     env:

@@ -21,6 +21,9 @@ describe("branchJobs", () => {
     return runGit;
   };
 
+  /** Nothing recorded on the branch: the base is decided from GitHub, as the fakes answer it. */
+  const unrecorded = () => undefined;
+
   it("runs every job on main", () => {
     expect(branchJobs(gitOn("main", ""), () => [])).toEqual(EVERY_JOB);
   });
@@ -33,10 +36,32 @@ describe("branchJobs", () => {
       branchJobsFrom(
         fetch,
         () => false,
+        unrecorded,
         gitOn("1180-summarize-preflight-check", "scripts/gate-run.ts\n"),
         () => ["scripts/gate-summary.ts"],
       ),
     ).toEqual(["rust", "dependencies", "ui"]);
+  });
+
+  it("diffs a hotfix branch from the base recorded on it, not from the milestone branch", () => {
+    const seen: string[][] = [];
+    const git = (...args: string[]) => {
+      seen.push(args);
+      if (args[0] === "branch" && args[1] === "--show-current") return "1342-hotfix";
+      if (args[0] === "diff") return "crates/core/src/lib.rs\n";
+      return "";
+    };
+    const fetch = () => [{ title: "0.3.13", open: true, openIssues: 8 }];
+    expect(
+      branchJobsFrom(
+        fetch,
+        () => true,
+        () => "main",
+        git,
+        () => [],
+      ),
+    ).toEqual(["rust", "dependencies"]);
+    expect(seen).toContainEqual(["diff", "--no-renames", "--name-only", "--merge-base", "origin/main"]);
   });
 
   it("diffs a ticket branch from the milestone branch of the release being built when one exists", () => {
@@ -54,7 +79,10 @@ describe("branchJobs", () => {
       { title: "0.3.13", open: true, openIssues: 8 },
     ];
     const exists = (version: string): boolean => version === "0.3.13" || version === "0.3.14";
-    expect(branchJobsFrom(fetch, exists, gitWithMilestone, () => [])).toEqual(["rust", "dependencies"]);
+    expect(branchJobsFrom(fetch, exists, unrecorded, gitWithMilestone, () => [])).toEqual([
+      "rust",
+      "dependencies",
+    ]);
     expect(seen).toContainEqual([
       "diff",
       "--no-renames",
@@ -67,6 +95,7 @@ describe("branchJobs", () => {
       branchJobsFrom(
         fetch,
         () => false,
+        unrecorded,
         gitWithMilestone,
         () => [],
       ),

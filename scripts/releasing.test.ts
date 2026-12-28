@@ -10,6 +10,7 @@ import {
   byVersion,
   currentMilestone,
   currentMilestoneVersion,
+  findMilestone,
   isMilestoneBranch,
   isReleaseBranch,
   isoDate,
@@ -454,6 +455,27 @@ describe("openMilestones", () => {
     expect(call?.slice(0, 2)).toEqual(["api", "graphql"]);
     // Issues only, as `just next` reads them: REST's open_issues would count open PRs too.
     expect(call?.at(-1)).toContain("issues(states: OPEN) { totalCount }");
+  });
+});
+
+describe("findMilestone", () => {
+  const milestones = [
+    { number: 1, title: "2" },
+    { number: 2, title: "0.3.13" },
+  ];
+
+  it("finds a milestone by its title", () => {
+    expect(findMilestone(milestones, "0.3.13")).toEqual({ number: 2, title: "0.3.13" });
+  });
+
+  it("finds a milestone by its number when no title matches", () => {
+    expect(findMilestone(milestones, "2")).toEqual({ number: 1, title: "2" });
+    expect(findMilestone(milestones, "1")).toEqual({ number: 1, title: "2" });
+  });
+
+  it("returns undefined for a title or number no milestone has", () => {
+    expect(findMilestone(milestones, "0.3.14")).toBeUndefined();
+    expect(findMilestone(milestones, "9")).toBeUndefined();
   });
 });
 

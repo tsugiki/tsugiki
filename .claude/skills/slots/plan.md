@@ -2,14 +2,13 @@
 
 ### 1. List the tickets and their blockers
 
-List the milestone's open tickets with `gh issue list --milestone <title> --state open`. `just tree <n>...`
-draws the open tickets below each one as a tree of blockers, with each one's depth. Note each ticket blocked
-from outside the milestone: no run can start it, so it stays out of the plan.
+List the milestone's open tickets with `just next <milestone>`, each under the open blockers it has.
+`just tree <n>...` draws the open tickets below each one as a tree of blockers, with each one's depth. Note
+each ticket blocked from outside the milestone: no run can start it, so it stays out of the plan.
 
 Read each ticket's body for state that another open ticket adds. Where the tracker doesn't name that ticket
-as a blocker, add it, since the slots and `just tree` see only blockers:
-`gh api -X POST repos/tsugiki/tsugiki/issues/<n>/dependencies/blocked_by -F issue_id=<id>`, where `<id>` is
-the blocker's `gh api repos/tsugiki/tsugiki/issues/<m> --jq .id`, not its number.
+as a blocker, add it with `just block <ticket> <blocker>`, since the slots and `just tree` see only blockers.
+It reports an edge that is there already.
 
 ### 2. List the files each ticket edits
 

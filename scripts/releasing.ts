@@ -115,6 +115,20 @@ export function currentMilestone<T extends MilestoneSummary>(milestones: readonl
 }
 
 /**
+ * The milestone `arg` names, by title or by number, or `undefined`. A title wins over a number, so a
+ * milestone titled `2` is found before the milestone numbered 2.
+ */
+export function findMilestone<T extends { number: number; title: string }>(
+  milestones: readonly T[],
+  arg: string,
+): T | undefined {
+  return (
+    milestones.find((milestone) => milestone.title === arg) ??
+    milestones.find((milestone) => String(milestone.number) === arg)
+  );
+}
+
+/**
  * The version of the release being built: `currentMilestone`'s title, or `undefined` when none has open
  * tickets, or the earliest title isn't a version.
  */

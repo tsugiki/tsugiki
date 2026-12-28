@@ -386,8 +386,9 @@ fn record_edit_draft(fixtures: &Path, scout: &GitHub) {
 }
 
 /// Records an edit of a posted Conversation comment on the fixture PR (#1327, #1329). Each run edits
-/// the viewer's first Conversation comment there to "Fixture edited comment."; the maintainer runs
-/// it once, and deleting the comment's text afterwards is on github.com.
+/// the viewer's first Conversation comment among the last 30 the read returned to "Fixture edited
+/// comment."; the maintainer runs it once, and deleting the comment's text afterwards is on
+/// github.com.
 fn record_edit_posted(fixtures: &Path, scout: &GitHub) {
     let viewer = scout.viewer().expect("ask GitHub who the user is");
     let recorder = Recorder::writes_only(
@@ -416,8 +417,9 @@ fn record_edit_posted(fixtures: &Path, scout: &GitHub) {
 }
 
 /// Records an edit of a submitted review comment on the fixture PR (#1327, #1329). Each run edits
-/// the viewer's first submitted review comment there to "Fixture edited submitted comment."; the
-/// maintainer runs it once, and deleting the comment's text afterwards is on github.com.
+/// the viewer's first submitted review comment among the last 100 Reviews and last 100 threads the
+/// read returned to "Fixture edited submitted comment."; the maintainer runs it once, and deleting
+/// the comment's text afterwards is on github.com.
 fn record_edit_submitted(fixtures: &Path, scout: &GitHub) {
     let viewer = scout.viewer().expect("ask GitHub who the user is");
     let recorder = Recorder::writes_only(

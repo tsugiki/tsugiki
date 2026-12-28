@@ -1154,8 +1154,7 @@ fn fixture_pr_pending() -> Value {
                     "id": "PRRC_fixture",
                     "body": "Original draft",
                     "fullDatabaseId": "91",
-                    "state": "PENDING",
-                    "pullRequestReview": { "id": "R_pending", "state": "PENDING" },
+                    "pullRequestReview": { "id": "R_pending" },
                     "author": { "login": "octocat" },
                     "createdAt": "2026-11-01T09:00:00Z",
                     "bodyHTML": "<p>Hello</p>",
@@ -1502,25 +1501,15 @@ fn fixture_review(id: &str, author: &str, state: &str) -> Value {
     })
 }
 
-/// A review thread comment as the fixture read answers it: comment `state` is the comment's own
-/// ("PENDING" or "SUBMITTED") and `review_state` the Review's ("PENDING" or "COMMENTED") (#1327).
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one comment as GitHub answers it, its IDs, both states and its author together"
-)]
-fn fixture_thread_comment(
-    id: &str,
-    review: &str,
-    state: &str,
-    review_state: &str,
-    author: &str,
-) -> Value {
+/// A review thread comment as the fixture read answers it: `review` is the Review it belongs to,
+/// named by `pullRequestReview { id }` alone, as the read selects it, so whether the comment is
+/// Pending or submitted comes from that Review being the Pending one (#1327).
+fn fixture_thread_comment(id: &str, review: &str, author: &str) -> Value {
     json!({
         "id": id,
         "body": "Submitted note",
         "fullDatabaseId": "91",
-        "state": state,
-        "pullRequestReview": { "id": review, "state": review_state },
+        "pullRequestReview": { "id": review },
         "author": { "login": author },
         "createdAt": "2026-11-01T09:00:00Z",
         "bodyHTML": "<p>Submitted note</p>",
@@ -1557,13 +1546,7 @@ fn fixture_pr_submitted() -> Value {
             "nodes": [fixture_review("R_submitted", "octocat", "COMMENTED")],
         },
         "reviewThreads": { "nodes": [fixture_thread(vec![
-            fixture_thread_comment(
-                "PRRC_fixture",
-                "R_submitted",
-                "SUBMITTED",
-                "COMMENTED",
-                "octocat",
-            ),
+            fixture_thread_comment("PRRC_fixture", "R_submitted", "octocat"),
         ])] },
     }))
 }
@@ -1670,8 +1653,9 @@ fn the_edit_posted_recorder_reports_comments_by_others_only_and_a_refused_write(
 fn the_recording_path_edits_the_viewers_own_fixture_submitted_comment() {
     let folder = crate::testing::temp_path("record-fixture-edit-submitted");
     std::fs::create_dir_all(&folder).unwrap();
-    // The viewer's Pending draft comes first, then another author's submitted comment: both are
-    // skipped for the viewer's submitted one (#1327).
+    // Another author's submitted comment comes first, then the viewer's own thread holding a
+    // Pending draft reply before its submitted comment: both are skipped for the viewer's
+    // submitted one (#1327).
     let read = pr_content(&json!({
         "reviews": {
             "totalCount": 3,
@@ -1683,25 +1667,11 @@ fn the_recording_path_edits_the_viewers_own_fixture_submitted_comment() {
         },
         "reviewThreads": { "nodes": [
             fixture_thread(vec![
-                fixture_thread_comment("PRRC_draft", "R_pending", "PENDING", "PENDING", "octocat"),
+                fixture_thread_comment("PRRC_other", "R_other", "some-reviewer"),
             ]),
             fixture_thread(vec![
-                fixture_thread_comment(
-                    "PRRC_other",
-                    "R_other",
-                    "SUBMITTED",
-                    "COMMENTED",
-                    "some-reviewer",
-                ),
-            ]),
-            fixture_thread(vec![
-                fixture_thread_comment(
-                    "PRRC_fixture",
-                    "R_submitted",
-                    "SUBMITTED",
-                    "COMMENTED",
-                    "octocat",
-                ),
+                fixture_thread_comment("PRRC_fixture", "R_submitted", "octocat"),
+                fixture_thread_comment("PRRC_draft", "R_pending", "octocat"),
             ]),
         ] },
     }));
@@ -1738,8 +1708,8 @@ fn the_recording_path_edits_the_viewers_own_fixture_submitted_comment() {
 fn the_edit_submitted_recorder_reports_a_missing_comment_and_a_refused_write() {
     let folder = crate::testing::temp_path("record-fixture-edit-submitted-problems");
     std::fs::create_dir_all(&folder).unwrap();
-    // Only another author's submitted comment and the viewer's Pending draft: nothing to edit, and
-    // no mutation goes out (#1327).
+    // Only another author's submitted comment and the viewer's Pending draft reply in it: nothing
+    // to edit, and no mutation goes out (#1327).
     let others = pr_content(&json!({
         "reviews": {
             "totalCount": 2,
@@ -1750,16 +1720,8 @@ fn the_edit_submitted_recorder_reports_a_missing_comment_and_a_refused_write() {
         },
         "reviewThreads": { "nodes": [
             fixture_thread(vec![
-                fixture_thread_comment("PRRC_draft", "R_pending", "PENDING", "PENDING", "octocat"),
-            ]),
-            fixture_thread(vec![
-                fixture_thread_comment(
-                    "PRRC_other",
-                    "R_other",
-                    "SUBMITTED",
-                    "COMMENTED",
-                    "some-reviewer",
-                ),
+                fixture_thread_comment("PRRC_other", "R_other", "some-reviewer"),
+                fixture_thread_comment("PRRC_draft", "R_pending", "octocat"),
             ]),
         ] },
     }));

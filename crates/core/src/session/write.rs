@@ -2162,13 +2162,13 @@ pub fn record_fixture_edit_draft(github: &GitHub, path: &std::path::Path) -> Res
 }
 
 /// Records an edit of a posted Conversation comment on the fixture PR through the live write path
-/// (#1327, #1329). The comment is the viewer's own first Conversation comment on the fixture PR; each
-/// run edits that real comment to "Fixture edited comment.".
+/// (#1327, #1329). The comment is the viewer's own first Conversation comment among the last 30 the
+/// fixture read returned; each run edits that real comment to "Fixture edited comment.".
 ///
 /// # Errors
 ///
-/// Returns an error when the fixture PR has no Conversation comment by the viewer (`NotFound`), or
-/// when GitHub or the store fails while editing and saving it.
+/// Returns an error when no Conversation comment by the viewer is among the last 30 the fixture read
+/// returned (`NotFound`), or when GitHub or the store fails while editing and saving it.
 #[expect(
     clippy::too_many_lines,
     reason = "the recording is one end-to-end scenario: find the comment, open the store, edit through \
@@ -2198,8 +2198,8 @@ pub fn record_fixture_edit_posted(github: &GitHub, path: &std::path::Path) -> Re
         .ok_or_else(|| {
             Error::new(
                 ErrorKind::NotFound,
-                "The fixture PR has no Conversation comment by the viewer. Post one on the fixture \
-                 PR first.",
+                "No Conversation comment by the viewer is among the fixture PR's last 30 comments. \
+                 Post one on the fixture PR first.",
             )
         })?;
     let store = Store::open(path)?;
@@ -2244,12 +2244,14 @@ pub fn record_fixture_edit_posted(github: &GitHub, path: &std::path::Path) -> Re
 
 /// Records an edit of a submitted review comment on the fixture PR through the live write path
 /// (#1327, #1329). The comment is the viewer's own first submitted comment in one of the fixture
-/// PR's submitted Reviews; each run edits that real comment to "Fixture edited submitted comment.".
+/// PR's submitted Reviews among the last 100 the fixture read returned; each run edits that real
+/// comment to "Fixture edited submitted comment.".
 ///
 /// # Errors
 ///
-/// Returns an error when the fixture PR has no submitted review comment by the viewer (`NotFound`),
-/// or when GitHub or the store fails while editing and saving it.
+/// Returns an error when no submitted review comment by the viewer is among the fixture PR's last
+/// 100 Reviews the read returned (`NotFound`), or when GitHub or the store fails while editing and
+/// saving it.
 #[expect(
     clippy::too_many_lines,
     reason = "the recording is one end-to-end scenario: find the comment, open the store, edit through \
@@ -2281,8 +2283,8 @@ pub fn record_fixture_edit_submitted(github: &GitHub, path: &std::path::Path) ->
         .ok_or_else(|| {
             Error::new(
                 ErrorKind::NotFound,
-                "The fixture PR has no submitted review comment by the viewer. Submit one on the \
-                 fixture PR first.",
+                "No submitted review comment by the viewer is among the fixture PR's last 100 \
+                 Reviews. Submit one on the fixture PR first.",
             )
         })?;
     let store = Store::open(path)?;

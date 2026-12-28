@@ -416,7 +416,8 @@ fn record_edit_posted(fixtures: &Path, scout: &GitHub) {
 }
 
 /// Records an edit of a submitted review comment on the fixture PR (#1327, #1329). Each run edits
-/// the viewer's first submitted review comment there to "Fixture edited submitted comment."
+/// the viewer's first submitted review comment there to "Fixture edited submitted comment."; the
+/// maintainer runs it once, and deleting the comment's text afterwards is on github.com.
 fn record_edit_submitted(fixtures: &Path, scout: &GitHub) {
     let viewer = scout.viewer().expect("ask GitHub who the user is");
     let recorder = Recorder::writes_only(

@@ -1412,14 +1412,13 @@ fn the_submit_and_discard_recorders_report_a_refused_write_and_a_missing_pending
 fn the_recording_path_edits_a_fixture_pending_draft() {
     let folder = crate::testing::temp_path("record-fixture-edit");
     std::fs::create_dir_all(&folder).unwrap();
-    let mut comment = written_comment("91", "R_pending", "PENDING", "Fixture edited draft.");
-    comment["id"] = json!("PRRC_fixture");
-    comment["body"] = json!("Fixture edited draft.");
     let (transport, asked) = Scripted::new(vec![
         pull_request_answer(fixture_pr_pending(), RATE_LIMIT),
-        answer(
-            json!({ "updatePullRequestReviewComment": { "pullRequestReviewComment": comment } }),
-            RATE_LIMIT,
+        updated_review_comment_answer(
+            "PRRC_fixture",
+            "R_pending",
+            "PENDING",
+            "Fixture edited draft.",
         ),
     ]);
 
@@ -1466,23 +1465,88 @@ fn viewer_answer() -> Result<Reply, Unreachable> {
     answer(json!({ "viewer": { "login": "octocat" } }), RATE_LIMIT)
 }
 
-/// The fixture PR as a read answers it with the viewer's own Conversation comment (#1327).
-fn fixture_pr_posted() -> Value {
+/// A Conversation comment as the fixture read answers it, by `author` (#1327).
+fn fixture_conversation_comment(id: &str, author: &str) -> Value {
+    json!({
+        "id": id,
+        "fullDatabaseId": "11",
+        "body": "Conversation write fixture.",
+        "author": { "login": author },
+        "createdAt": "2026-11-01T09:00:00Z",
+        "bodyHTML": "<p>Conversation write fixture.</p>",
+        "isMinimized": false,
+        "minimizedReason": null,
+    })
+}
+
+/// The fixture PR as a read answers it with `comments` in its Conversation (#1327).
+fn fixture_pr_posted(comments: Vec<Value>) -> Value {
+    let total = u32::try_from(comments.len()).unwrap_or(u32::MAX);
     pr_content(&json!({
-        "comments": {
-            "totalCount": 1,
-            "nodes": [{
-                "id": "IC_fixture",
-                "fullDatabaseId": "11",
-                "body": "Conversation write fixture.",
-                "author": { "login": "octocat" },
-                "createdAt": "2026-11-01T09:00:00Z",
-                "bodyHTML": "<p>Conversation write fixture.</p>",
-                "isMinimized": false,
-                "minimizedReason": null,
-            }],
-        },
+        "comments": { "totalCount": total, "nodes": comments },
     }))
+}
+
+/// A Review as the fixture read answers it: `id`, by `author`, in `state` (#1327).
+fn fixture_review(id: &str, author: &str, state: &str) -> Value {
+    let pending = state == "PENDING";
+    json!({
+        "id": id,
+        "author": { "login": author },
+        "state": state,
+        "submittedAt": if pending { Value::Null } else { json!("2026-11-01T09:00:00Z") },
+        "bodyHTML": if pending { "" } else { "<p>Notes</p>" },
+        "isMinimized": false,
+        "minimizedReason": null,
+        "commit": if pending { Value::Null } else { json!({ "oid": "0123abcdef" }) },
+    })
+}
+
+/// A review thread comment as the fixture read answers it: comment `state` is the comment's own
+/// ("PENDING" or "SUBMITTED") and `review_state` the Review's ("PENDING" or "COMMENTED") (#1327).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one comment as GitHub answers it, its IDs, both states and its author together"
+)]
+fn fixture_thread_comment(
+    id: &str,
+    review: &str,
+    state: &str,
+    review_state: &str,
+    author: &str,
+) -> Value {
+    json!({
+        "id": id,
+        "body": "Submitted note",
+        "fullDatabaseId": "91",
+        "state": state,
+        "pullRequestReview": { "id": review, "state": review_state },
+        "author": { "login": author },
+        "createdAt": "2026-11-01T09:00:00Z",
+        "bodyHTML": "<p>Submitted note</p>",
+        "bodyText": "Submitted note",
+        "isMinimized": false,
+        "minimizedReason": null,
+        "diffHunk": "@@ -0,0 +1 @@\n+Hello",
+    })
+}
+
+/// A review thread as the fixture read answers it, with `comments` (#1327).
+fn fixture_thread(comments: Vec<Value>) -> Value {
+    let total = u32::try_from(comments.len()).unwrap_or(u32::MAX);
+    json!({
+        "id": "PRRT_fixture",
+        "path": "test-fixture.txt",
+        "line": 1,
+        "originalLine": 1,
+        "diffSide": "RIGHT",
+        "subjectType": "LINE",
+        "isResolved": false,
+        "viewerCanResolve": true,
+        "viewerCanUnresolve": false,
+        "isOutdated": false,
+        "comments": { "totalCount": total, "nodes": comments },
+    })
 }
 
 /// The fixture PR as a read answers it with the viewer's own submitted review comment (#1327).
@@ -1490,46 +1554,17 @@ fn fixture_pr_submitted() -> Value {
     pr_content(&json!({
         "reviews": {
             "totalCount": 1,
-            "nodes": [{
-                "id": "R_submitted",
-                "author": { "login": "octocat" },
-                "state": "COMMENTED",
-                "submittedAt": "2026-11-01T09:00:00Z",
-                "bodyHTML": "<p>Notes</p>",
-                "isMinimized": false,
-                "minimizedReason": null,
-                "commit": { "oid": "0123abcdef" },
-            }],
+            "nodes": [fixture_review("R_submitted", "octocat", "COMMENTED")],
         },
-        "reviewThreads": { "nodes": [{
-            "id": "PRRT_fixture",
-            "path": "test-fixture.txt",
-            "line": 1,
-            "originalLine": 1,
-            "diffSide": "RIGHT",
-            "subjectType": "LINE",
-            "isResolved": false,
-            "viewerCanResolve": true,
-            "viewerCanUnresolve": false,
-            "isOutdated": false,
-            "comments": {
-                "totalCount": 1,
-                "nodes": [{
-                    "id": "PRRC_fixture",
-                    "body": "Submitted note",
-                    "fullDatabaseId": "91",
-                    "state": "SUBMITTED",
-                    "pullRequestReview": { "id": "R_submitted", "state": "COMMENTED" },
-                    "author": { "login": "octocat" },
-                    "createdAt": "2026-11-01T09:00:00Z",
-                    "bodyHTML": "<p>Submitted note</p>",
-                    "bodyText": "Submitted note",
-                    "isMinimized": false,
-                    "minimizedReason": null,
-                    "diffHunk": "@@ -0,0 +1 @@\n+Hello",
-                }],
-            },
-        }] },
+        "reviewThreads": { "nodes": [fixture_thread(vec![
+            fixture_thread_comment(
+                "PRRC_fixture",
+                "R_submitted",
+                "SUBMITTED",
+                "COMMENTED",
+                "octocat",
+            ),
+        ])] },
     }))
 }
 
@@ -1550,10 +1585,16 @@ fn updated_issue_answer(body: &str) -> Result<Reply, Unreachable> {
     )
 }
 
-/// GitHub's answer to `updatePullRequestReviewComment` for the fixture submitted comment with `body`.
-fn updated_submitted_answer(body: &str) -> Result<Reply, Unreachable> {
-    let mut comment = written_comment("91", "R_submitted", "COMMENTED", body);
-    comment["id"] = json!("PRRC_fixture");
+/// GitHub's answer to `updatePullRequestReviewComment` for comment `id` in Review `review`, which is
+/// in state `review_state`, edited to `body` (#417, #1327).
+fn updated_review_comment_answer(
+    id: &str,
+    review: &str,
+    review_state: &str,
+    body: &str,
+) -> Result<Reply, Unreachable> {
+    let mut comment = written_comment("91", review, review_state, body);
+    comment["id"] = json!(id);
     comment["body"] = json!(body);
     answer(
         json!({ "updatePullRequestReviewComment": { "pullRequestReviewComment": comment } }),
@@ -1562,11 +1603,15 @@ fn updated_submitted_answer(body: &str) -> Result<Reply, Unreachable> {
 }
 
 #[test]
-fn the_recording_path_edits_a_fixture_posted_comment() {
+fn the_recording_path_edits_the_viewers_own_fixture_posted_comment() {
     let folder = crate::testing::temp_path("record-fixture-edit-posted");
     std::fs::create_dir_all(&folder).unwrap();
+    let read = fixture_pr_posted(vec![
+        fixture_conversation_comment("IC_other", "some-reviewer"),
+        fixture_conversation_comment("IC_fixture", "octocat"),
+    ]);
     let (transport, asked) = Scripted::new(vec![
-        pull_request_answer(fixture_pr_posted(), RATE_LIMIT),
+        pull_request_answer(read, RATE_LIMIT),
         viewer_answer(),
         updated_issue_answer("Fixture edited comment."),
     ]);
@@ -1590,19 +1635,30 @@ fn the_recording_path_edits_a_fixture_posted_comment() {
 }
 
 #[test]
-fn the_edit_posted_recorder_reports_a_missing_comment_and_a_refused_write() {
+fn the_edit_posted_recorder_reports_comments_by_others_only_and_a_refused_write() {
     let folder = crate::testing::temp_path("record-fixture-edit-posted-problems");
     std::fs::create_dir_all(&folder).unwrap();
-    let (missing, _) = Scripted::new(vec![
-        pull_request_answer(pr_content(&json!({})), RATE_LIMIT),
+    let (missing, asked) = Scripted::new(vec![
+        pull_request_answer(
+            fixture_pr_posted(vec![fixture_conversation_comment(
+                "IC_other",
+                "some-reviewer",
+            )]),
+            RATE_LIMIT,
+        ),
         viewer_answer(),
     ]);
     let problem =
         record_fixture_edit_posted(&github(missing), &folder.join("no-comment.db")).unwrap_err();
     assert_eq!(problem.kind, ErrorKind::NotFound);
+    assert_eq!(asked.recv().unwrap().0, "FetchPullRequestContent");
+    assert_eq!(asked.recv().unwrap().0, "Viewer");
+    assert!(asked.try_recv().is_err());
 
+    let only_viewer =
+        fixture_pr_posted(vec![fixture_conversation_comment("IC_fixture", "octocat")]);
     let (refused, _) = Scripted::new(vec![
-        pull_request_answer(fixture_pr_posted(), RATE_LIMIT),
+        pull_request_answer(only_viewer, RATE_LIMIT),
         viewer_answer(),
         replied(403, "Forbidden"),
     ]);
@@ -1611,13 +1667,53 @@ fn the_edit_posted_recorder_reports_a_missing_comment_and_a_refused_write() {
 }
 
 #[test]
-fn the_recording_path_edits_a_fixture_submitted_comment() {
+fn the_recording_path_edits_the_viewers_own_fixture_submitted_comment() {
     let folder = crate::testing::temp_path("record-fixture-edit-submitted");
     std::fs::create_dir_all(&folder).unwrap();
+    // The viewer's Pending draft comes first, then another author's submitted comment: both are
+    // skipped for the viewer's submitted one (#1327).
+    let read = pr_content(&json!({
+        "reviews": {
+            "totalCount": 3,
+            "nodes": [
+                fixture_review("R_pending", "octocat", "PENDING"),
+                fixture_review("R_other", "some-reviewer", "COMMENTED"),
+                fixture_review("R_submitted", "octocat", "COMMENTED"),
+            ],
+        },
+        "reviewThreads": { "nodes": [
+            fixture_thread(vec![
+                fixture_thread_comment("PRRC_draft", "R_pending", "PENDING", "PENDING", "octocat"),
+            ]),
+            fixture_thread(vec![
+                fixture_thread_comment(
+                    "PRRC_other",
+                    "R_other",
+                    "SUBMITTED",
+                    "COMMENTED",
+                    "some-reviewer",
+                ),
+            ]),
+            fixture_thread(vec![
+                fixture_thread_comment(
+                    "PRRC_fixture",
+                    "R_submitted",
+                    "SUBMITTED",
+                    "COMMENTED",
+                    "octocat",
+                ),
+            ]),
+        ] },
+    }));
     let (transport, asked) = Scripted::new(vec![
-        pull_request_answer(fixture_pr_submitted(), RATE_LIMIT),
+        pull_request_answer(read, RATE_LIMIT),
         viewer_answer(),
-        updated_submitted_answer("Fixture edited submitted comment."),
+        updated_review_comment_answer(
+            "PRRC_fixture",
+            "R_submitted",
+            "COMMENTED",
+            "Fixture edited submitted comment.",
+        ),
     ]);
 
     record_fixture_edit_submitted(&github(transport), &folder.join("store.db")).unwrap();
@@ -1642,13 +1738,41 @@ fn the_recording_path_edits_a_fixture_submitted_comment() {
 fn the_edit_submitted_recorder_reports_a_missing_comment_and_a_refused_write() {
     let folder = crate::testing::temp_path("record-fixture-edit-submitted-problems");
     std::fs::create_dir_all(&folder).unwrap();
-    let (missing, _) = Scripted::new(vec![
-        pull_request_answer(pr_content(&json!({})), RATE_LIMIT),
+    // Only another author's submitted comment and the viewer's Pending draft: nothing to edit, and
+    // no mutation goes out (#1327).
+    let others = pr_content(&json!({
+        "reviews": {
+            "totalCount": 2,
+            "nodes": [
+                fixture_review("R_pending", "octocat", "PENDING"),
+                fixture_review("R_other", "some-reviewer", "COMMENTED"),
+            ],
+        },
+        "reviewThreads": { "nodes": [
+            fixture_thread(vec![
+                fixture_thread_comment("PRRC_draft", "R_pending", "PENDING", "PENDING", "octocat"),
+            ]),
+            fixture_thread(vec![
+                fixture_thread_comment(
+                    "PRRC_other",
+                    "R_other",
+                    "SUBMITTED",
+                    "COMMENTED",
+                    "some-reviewer",
+                ),
+            ]),
+        ] },
+    }));
+    let (missing, asked) = Scripted::new(vec![
+        pull_request_answer(others, RATE_LIMIT),
         viewer_answer(),
     ]);
     let problem =
         record_fixture_edit_submitted(&github(missing), &folder.join("no-comment.db")).unwrap_err();
     assert_eq!(problem.kind, ErrorKind::NotFound);
+    assert_eq!(asked.recv().unwrap().0, "FetchPullRequestContent");
+    assert_eq!(asked.recv().unwrap().0, "Viewer");
+    assert!(asked.try_recv().is_err());
 
     let (refused, _) = Scripted::new(vec![
         pull_request_answer(fixture_pr_submitted(), RATE_LIMIT),

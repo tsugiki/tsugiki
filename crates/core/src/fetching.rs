@@ -42,8 +42,8 @@ use crate::work::{Hiding, SeenMark, Unseen};
 use crate::workbench::Asked;
 
 mod review_lines;
-pub(crate) use review_lines::PreparedNewThread;
 use review_lines::ReviewLines;
+pub(crate) use review_lines::{PreparedNewThread, ReturnedPlacement};
 
 pub(crate) const NOT_CONNECTED: &str =
     "Tsugiki isn't connected to GitHub. The status bar says why.";

@@ -1742,7 +1742,8 @@ fn a_failed_transaction_keeps_the_stranded_text_at_its_source() {
 }
 
 /// A pending check at `revision` carrying `body`, as a send commits before transport (#394). `key` is a
-/// new-thread place, so the check targets that thread, as recovery writes it (#401).
+/// new-thread place, so the check's target is that thread, as recovery writes it (#401);
+/// `target_branch` stays `None` because the store paths under test never read it back.
 fn check_at(key: UnsentKey, revision: UnsentRevision, body: &str) -> PendingCommentCheck {
     let UnsentPlace::NewThread { target, .. } = key.place.clone() else {
         panic!("check_at only builds new-thread checks");
@@ -1759,7 +1760,7 @@ fn check_at(key: UnsentKey, revision: UnsentRevision, body: &str) -> PendingComm
         close: None,
         target: PendingWriteTarget::NewThread {
             target: target.clone(),
-            target_branch: Some("main".to_owned()),
+            target_branch: None,
         },
     }
 }
@@ -1778,19 +1779,20 @@ fn seed_cleared_stranded(db: &OpenStore, source: &UnsentKey) {
     db.store
         .save_unsent_text(source.clone(), None, rev(2))
         .unwrap();
+    let repository = source.repository.clone();
     let place = serde_json::to_string(&source.place).unwrap();
-    db.store
+    let flagged = db
+        .store
         .call(move |connection| {
-            connection
-                .execute(
-                    "UPDATE unsent_text SET needs_placement = 1
-                     WHERE repository = 'python/cpython' AND place = ?1 AND revision = 2",
-                    [place],
-                )
-                .map(drop)
+            connection.execute(
+                "UPDATE unsent_text SET needs_placement = 1
+                 WHERE repository = :repository AND place = :place AND revision = 2",
+                rusqlite::named_params! { ":repository": repository, ":place": place },
+            )
         })
         .unwrap()
         .unwrap();
+    assert_eq!(flagged, 1);
 }
 
 #[test]

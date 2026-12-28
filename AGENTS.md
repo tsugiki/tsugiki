@@ -75,8 +75,9 @@ To build several tickets of a milestone at once, one background agent per ticket
 `.claude/skills/slots/`.
 
 Run `just ticket-gates` before a first push where a CI round trip costs more, such as several tickets at
-once. On `main` and on a milestone branch, run `just preflight` instead: it runs the heavy gates those
-branches' pushes rehearse.
+once. On `main` and on a milestone branch, run `just preflight` instead: svelte-check, Clippy and the Vitest
+and Rust coverage gates. It leaves out Playwright, `just lint`, `deny`, `machete` and `release-check`; run
+`just check` to rehearse every gate those pushes run.
 
 Ship a PR that changes the gates themselves, the `justfile`, `scripts/` or `.github/workflows/`, with
 `just ship --check`, which runs `just check` before the push. `just next` lists the open tickets of the

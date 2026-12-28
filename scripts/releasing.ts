@@ -10,7 +10,7 @@ import {
   workspaceVersion,
   workspaceVersionLine,
 } from "./release-notes.ts";
-import { attempt, gh } from "./run.ts";
+import { attempt, gh, git } from "./run.ts";
 
 /** The clone's branch, whether it has changes, and the commits of HEAD and `origin/main`. */
 export interface Tree {
@@ -178,6 +178,34 @@ export function baseConfigKey(branch: string): string {
 }
 
 /**
+ * The base a local reader — `just check`'s branch scope and `just prose-check` — diffs `branch` against:
+ * `main` on `main`, a milestone branch, a release branch or a detached HEAD; else the base recorded on the
+ * branch when `just worktree` made it; else the milestone branch for the release being built when it
+ * exists; else `main`. `undefined` when the milestone lookup fails, so the reader doesn't diff against
+ * `main` and read the milestone's commits as the branch's own. `fetch` and `exists` ask GitHub and git;
+ * tests pass their own.
+ */
+export function branchDiffBase(
+  branch: string,
+  fetch: () => readonly MilestoneSummary[],
+  exists: (version: string) => boolean,
+): string | undefined {
+  try {
+    if (branch === "" || branch === "main" || isMilestoneBranch(branch) || isReleaseBranch(branch)) {
+      return "main";
+    }
+    const recorded = attempt("git", "config", "--get", baseConfigKey(branch));
+    if (recorded !== undefined && recorded !== "") {
+      return recorded;
+    }
+    const version = currentMilestoneVersion(fetch());
+    return milestoneBase(version, version !== undefined && exists(version), false, branch);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * The base `branch` ships to: the one recorded on it when `just worktree` made it, else
  * `milestoneBaseFor`'s decision. `recorded` reads git config; tests pass their own. `--main` asks for
  * `main` ahead of the record, so an explicit ask always wins.
@@ -230,11 +258,12 @@ export function openMilestones(): MilestoneSummary[] {
   }));
 }
 
-/** Whether `version`'s milestone branch is on GitHub. */
+/**
+ * Whether `version`'s milestone branch is on GitHub. Throws when git can't ask, so a caller doesn't mistake
+ * a failed lookup for a missing branch.
+ */
 export function milestoneBranchExists(version: string): boolean {
-  return (
-    attempt("git", "ls-remote", "--exit-code", "origin", `refs/heads/milestone/${version}`) !== undefined
-  );
+  return git("ls-remote", "origin", `refs/heads/milestone/${version}`) !== "";
 }
 
 /** `cargoToml` with `version` in `[workspace.package]`, every other line as it was. */

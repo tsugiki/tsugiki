@@ -143,6 +143,11 @@ jobs:
         with:
           key: ${{ matrix.check }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - if: ${{ matrix.check == 'stale-bindings' }}
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: ${{ env.NEXTEST_TOOL }}
+          fallback: none
       - run: npm run ${{ matrix.check }}
 
   # These read Cargo.lock, the manifests and the sources, and build nothing, so one OS is enough. The action
@@ -446,7 +451,7 @@ jobs:
       # per-ticket run — when `heavy` is false (#1339). The dupes job reads Rust and the UI, the macOS job
       # those and Playwright, and the jobs with no `if:` always run. A job this table doesn't name fails it,
       # so a new one gets a line. A heavy job's arm ends in `heavy_job=true`; the macos arm also sets
-      # `macos_skip=true`, which lets it skip on a per-ticket run when `rust` is absent.
+      # `macos_skip=true`, which lets it skip on a per-ticket run (heavy false) when `rust` is absent.
       - name: Every job succeeded, or skipped because the change doesn't reach what it reads
         env:
           JOBS: ${{ needs.changes.outputs.jobs }}
@@ -474,10 +479,11 @@ jobs:
               heavy_listed=false
             fi
             # The macos job skips on a per-ticket run when rust is absent: its UI and Playwright steps are
-            # heavy-gated, so a UI-only ticket has no step for it to run. `macos_skip` names that arm.
+            # heavy-gated, so a UI-only ticket has no step for it to run. `macos_skip` names that arm; the
+            # case matches HEAVY too, so a heavy run can't accept the skip.
             if [ "$macos_skip" = true ]; then
-              case "$result $listed $heavy_listed" in
-                "success "* | "skipped false "* | "skipped true false" | "skipped true true") ;;
+              case "$result $listed $heavy_listed $HEAVY" in
+                "success "* | "skipped false "* | "skipped true true false") ;;
                 *) echo "$job ended with: $result"; exit 1 ;;
               esac
             else

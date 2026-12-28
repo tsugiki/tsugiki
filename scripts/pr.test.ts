@@ -77,13 +77,15 @@ describe("shipTarget", () => {
 
 describe("baseFromPr", () => {
   it("reads the open PR's base", () => {
-    expect(baseFromPr('{"baseRefName":"main"}')).toBe("main");
+    expect(baseFromPr('{"state":"OPEN","baseRefName":"main"}')).toBe("main");
   });
 
-  it("gives undefined for the output of no open PR", () => {
+  it("gives undefined for a closed or merged PR, or the output of no PR", () => {
+    expect(baseFromPr('{"state":"MERGED","baseRefName":"main"}')).toBeUndefined();
+    expect(baseFromPr('{"state":"CLOSED","baseRefName":"main"}')).toBeUndefined();
     expect(baseFromPr("")).toBeUndefined();
     expect(baseFromPr("not json")).toBeUndefined();
-    expect(baseFromPr('{"baseRefName":""}')).toBeUndefined();
+    expect(baseFromPr('{"state":"OPEN","baseRefName":""}')).toBeUndefined();
     expect(baseFromPr("{}")).toBeUndefined();
   });
 });

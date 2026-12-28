@@ -66,7 +66,8 @@ Done when each ticket has a worktree with `node_modules` installed, and the log 
 
 Start one background agent per ticket with the prompt in [builder.md](builder.md), its placeholders filled.
 Start them in one message so they run at the same time. Note the time each agent starts: the log's build
-minutes count from it to the message that reports the build done.
+minutes count from it to the message that reports the build done. Write that time in the table's `Start` cell,
+local time with the date, as `12-27 20:05`.
 
 ### 4. Review each build
 
@@ -140,6 +141,10 @@ Once those tests pass, push with `just ship`, which runs `just quick` first: CI 
 the push. Ask for `just ticket-gates` again only when a resolution rewrote code, a moderate or hard
 conflict, where a failed CI round trip costs more than the run.
 
+When `main` moves while the milestone is being built — a dependabot bump or a hotfix — merge `origin/main`
+into `milestone/<version>` and push the merge from a checkout of that branch. Then tell each open ticket's
+builder to merge `origin/milestone/<version>` and rerun its tests, as after a ticket merge.
+
 After the last merge of a run, look for copies the tickets made of each other. Run `just dupes` against
 `origin/milestone/<version>` — in a scratch worktree of that branch, since the main checkout only pulls
 `main`, which doesn't hold the run's merges. Each PR passed against the milestone branch it started from,
@@ -173,8 +178,8 @@ After the last merge:
 1. Check the milestone branch's push CI on the last merge commit: when tickets merge back to back, a later
    PR's CI ran before the earlier one landed, so that run is the first over the combined tree.
 2. Fill in the follow-ups, and cut the parts of the form the run had nothing for.
-3. Update the row's Tickets if a slot changed hands, and move a ticket the run couldn't start to a later
-   run's row.
+3. Fill in the row's `End` cell with the last merge's local time and date, as `12-27 20:05`, and update the
+   row's Tickets if a slot changed hands; move a ticket the run couldn't start to a later run's row.
 4. If the run taught something that holds for the next one, add it to this skill in a PR, as a rule with
    its reason in one clause. The story of how the run learned it stays in the slot log.
 5. Remove each worktree with `just worktree-remove <n>`, which deletes its builds and, once its PR has

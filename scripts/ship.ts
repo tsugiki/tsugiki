@@ -43,7 +43,7 @@ if (release) {
 // it exists, else `main`. A milestone branch ships its checkpoint PR to `main`, and a release branch
 // always ships to `main`, so neither asks GitHub for its base.
 const openPrBase = baseFromPr(
-  attempt("gh", "pr", "view", branch, "--json", "baseRefName", "--jq", "select(.baseRefName) | tojson") ?? "",
+  attempt("gh", "pr", "view", branch, "--json", "state,baseRefName", "--jq", "tojson") ?? "",
 );
 const recorded = attempt("git", "config", "--get", baseConfigKey(branch));
 const { base, gates } = shipTarget({

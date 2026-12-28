@@ -144,8 +144,14 @@ describe("CI's jobs", () => {
   it("accepts a skipped macos job on a UI-only per-ticket run, and rejects it on a heavy run", () => {
     const macos = passed.find((line) => /^\s+macos\)/.test(line)) ?? "";
     expect(macos).toContain('reads=\'"rust", "ui", "e2e"\'');
-    const accepted = passed.find((line) => line.includes('"skipped true true"')) ?? "";
-    expect(accepted).toContain("skipped true true");
+    expect(macos).toContain("macos_skip=true");
+    // The macos arm matches HEAVY too, so `skipped true true` is accepted only when HEAVY is false.
+    const caseAt = passed.findIndex((line) => line.includes('case "$result $listed $heavy_listed $HEAVY"'));
+    expect(caseAt).toBeGreaterThan(-1);
+    const end = passed.findIndex((line, at) => at > caseAt && line.trim() === "esac");
+    const arms = passed.slice(caseAt + 1, end);
+    expect(arms.some((line) => line.includes('"skipped true true false"'))).toBe(true);
+    expect(arms.some((line) => line.includes('"skipped true true"'))).toBe(false);
   });
 
   it("read each job scope.ts names, and nothing else", () => {
@@ -238,6 +244,13 @@ describe("pinned tools", () => {
         job,
       ).toEqual(["tool: ${{ env.LLVM_COV_TOOL }}, ${{ env.NEXTEST_TOOL }}"]);
     }
+  });
+
+  it("install nextest in the rust job for the stale-bindings check", () => {
+    const rust = CI_JOBS.get("rust") ?? [];
+    const at = rust.findIndex((line) => line.includes("matrix.check == 'stale-bindings'"));
+    expect(at).toBeGreaterThan(-1);
+    expect(rust.slice(at, at + 7).join("\n")).toContain("tool: ${{ env.NEXTEST_TOOL }}");
   });
 });
 

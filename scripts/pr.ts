@@ -107,11 +107,14 @@ const PR_FIELD_SET: Record<keyof Pr, true> = {
 /** The fields `gh pr view --json` takes to give a `Pr`. */
 export const PR_FIELDS = Object.keys(PR_FIELD_SET).join(",");
 
-/** The base the output of `gh pr view --json baseRefName` names, or `undefined` when there is no open PR. */
+/**
+ * The base the output of `gh pr view --json state,baseRefName` names, or `undefined` when the branch has
+ * no open PR — a closed or merged PR's base is not where a new PR goes.
+ */
 export function baseFromPr(output: string): string | undefined {
   try {
-    const parsed = JSON.parse(output) as { baseRefName?: unknown };
-    return typeof parsed.baseRefName === "string" && parsed.baseRefName !== ""
+    const parsed = JSON.parse(output) as { state?: unknown; baseRefName?: unknown };
+    return parsed.state === "OPEN" && typeof parsed.baseRefName === "string" && parsed.baseRefName !== ""
       ? parsed.baseRefName
       : undefined;
   } catch {

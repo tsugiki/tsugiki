@@ -30,9 +30,6 @@ describe("branchJobs", () => {
     return runGit;
   };
 
-  /** Nothing recorded on the branch: the base is decided from GitHub, as the fakes answer it. */
-  const unrecorded = () => undefined;
-
   it("runs every job on main", () => {
     expect(branchJobs(gitOn("main", ""), () => [])).toEqual(EVERY_JOB);
   });
@@ -45,7 +42,6 @@ describe("branchJobs", () => {
       branchJobsFrom(
         fetch,
         () => false,
-        unrecorded,
         gitOn("1180-summarize-preflight-check", "scripts/gate-run.ts\n"),
         () => ["scripts/gate-summary.ts"],
       ),
@@ -61,11 +57,11 @@ describe("branchJobs", () => {
       return "";
     };
     const fetch = () => [{ title: "0.3.13", open: true, openIssues: 8 }];
+    vi.mocked(attempt).mockReturnValue("main");
     expect(
       branchJobsFrom(
         fetch,
         () => true,
-        () => "main",
         git,
         () => [],
       ),
@@ -88,10 +84,7 @@ describe("branchJobs", () => {
       { title: "0.3.13", open: true, openIssues: 8 },
     ];
     const exists = (version: string): boolean => version === "0.3.13" || version === "0.3.14";
-    expect(branchJobsFrom(fetch, exists, unrecorded, gitWithMilestone, () => [])).toEqual([
-      "rust",
-      "dependencies",
-    ]);
+    expect(branchJobsFrom(fetch, exists, gitWithMilestone, () => [])).toEqual(["rust", "dependencies"]);
     expect(seen).toContainEqual([
       "diff",
       "--no-renames",
@@ -104,12 +97,35 @@ describe("branchJobs", () => {
       branchJobsFrom(
         fetch,
         () => false,
-        unrecorded,
         gitWithMilestone,
         () => [],
       ),
     ).toEqual(["rust", "dependencies"]);
     expect(seen).toContainEqual(["diff", "--no-renames", "--name-only", "--merge-base", "origin/main"]);
+  });
+
+  it("runs every job when the milestone lookup fails", () => {
+    const deadFetch = (): { title: string; open: boolean; openIssues: number }[] => {
+      throw new Error("gh is signed out");
+    };
+    expect(
+      branchJobsFrom(
+        deadFetch,
+        () => false,
+        gitOn("1339-build-milestone-own", "crates/core/src/lib.rs\n"),
+        () => [],
+      ),
+    ).toEqual(EVERY_JOB);
+    expect(
+      branchJobsFrom(
+        () => [{ title: "0.3.13", open: true, openIssues: 8 }],
+        () => {
+          throw new Error("no network");
+        },
+        gitOn("1339-build-milestone-own", "crates/core/src/lib.rs\n"),
+        () => [],
+      ),
+    ).toEqual(EVERY_JOB);
   });
 
   it("runs every job on a milestone branch, whatever it changes", () => {

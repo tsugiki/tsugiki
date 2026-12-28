@@ -5,13 +5,11 @@ import type { TestOutput } from "./crate-test-summary.ts";
 import { keepLogTail, previewLine } from "./log-preview.ts";
 import {
   type MilestoneSummary,
-  baseConfigKey,
-  branchBase,
+  branchDiffBase,
   isMilestoneBranch,
   milestoneBranchExists,
   openMilestones,
 } from "./releasing.ts";
-import { attempt } from "./run.ts";
 import { changedJobs, EVERY_JOB, type Git, type Job } from "./scope.ts";
 
 /** The gates CI can skip, each with CI's job for it. A gate not listed here always runs. */
@@ -24,15 +22,13 @@ export const JOB_OF: Readonly<Record<string, Job>> = {
 };
 
 /**
- * The jobs the branch needs since it left its base. The base is the one recorded on the branch when
- * `just worktree` made it — so a `--main` hotfix branch diffs from `main`, not from a milestone branch
- * that exists — else the milestone branch for the release being built when it exists, else `main`.
- * `fetch`, `exists` and `recorded` ask GitHub and git; tests pass their own.
+ * The jobs the branch needs since it left its base, as `branchDiffBase` decides: main, a milestone branch
+ * and a detached HEAD run every job, since their PR to `main` is a checkpoint; a lookup that fails does
+ * too. `fetch` and `exists` ask GitHub and git; tests pass their own.
  */
 export function branchJobsFrom(
   fetch: () => readonly MilestoneSummary[],
   exists: (version: string) => boolean,
-  recorded: (branch: string) => string | undefined,
   runGit: Git,
   listUntracked: () => string[],
 ): readonly Job[] {
@@ -41,7 +37,10 @@ export function branchJobsFrom(
     if (branch === "" || branch === "main" || isMilestoneBranch(branch)) {
       return EVERY_JOB;
     }
-    const base = branchBase(recorded(branch), fetch, exists, branch, false);
+    const base = branchDiffBase(branch, fetch, exists);
+    if (base === undefined) {
+      return EVERY_JOB;
+    }
     return changedJobs(runGit, ["--merge-base", `origin/${base}`], listUntracked()).jobs;
   } catch {
     return EVERY_JOB;
@@ -53,12 +52,7 @@ export function branchJobsFrom(
  * for real. A milestone branch runs every job: its PR to `main` is a checkpoint that runs the heavy gates.
  */
 export function branchJobs(runGit: Git, listUntracked: () => string[]): readonly Job[] {
-  return branchJobsFrom(openMilestones, milestoneBranchExists, readRecordedBase, runGit, listUntracked);
-}
-
-/** The base recorded on `branch`, or `undefined` when git has none for it. */
-function readRecordedBase(branch: string): string | undefined {
-  return attempt("git", "config", "--get", baseConfigKey(branch));
+  return branchJobsFrom(openMilestones, milestoneBranchExists, runGit, listUntracked);
 }
 
 export interface GatePlan {

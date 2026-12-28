@@ -6,6 +6,7 @@ import {
   type Tree,
   baseConfigKey,
   branchBase,
+  branchDiffBase,
   byVersion,
   currentMilestone,
   currentMilestoneVersion,
@@ -26,16 +27,18 @@ import {
   withReleasedWip,
   withVersion,
 } from "./releasing.ts";
-import { attempt, gh } from "./run.ts";
+import { attempt, gh, git } from "./run.ts";
 
 vi.mock("./run.ts", () => ({
   gh: vi.fn(),
   attempt: vi.fn(),
+  git: vi.fn(),
 }));
 
 beforeEach(() => {
   vi.mocked(gh).mockReset();
   vi.mocked(attempt).mockReset();
+  vi.mocked(git).mockReset();
 });
 
 const CARGO_TOML = `[workspace]
@@ -233,6 +236,46 @@ describe("branchBase", () => {
   });
 });
 
+describe("branchDiffBase", () => {
+  const fetch = (): MilestoneSummary[] => [{ title: "0.3.13", open: true, openIssues: 8 }];
+  const exists = (version: string): boolean => version === "0.3.13";
+
+  it("diffs main, a milestone branch, a release branch and a detached HEAD from main, asking nothing", () => {
+    const neverFetch = (): MilestoneSummary[] => {
+      throw new Error("asked GitHub");
+    };
+    const neverExists = (): boolean => {
+      throw new Error("asked git");
+    };
+    for (const branch of ["", "main", "milestone/0.3.13", "release/0.3.13"]) {
+      expect(branchDiffBase(branch, neverFetch, neverExists), branch).toBe("main");
+    }
+    expect(attempt).not.toHaveBeenCalled();
+  });
+
+  it("takes the recorded base ahead of any milestone branch", () => {
+    vi.mocked(attempt).mockReturnValue("main");
+    expect(branchDiffBase("1342-hotfix", fetch, exists)).toBe("main");
+    expect(attempt).toHaveBeenCalledExactlyOnceWith("git", "config", "--get", baseConfigKey("1342-hotfix"));
+  });
+
+  it("falls back to the milestone branch when it exists, else main", () => {
+    expect(branchDiffBase("1339-x", fetch, exists)).toBe("milestone/0.3.13");
+    expect(branchDiffBase("1339-x", fetch, () => false)).toBe("main");
+  });
+
+  it("gives undefined when the milestone lookup fails", () => {
+    const deadFetch = (): MilestoneSummary[] => {
+      throw new Error("gh is signed out");
+    };
+    const deadExists = (): boolean => {
+      throw new Error("no network");
+    };
+    expect(branchDiffBase("1339-x", deadFetch, exists)).toBeUndefined();
+    expect(branchDiffBase("1339-x", fetch, deadExists)).toBeUndefined();
+  });
+});
+
 describe("currentMilestone", () => {
   const milestone = (title: string, open: boolean, openIssues: number) => ({ title, open, openIssues });
 
@@ -416,16 +459,17 @@ describe("openMilestones", () => {
 
 describe("milestoneBranchExists", () => {
   it("is true when the branch ref is on GitHub, and false when it is not", () => {
-    vi.mocked(attempt).mockReturnValue("abc123\trefs/heads/milestone/0.3.13");
+    vi.mocked(git).mockReturnValue("abc123\trefs/heads/milestone/0.3.13");
     expect(milestoneBranchExists("0.3.13")).toBe(true);
-    expect(attempt).toHaveBeenCalledExactlyOnceWith(
-      "git",
-      "ls-remote",
-      "--exit-code",
-      "origin",
-      "refs/heads/milestone/0.3.13",
-    );
-    vi.mocked(attempt).mockReturnValue(undefined);
+    expect(git).toHaveBeenCalledExactlyOnceWith("ls-remote", "origin", "refs/heads/milestone/0.3.13");
+    vi.mocked(git).mockReturnValue("");
     expect(milestoneBranchExists("0.3.13")).toBe(false);
+  });
+
+  it("throws when git can't ask, so a caller doesn't read a missing branch", () => {
+    vi.mocked(git).mockImplementation(() => {
+      throw new Error("no network");
+    });
+    expect(() => milestoneBranchExists("0.3.13")).toThrow("no network");
   });
 });

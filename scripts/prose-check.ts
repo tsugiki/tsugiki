@@ -7,39 +7,32 @@ import { existsSync, readFileSync } from "node:fs";
 
 import { isDocFile } from "./doc-lines.ts";
 import { addedLines, findings, RULES } from "./prose.ts";
-import {
-  baseConfigKey,
-  branchBase,
-  isMilestoneBranch,
-  milestoneBranchExists,
-  openMilestones,
-} from "./releasing.ts";
-import { attempt, git, tryRun, untracked } from "./run.ts";
+import { branchDiffBase, milestoneBranchExists, openMilestones } from "./releasing.ts";
+import { git, tryRun, untracked } from "./run.ts";
 
 /**
- * The branch this branch diffs from: the one recorded on it when `just worktree` made it — so a `--main`
- * hotfix branch diffs from `main` — else the milestone branch when it exists, else `main`. On `main`
- * itself and on a milestone branch it is `main`, whose checkpoint PR is the heavy run.
+ * The branch this branch diffs from, as `branchDiffBase` decides: the recorded base when `just worktree`
+ * made it — so a `--main` hotfix branch diffs from `main` — else the milestone branch when it exists, else
+ * `main`. `undefined` when the branch or its milestone lookup fails, so the run reads as nothing added.
  */
-function base(): string {
+function base(): string | undefined {
   try {
-    const branch = git("branch", "--show-current");
-    if (branch === "" || branch === "main" || isMilestoneBranch(branch)) {
-      return "main";
-    }
-    const recorded = attempt("git", "config", "--get", baseConfigKey(branch));
-    return branchBase(recorded, openMilestones, milestoneBranchExists, branch, false);
+    return branchDiffBase(git("branch", "--show-current"), openMilestones, milestoneBranchExists);
   } catch {
-    return "main";
+    return undefined;
   }
 }
 
 /**
- * The lines this branch adds against `base`, or nothing when git can't diff against it — a milestone
- * branch this clone never fetched. Falling back to `main` there would report the whole milestone's prose
- * as this branch's, so the run reads as nothing added instead, as it always exits 0.
+ * The lines this branch adds against `base`, or nothing when `base` is `undefined` (its lookup failed) or
+ * git can't diff against it — a milestone branch this clone never fetched. Falling back to `main` there
+ * would report the whole milestone's prose as this branch's, so the run reads as nothing added instead, as
+ * it always exits 0.
  */
-function addedAgainst(base: string): string {
+function addedAgainst(base: string | undefined): string {
+  if (base === undefined) {
+    return "";
+  }
   return tryRun("git", "diff", "--merge-base", `origin/${base}`, "--unified=0", "--no-color") ?? "";
 }
 

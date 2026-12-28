@@ -138,8 +138,9 @@ export function milestoneBase(
 /**
  * The branch a ticket branch starts from and ships to, for the branch it runs on: the milestone branch for
  * the release being built when it exists on GitHub, else `main`. From a milestone branch it is `main`, from
- * a release branch `main`, and `--main` asks for `main`; none of those ask GitHub. `fetch` and `exists` ask
- * GitHub and git; tests pass their own.
+ * a release branch `main`, and `--main` asks for `main`; none of those ask GitHub. `fetch` and `exists`
+ * ask GitHub and git; tests pass their own. A lookup that fails — no network, no `gh` credentials —
+ * targets `main`, as it did before the milestone branch existed.
  */
 export function milestoneBaseFor(
   fetch: () => readonly MilestoneSummary[],
@@ -150,8 +151,12 @@ export function milestoneBaseFor(
   if (askMain || isMilestoneBranch(branch) || isReleaseBranch(branch)) {
     return "main";
   }
-  const version = currentMilestoneVersion(fetch());
-  return milestoneBase(version, version !== undefined && exists(version), askMain, branch);
+  try {
+    const version = currentMilestoneVersion(fetch());
+    return milestoneBase(version, version !== undefined && exists(version), askMain, branch);
+  } catch {
+    return "main";
+  }
 }
 
 /**

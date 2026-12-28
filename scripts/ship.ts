@@ -32,8 +32,8 @@ if (release) {
   if (why !== undefined) stop(why);
 }
 // The release being built, from GitHub's milestones: its branch, when it exists, is where a ticket's PR
-// goes. A milestone branch targets main, its checkpoint PR; a release branch always targets main, and
-// `--main` asks for it, so neither asks GitHub.
+// goes. A milestone branch ships its checkpoint PR to `main`; a release branch ships to `main`; and
+// `--main` asks for `main`, so neither asks GitHub.
 const { base, gates } = shipTarget({
   branch,
   base: milestoneBaseFor(openMilestones, milestoneBranchExists, branch, main || release),
@@ -79,6 +79,9 @@ const open = attempt(
 if (open !== undefined && open !== "") {
   console.log(`Pushed to ${open}`);
 } else {
+  // The milestone branch may exist on GitHub without this clone ever having fetched it. `ls-remote`
+  // found it but the local ref is missing, so fetch the base before reading commits against it.
+  run("git fetch failed.", "git", "fetch", "-q", "origin", base);
   // The branch's first commit names the PR; later ones tend to be fixes from review.
   const first = run("git log failed.", "git", "rev-list", "--reverse", `origin/${base}..HEAD`).split("\n")[0];
   if (first === undefined || first === "") stop(`The branch holds no commit that ${base} lacks.`);

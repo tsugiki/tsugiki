@@ -440,7 +440,7 @@ jobs:
       # A job may skip only when `changes` left out of `jobs` what it reads, or — for a heavy job on a
       # per-ticket run — when `heavy` is false (#1339). The dupes job reads Rust and the UI, the macOS job
       # those and Playwright, and the jobs with no `if:` always run. A job this table doesn't name fails it,
-      # so a new one gets a line. A heavy job is marked with `*` at the end of its case arms.
+      # so a new one gets a line. A heavy job's arm ends in `heavy_job=true`.
       - name: Every job succeeded, or skipped because the change doesn't reach what it reads
         env:
           JOBS: ${{ needs.changes.outputs.jobs }}

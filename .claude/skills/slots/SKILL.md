@@ -65,13 +65,16 @@ Done when each ticket has a worktree with `node_modules` installed, and the log 
 ### 3. Start the agents
 
 Start one background agent per ticket with the prompt in [builder.md](builder.md), its placeholders filled.
-Start them in one message so they run at the same time.
+Start them in one message so they run at the same time. Note the time each agent starts: the log's build
+minutes count from it to the message that reports the build done.
 
 ### 4. Review each build
 
-Once an agent reports its build, run `/code-review` on its branch's diff over the milestone branch in its
-worktree. Send the findings to that agent with SendMessage. It fixes each or declines it with a reason; judge
-the reasons, and send back any you don't accept.
+Once an agent reports its build, note the time: the log's build minutes run to it. Run `/code-review` on
+its branch's diff over the milestone branch in its worktree. Send the findings to that agent with
+SendMessage. It fixes each or declines it with a reason; judge the reasons, and send back any you don't
+accept. Note the time each review round takes, from the `/code-review` prompt to the builder's report that
+its fixes are in, and how many findings each found: the log's review minutes.
 
 Review a build at most twice. The second round reviews only the fix commits, from the commit the first round
 reviewed to the branch's head, before any merge of the milestone branch, and asks for correctness: a bug a
@@ -137,11 +140,12 @@ Once those tests pass, push with `just ship`, which runs `just quick` first: CI 
 the push. Ask for `just ticket-gates` again only when a resolution rewrote code, a moderate or hard
 conflict, where a failed CI round trip costs more than the run.
 
-After the last merge of a run, look for copies the tickets made of each other: run `just merged` and then
-`just dupes` in the main checkout. Each PR passed against the milestone branch it started from, so a helper
-two tickets each wrote shows up only once both are in. Fold each copy it finds into one place both use, in
-one small PR, and wait for it to merge before the next run starts. If a repeat has to stay, the PR adds it
-to `ALLOWED` in `scripts/copies.ts` with why.
+After the last merge of a run, look for copies the tickets made of each other. Run `just dupes` against
+`origin/milestone/<version>` — in a scratch worktree of that branch, since the main checkout only pulls
+`main`, which doesn't hold the run's merges. Each PR passed against the milestone branch it started from,
+so a helper two tickets each wrote shows up only once both are in. Fold each copy it finds into one place
+both use, in one small PR against the milestone branch, and wait for it to merge before the next run
+starts. If a repeat has to stay, the PR adds it to `ALLOWED` in `scripts/copies.ts` with why.
 
 ### 7. Close the run
 
@@ -152,8 +156,8 @@ The run's entry in `## Slot log` takes this form:
 
 <A ticket that took another's slot, and why.>
 
-Build and review: #a <minutes>. <For each ticket, its review rounds and how many findings each found;
-findings an agent declined.>
+Build and review: #a <build minutes> build, <review minutes> review. <For each ticket, its review rounds
+and how many findings each found; findings an agent declined.>
 
 CI: <which PRs passed on the first push; each failure and its cause.>
 

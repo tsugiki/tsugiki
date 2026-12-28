@@ -24,13 +24,13 @@ label it carries. Follow `AGENTS.md`, with these changes for a run of slots:
   the keys, commands and components your branch touches. If the page calls a command it didn't call before,
   run every spec: `ui/e2e/mock-core.ts` rejects a command a test doesn't answer.
 - Before you report the build, run the tests of the files and crates you changed and the e2e specs that drive
-  them. Leave the full Vitest, the coverage gates and Clippy across the workspace to `just ticket-gates`: it
-  runs them after the review, so a run before it is spent twice.
+  them. Leave the full Vitest, the coverage gates, and Clippy across the workspace to the heavy gates at the
+  milestone's midpoint and before it merges to `main`: they run there, so a full run before it is spent twice.
 - Run `just quick` before you report the build and after each round of fixes: it takes seconds, and it
   catches the formatting a review would otherwise spend a finding on.
-- Run `just lint` before you report the build and after each round of fixes too: neither `just quick` nor
-  `just ticket-gates` runs the full lint, so a lint rule fails CI's `eslint` job while every local gate is
-  green.
+- Run `just lint` before you report the build and after each round of fixes too: `just quick` doesn't run
+  the full lint that `just ticket-gates` does, so a lint rule slipped past before that would fail CI's
+  `eslint` job while every local gate is green.
 - Run tests in the foreground with a `timeout`, not in the background: a background run that ends can leave
   you waiting on it with nothing running.
 - Read a gate's own exit code: never pipe `just ticket-gates` through `tail`, since a pipeline reports the

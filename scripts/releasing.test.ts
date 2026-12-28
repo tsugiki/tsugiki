@@ -190,6 +190,17 @@ describe("milestoneBaseFor", () => {
     expect(milestoneBaseFor(neverFetch, neverExists, "release/0.3.13", false)).toBe("main");
     expect(milestoneBaseFor(neverFetch, neverExists, "milestone/0.3.13", false)).toBe("main");
   });
+
+  it("targets main when the lookup fails, as it did before the milestone branch existed", () => {
+    const deadFetch = (): MilestoneSummary[] => {
+      throw new Error("gh is signed out");
+    };
+    const deadExists = (): boolean => {
+      throw new Error("no network");
+    };
+    expect(milestoneBaseFor(deadFetch, exists, "1339-x", false)).toBe("main");
+    expect(milestoneBaseFor(fetch, deadExists, "1339-x", false)).toBe("main");
+  });
 });
 
 describe("withVersion", () => {

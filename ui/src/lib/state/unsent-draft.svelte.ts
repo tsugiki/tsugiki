@@ -117,15 +117,15 @@ export class UnsentDraft {
   /** Takes the saved state the view now holds. A newer revision replaces newer edits; delayed reads of
    * older revisions change nothing. */
   follow(incoming: SavedUnsent | null | undefined): void {
-    // A delayed read of an older revision — or of nothing at all — must not demote stranded text to a
-    // draft: the next edit would emit a plain draft and re-enable Send at the old anchor (#1332). Only
-    // a new thread's stranded saved state is held back; every other composer's follow keeps its
-    // behaviour.
+    // Held stranded text keeps its saved state against a delayed read at an older-or-equal revision —
+    // or of nothing at all: a demotion to a draft would let the next edit re-enable Send at the old
+    // anchor, and a rollback would show the text from before the last edit (#1332). Only a new
+    // thread's stranded saved state is held back; every other composer's follow keeps its behaviour.
     const demotesStranded = untrack(
       () =>
         this.key.kind === "new_thread" &&
         this.saved?.state.kind === "stranded" &&
-        (incoming == null || (incoming.revision <= this.revision && incoming.state.kind !== "stranded")),
+        (incoming == null || incoming.revision <= this.revision),
     );
     if (!demotesStranded) this.saved = incoming;
     if (incoming == null) return;

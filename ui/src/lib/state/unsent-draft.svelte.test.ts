@@ -47,12 +47,40 @@ it("holds stranded text against a delayed older or equal draft read, and the nex
   ]);
 });
 
+it("holds stranded text against an older stranded read, rolling nothing back", () => {
+  const held: SavedUnsent = {
+    revision: 3,
+    state: { kind: "stranded", body: "Stranded, edited", not_sent: true },
+  };
+  const draft = new UnsentDraft("hold-older-stranded", newThreadKey, held);
+  draft.follow(stranded);
+  expect(draft.saved).toEqual(held);
+  // The held snapshot still matches the live revision, so its not-sent refusal still shows.
+  expect(draft.status).toEqual({ kind: "refused", message: "Not sent", resetsAt: null });
+});
+
 it("holds stranded text against a read that brings nothing", () => {
   const draft = new UnsentDraft("hold-null", newThreadKey, stranded);
-  draft.follow(null);
-  expect(draft.saved).toEqual(stranded);
   draft.follow(undefined);
   expect(draft.saved).toEqual(stranded);
+});
+
+it("adopts a stranded read as its first saved state, from nothing or from a plain draft", () => {
+  const fresh = new UnsentDraft("adopt-fresh", newThreadKey, undefined);
+  fresh.follow(stranded);
+  expect(fresh.saved).toEqual(stranded);
+  expect(fresh.body).toBe("Stranded words");
+  expect(fresh.revision).toBe(2);
+
+  const plain = new UnsentDraft("adopt-plain", newThreadKey, olderDraft);
+  const marked: SavedUnsent = {
+    revision: 2,
+    state: { kind: "stranded", body: "Stranded words", not_sent: false },
+  };
+  plain.follow(marked);
+  expect(plain.saved).toEqual(marked);
+  expect(plain.body).toBe("Stranded words");
+  expect(plain.revision).toBe(2);
 });
 
 it("takes a newer draft read over held stranded text", () => {

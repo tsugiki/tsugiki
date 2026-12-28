@@ -12,7 +12,14 @@ replaces the wave skill (#1339).
 
 An **unattended run** is N=1, one ticket at a time, with nobody at the keyboard. It starts from a kickoff
 message that approves the run's remaining tickets in the `## Slots` table, and takes the defaults below
-instead of the user checks the steps name. A ticket the defaults park keeps whatever step 2 had already
+instead of the user checks the steps name. A full-table kickoff reads:
+
+```
+Run the slots unattended until the Slots table is done.
+```
+
+A kickoff that names a subset ("Run unattended: #a only") approves only that subset. A later "continue
+the unattended run from the slot log" resumes it. A ticket the defaults park keeps whatever step 2 had already
 made for it (its branch, PR and worktree, or nothing yet), and the run moves to the next ticket in the
 table; the park and its reason go in the slot log. A ticket whose blocker in the run has not landed yet
 waits in the table: the run revisits it once that blocker merges by re-running step 1 for it, parks it if

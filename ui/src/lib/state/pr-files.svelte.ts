@@ -18,11 +18,9 @@
 // on a line of code, for Go to definition (#437).
 import { untrack } from "svelte";
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
-import { Channel } from "$lib/data/channel";
 import {
   commands,
   events,
-  type Answer,
   type Cloning,
   type CodeRow,
   type DiffEnd,
@@ -35,7 +33,6 @@ import {
   type HeadLine,
   type Highlight,
   type Hit,
-  type LineInDiff,
   type LinkTo,
   type MirrorState_Serialize as MirrorState,
   type RepositoryMirror_Serialize as RepositoryMirror,
@@ -52,7 +49,6 @@ import {
   type Unfetched,
   type Viewed,
   type ViewedAction,
-  type Waiting,
   type YourReview,
 } from "$lib/data/bindings";
 import {
@@ -66,64 +62,42 @@ import {
   withUnder,
 } from "./diff-layout";
 import { type DiffEnds, diffKey } from "./diff-ends";
-import { FilePages, samePage, type FilesMode, type Page } from "./file-pages";
-import { hasText, needsPlacement, normalizedDraft } from "./unsent-text";
+import { FilePages, pageOf, samePage, type FilesMode, type JumpDestination, type Page } from "./file-pages";
 import {
-  diffShows,
   FileView,
-  inRepository,
-  type CodeLocation,
   type DiffSpot,
   type FileSpot,
   type HistoryMove,
   type HistoryPlace,
-  type RepositoryHit,
   type ViewLine,
 } from "./file-view.svelte";
-import { HitCode, type CodePick } from "./hit-code.svelte";
-import { HighlightState } from "./highlights.svelte";
+import { HitCode } from "./hit-code.svelte";
 import { type Answer as CommandAnswer, ask } from "./answer";
 import { hud, type Jump, type JumpTimer } from "./hud.svelte";
-import { moveUnsentText, setFileViewed } from "./item-write";
+import { setFileViewed } from "./item-write";
 import type { PanesState } from "./panes.svelte";
-import {
-  noDefinitionMs,
-  noDefinitionWords,
-  PEEK_ID,
-  peekPlaces,
-  withPeek,
-  type Crumb,
-  type IndexNews,
-  type Peek,
-  type PeekLayout,
-} from "./peek";
-import {
-  columnOfOffset,
-  offsetAtColumn,
-  samePickedLine,
-  stepOffset,
-  wordAt,
-  type Caret,
-  type Column,
-  type Occurrence,
-  type Pick,
-  type Picked,
-  type PickedLine,
-  type Side,
-} from "./pick";
+import { PEEK_ID, peekPlaces, withPeek, type Peek, type PeekLayout } from "./peek";
+import type { Caret, Column, Occurrence, Pick, Picked, PickedLine } from "./pick";
 import { waitForSpans } from "./spans-wait";
+import {
+  COMPOSER_ID,
+  COMPOSER_ROWS,
+  LineComposer,
+  fileOf,
+  strandedId,
+  type LineComposerHost,
+} from "./line-composer.svelte";
+import { ReplyComposer, type ReplyComposerHost } from "./reply-composer.svelte";
+import { DraftEditComposer, type DraftEditComposerHost } from "./draft-edit-composer.svelte";
+import {
+  SubmittedEditComposer,
+  type SubmittedEditComposerHost,
+  type SubmittedEditOwner,
+} from "./submitted-edit-composer.svelte";
+import { newThreadKey } from "./new-thread-key";
+import { CHUNK, DiffPick, rowMatchesSide, type DiffPickHost } from "./diff-pick.svelte";
+import { DefinitionPeek, NOTICE_MS, type DefinitionPeekHost, type Landing } from "./definition-peek.svelte";
 import type { RepositoryState } from "./repository-state.svelte";
-
-/** The PR view that owns submitted-edit Unsent text for a Files tab and answers reads of it
- * (#1327, #1347): the one owner. Required at construction, so no Files state can run ownerless and
- * silently drop a submitted edit's text. Production's owner is the PR view itself; tests that drive
- * the tab alone pass a real DetailState. */
-export type SubmittedEditOwner = {
-  noteSubmittedEditUnsent: (comment: string, saved: SavedUnsent) => void;
-  submittedEditUnsent: (comment: string) => SavedUnsent | undefined;
-  submittedEditComments: () => string[];
-  submittedEditProblem: (comment: string, original: string) => string | undefined;
-};
 
 export type PrFiles = PrFiles_Serialize;
 export type DiffFile = DiffFile_Serialize;
@@ -132,8 +106,6 @@ export type NewsEntry = NewsEntry_Serialize;
 export type DiffThread = DiffThread_Serialize;
 /** A diff the tab shows, from its merge base to its head. */
 type Ready = Extract<PrFiles, { state: "ready" }>;
-/** A new review thread's target on a line or range. */
-type LineTarget = Extract<NewThreadTarget, { kind: "line" }>;
 /** What takes places under a line of the diff, as the layout lays it: a review thread, with its place among
  * the threads, or the Definition peek. */
 export type LaidBlock = LaidThread & {
@@ -143,13 +115,7 @@ export type LaidBlock = LaidThread & {
     | { kind: "composer"; target: NewThreadTarget }
     | { kind: "stranded"; target: NewThreadTarget };
 };
-/** The new review thread composer's id among the blocks under the diff's rows, distinct from GitHub's thread
- * ids. */
-export const COMPOSER_ID = "new thread composer";
-/** The id of the stranded composer for target key `key` among the blocks under the diff's rows (#420). */
-export const strandedId = (key: string) => `stranded composer:${key}`;
-/** The places the new thread composer guesses it takes before the tab measures it. */
-export const COMPOSER_ROWS = 12;
+export { COMPOSER_ID, COMPOSER_ROWS, strandedId } from "./line-composer.svelte";
 export type { NewThreadStart, NewThreadTarget, ReviewSide, SavedUnsent };
 export type {
   Cloning,
@@ -171,7 +137,7 @@ export type {
 };
 
 /** Rows asked for at a time: about 25 screens, as the diff prototype found best. */
-export const CHUNK = 512;
+export { CHUNK } from "./diff-pick.svelte";
 
 /** Lines a click shows above or below a gap, as on GitHub. */
 export const EXPAND = 20;
@@ -196,74 +162,10 @@ const guessPlaces = (thread: DiffThread) => {
 /** The line past any file's last, to ask for a file to its end. */
 const END = 2 ** 32 - 1;
 
-/** The newest lookup's ticket (#440). The core matches a cancel to its lookup by ticket, so no two lookups
- * share one while the window is open, whichever PR they are in. */
-let lastTicket = 0;
-const nextTicket = () => (lastTicket += 1);
-
 /** The window-wide sequence of accepted diffs, shared across Files views (#785). The core discards a
  * publication that arrives after a newer one and starts the sequence again when the window loads. */
 let lastAcceptedDiff = 0;
 const nextAcceptedDiff = () => (lastAcceptedDiff += 1);
-
-/** The place `answer` names at `index`, counted from 0, if it found any there. */
-const hitAt = (answer: Answer, index: number) => (answer.state === "found" ? answer.hits[index] : undefined);
-
-/** The hits `peek` lists, once its lookup found them. */
-const hitsOf = (peek: Peek | undefined): Hit[] | undefined => {
-  const lookup = peek?.lookup;
-  return lookup?.state === "answered" && lookup.answer.state === "found" ? lookup.answer.hits : undefined;
-};
-
-/** The hit `peek` shows and its code, with the hits it lists, while it shows one. */
-function shownHit(peek: Peek | undefined): { hit: Hit; code: HitCode; hits: Hit[] } | undefined {
-  const code = peek?.code;
-  const hits = hitsOf(peek);
-  const hit = code && hits?.[code.index];
-  return code && hits && hit && { hit, code, hits };
-}
-
-/** Whether two hits are at the same place and line. */
-const sameHit = (one: Hit, other: Hit) =>
-  one.line === other.line && JSON.stringify(one.place) === JSON.stringify(other.place);
-
-/** Where Go to definition lands: the diff's row that shows the hit's line, or its line at the head where
- * no hunk shows it (#445), and the side the hit is at. */
-type Landing = { at: LineInDiff; side: DiffEnd };
-
-/** A line of code the keyboard caret can sit on, with its displayed text and lookup identity (#1240). */
-type CodeTarget = {
-  at: PickedLine;
-  column: Column;
-  text: string;
-  file: number;
-  side: Side;
-  line: number;
-};
-
-/** Result of inspecting a diff layout place for the keyboard caret (#1240). */
-type PlaceCheck = { kind: "code"; target: CodeTarget } | { kind: "skip" } | { kind: "unloaded"; row: number };
-
-/** A keyboard caret move waiting for an unread chunk to arrive (#1240). */
-type PendingMove =
-  | {
-      kind: "horizontal";
-      step: 1 | -1;
-      chunk: number;
-      origin: { at: PickedLine; place: number; column: Column; offset: number };
-    }
-  | { kind: "vertical"; from: number; step: 1 | -1; column: Column; preferred: number; chunk: number };
-
-/** Where Go to definition goes: a line of the diff, the file view of a file the PR doesn't change, or
- * another line of the file view it went from (#457). */
-type Goal =
-  | { kind: "diff"; landing: Landing; path: string; line: number; column: number; text: string }
-  | { kind: "file"; view: FileView; line: number; column: number }
-  | { kind: "line"; view: FileView; line: number; column: number };
-
-/** A lookup's question: the peek that shows its answer, before it has one, and the word's place as the core
- * takes it: the file's path at the peek's side, the line and the word's column. */
-type Asked = { peek: Omit<Peek, "lookup" | "layout">; path: string; line: number; column: number };
 
 /** Which page the tab is at with all the files: the page a move went to, with the place the tab landed on
  * once it says so and whether that is as far as the tab scrolls, while the user leaves the top there, even
@@ -271,34 +173,7 @@ type Asked = { peek: Omit<Peek, "lookup" | "layout">; path: string; line: number
  * scrolled it. */
 type TabAt = { kind: "landed"; page: Page; place: number | undefined; end: boolean } | { kind: "scrolled" };
 
-/** The lookup of the word `pick` picked in the code of a file at `place`, for a peek under `at` that names
- * the peeks of `trail` before it: in the peek's code (#447), or in the file view's (#457). `column` is the
- * half of a side-by-side row the peek stays in, if the word was picked in the diff. */
-function askedIn(
-  at: Peek["at"],
-  place: RepositoryHit["place"],
-  pick: CodePick,
-  trail?: readonly Crumb[],
-  column: Column = null,
-): Asked {
-  return {
-    peek: {
-      at,
-      symbol: pick.word,
-      path: place.path,
-      side: place.side,
-      commit: place.commit,
-      column,
-      ...(trail && { trail }),
-    },
-    path: place.path,
-    line: pick.line,
-    column: pick.start,
-  };
-}
-
-/** The time a notice over the diff stays, unless the notice says otherwise. */
-export const NOTICE_MS = 4000;
+export { NOTICE_MS } from "./definition-peek.svelte";
 
 export { SPANS_WAIT } from "./spans-wait";
 
@@ -363,11 +238,11 @@ export class PrFilesState {
       id: thread.id,
       block: { kind: "thread", thread, index },
     }));
-    const composer = this.composer;
+    const composer = this.lineComposer.composer;
     // An inline composer for a stranded target gives way to the stranded composer above its file
     // (#1333); `openLine`/`dragLines` do not open one, and `#settleComposer` closes one opened
     // before the stranding, so this guard only keeps a stale one from showing.
-    if (ready && composer !== undefined && !this.#strandedAt(composer.target)) {
+    if (ready && composer !== undefined && !this.lineComposer.strandedAt(composer.target)) {
       threads = withUnder(threads, {
         at: { kind: "row", row: composer.row },
         places: this.#measured.get(this.#key(COMPOSER_ID)) ?? COMPOSER_ROWS,
@@ -411,36 +286,58 @@ export class PrFilesState {
   /** The thread, the diff's row, a line at the head of a file that a gap or the file's end left out, the
    * top of the page, an exact scroll position, or a layout place to bring into view (#1240), until the diff
    * has scrolled there. Each move is a new one, so a move back to the same place scrolls again. */
-  jump = $state<
-    | { id: string }
-    | { row: number }
-    | { file: number; line: number }
-    | { page: Page }
-    | { scrollTop: number }
-    | { reveal: number }
-  >();
-  /** Whether a peek opened that the diff hasn't yet scrolled into view, until the diff takes it (#458). Each
-   * open is a new one, even on the same line, and a diff drawn again later doesn't scroll to it again. A
-   * split peek takes the code's room below it, so the code keeps the line it opened under in view (#459). */
-  peekOpened = $state(false);
+  jump = $state<JumpDestination>();
+  /** Whether a peek opened that the diff hasn't yet scrolled into view, until the diff takes it (#458). */
+  get peekOpened(): boolean {
+    return this.definitionPeek.peekOpened;
+  }
+  set peekOpened(next: boolean) {
+    this.definitionPeek.peekOpened = next;
+  }
   /** Whether the search in the diff shows, which Ctrl+F opens (#186). */
   searching = $state(false);
   /** The text the user searches the diff for. */
   query = $state("");
+  /** The new review thread composer under a line of the diff (#404), with its stranded text (#420). */
+  readonly lineComposer: LineComposer;
+  /** The reply composer under an expanded review thread (#409). */
+  readonly replyComposer: ReplyComposer;
+  /** The draft edit composer at a draft card's place (#417). */
+  readonly draftEditComposer: DraftEditComposer;
+  /** The submitted comment edit composer (#1327), whose Unsent text the PR view owns (#1347). */
+  readonly submittedEditComposer: SubmittedEditComposer;
   /** The new review thread composer open under a line of the diff, if any (#404). */
-  composer = $state<{ row: number; target: NewThreadTarget }>();
-  /** The last commentable gutter line clicked or dragged from, which Shift+click extends (#407). */
-  #anchor: { row: number; target: LineTarget } | undefined;
+  get composer() {
+    return this.lineComposer.composer;
+  }
+  set composer(next) {
+    this.lineComposer.composer = next;
+  }
   /** The review thread whose reply composer is open, if any (#409). */
-  replyThread = $state<string>();
+  get replyThread() {
+    return this.replyComposer.replyThread;
+  }
+  set replyThread(next) {
+    this.replyComposer.replyThread = next;
+  }
   /** The draft comment whose edit composer is open, with its text when editing began (#417). */
-  editDraft = $state<{
-    draft: string;
-    original: string;
-    where?: { thread: string; at: number };
-  }>();
+  get editDraft() {
+    return this.draftEditComposer.editDraft;
+  }
+  set editDraft(next) {
+    this.draftEditComposer.editDraft = next;
+  }
   /** The submitted comment whose edit composer is open, with its text when editing began (#1327). */
-  editSubmitted = $state<EditSubmitted>();
+  get editSubmitted() {
+    return this.submittedEditComposer.editSubmitted;
+  }
+  set editSubmitted(next) {
+    this.submittedEditComposer.editSubmitted = next;
+  }
+  /** The picked word, keyboard caret and symbol highlights in the diff (#437, #839, #1240). */
+  readonly diffPick: DiffPick;
+  /** The Definition peek, Go to definition and the file view over the diff (#437, #457). */
+  readonly definitionPeek: DefinitionPeek;
   /** The signed-in user, whose own submitted comments carry Edit (#1327). Set from the PR view. */
   viewer = $state<string | null>(null);
   /** Whether Ctrl+F has asked the search box for focus, until the box takes it. */
@@ -450,20 +347,56 @@ export class PrFilesState {
   /** Whether the file view's code should take the focus, until it does: the peek in it closed, or Go to
    * definition from the peek landed on another line of it (#457). */
   viewWantsFocus = $state(false);
-  /** The line Go to definition landed on, at the side of the diff its hit is at, which the diff marks for
-   * a moment (#444): a row, or a line a gap opened to show (#445). Each landing is a new one, so the mark
-   * shows again on the same line. */
-  marked = $state.raw<Landing>();
-  /** Whether Go to definition looks a word up, or Open in the peek finds its hit's row, which Escape
-   * stops. */
-  going = $state(false);
-  /** Where the peek should take the focus, once the diff draws it: "take" for its list, or the peek itself
-   * while it has none, as Go to definition opened it with several hits for the user to pick from (#446), or
-   * a lookup from inside the peek runs (#447). "keep" for its list once that lookup answers, if the peek
-   * still holds the focus: a focus the user moved elsewhere in the meantime stays where it is. */
-  peekFocus = $state<"take" | "keep">();
-  /** A line over the diff while Go to definition looks a word up, or for a moment once it found nothing. */
-  notice = $state<string>();
+
+  /** Forgets the reveal still waiting for the diff for thread `id`, when it is `id`'s. */
+  forgetReveal(id: string) {
+    if (this.#revealing === id) this.#revealing = undefined;
+  }
+
+  /** Sets where the tab scrolls next, as the pick, caret and peek move it. */
+  setJump(next: JumpDestination | undefined) {
+    this.jump = next;
+  }
+
+  /** Asks the file view's code to hand the diff its focus back the next time it shows. */
+  wantDiffFocus() {
+    this.diffWantsFocus = true;
+  }
+
+  /** Clears a handed-back diff focus a diff still on its way must not take when it comes. */
+  clearDiffFocus() {
+    this.diffWantsFocus = false;
+  }
+
+  /** Asks the file view's code to take the focus the next time it shows. */
+  wantViewFocus() {
+    this.viewWantsFocus = true;
+  }
+  /** The line Go to definition landed on, at the side of the diff its hit is at (#444). */
+  get marked(): Landing | undefined {
+    return this.definitionPeek.marked;
+  }
+  set marked(next: Landing | undefined) {
+    this.definitionPeek.marked = next;
+  }
+  get going(): boolean {
+    return this.definitionPeek.going;
+  }
+  set going(next: boolean) {
+    this.definitionPeek.going = next;
+  }
+  get peekFocus(): "take" | "keep" | undefined {
+    return this.definitionPeek.peekFocus;
+  }
+  set peekFocus(next: "take" | "keep" | undefined) {
+    this.definitionPeek.peekFocus = next;
+  }
+  get notice(): string | undefined {
+    return this.definitionPeek.notice;
+  }
+  set notice(next: string | undefined) {
+    this.definitionPeek.notice = next;
+  }
   /** Why the core couldn't search, which the search box says. */
   searchProblem = $state<string>();
   /** How many characters the longest expanded line has, so the tab makes room for it as for the diff's. */
@@ -472,6 +405,10 @@ export class PrFilesState {
   readonly #number: number;
   readonly #jumps: JumpTimer;
   readonly #choice: DiffViewChoice;
+  /** Hears of each file view opened or closed and each successful Go to definition jump (#1236). */
+  readonly #historyMoved: (move: HistoryMove) => void;
+  /** What [diff] peek says at the time a peek opens (#459). */
+  readonly #peekSetting: () => PeekLayout;
   /** How many times the core has told of the mirror states, so an answer can tell it is older than one. */
   #statesHeard = 0;
   /** The rows the core has sent, by chunk, for the diff `view` shows. */
@@ -510,16 +447,6 @@ export class PrFilesState {
   #lengths = new SvelteMap<number, number>();
   /** The threads the user folded or opened, against how each starts: open, or folded once resolved. */
   #flipped = new SvelteSet<string>();
-  /** Unsent text for new review threads as the composers last saved it, before a read of the PR brings it. */
-  #lineSaved = new SvelteMap<string, SavedUnsent>();
-  /** Unsent text for review thread replies as the composers last saved it, before a read brings it (#409). */
-  #replySaved = new SvelteMap<string, SavedUnsent>();
-  /** Unsent text for draft edits as the composers last saved it, before a read brings it (#417). */
-  #editSaved = new SvelteMap<string, SavedUnsent>();
-  /** Unsent text for submitted comment edits lives on the PR view that owns this Files state
-   * (#1327, #1347): no second map here. Each read of the diff hands its submitted edits to that
-   * owner, and notes and reads delegate there. Bare, as in tests that drive the tab alone, a stub
-   * owner stands in. */
   /** The places of each open thread the tab has measured, by its id and the view it was drawn in: a thread
    * side by side is as wide as its column, so it wraps and takes more places than in the unified view. */
   #measured = new SvelteMap<string, number>();
@@ -527,89 +454,33 @@ export class PrFilesState {
    * (#420): each saved target flagged as needing placement, with its text, and the file it sits in when
    * the current diff still has that file. */
   get stranded(): { target: NewThreadTarget; saved: SavedUnsent; file: number | undefined }[] {
-    if (this.view?.state !== "ready") return [];
-    const view = this.view;
-    const keys = new SvelteSet<string>();
-    for (const entry of view.unsent) keys.add(newThreadKey(entry.target));
-    for (const key of this.#lineSaved.keys()) keys.add(key);
-    const found: { target: NewThreadTarget; saved: SavedUnsent; file: number | undefined }[] = [];
-    for (const key of keys) {
-      if (this.#dismissedStranded.has(key)) continue;
-      const saved = this.#savedAt(key);
-      if (!needsPlacement(saved)) continue;
-      const target = this.targetOfStranded(key, view);
-      if (target === undefined) continue;
-      const index = view.files.findIndex((file) => file.path === target.path);
-      found.push({ target, saved: saved as SavedUnsent, file: index === -1 ? undefined : index });
-    }
-    return found;
+    return this.lineComposer.stranded;
   }
 
   /** The target key `key` names, from the read or from a local stranding (#420). */
-  targetOfStranded(key: string, view: Ready): NewThreadTarget | undefined {
-    return (
-      view.unsent.find((entry) => newThreadKey(entry.target) === key)?.target ?? this.#strandedLocal.get(key)
-    );
+  targetOfStranded(key: string, view: Extract<PrFiles, { state: "ready" }>): NewThreadTarget | undefined {
+    return this.lineComposer.targetOfStranded(key, view);
   }
-
-  /** New-thread targets a composer stranded locally, by their key (#420). */
-  #strandedLocal = new SvelteMap<string, NewThreadTarget>();
-  /** Refusals of stranded placements, by source target key (#420, #1334). An entry lives while its
-   * target stays stranded. Paths that stop stranding it are dismissal, a local stranding, a saved
-   * state that is no longer stranded, and a read that drops the mark. Each deletes the entry, so a
-   * later stranding under the same key starts with none. */
-  #placementProblem = new SvelteMap<string, string>();
 
   /** The refusal of `target`'s placement, when placing its stranded text was refused (#420, #1334).
    * `undefined` means the composer is no new-thread one and so holds no placement refusal. */
   placementProblem(target: NewThreadTarget | undefined): string | undefined {
-    return target === undefined ? undefined : this.#placementProblem.get(newThreadKey(target));
+    return this.lineComposer.placementProblem(target);
   }
-  /** The flush each open stranded composer's registered, by its target's key, so a click on a line
-   * number can save that composer's latest edit before the Store moves its text (#420). */
-  #flushStranded = new SvelteMap<string, () => Promise<void>>();
-  /** The stranded composer the user used last, by its target's key and a sequence stamp (#1331).
-   * All stranded composers stay mounted above their files, so a line click needs this to pick one.
-   * The stamp is a running count over claims, not a composer's Unsent revision: revisions count per
-   * place, so a stale high-revision composer would otherwise beat a fresh edit in a low-revision
-   * one, and a claim from long ago would beat the composer the user is in now. */
-  #editingStranded = $state<{ key: string; sequence: number }>();
-  /** The stamp counter for stranded claims in this tab (#1331). */
-  #strandedClaims = 0;
-  /** Each mounted stranded composer's own latest claim stamp, by its target's key (#1331), so its
-   * unregister clears the placement claim only while the claim is still its own. */
-  #ownClaim = new SvelteMap<string, number>();
 
   /** Registers `flush` as `target`'s stranded composer's way to save its latest edit, and returns its
    * unregister (#420). The unregister clears the placement claim when the claim is still this
    * composer's own, by key and sequence: a newer claim elsewhere keeps it (#1331). */
   registerStrandedFlush(target: NewThreadTarget, flush: () => Promise<void>): () => void {
-    const key = newThreadKey(target);
-    this.#flushStranded.set(key, flush);
-    return () => {
-      if (this.#flushStranded.get(key) === flush) this.#flushStranded.delete(key);
-      const own = this.#ownClaim.get(key);
-      this.#ownClaim.delete(key);
-      if (own !== undefined && this.#editingStranded?.key === key && this.#editingStranded.sequence === own) {
-        this.#editingStranded = undefined;
-      }
-    };
+    return this.lineComposer.registerStrandedFlush(target, flush);
   }
 
   /** Claims `target`'s stranded composer as the one a line click places (#1331): on its mount, on
    * focus, and on each edit, so the newest use wins whatever the composers' Unsent revisions are.
    * Returns the claim's sequence. */
   noteStrandedEdit(target: NewThreadTarget): number {
-    const key = newThreadKey(target);
-    this.#strandedClaims += 1;
-    const sequence = this.#strandedClaims;
-    this.#editingStranded = { key, sequence };
-    this.#ownClaim.set(key, sequence);
-    return sequence;
+    return this.lineComposer.noteStrandedEdit(target);
   }
-
-  /** Whether a placement of stranded text is already in flight (#420). */
-  #placing = false;
 
   /** The thread to move to once the diff comes, as one opened from the Conversation before it did. */
   #revealing: string | undefined;
@@ -651,40 +522,6 @@ export class PrFilesState {
     return byRow;
   });
   #lastSearch = 0;
-  /** The word the user picked in the diff `view` shows. */
-  #pick = $state.raw<Pick>();
-  /** The keyboard caret in the diff `view` shows, kept between words and across short lines (#1240). */
-  #caret = $state.raw<Caret>();
-  /** A keyboard caret move waiting on an unread chunk (#1240). */
-  #pendingMove: PendingMove | undefined;
-  /** Other occurrences of the word picked in the diff, from the language server (#839). */
-  #highlights = new HighlightState<{ file: number; side: Side }>();
-  /** The Definition peek, while it shows. */
-  #peek = $state.raw<Peek>();
-  /** The place `[diff] peek` names now, which each new peek asks for (#459). */
-  readonly #peekSetting: () => PeekLayout;
-  /** The file view over the tab, while it shows (#453). */
-  #fileView = $state.raw<FileView>();
-  /** Tells the Detail pane's history when a file view opens or closes, or Go to definition jumps (#456,
-   * #1236). */
-  readonly #historyMoved: (move: HistoryMove) => void;
-  /** Reads the mounted diff scroller's live `scrollTop` (#1236). */
-  #readDiffScroll: (() => number) | undefined;
-  /** The last known `scrollTop` of the diff scroller (#1236). */
-  #diffScrollTop = 0;
-  /** A diff caret waiting for its row's chunk to arrive (#1236, #1238). */
-  #pendingPick: { at: { kind: "row"; row: number }; side: DiffEnd; offset: number } | undefined;
-  /** A diff history stop waiting for the diff to load before it can be restored (#1236). */
-  #restoring: DiffSpot | undefined;
-  /** Monotonic sequence for async diff history restores so a newer move cancels an earlier one (#1236). */
-  #restoreSeq = 0;
-  /** The ticket of the newest lookup, so only its answer shows. Closing the peek takes a new one, which no
-   * lookup answers to. */
-  #lookups = 0;
-  /** The core's latest news of the index of the server that answered the newest lookup, kept until a peek
-   * shows the answer (#680). */
-  #news: { lookup: number; news: IndexNews } | undefined;
-  #noticeTimer: ReturnType<typeof setTimeout> | undefined;
   /** The chunks asked for. Nothing draws from it, and the effect that asks shouldn't rerun on it. */
   // eslint-disable-next-line svelte/prefer-svelte-reactivity
   #asked = new Set<number>();
@@ -715,6 +552,9 @@ export class PrFilesState {
     historyMoved: (move: HistoryMove) => void = () => {},
     peekLayout: () => PeekLayout = () => "inline",
   ) {
+    // The host getters below close over the tab they serve.
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const tabs = this;
     this.#repository = repository;
     this.#number = number;
     this.panes = panes;
@@ -724,6 +564,131 @@ export class PrFilesState {
     this.mode = mode;
     this.#historyMoved = historyMoved;
     this.#peekSetting = peekLayout;
+    const lineHost: LineComposerHost = {
+      get view() {
+        return tabs.view;
+      },
+      row: (row) => tabs.row(row),
+      get repository() {
+        return tabs.repository;
+      },
+      get number() {
+        return tabs.number;
+      },
+      get layout() {
+        return tabs.layout;
+      },
+      get shownAs() {
+        return tabs.shownAs;
+      },
+      closeOthers: () => tabs.#closeOtherComposers(),
+      forgetEditReveal: () => tabs.submittedEditComposer.forgetEditReveal(),
+      forgetMeasured: (id) => tabs.#measured.delete(tabs.#key(id)),
+    };
+    this.lineComposer = new LineComposer(lineHost);
+    const replyHost: ReplyComposerHost = {
+      get view() {
+        return tabs.view;
+      },
+    };
+    this.replyComposer = new ReplyComposer(replyHost);
+    const draftHost: DraftEditComposerHost = {
+      get view() {
+        return tabs.view;
+      },
+      get threads() {
+        return tabs.threads;
+      },
+      folded: (thread) => tabs.folded(thread),
+    };
+    this.draftEditComposer = new DraftEditComposer(draftHost);
+    const submittedHost: SubmittedEditComposerHost = {
+      get view() {
+        return tabs.view;
+      },
+      get threads() {
+        return tabs.threads;
+      },
+      get viewer() {
+        return tabs.viewer;
+      },
+      folded: (thread) => tabs.folded(thread),
+      collapsedRaw: (file) => tabs.#collapsedRaw(file),
+      get shown() {
+        return tabs.shown;
+      },
+      reveal: (id) => tabs.reveal(id),
+      revealingThread: () => tabs.#revealing,
+      forgetReveal: (id) => tabs.forgetReveal(id),
+      closeOthers: () => tabs.#closeOtherComposers(),
+    };
+    this.submittedEditComposer = new SubmittedEditComposer(submittedHost, owner);
+    const pickHost: DiffPickHost = {
+      get view() {
+        return tabs.view;
+      },
+      get layout() {
+        return tabs.layout;
+      },
+      get shownAs() {
+        return tabs.shownAs;
+      },
+      row: (row) => tabs.row(row),
+      line: (file, line) => tabs.line(file, line),
+      heldLine: (key) => tabs.#lines.get(key),
+      need: (first, last) => tabs.need(first, last),
+      setJump: (next) => tabs.setJump(next),
+      get repository() {
+        return tabs.repository;
+      },
+      get stopped() {
+        return tabs.#stopped;
+      },
+      diffKeyOf: (view) => tabs.#diff(view),
+      cancelFileViewPick: () => tabs.definitionPeek.fileView?.code.cancelPendingPick(),
+    };
+    this.diffPick = new DiffPick(pickHost);
+    const peekHost: DefinitionPeekHost = {
+      get view() {
+        return tabs.view;
+      },
+      get repository() {
+        return tabs.repository;
+      },
+      get number() {
+        return tabs.number;
+      },
+      get picked() {
+        return tabs.picked;
+      },
+      get diffPick() {
+        return tabs.diffPick;
+      },
+      get mode() {
+        return tabs.mode;
+      },
+      diffKeyOf: (view) => tabs.#diff(view),
+      setJump: (next) => tabs.setJump(next),
+      wantDiffFocus: () => tabs.wantDiffFocus(),
+      clearDiffFocus: () => tabs.clearDiffFocus(),
+      wantViewFocus: () => tabs.wantViewFocus(),
+      historyMoved: (move) => tabs.#historyMoved(move),
+      peekSetting: () => tabs.#peekSetting(),
+      openFile: (file) => tabs.#openFile(file),
+      openAround: (file, line) => tabs.#openAround(file, line),
+      hasHeldLine: (key) => tabs.#lines.has(key),
+      land: (landing, view, destination) => tabs.#land(landing, view, destination),
+      dropPick: () => tabs.dropPick(),
+    };
+    this.definitionPeek = new DefinitionPeek(peekHost);
+  }
+
+  /** Closes every composer but the one opening, keeping each one's Unsent text. */
+  #closeOtherComposers() {
+    this.lineComposer.closeComposer();
+    this.replyComposer.closeReply();
+    this.draftEditComposer.closeEdit();
+    this.submittedEditComposer.closeSubmittedEdit();
   }
 
   /** Takes the user's Review of the PR as the PR view read it (#387). A new verdict can open files the
@@ -831,10 +796,10 @@ export class PrFilesState {
   stop() {
     this.#stopped = true;
     this.cancelPendingPick();
-    this.#highlights.clear();
-    this.#fileView?.code.clearHighlights();
-    this.#dropPeek();
-    clearTimeout(this.#noticeTimer);
+    this.diffPick.clearOccurrences();
+    this.definitionPeek.fileView?.code.clearHighlights();
+    this.definitionPeek.dropPeek();
+    this.definitionPeek.stopNotice();
     for (const stop of this.#stopListening) stop();
     this.#stopListening = [];
   }
@@ -875,18 +840,11 @@ export class PrFilesState {
       this.#matchRow = undefined;
       // So do the pick, its caret, its occurrences, the peek under its line and the line Go to definition
       // marked.
-      this.#pick = undefined;
-      this.#caret = undefined;
-      this.#pendingPick = undefined;
-      this.#pendingMove = undefined;
-      this.#highlights.clear();
-      this.#fileView?.code.clearHighlights();
-      this.#diffScrollTop = 0;
-      this.#dropPeek();
-      this.marked = undefined;
-      this.composer = undefined;
-      this.#anchor = undefined;
-      this.replyThread = undefined;
+      this.diffPick.resetOnNewDiff();
+      this.definitionPeek.fileView?.code.clearHighlights();
+      this.definitionPeek.resetOnNewDiff();
+      this.lineComposer.resetOnNewDiff();
+      this.replyComposer.closeReply();
       // The page a move went to has its place among the pages before.
       this.#tabAt = { kind: "scrolled" };
     }
@@ -902,14 +860,9 @@ export class PrFilesState {
     // Judge the landed answer itself, not the merged local-plus-view state (#1334): on a ready answer,
     // a place the answer holds absent, as a draft or empty is no longer waiting, so its stored refusal
     // goes. A non-ready answer says nothing about any place and deletes none.
-    if (answer?.state === "ready") {
-      for (const key of [...this.#placementProblem.keys()]) {
-        const saved = answer.unsent.find((one) => newThreadKey(one.target) === key)?.saved;
-        if (!needsPlacement(saved)) this.#placementProblem.delete(key);
-      }
-    }
+    this.lineComposer.judgeAnswer(answer);
     // A read can strand the open composer's target (#1333): settle it as the read lands.
-    this.#settleComposer();
+    this.lineComposer.settleComposer();
     await this.#accept(answer);
     this.#reconcileViewed(question, answer);
     // The newer diff shows the same file, wherever it lists it.
@@ -920,7 +873,8 @@ export class PrFilesState {
       if (thread.at.kind !== "outside" || before.some((shown) => shown.id === thread.id)) continue;
       void this.#openAround(thread.at.file, thread.at.head_line);
     }
-    if (this.#restoring !== undefined && answer?.state === "ready") this.restoreDiff(this.#restoring);
+    if (this.definitionPeek.pendingRestore !== undefined && answer?.state === "ready")
+      this.restoreDiff(this.definitionPeek.pendingRestore);
     if (this.#revealing !== undefined && answer?.state === "ready") this.reveal(this.#revealing);
     if (this.#showingChanges && answer?.state === "ready") this.showChanges();
     // The rows of a new diff hold other matches, and the tab stays where the user is.
@@ -995,373 +949,51 @@ export class PrFilesState {
   get hasUnsentText(): boolean {
     const view = this.view;
     const ready = view?.state === "ready" ? view : undefined;
-    const keys = [
-      ...(ready?.unsent.map((entry) => newThreadKey(entry.target)) ?? []),
-      ...this.#lineSaved.keys(),
-    ];
-    const replies = [
-      ...(ready?.unsent_replies.map((entry) => entry.thread) ?? []),
-      ...this.#replySaved.keys(),
-    ];
-    const edits = [...(ready?.unsent_edits.map((entry) => entry.draft) ?? []), ...this.#editSaved.keys()];
     return (
-      keys.some((key) => hasText(this.#savedAt(key))) ||
-      replies.some((thread) => hasText(this.#replySavedAt(thread))) ||
-      edits.some((draft) => hasText(this.#editSavedAt(draft))) ||
+      this.lineComposer.anyText(ready) ||
+      this.replyComposer.anyText(ready) ||
+      this.draftEditComposer.anyText(ready) ||
       // The owner's enumeration alone: each ready read feeds its submitted edits to the owner
       // as it lands, so the owner already names every comment this tab's read named (#1347).
-      this.onPrView.submittedEditComments().some((comment) => hasText(this.unsentSubmitted(comment)))
+      this.submittedEditComposer.anyText()
     );
   }
-
-  /** The target of a new review thread on line row `row`, or nothing when the row takes no comment. Expanded
-   * lines take none. Side by side, `picked` is the half the number was clicked in: a removed line's number
-   * sits on the left and an added line's on the right, and a context line counts as RIGHT from either side;
-   * unified, the row's kind decides, as a removed line is LEFT and the rest RIGHT. */
-  lineTarget(row: number, picked?: Column): LineTarget | undefined {
-    const view = this.view;
-    if (view?.state !== "ready") return undefined;
-    const diffRow = this.row(row);
-    let side: ReviewSide;
-    let line: number;
-    switch (diffRow?.kind) {
-      case "added":
-        side = "RIGHT";
-        line = diffRow.new;
-        break;
-      case "removed":
-        side = "LEFT";
-        line = diffRow.old;
-        break;
-      case "context":
-        side = "RIGHT";
-        line = diffRow.new;
-        break;
-      default:
-        return undefined;
-    }
-    if (picked === "left") side = "LEFT";
-    else if (picked === "right") side = "RIGHT";
-    if (diffRow?.kind === "context") side = "RIGHT";
-    const file = view.files[fileOf(view.files, row)];
-    if (file === undefined) return undefined;
-    return { kind: "line", path: file.path, side, line, start: null, head: view.head };
-  }
-
-  /** Whether rows `one` and `other` are code rows of one hunk of one file, with the rows between them in
-   * that hunk (#407). */
-  #sameHunk(one: number, other: number): boolean {
-    const [low, high] = one <= other ? [one, other] : [other, one];
-    for (let row = low + 1; row < high; row++) {
-      const kind = this.row(row)?.kind;
-      if (kind === undefined || kind === "file" || kind === "hunk") return false;
-    }
-    return true;
-  }
-
-  /** The range between two rows, whose clicked targets are `one` and `other`: its composer opens under the
-   * lower row, and its target starts at the upper one (#407). */
-  #range(
-    one: { row: number; target: LineTarget },
-    other: { row: number; target: LineTarget },
-  ): { row: number; target: LineTarget } {
-    const [first, last] = one.row < other.row ? [one, other] : [other, one];
-    return {
-      row: last.row,
-      target: {
-        kind: "line",
-        path: last.target.path,
-        side: last.target.side,
-        line: last.target.line,
-        start: { side: first.target.side, line: first.target.line },
-        head: last.target.head,
-      },
-    };
-  }
-
-  /** The line side by side shows at `place` on `side`, with its target; nothing when that half is empty
-   * or holds a note or a block that isn't a line (#407). */
-  #sideLine(place: number, side: ReviewSide): { row: number; target: LineTarget } | undefined {
-    const at = this.layout.at(place);
-    const index =
-      at.kind === "pair" ? (side === "LEFT" ? at.removed : at.added) : at.kind === "row" ? at.row : null;
-    if (index === null) return undefined;
-    const target = this.lineTarget(index);
-    return target === undefined ? undefined : { row: index, target };
-  }
-
-  /** The target for a range between `anchor` and `row`, whose clicked target is `target`, or nothing when
-   * they are not in one hunk of one file, or side by side not on one side (#407). */
-  #rangeFrom(
-    anchor: { row: number; target: LineTarget },
-    row: number,
-    target: LineTarget,
-  ): { row: number; target: LineTarget } | undefined {
-    if (anchor.target.path !== target.path || !this.#sameHunk(anchor.row, row)) return undefined;
-    if (anchor.row === row) return { row, target };
-    if (this.shownAs === "side-by-side") {
-      if (anchor.target.side !== target.side) return undefined;
-      const side = anchor.target.side;
-      const fromPlace = this.layout.placeOfRow(anchor.row) as number;
-      const toPlace = this.layout.placeOfRow(row) as number;
-      const step = fromPlace < toPlace ? 1 : -1;
-      for (let place = fromPlace + step; place !== toPlace; place += step) {
-        const found = this.#sideLine(place, side);
-        if (found !== undefined && found.target.side !== side) return undefined;
-      }
-    }
-    return this.#range(anchor, { row, target });
-  }
-
-  /** The range a drag from `from` to `to` makes (#407): it stops at the last eligible line of the starting
-   * hunk and file, and side by side before a line on another side. */
-  #dragged(
-    from: number,
-    start: LineTarget,
-    to: number,
-    toPicked: Column | undefined,
-  ): { row: number; target: LineTarget } {
-    if (to === from) return { row: from, target: start };
-    if (this.shownAs === "side-by-side") {
-      const fromPlace = this.layout.placeOfRow(from) as number;
-      const toPlace = this.layout.placeOfRow(to) as number;
-      if (fromPlace === toPlace) return { row: from, target: start };
-      const step = toPlace > fromPlace ? 1 : -1;
-      const stopBefore = this.lineTarget(to, toPicked)?.side !== start.side;
-      let last = { row: from, target: start };
-      for (let place = fromPlace + step; ; place += step) {
-        if (place === toPlace && stopBefore) break;
-        const found = this.#sideLine(place, start.side);
-        if (found !== undefined) {
-          if (!this.#sameHunk(from, found.row) || found.target.side !== start.side) break;
-          last = found;
-        }
-        if (place === toPlace) break;
-      }
-      if (last.row === from) return last;
-      return this.#range({ row: from, target: start }, last);
-    }
-    const step = to > from ? 1 : -1;
-    let last = { row: from, target: start };
-    for (let row = from + step; ; row += step) {
-      const kind = this.row(row)?.kind;
-      if (kind === undefined || kind === "file" || kind === "hunk") break;
-      if (kind !== "note") {
-        // A code row of a hunk is commentable, so lineTarget has a target for this row.
-        const at = this.lineTarget(row, row === to ? toPicked : undefined) as LineTarget;
-        last = { row, target: at };
-      }
-      if (row === to) break;
-    }
-    if (last.row === from) return last;
-    return this.#range({ row: from, target: start }, last);
+  /** The target of a new review thread on line row `row`, or nothing when the row takes no comment. */
+  lineTarget(row: number, picked?: Column) {
+    return this.lineComposer.lineTarget(row, picked);
   }
 
   /** Whether a click on row `row`'s line number offers anything: the composer, or placing stranded text
    * there (#420) while stranded text waits, or a writable Repository or Unsent text already saved there. */
   canOpenLine(row: number, readOnly: boolean): boolean {
-    const target = this.lineTarget(row);
-    return target !== undefined && (!readOnly || hasText(this.unsentFor(target)) || this.stranded.length > 0);
+    return this.lineComposer.canOpenLine(row, readOnly);
   }
 
-  /** Strands the Unsent text at `target` locally (#420): the core's changed-lines refusal marked it in the
-   * Store, and this keeps the tab showing it waiting for placement until a read brings the mark back. */
+  /** Strands the Unsent text at `target` locally (#420). */
   strandLocally(target: NewThreadTarget, saved: SavedUnsent) {
-    const key = newThreadKey(target);
-    this.#strandedLocal.set(key, target);
-    this.#placementProblem.delete(key);
-    this.noteLineUnsent(target, saved);
-    this.closeComposer();
+    this.lineComposer.strandLocally(target, saved);
   }
 
-  /** Hides the stranded composer for `target` in this tab, keeping its Unsent text (#420). A read that
-   * still carries the mark brings it back, as a restart does. Its placement refusal clears with it
-   * (#1334). */
+  /** Hides the stranded composer for `target` in this tab, keeping its Unsent text (#420). */
   dismissStranded(target: NewThreadTarget) {
-    const key = newThreadKey(target);
-    this.#dismissedStranded.add(key);
-    this.#placementProblem.delete(key);
+    this.lineComposer.dismissStranded(target);
   }
 
-  /** Stranded targets dismissed in this tab (#420). */
-  #dismissedStranded = new SvelteSet<string>();
-
-  /** Places the stranded Unsent text of `entry` on `destination` at row `row` (#420): flushes the active
-   * edit first, then asks the Store to move the text in one transaction, and opens the composer at the
-   * new place only once the Store confirms. A refusal keeps both places and says why at the stranded
-   * composer. Both waits can be overtaken, so the place is re-checked after the flush and judged again
-   * when the answer lands. An ok answer has moved the text in the Store, so the tab takes its notes;
-   * a refusal shows while the place waits for placement (#1334). */
+  /** Places the stranded Unsent text of `entry` on `destination` at row `row` (#420). */
   async placeStranded(
     entry: { target: NewThreadTarget; saved: SavedUnsent },
     destination: NewThreadTarget,
     row: number,
   ): Promise<void> {
-    if (this.#placing) return;
-    this.#placing = true;
-    try {
-      const key = newThreadKey(entry.target);
-      const before = this.unsentFor(entry.target)?.revision;
-      await this.#flushStranded.get(key)?.();
-      const current = this.unsentFor(entry.target) as SavedUnsent;
-      // Cleared (or started checking) text has nothing to place: the stranded composer gives way.
-      if (current.state.kind !== "draft" && current.state.kind !== "stranded") return;
-      // The flush was overtaken: dismissed, or edited past the saved state the flush started from.
-      // Send no move then; the next click places the text as it now stands. A flush that saved an
-      // edit lands at the composer's current revision, the pass case here.
-      if (this.#dismissedStranded.has(key) || current.revision !== before) return;
-      const { revision } = current;
-      const { body } = current.state;
-      const answer = await moveUnsentText(
-        { repository: this.repository, kind: "new_thread", number: this.number, target: entry.target },
-        { repository: this.repository, kind: "new_thread", number: this.number, target: destination },
-        revision,
-      );
-      if (answer.status === "error") {
-        // The move kept both places. Say why only while this place still waits for placement and its
-        // composer is still on show: a read that ended the stranding during the flight leaves no
-        // refusal for a later stranding to inherit, and a dismissed composer shows none either, while
-        // an edit during the move still earns its answer at the stranded composer.
-        if (needsPlacement(this.unsentFor(entry.target)) && !this.#dismissedStranded.has(key)) {
-          this.#placementProblem.set(key, answer.error.message);
-        }
-        return;
-      }
-      const landed = answer.data;
-      // The Store moved the text, whatever happened during the flight: take the notes that say so, or
-      // the tab disagrees with the Store until a later read. The dismissal mark clears with them, and
-      // opening the destination composer is the one part that belongs to the moment: skip it when the
-      // source composer was dismissed during the move, and `#showComposer` itself stays shut for a
-      // stranded destination.
-      const dismissed = this.#dismissedStranded.has(key);
-      this.#placementProblem.delete(key);
-      this.#dismissedStranded.delete(key);
-      this.noteLineUnsent(entry.target, { revision: revision + 1, state: { kind: "empty" } });
-      this.noteLineUnsent(destination, {
-        revision: landed,
-        state: { kind: "draft", body, not_sent: false },
-      });
-      if (!dismissed) {
-        this.#anchor = undefined;
-        this.#showComposer(row, destination);
-      }
-    } finally {
-      this.#placing = false;
-    }
+    await this.lineComposer.placeStranded(entry, destination, row);
   }
 
-  /** Shows the composer under row `row` for `target`, unless it is already open there, or the target is
-   * stranded (#1333). The stranded composer above the file is the one place for that text. */
-  #showComposer(row: number, target: NewThreadTarget) {
-    if (this.#strandedAt(target)) return;
-    if (this.composer?.row === row && sameTarget(this.composer.target, target)) return;
-    this.#measured.delete(this.#key(COMPOSER_ID));
-    this.replyThread = undefined;
-    this.editDraft = undefined;
-    this.#forgetEditReveal();
-    this.editSubmitted = undefined;
-    this.composer = { row, target };
-  }
-
-  /** Whether `target` is stranded, waiting for placement (#1333). Its composer above the file is the
-   * only one for that text, so no inline composer opens for the same target. */
-  #strandedAt(target: NewThreadTarget): boolean {
-    return this.stranded.some((entry) => sameTarget(entry.target, target));
-  }
-
-  /** Whether either end line of `target` is a stranded single-line target (#1333). The test runs
-   * against the stranded entries' own targets, so a range that starts or ends on a stranded draft's
-   * line is refused, as a click on that line is. */
-  #touchesStranded(target: NewThreadTarget): boolean {
-    if (this.#strandedAt(target)) return true;
-    if (target.kind !== "line" || target.start === null) return false;
-    const startsHere: NewThreadTarget = {
-      kind: "line",
-      path: target.path,
-      side: target.start.side,
-      line: target.start.line,
-      start: null,
-      head: target.head,
-    };
-    const endsHere: NewThreadTarget = {
-      kind: "line",
-      path: target.path,
-      side: target.side,
-      line: target.line,
-      start: null,
-      head: target.head,
-    };
-    return this.#strandedAt(startsHere) || this.#strandedAt(endsHere);
-  }
-
-  /** The stranded entry a line click places (#1331): the composer from `#editingStranded`, the one
-   * the user used last, when one waits; otherwise the single waiting entry, which is also the only
-   * choice in a Read-only Repository, whose composers take no edit and claim only on mount.
-   * Clicking the claimed entry's own line places nothing, as it did before #1331: the text already
-   * sits at that anchor, and the stranded composer above the file is the one place for that text
-   * (#1333). With several waiting and none claimed, the click places nothing. */
-  #toPlace(target: NewThreadTarget, readOnly = false) {
-    const entries = this.stranded;
-    const editingKey = this.#editingStranded?.key;
-    const editing =
-      editingKey === undefined
-        ? undefined
-        : entries.find((entry) => newThreadKey(entry.target) === editingKey);
-    if (editing !== undefined) {
-      return sameTarget(editing.target, target) ? undefined : editing;
-    }
-    if (readOnly) {
-      return entries.find((entry) => !sameTarget(entry.target, target));
-    }
-    if (entries.length !== 1) return undefined;
-    // Length one gives the entry; the assertion answers the type checker, which indexes unchecked.
-    const only = entries[0]!;
-    return sameTarget(only.target, target) ? undefined : only;
-  }
-
-  /** Opens the composer under row `row`, unless it is already open there. `picked` is the half a
-   * side-by-side number was clicked in, which says the target's side. With `shift`, it extends a range
-   * from the last commentable line clicked, or starts a single-line anchor where they are not in one hunk
-   * of one file or side by side not on one side (#407). */
+  /** Opens the composer under row `row`, unless it is already open there. */
   openLine(row: number, readOnly = false, picked?: Column, shift = false) {
-    const target = this.lineTarget(row, picked);
-    if (target === undefined) return;
-    // A plain click on a commentable line places stranded text there, on that single line (#420); a
-    // range gesture (Shift, drag) opens a fresh composer as usual. It places the stranded text whose
-    // composer the user is using, or the only waiting one (#1331).
-    if (!shift) {
-      const entry = this.#toPlace(target, readOnly);
-      if (entry !== undefined) {
-        void this.placeStranded(entry, target, row);
-        return;
-      }
-    }
-    let chosen: NewThreadTarget = target;
-    let at = row;
-    let nextAnchor: { row: number; target: LineTarget } | undefined = { row, target };
-    if (shift && this.#anchor !== undefined) {
-      const extended = this.#rangeFrom(this.#anchor, row, target);
-      if (extended !== undefined) {
-        chosen = extended.target;
-        at = extended.row;
-        nextAnchor = undefined;
-      }
-    }
-    if (readOnly && !hasText(this.unsentFor(chosen))) return;
-    // A stranded line has its composer above the file (#1333): a click on it, or a Shift-range that
-    // starts or ends on it, opens no inline composer, which would share the stranded draft's Unsent
-    // place. The click still moves the anchor, as a plain click does, so a later Shift-click ranges
-    // from this line.
-    if (this.#touchesStranded(chosen)) {
-      this.#anchor = { row, target };
-      return;
-    }
-    if (nextAnchor !== undefined) this.#anchor = nextAnchor;
-    this.#showComposer(at, chosen);
+    this.lineComposer.openLine(row, readOnly, picked, shift);
   }
 
-  /** Opens the composer for a drag from the line number row `from` to row `to` (#407). The range stops at
-   * the last eligible line in the starting hunk and file, and side by side on one side. */
+  /** Opens the composer for a drag from the line number row `from` to row `to` (#407). */
   dragLines(
     from: number,
     fromPicked: Column | undefined,
@@ -1369,336 +1001,162 @@ export class PrFilesState {
     toPicked: Column | undefined,
     readOnly = false,
   ) {
-    const start = this.lineTarget(from, fromPicked);
-    if (start === undefined) return;
-    // While stranded text waits, a drag's press on a line number places it on that single line (#420),
-    // as a click does, placing the same stranded text a click would (#1331). A drag to other lines
-    // still opens a range composer.
-    if (from !== to) {
-      const entry = this.#toPlace(start, readOnly);
-      if (entry !== undefined) {
-        void this.placeStranded(entry, start, from);
-        return;
-      }
-    }
-    const dragged = this.#dragged(from, start, to, toPicked);
-    if (readOnly && !hasText(this.unsentFor(dragged.target))) return;
-    // A drag on a stranded line, or whose range starts or ends on one, opens no inline composer
-    // (#1333), as a click on that line does not. The drag still moves the anchor to its start, as a
-    // drag that opened a composer does.
-    if (this.#touchesStranded(dragged.target)) {
-      this.#anchor = { row: from, target: start };
-      return;
-    }
-    this.#anchor = { row: from, target: start };
-    this.#showComposer(dragged.row, dragged.target);
+    this.lineComposer.dragLines(from, fromPicked, to, toPicked, readOnly);
   }
 
   /** Closes the composer under the diff's rows, keeping its Unsent text. */
   closeComposer() {
-    this.#measured.delete(this.#key(COMPOSER_ID));
-    this.composer = undefined;
+    this.lineComposer.closeComposer();
   }
 
   /** The saved state of new review thread `target`, as the view last read or a composer last saved it. */
   unsentFor(target: NewThreadTarget): SavedUnsent | undefined {
-    return this.#savedAt(newThreadKey(target));
+    return this.lineComposer.unsentFor(target);
   }
 
-  /** The saved state of the new review thread whose key is `key`, as the view last read or a composer last
-   * saved it. A newer read wins over what a composer saved before it. */
-  #savedAt(key: string): SavedUnsent | undefined {
-    const local = this.#lineSaved.get(key);
-    const view = this.view;
-    const remote =
-      view?.state === "ready"
-        ? view.unsent.find((entry) => newThreadKey(entry.target) === key)?.saved
-        : undefined;
-    if (local === undefined) return remote;
-    if (remote === undefined || local.revision >= remote.revision) return local;
-    return remote;
-  }
-
-  /** Keeps the saved state a composer handed over before a read brings it back in the view. A note
-   * that is itself no longer stranded text ends that place's wait, so its stored refusal goes with
-   * it (#1334). No answer reaches this site, so it judges the note it wrote; `ask` judges the landed
-   * answer. */
+  /** Keeps the saved state a composer handed over before a read brings it back in the view. */
   noteLineUnsent(target: NewThreadTarget, saved: SavedUnsent) {
-    const key = newThreadKey(target);
-    this.#lineSaved.set(key, saved);
-    if (!needsPlacement(saved)) this.#placementProblem.delete(key);
-    // A note can strand the open composer's own target (#1333): settle it here, where the saved
-    // state changes, so no hidden composer later resurrects beside the stranded one.
-    this.#settleComposer();
-  }
-
-  /** Closes the inline composer when its target is stranded (#1333). The stranded composer above
-   * the file is the one place for that text; a composer left set would disagree with the tab and
-   * could reappear when the stranded entry leaves. */
-  #settleComposer() {
-    if (this.composer !== undefined && this.#strandedAt(this.composer.target)) this.closeComposer();
+    this.lineComposer.noteLineUnsent(target, saved);
   }
 
   /** Stranded drafts on files the current diff no longer has, which the tab shows above the diff (#420). */
   get orphanStranded(): { target: NewThreadTarget; saved: SavedUnsent }[] {
-    return this.stranded.filter((entry) => entry.file === undefined);
+    return this.lineComposer.orphanStranded;
   }
 
   /** Whether the thread offers Reply: a writable Repository or saved Unsent text for its reply. */
   canOpenReply(thread: string, readOnly: boolean): boolean {
-    return !readOnly || hasText(this.unsentReply(thread));
+    return this.replyComposer.canOpenReply(thread, readOnly);
   }
 
   /** Opens the reply composer under review thread `thread`, unless it is already open there. */
   openReply(thread: string, readOnly = false) {
-    if (!this.canOpenReply(thread, readOnly)) return;
-    if (this.replyThread !== thread) {
-      this.closeComposer();
-      this.editDraft = undefined;
-      this.#forgetEditReveal();
-      this.editSubmitted = undefined;
-      this.replyThread = thread;
+    if (!this.replyComposer.canOpenReply(thread, readOnly)) return;
+    if (this.replyComposer.replyThread !== thread) {
+      this.lineComposer.closeComposer();
+      this.draftEditComposer.closeEdit();
+      this.submittedEditComposer.forgetEditReveal();
+      this.submittedEditComposer.closeSubmittedEdit();
+      this.replyComposer.replyThread = thread;
     }
   }
 
   /** Closes the reply composer under the diff's threads, keeping its Unsent text. */
   closeReply() {
-    this.replyThread = undefined;
+    this.replyComposer.closeReply();
   }
 
-  /** The saved state of the reply in review thread `thread`, as the view last read or a composer last saved
-   * it. */
+  /** The saved state of the reply in review thread `thread`. */
   unsentReply(thread: string): SavedUnsent | undefined {
-    return this.#replySavedAt(thread);
-  }
-
-  /** The saved state of the reply in review thread `thread`, with a newer read winning over what a composer
-   * saved before it. */
-  #replySavedAt(thread: string): SavedUnsent | undefined {
-    const local = this.#replySaved.get(thread);
-    const view = this.view;
-    const remote =
-      view?.state === "ready"
-        ? view.unsent_replies.find((entry) => entry.thread === thread)?.saved
-        : undefined;
-    if (local === undefined) return remote;
-    if (remote === undefined || local.revision >= remote.revision) return local;
-    return remote;
+    return this.replyComposer.unsentReply(thread);
   }
 
   /** Keeps the saved state a reply composer handed over before a read brings it back in the view. */
   noteReplyUnsent(thread: string, saved: SavedUnsent) {
-    this.#replySaved.set(thread, saved);
+    this.replyComposer.noteReplyUnsent(thread, saved);
   }
 
   /** Whether draft `draft` offers Edit: a writable Repository or saved Unsent text for its edit (#417). */
   canOpenEdit(draft: string, readOnly: boolean): boolean {
-    return !readOnly || hasText(this.unsentEdit(draft));
+    return this.draftEditComposer.canOpenEdit(draft, readOnly);
   }
 
-  /** Opens the edit composer at draft `draft`'s place, with the text `original` captured as the edit began
-   * (#417). `where` is the thread and comment index the draft showed at, which keeps the composer in place
-   * when a refresh drops the draft from Pending. */
+  /** Opens the edit composer at draft `draft`'s place (#417). */
   openEdit(draft: string, original: string, readOnly = false, where?: { thread: string; at: number }) {
-    if (!this.canOpenEdit(draft, readOnly)) return;
-    if (this.editDraft?.draft === draft) return;
-    this.closeComposer();
-    this.replyThread = undefined;
-    this.#forgetEditReveal();
-    this.editSubmitted = undefined;
-    this.editDraft = { draft, original, ...(where === undefined ? {} : { where }) };
+    if (!this.draftEditComposer.canOpenEdit(draft, readOnly)) return;
+    if (this.draftEditComposer.editDraft?.draft === draft) return;
+    this.lineComposer.closeComposer();
+    this.replyComposer.closeReply();
+    this.submittedEditComposer.forgetEditReveal();
+    this.submittedEditComposer.closeSubmittedEdit();
+    this.draftEditComposer.openEdit(draft, original, readOnly, where);
   }
 
   /** Closes the edit composer, keeping its Unsent text. */
   closeEdit() {
-    this.editDraft = undefined;
+    this.draftEditComposer.closeEdit();
   }
 
   /** The open draft edit when no shown thread holds its place, so the tab renders it itself (#417). */
   get orphanEdit(): { draft: string; original: string } | undefined {
-    const edit = this.editDraft;
-    if (edit === undefined) return undefined;
-    const shown = this.threads.some(
-      (thread, at) =>
-        !this.folded(at) &&
-        (thread.id === edit.where?.thread ||
-          thread.comments.some(
-            (comment) => comment.submission === "pending" && comment.draft === edit.draft,
-          )),
-    );
-    return shown ? undefined : edit;
+    return this.draftEditComposer.orphanEdit;
   }
 
-  /** Saving draft `draft`'s edit from `original` is unsafe once GitHub's draft is gone, is no longer
-   * Pending, or holds another body; undefined while it is still Pending with that text (#417). */
+  /** Saving draft `draft`'s edit from `original` is unsafe once GitHub's draft is gone (#417). */
   editProblem(draft: string, original: string): string | undefined {
-    const view = this.view;
-    if (view?.state !== "ready" || view.threads.kind === "held_back") return undefined;
-    const comment = this.threads.flatMap((thread) => thread.comments).find((one) => one.draft === draft);
-    if (comment === undefined || comment.submission !== "pending") {
-      return "This draft is no longer in your Pending review. Your edit is kept; reopen the PR to see your drafts.";
-    }
-    if (normalizedDraft(comment.body) !== normalizedDraft(original)) {
-      return "This draft has changed on GitHub since you opened it. Your edit is kept; reopen the PR to see the change.";
-    }
-    return undefined;
+    return this.draftEditComposer.editProblem(draft, original);
   }
 
-  /** The saved state of the edit of draft `draft`, as the view last read or a composer last saved it. */
+  /** The saved state of the edit of draft `draft`. */
   unsentEdit(draft: string): SavedUnsent | undefined {
-    return this.#editSavedAt(draft);
-  }
-
-  /** The saved state of the edit of draft `draft`, with a newer read winning over what a composer saved
-   * before it. */
-  #editSavedAt(draft: string): SavedUnsent | undefined {
-    const local = this.#editSaved.get(draft);
-    const view = this.view;
-    const remote =
-      view?.state === "ready" ? view.unsent_edits.find((entry) => entry.draft === draft)?.saved : undefined;
-    if (local === undefined) return remote;
-    if (remote === undefined || local.revision >= remote.revision) return local;
-    return remote;
+    return this.draftEditComposer.unsentEdit(draft);
   }
 
   /** Keeps the saved state an edit composer handed over before a read brings it back in the view. */
   noteEditUnsent(draft: string, saved: SavedUnsent) {
-    this.#editSaved.set(draft, saved);
+    this.draftEditComposer.noteEditUnsent(draft, saved);
   }
 
   /** Whether submitted `comment` offers Edit: a writable Repository or saved Unsent text for its edit
    * (#1327). */
   canOpenSubmittedEdit(comment: string, readOnly: boolean): boolean {
-    return !readOnly || hasText(this.unsentSubmitted(comment));
+    return this.submittedEditComposer.canOpenSubmittedEdit(comment, readOnly);
   }
 
   /** Whether `comment` is the viewer's own submitted comment, which carries Edit (#1327). */
   isOwnSubmitted(comment: { author: string | null; submission: string }): boolean {
-    return (
-      comment.submission === "submitted" &&
-      this.viewer !== null &&
-      comment.author !== null &&
-      comment.author.toLowerCase() === this.viewer.toLowerCase()
-    );
+    return this.submittedEditComposer.isOwnSubmitted(comment);
   }
 
-  /** Opens the edit composer at submitted comment `comment`'s place, with the text `original` captured
-   * as the edit began (#1327). `where` is the thread and comment index the comment showed at, which
-   * keeps the composer in place when a refresh drops the comment from the thread. */
+  /** Opens the edit composer at submitted comment `comment`'s place (#1327). */
   openSubmittedEdit(
     comment: string,
     original: string,
     readOnly = false,
     where?: { thread: string; at?: number },
   ) {
-    if (!this.canOpenSubmittedEdit(comment, readOnly)) return;
-    if (this.editSubmitted?.comment === comment) return;
-    this.#forgetEditReveal();
-    this.closeComposer();
-    this.replyThread = undefined;
-    this.editDraft = undefined;
-    this.editSubmitted = { comment, original, ...(where === undefined ? {} : { where }) };
-    // The composer renders inside its thread, so the thread must be on show. Reveal it only when
-    // it is not already there — a folded thread, a collapsed file or another page — as a move from
-    // the Conversation does; an edit opened where it shows leaves the reading place alone (#1348).
-    // Before the diff comes, the reveal waits and moves once it does, unless the edit closes first.
-    const holding = this.#holdingThread();
-    if (holding !== undefined && !this.#editThreadShown(holding)) this.reveal(holding);
+    if (!this.submittedEditComposer.canOpenSubmittedEdit(comment, readOnly)) return;
+    if (this.submittedEditComposer.editSubmitted?.comment === comment) return;
+    this.submittedEditComposer.forgetEditReveal();
+    this.lineComposer.closeComposer();
+    this.replyComposer.closeReply();
+    this.draftEditComposer.closeEdit();
+    this.submittedEditComposer.openSubmittedEdit(comment, original, readOnly, where);
   }
 
   /** Closes the submitted edit composer, keeping its Unsent text. */
   closeSubmittedEdit() {
-    this.#forgetEditReveal();
-    this.editSubmitted = undefined;
+    this.submittedEditComposer.closeSubmittedEdit();
   }
 
-  /** The thread holding the open submitted edit, when one is known: the thread it opened in, or
-   * the one holding its comment among the loaded threads. */
-  #holdingThread(): string | undefined {
-    return (
-      this.editSubmitted?.where?.thread ?? this.threads.find((thread) => this.submittedEditThread(thread))?.id
-    );
-  }
-
-  /** Drops a reveal still waiting for the diff when it was for the edit now closing or giving way
-   * to another composer, so the tab does not jump after the edit is gone (#1348). */
-  #forgetEditReveal() {
-    const holding = this.#holdingThread();
-    if (holding !== undefined && this.#revealing === holding) this.#revealing = undefined;
-  }
-
-  /** Whether thread `id` is on show to render in: its file open and, one file at a time, its page
-   * the one shown. The file test reads past the edit's collapse guard (#1348): a file the guard
-   * merely holds open is not durably open, so opening the edit still reveals it to record the
-   * open. Before the diff comes, or for a thread the tab doesn't show, it is not on show. */
-  #editThreadShown(id: string): boolean {
-    const view = this.view;
-    if (view?.state !== "ready" || view.threads.kind === "held_back") return false;
-    const thread = this.threads.find((shown) => shown.id === id);
-    if (thread === undefined) return false;
-    const page = pageOf(thread, view.files);
-    if (page.kind === "file" && this.#collapsedRaw(page.file)) return false;
-    const shown = this.shown;
-    return shown === undefined || samePage(shown, page);
-  }
-
-  /** Whether `comment`, at `at` in the thread being drawn, shows the open submitted edit (#1327),
-   * as `submittedEditAt` decides it, so the fold rule and the rendering in ReviewThread agree
-   * about the same edit. */
+  /** Whether `comment`, at `at` in the thread being drawn, shows the open submitted edit (#1327). */
   editingSubmitted(comment: DiffThread["comments"][number], thread: string, at: number): boolean {
-    return submittedEditAt(this.editSubmitted, comment, thread, at);
+    return this.submittedEditComposer.editingSubmitted(comment, thread, at);
   }
 
-  /** Whether `thread` holds the open submitted edit, as `submittedEditHolds` decides it (#1327). */
+  /** Whether `thread` holds the open submitted edit (#1327). */
   submittedEditThread(thread: DiffThread): boolean {
-    return submittedEditHolds(this.editSubmitted, thread);
+    return this.submittedEditComposer.submittedEditThread(thread);
   }
 
-  /** The open submitted edit when no shown thread holds its place, so the tab renders it itself
-   * (#1327): the holding thread folded away is impossible while the edit holds it open, but its
-   * file collapsed under it is refused and its page may not be the one on show (#1348). */
+  /** The open submitted edit when no shown thread holds its place (#1327). */
   get orphanSubmittedEdit(): { comment: string; original: string } | undefined {
-    const edit = this.editSubmitted;
-    if (edit === undefined) return undefined;
-    const shown = this.threads.some(
-      (thread, at) =>
-        !this.folded(at) && this.submittedEditThread(thread) && this.#editThreadShown(thread.id),
-    );
-    return shown ? undefined : edit;
+    return this.submittedEditComposer.orphanSubmittedEdit;
   }
 
-  /** Saving submitted `comment`'s edit from `original` is unsafe once GitHub's comment is gone, is no
-   * longer submitted, or holds another body; undefined while it is still submitted with that text
-   * (#1327). Before the Files view loads, the PR view's Conversation content says the same, so an edit
-   * opened there checks against it too. */
+  /** Saving submitted `comment`'s edit from `original` is unsafe once GitHub's comment is gone (#1327). */
   submittedEditProblem(comment: string, original: string): string | undefined {
-    const fromPr = this.onPrView.submittedEditProblem(comment, original);
-    if (fromPr !== undefined) return fromPr;
-    const view = this.view;
-    if (view?.state !== "ready" || view.threads.kind === "held_back") return undefined;
-    const held = this.threads
-      .flatMap((thread) => thread.comments)
-      .find((one) => one.submission === "submitted" && one.posted === comment);
-    if (held === undefined) {
-      return "This comment is no longer in the PR. Your edit is kept; reopen the PR to see it.";
-    }
-    if (normalizedDraft(held.body) !== normalizedDraft(original)) {
-      return "This comment has changed on GitHub since you opened it. Your edit is kept; reopen the PR to see the change.";
-    }
-    return undefined;
+    return this.submittedEditComposer.submittedEditProblem(comment, original);
   }
 
-  /** The saved state of the edit of submitted comment `comment`, as the PR view that owns this
-   * Files state holds it (#1327, #1347). The one reader: the Files helpers, the composer seed and
-   * the Conversation badge all answer from the owner, whose state each Files read feeds. */
+  /** The saved state of the edit of submitted comment `comment`, as the PR view owns it (#1347). */
   unsentSubmitted(comment: string): SavedUnsent | undefined {
-    return this.onPrView.submittedEditUnsent(comment);
+    return this.submittedEditComposer.unsentSubmitted(comment);
   }
 
-  /** Hands the saved state a submitted-edit composer handed over to the PR view that owns it
-   * (#1327, #1347). The owner guards it against the merged state it answers with. */
+  /** Hands the saved state a submitted-edit composer handed over to the PR view that owns it (#1347). */
   noteSubmittedUnsent(comment: string, saved: SavedUnsent) {
-    this.onPrView.noteSubmittedEditUnsent(comment, saved);
+    this.submittedEditComposer.noteSubmittedUnsent(comment, saved);
   }
 
   /** The PR's newer head the mirror is fetching, and how many threads wait for its diff, while the tab
@@ -1779,8 +1237,7 @@ export class PrFilesState {
     this.#turnTo(page);
     this.#current = id;
     this.#threadFrom = undefined;
-    this.#pendingPick = undefined;
-    this.#pendingMove = undefined;
+    this.diffPick.clearPending();
     this.jump = { id };
   }
 
@@ -1908,8 +1365,8 @@ export class PrFilesState {
    * opening the file if it is collapsed. The file view over the tab closes, as Back does, and its peek with
    * it, so the tab shows the file. */
   goToFile(file: number) {
-    if (this.#fileView !== undefined) this.closeFileView();
-    this.#dropPeek();
+    if (this.definitionPeek.fileView !== undefined) this.closeFileView();
+    this.definitionPeek.dropPeek();
     if (this.collapsed(file)) this.toggle(file);
     this.showFile(file);
   }
@@ -1921,13 +1378,13 @@ export class PrFilesState {
    * said over the diff for a moment. With no diff on show, as while a newer head is fetched, the tab says
    * why itself. */
   openPath(path: string) {
-    if (this.#fileView !== undefined) this.closeFileView();
-    this.#dropPeek();
+    if (this.definitionPeek.fileView !== undefined) this.closeFileView();
+    this.definitionPeek.dropPeek();
     const view = this.view;
     if (view?.state !== "ready") return;
     const file = view.files.findIndex((shown) => shown.path === path);
     if (file === -1) {
-      this.#say(`The diff on show doesn't change ${path}.`, NOTICE_MS);
+      this.say(`The diff on show doesn't change ${path}.`, NOTICE_MS);
       return;
     }
     this.goToFile(file);
@@ -1949,8 +1406,7 @@ export class PrFilesState {
     const first = this.threads.findIndex((thread) => rank(pageOf(thread, view.files)) >= rank(page));
     this.#current = undefined;
     this.#threadFrom = (first === -1 ? this.threads.length : first) - 0.5;
-    this.#pendingPick = undefined;
-    this.#pendingMove = undefined;
+    this.diffPick.clearPending();
     this.jump = { page };
   }
 
@@ -2043,8 +1499,7 @@ export class PrFilesState {
 
   /** Scrolls to the diff's row `row`, and opens the file among `files` it is in if that is collapsed. */
   #moveTo(files: DiffFile[], row: number) {
-    this.#pendingPick = undefined;
-    this.#pendingMove = undefined;
+    this.diffPick.clearPending();
     this.#openFile(fileOf(files, row));
     this.jump = { row };
   }
@@ -2052,8 +1507,7 @@ export class PrFilesState {
   /** Scrolls to line `line` at the head of file `file`, which a gap or the file's end shows, and opens the
    * file if it is collapsed. */
   #moveToLine(file: number, line: number) {
-    this.#pendingPick = undefined;
-    this.#pendingMove = undefined;
+    this.diffPick.clearPending();
     this.#openFile(file);
     this.jump = { file, line };
   }
@@ -2129,7 +1583,7 @@ export class PrFilesState {
    * comes, or when the thread is on no file of the diff. */
   #editFile = $derived.by((): number | undefined => {
     const view = this.view;
-    if (view?.state !== "ready" || this.editSubmitted === undefined) return undefined;
+    if (view?.state !== "ready" || this.submittedEditComposer.editSubmitted === undefined) return undefined;
     const thread = this.threads.find((one) => this.submittedEditThread(one));
     if (thread === undefined) return undefined;
     const page = pageOf(thread, view.files);
@@ -2208,10 +1662,8 @@ export class PrFilesState {
     if (this.#holdsEditFile(file)) return;
     const header = this.layout.headerOf({ kind: "file", file });
     const top = this.#top;
-    this.#pendingMove = undefined;
-    if (this.#pendingPick !== undefined && fileOf(view.files, this.#pendingPick.at.row) === file) {
-      this.#pendingPick = undefined;
-    }
+    this.diffPick.clearPendingMove();
+    this.diffPick.clearPendingPickInFile(file, view.files);
     if (header !== undefined && top !== undefined && header < top) {
       this.jump = { page: { kind: "file", file } };
     }
@@ -2258,12 +1710,10 @@ export class PrFilesState {
     if (view?.state !== "ready" || view.files[file] === undefined) return;
     if (this.#holdsEditFile(file)) return;
     const opening = this.collapsed(file);
-    this.#pendingMove = undefined;
+    this.diffPick.clearPendingMove();
     this.#chosen.set(file, !opening);
     if (opening) this.#opened(view, [file]);
-    else if (this.#pendingPick !== undefined && fileOf(view.files, this.#pendingPick.at.row) === file) {
-      this.#pendingPick = undefined;
-    }
+    else this.diffPick.clearPendingPickInFile(file, view.files);
   }
 
   /** How the file at `file` among the diff's files changed since the user's Review, by its path or its path
@@ -2355,1189 +1805,204 @@ export class PrFilesState {
 
   /** The word the user picked. A newer diff drops it, as its rows are other lines. */
   get picked(): Pick | undefined {
-    return this.#pick;
+    return this.diffPick.picked;
   }
 
   /** The keyboard caret in the diff, even on punctuation, whitespace or an empty line (#1240). */
   get caret(): Caret | undefined {
-    return this.#caret;
+    return this.diffPick.caret;
   }
 
-  /** Registers how to read the mounted diff scroller's live `scrollTop`, returning a cleanup that keeps the
-   * last value on unmount (#1236). */
+  /** Registers how to read the mounted diff scroller's live `scrollTop` (#1236). */
   attachDiffScroll(read: () => number): () => void {
-    this.#readDiffScroll = read;
-    return () => {
-      if (this.#readDiffScroll === read) {
-        this.#diffScrollTop = read();
-        this.#readDiffScroll = undefined;
-      }
-    };
+    return this.definitionPeek.attachDiffScroll(read);
   }
 
   /** Records the diff scroller's latest `scrollTop` (#1236). */
   noteDiffScroll(top: number) {
-    this.#diffScrollTop = top;
+    this.definitionPeek.noteDiffScroll(top);
   }
 
   /** The diff scroller's live `scrollTop` while mounted, or the last known value otherwise (#1236). */
   get diffScrollTop(): number {
-    return this.#readDiffScroll ? this.#readDiffScroll() : this.#diffScrollTop;
-  }
-
-  /** Picks the word at offset `offset` of the line `at` shows in `column`, selected for a double-click, and
-   * returns the pick. With no word there, or no line the core has sent, it drops the pick. A single-click
-   * pick places the caret for the next keypress (#1240). */
-  pickWord(at: PickedLine, column: Column, offset: number, selected: boolean): Pick | undefined {
-    this.#pendingPick = undefined;
-    this.#pendingMove = undefined;
-    const before = this.#pick;
-    const view = this.view;
-    const line = view?.state === "ready" ? this.#pickable(view, at) : undefined;
-    const word = line && wordAt(line.text, offset);
-    this.#pick =
-      line === undefined || word === undefined
-        ? undefined
-        : {
-            at,
-            column,
-            file: line.file,
-            side: line.side,
-            line: line.line,
-            word: line.text.slice(word.start, word.end),
-            start: word.start,
-            end: word.end,
-            caret: selected ? null : offset,
-          };
-    this.#caret =
-      line === undefined || word === undefined || selected
-        ? undefined
-        : { at, column, offset, preferred: columnOfOffset(line.text, offset) };
-    if (!(selected && samePickedWord(before, this.#pick))) this.#refreshHighlights();
-    return this.#pick;
-  }
-
-  dropPick() {
-    this.#pendingPick = undefined;
-    this.#pendingMove = undefined;
-    this.#pick = undefined;
-    this.#caret = undefined;
-    this.#highlights.clear();
-  }
-
-  /** Clears any destination word pick waiting on an unread chunk, as when leaving the Files tab (#1238). */
-  cancelPendingPick() {
-    this.#pendingPick = undefined;
-    this.#pendingMove = undefined;
-    this.#fileView?.code.cancelPendingPick();
-  }
-
-  /** Moves the keyboard caret through displayed code lines, or places it at the start of the first visible
-   * code line when there is no caret or visible pick (#1240). Returns `"scroll"` when neither exists and no
-   * code line is visible in `visible`, so vertical arrows fall back to scrolling the viewport. */
-  moveCaret(
-    direction: "left" | "right" | "up" | "down",
-    visible: { first: number; last: number },
-  ): "moved" | "scroll" | "none" {
-    const view = this.view;
-    if (view?.state !== "ready") return "none";
-    const origin = this.#caretOrigin(view, visible);
-    if (origin === undefined) return this.#placeInitialCaret(view, direction, visible);
-    if (direction === "left" || direction === "right") {
-      return this.#moveHorizontal(view, origin, direction === "right" ? 1 : -1);
-    }
-    return this.#moveVertical(
-      view,
-      origin.place,
-      origin.column,
-      origin.preferred,
-      direction === "down" ? 1 : -1,
-    );
-  }
-
-  /** The starting caret position for a keyboard move: the existing caret (even off screen), else the current
-   * pick if it is visible (#1240). */
-  #caretOrigin(
-    view: Ready,
-    visible: { first: number; last: number },
-  ): { at: PickedLine; place: number; column: Column; offset: number; preferred: number } | undefined {
-    const caret = this.#caret;
-    if (caret !== undefined) {
-      const place = this.layout.placeOf(caret.at);
-      if (place !== undefined) {
-        return {
-          at: caret.at,
-          place,
-          column: this.#resolvedColumn(caret.at, caret.column),
-          offset: caret.offset,
-          preferred: caret.preferred,
-        };
-      }
-    }
-    const pick = this.#pick;
-    if (pick !== undefined) {
-      const place = this.layout.placeOf(pick.at);
-      if (place !== undefined && place >= visible.first && place <= visible.last) {
-        const line = this.#pickable(view, pick.at);
-        return {
-          at: pick.at,
-          place,
-          column: this.#resolvedColumn(pick.at, pick.column),
-          offset: pick.start,
-          preferred: line === undefined ? pick.start : columnOfOffset(line.text, pick.start),
-        };
-      }
-    }
-    return undefined;
-  }
-
-  /** Places the caret at column 0 of the first visible code line, or asks vertical arrows to scroll when no
-   * code line is visible (#1240). */
-  #placeInitialCaret(
-    view: Ready,
-    direction: "left" | "right" | "up" | "down",
-    visible: { first: number; last: number },
-  ): "moved" | "scroll" | "none" {
-    const first = Math.max(0, visible.first);
-    const last = Math.min(this.layout.count - 1, visible.last);
-    for (let place = first; place <= last; place++) {
-      const check = this.#codeAt(view, place, "initial");
-      if (check.kind === "code") {
-        this.#setCaret(check.target, 0, 0);
-        this.jump = { reveal: place };
-        return "moved";
-      }
-    }
-    return direction === "up" || direction === "down" ? "scroll" : "none";
-  }
-
-  /** Moves the caret one character left or right within its line, stopping at the line's ends (#1240). */
-  #moveHorizontal(
-    view: Ready,
-    origin: { at: PickedLine; place: number; column: Column; offset: number },
-    step: 1 | -1,
-  ): "moved" {
-    const line = this.#pickable(view, origin.at);
-    if (line === undefined) {
-      const row = (origin.at as { kind: "row"; row: number }).row;
-      this.#pendingMove = { kind: "horizontal", step, chunk: Math.floor(row / CHUNK), origin };
-      this.need(origin.place, origin.place);
-      this.jump = { reveal: origin.place };
-      return "moved";
-    }
-    const next = stepOffset(line.text, origin.offset, step);
-    const preferred = columnOfOffset(line.text, next);
-    this.#setCaret({ at: origin.at, column: origin.column, ...line }, next, preferred);
-    this.jump = { reveal: origin.place };
-    return "moved";
-  }
-
-  /** Moves the caret to the next displayed code line up or down, keeping `preferred` across short lines and
-   * staying on `column` in split mode (#1240). */
-  #moveVertical(view: Ready, fromPlace: number, column: Column, preferred: number, step: 1 | -1): "moved" {
-    const count = this.layout.count;
-    for (let place = fromPlace + step; place >= 0 && place < count; place += step) {
-      const check = this.#codeAt(view, place, column);
-      if (check.kind === "skip") continue;
-      if (check.kind === "unloaded") {
-        this.#pendingMove = {
-          kind: "vertical",
-          from: place - step,
-          step,
-          column,
-          preferred,
-          chunk: Math.floor(check.row / CHUNK),
-        };
-        this.need(place, place);
-        this.jump = { reveal: place };
-        return "moved";
-      }
-      const offset = offsetAtColumn(check.target.text, preferred);
-      this.#setCaret(check.target, offset, preferred);
-      this.jump = { reveal: place };
-      return "moved";
-    }
-    this.#pendingMove = undefined;
-    this.jump = { reveal: fromPlace };
-    return "moved";
-  }
-
-  /** Completes a pending caret move once its chunk arrives (#1240). */
-  #resumePendingMove(view: Ready, chunk: number) {
-    const move = this.#pendingMove;
-    if (move === undefined || move.chunk !== chunk) return;
-    this.#pendingMove = undefined;
-    if (move.kind === "horizontal") this.#moveHorizontal(view, move.origin, move.step);
-    else this.#moveVertical(view, move.from, move.column, move.preferred, move.step);
-  }
-
-  /** Resolves `stored` for the active diff view: null unified, left for a removed row side by side, and
-   * right for a two-sided line when no side was stored (#1240). */
-  #resolvedColumn(at: PickedLine, stored: Column): Column {
-    if (this.shownAs === "unified") return null;
-    if (stored !== null) return stored;
-    return at.kind === "row" && this.row(at.row)?.kind === "removed" ? "left" : "right";
-  }
-
-  /** Inspects layout `place` for the keyboard caret on `column`, or `"initial"` for initial placement
-   * (preferring the right side on two-sided rows) (#1240). */
-  #codeAt(view: Ready, place: number, column: Column | "initial"): PlaceCheck {
-    const shown = this.layout.at(place);
-    if (shown.kind === "line") {
-      const col: Column = this.shownAs === "side-by-side" ? (column === "initial" ? "right" : column) : null;
-      return {
-        kind: "code",
-        target: {
-          at: { kind: "line", file: shown.file, line: shown.new },
-          column: col,
-          text: this.line(shown.file, shown.new).text,
-          file: shown.file,
-          side: "head",
-          line: shown.new,
-        },
-      };
-    }
-    if (shown.kind === "pair") {
-      if (column === "initial") {
-        if (shown.added !== null) {
-          const right = this.#rowTarget(view, shown.added, "right");
-          if (right.kind !== "skip") return right;
-        }
-        return shown.removed === null ? { kind: "skip" } : this.#rowTarget(view, shown.removed, "left");
-      }
-      const row = column === "left" ? shown.removed : shown.added;
-      return row === null ? { kind: "skip" } : this.#rowTarget(view, row, column);
-    }
-    if (shown.kind === "row") {
-      if (this.layout.fileAt(shown.row) !== undefined || this.layout.gapAt(shown.row) !== undefined) {
-        return { kind: "skip" };
-      }
-      const col: Column = this.shownAs === "side-by-side" ? (column === "initial" ? "right" : column) : null;
-      return this.#rowTarget(view, shown.row, col);
-    }
-    return { kind: "skip" };
-  }
-
-  /** Inspects diff row `row` as a caret target on `column` (#1240). */
-  #rowTarget(view: Ready, row: number, column: Column): PlaceCheck {
-    const data = this.row(row);
-    if (data === undefined) return { kind: "unloaded", row };
-    if (data.kind === "removed") {
-      return {
-        kind: "code",
-        target: {
-          at: { kind: "row", row },
-          column,
-          text: data.text,
-          file: fileOf(view.files, row),
-          side: "base",
-          line: data.old,
-        },
-      };
-    }
-    if (data.kind === "added" || data.kind === "context") {
-      return {
-        kind: "code",
-        target: {
-          at: { kind: "row", row },
-          column,
-          text: data.text,
-          file: fileOf(view.files, row),
-          side: "head",
-          line: data.new,
-        },
-      };
-    }
-    return { kind: "skip" };
-  }
-
-  /** Places the caret on `target` at UTF-16 `offset` with `preferred` character column, syncing the word
-   * pick when on an identifier and clearing it on punctuation, whitespace or an empty line (#1240). */
-  #setCaret(target: CodeTarget, offset: number, preferred: number) {
-    this.#pendingPick = undefined;
-    this.#pendingMove = undefined;
-    this.#caret = { at: target.at, column: target.column, offset, preferred };
-    const before = this.#pick;
-    const word = wordAt(target.text, offset);
-    this.#pick =
-      word === undefined
-        ? undefined
-        : {
-            at: target.at,
-            column: target.column,
-            file: target.file,
-            side: target.side,
-            line: target.line,
-            word: target.text.slice(word.start, word.end),
-            start: word.start,
-            end: word.end,
-            caret: offset,
-          };
-    if (!samePickedWord(before, this.#pick)) this.#refreshHighlights();
-  }
-
-  /** Switches the active file view, clearing highlights and any pending pick on what is left
-   * (#839, #1238). */
-  #setFileView(next: FileView | undefined) {
-    if (this.#fileView !== next) {
-      this.#fileView?.code.clearHighlights();
-      this.#fileView?.code.cancelPendingPick();
-    }
-    if (next !== undefined) this.#pendingPick = undefined;
-    this.#fileView = next;
-  }
-
-  /** Requests symbol occurrence highlights for the diff's current pick (#839). */
-  #refreshHighlights() {
-    const pick = this.#pick;
-    const view = this.view;
-    const file = pick !== undefined && view?.state === "ready" ? view.files[pick.file] : undefined;
-    if (pick === undefined || view?.state !== "ready" || file === undefined) {
-      this.#highlights.clear();
-      return;
-    }
-    const key = diffKey(view);
-    void this.#highlights.ask(
-      {
-        repository: this.#repository,
-        base: view.base,
-        head: view.head,
-        path: pathOf(file, pick.side),
-        side: pick.side,
-        line: pick.line,
-        column: pick.start,
-      },
-      { file: pick.file, side: pick.side },
-      () => !this.#stopped && this.#diff(this.view) === key && samePickedWord(this.#pick, pick),
-    );
-  }
-
-  /** Other occurrences of the picked symbol on the diff line `at` in `column`, with `old` as the base line
-   * number of an expanded gap line (#839). */
-  occurrencesIn(at: PickedLine, column: Column, old?: number): readonly Occurrence[] {
-    const current = this.#highlights.current;
-    const view = this.view;
-    if (current === undefined || view?.state !== "ready") return [];
-    const { file, side } = current.meta;
-    const line = this.#occurrenceLine(view, at, column, side, file, old);
-    return line === undefined ? [] : (current.byLine.get(line) ?? []);
-  }
-
-  /** The 1-based line number in `side` that diff line `at` in `column` maps to, if it belongs to `file`. */
-  #occurrenceLine(
-    view: Ready,
-    at: PickedLine,
-    column: Column,
-    side: Side,
-    file: number,
-    old: number | undefined,
-  ): number | undefined {
-    if (at.kind === "line") {
-      if (at.file !== file) return undefined;
-      return side === "base"
-        ? column === "right"
-          ? undefined
-          : old
-        : column === "left"
-          ? undefined
-          : at.line;
-    }
-    if (fileOf(view.files, at.row) !== file) return undefined;
-    const row = this.row(at.row);
-    if (row?.kind === "removed") return side === "base" ? row.old : undefined;
-    if (row?.kind === "added") return side === "head" ? row.new : undefined;
-    if (row?.kind === "context") {
-      return side === "base"
-        ? column === "right"
-          ? undefined
-          : row.old
-        : column === "left"
-          ? undefined
-          : row.new;
-    }
-    return undefined;
-  }
-
-  /** The commits the diff on show runs between, for `HitCode` highlight checks (#839). */
-  #ends(): DiffEnds | undefined {
-    const view = this.view;
-    return view?.state === "ready" ? { base: view.base, head: view.head } : undefined;
-  }
-
-  /** Builds `HitCode` tied to the PR's current diff ends so file views and peeks can highlight symbols. */
-  #hitCode(hit: Hit, index: number): HitCode {
-    return new HitCode(this.#repository, hit, index, () => this.#ends());
-  }
-
-  /** Picks the word at `offset` on `at` for `side`, or once its row's chunk arrives if it hasn't been read
-   * yet (#1236, #1238). */
-  #pickAt(at: PickedLine, side: DiffEnd, offset: number) {
-    this.#pendingPick = undefined;
-    if (at.kind === "row") {
-      const row = this.row(at.row);
-      if (row === undefined) {
-        this.dropPick();
-        this.#pendingPick = { at, side, offset };
-        return;
-      }
-      if (!rowMatchesSide(row, side)) {
-        this.dropPick();
-        return;
-      }
-    }
-    this.pickWord(at, this.#columnFor(side), offset, false);
-  }
-
-  /** The side-by-side column for `side`, or null in the unified view. */
-  #columnFor(side: DiffEnd): Column {
-    return this.shownAs === "side-by-side" ? (side === "base" ? "left" : "right") : null;
+    return this.definitionPeek.diffScrollTop;
   }
 
   /** The Definition peek, while it shows. */
   get peek(): Peek | undefined {
-    return this.#peek;
+    return this.definitionPeek.peek;
   }
 
-  /** The peek while it shows on `view`, under one of its lines or split below its code as `layout` says, or
-   * on the diff for no view (#459). */
+  /** The peek while it shows on `view`, under one of its lines or split below its code. */
   peekOn(view: FileView, layout: PeekLayout): (Peek & { at: ViewLine }) | undefined;
   peekOn(view: undefined, layout: PeekLayout): (Peek & { at: PickedLine }) | undefined;
   peekOn(view: FileView | undefined, layout: PeekLayout): Peek | undefined {
-    const peek = this.#peek;
-    if (peek?.layout !== layout) return undefined;
-    return (peek.at.kind === "view" ? peek.at.view : undefined) === view ? peek : undefined;
+    return view === undefined
+      ? this.definitionPeek.peekOn(undefined, layout)
+      : this.definitionPeek.peekOn(view, layout);
   }
 
-  /** Opens the Definition peek under the picked word's line, and asks ty where the word is defined, with the
-   * PR's files at the line's commit: the diff's base for a removed line, and its head for the rest, even
-   * while the PR's newer head is fetched. The peek shows at once and says what the lookup waits for, and ty
-   * answers in the core while the window goes on. A newer lookup cancels this one in the core, and closing
-   * the peek cancels it too. A lookup that answers after a newer one started, or after the peek closed,
-   * changes nothing. While the file view shows, the peek opens under the line of the word picked there, and
-   * asks at the view's commit (#457). */
+  /** Opens the Definition peek under the picked word's line (#453, #457). */
   async peekDefinition() {
-    const looked = await this.#lookUp((looking) => {
-      this.#peek = looking;
-      this.peekOpened = true;
-    });
-    if (looked !== undefined) this.#peek = this.#withHeld(looked.peek, looked.lookup);
+    await this.definitionPeek.peekDefinition();
   }
 
-  /** Goes to where the picked word is defined (#444), with the lookup `Alt+F12` runs. A single hit on a
-   * line of a file the PR changes is where the diff scrolls to and marks for a moment, on the line's old
-   * side for a hit at the base, after it opens the lines around one no hunk shows (#445). One in a file the
-   * PR doesn't change opens the file view at the hit's commit (#453). Several hits open the peek with their
-   * list, where the user picks the one to go to (#446). With no hit it says so for a moment. An answer with
-   * no hit to go to, and a hit whose line the diff can't show, open the peek. It is `going` until it knows
-   * where to go, so Escape stops it while it finds the hit's row or opens the lines around it. While the
-   * file view shows, it looks up the word picked there, at the view's commit, and a hit in the same file
-   * lands on its line there (#457). */
+  /** Goes to where the picked word is defined (#444, #457). */
   async goToDefinition() {
-    const looked = await this.#lookUp((looking) => {
-      // A peek on another word would say nothing of this one.
-      this.#peek = undefined;
-      this.going = true;
-      this.#say(`Searching for the definition of ${looking.symbol}…`);
-    });
-    if (looked === undefined) return;
-    const { lookup, view } = looked;
-    // What the core said of the server's index before the answer may name other places (#680).
-    const peek = this.#withHeld(looked.peek, lookup);
-    const hits = hitsOf(peek);
-    if (hits?.length === 0) {
-      this.going = false;
-      this.#say(
-        `No definition of ${peek.symbol} at ${peek.commit.slice(0, 7)}. ${noDefinitionWords(peek.path)}`,
-        noDefinitionMs(peek.path),
-      );
-      this.#unwatch(lookup);
-      return;
-    }
-    // It goes on while it finds the hit's row or opens the lines around it, so Escape still stops it.
-    const only = hits?.length === 1 ? shownHit(peek) : undefined;
-    const goal = only && (await this.#goal(only.hit, view, only.code, peek));
-    if (lookup !== this.#lookups || this.#diff(this.view) !== this.#diff(view)) return;
-    this.#stopGoing();
-    // The places the core names once the index is built, while it found the row, replace the hit, which
-    // the peek then shows rather than go to the old one.
-    const now = this.#withHeld(peek, lookup);
-    if (goal === undefined || hitsOf(now) !== hits) {
-      this.#peek = now;
-      this.peekOpened = true;
-      this.peekFocus = (hitsOf(now)?.length ?? 0) > 1 ? "take" : undefined;
-      return;
-    }
-    this.#go(goal, view, lookup);
+    await this.definitionPeek.goToDefinition();
   }
 
-  /** What Open in the peek's header does for the hit the peek shows (#446): go, or wait while it finds the
-   * hit's row. A hit outside the Repository has nowhere to go, so the peek offers no Open. */
+  /** What Open in the peek's header does for the hit the peek shows (#446). */
   get openable(): "ready" | "going" | undefined {
-    const shown = shownHit(this.#peek);
-    if (shown === undefined || !inRepository(shown.hit)) return undefined;
-    return this.going ? "going" : "ready";
+    return this.definitionPeek.openable;
   }
 
-  /** Goes to the hit the peek shows, as Go to definition goes to a single hit, and closes the peek (#446).
-   * A landing in the diff hands the diff the focus the peek had. While the core finds the hit's row it is
-   * `going`, and another Open waits for it, as it does while the lines around a line no hunk shows come. A
-   * line the core can't find, or whose lines don't come, is said over the diff for a moment, and the peek
-   * stays. A peek that shows another hit by then, or a newer diff, leaves it be, and a hit
-   * outside the Repository goes nowhere. */
+  /** Goes to the hit the peek shows (#446). */
   async openHit() {
-    const view = this.view;
-    const shown = shownHit(this.#peek);
-    if (this.going || shown === undefined || !inRepository(shown.hit) || view?.state !== "ready") return;
-    const lookup = this.#lookups;
-    this.going = true;
-    const goal = await this.#goal(shown.hit, view, shown.code, this.#peek);
-    // Escape, a newer lookup or a newer diff stopped it.
-    if (lookup !== this.#lookups) return;
-    this.going = false;
-    if (this.#peek?.code !== shown.code || this.#diff(this.view) !== this.#diff(view)) return;
-    if (goal === undefined) {
-      const { place, line } = shown.hit;
-      this.#say(`No line of the diff shows ${place.path}:${String(line)}.`, NOTICE_MS);
-      return;
-    }
-    this.#go(goal, view, lookup);
+    await this.definitionPeek.openHit();
   }
 
-  /** Goes to line `line` of file `path` at the head of the diff between `ends`, where the rail's Search
-   * found a match (#686), as Go to definition goes to a single hit: to its line in a file the diff shows
-   * lines of, opening the lines around it if no hunk shows it, and handing the diff the focus, and to the
-   * file view of any other file, at the base for a file the PR doesn't touch, as a lookup names one. The
-   * file view on show lands on the line if it shows that file at that commit, and a peek in it closes, as
-   * Go to definition's landing there closes it. A line the core can't find, or whose lines don't come, is
-   * said over the diff for a moment, and so is a match the search found in an older diff. A newer diff by
-   * then leaves it be. */
+  /** Goes to line `line` of file `path` at the head of the diff between `ends` (#686). */
   async openMatch(path: string, line: number, ends: DiffEnds) {
-    const view = this.view;
-    if (view?.state !== "ready") return;
-    if (diffKey(view) !== diffKey(ends)) {
-      this.#say("The search ran on an older diff of the PR, and runs again on this one.", NOTICE_MS);
-      return;
-    }
-    const touched = view.files.some((file) => file.path === path);
-    const place = touched
-      ? { kind: "repository" as const, path, side: "head" as const, commit: view.head }
-      : { kind: "repository" as const, path, side: "base" as const, commit: view.base };
-    const open = this.#fileView;
-    if (open?.place.path === path && open.place.commit === place.commit) {
-      this.#dropPeek();
-      open.land(line);
-      this.viewWantsFocus = true;
-      return;
-    }
-    const hit: RepositoryHit = { place, line, column: 0, text: "" };
-    const goal = await this.#goal(hit, view, this.#hitCode(hit, 0), undefined);
-    if (this.#diff(this.view) !== this.#diff(view)) return;
-    if (goal === undefined) {
-      this.#say(`No line of the diff shows ${path}:${String(line)}.`, NOTICE_MS);
-    } else if (goal.kind === "diff") {
-      if (this.#fileView !== undefined) this.closeFileView();
-      this.#dropPeek();
-      this.#land(goal.landing, view);
-      this.diffWantsFocus = true;
-    } else {
-      // With no lookup to have asked from, the goal is a file view of its own.
-      this.openFileView(goal.view);
-    }
+    await this.definitionPeek.openMatch(path, line, ends);
   }
 
-  /** Goes to `goal`, which lookup `lookup` found in the diff `view`, closes the peek, and records the jump's
-   * source and destination in the Detail pane's history (#457, #1236). Cross-view jumps notify history once,
-   * so they count as a single step. */
-  #go(goal: Goal, view: Ready, lookup: number) {
-    const from = this.#captureSource(view);
-    this.#unwatch(lookup);
-    this.#peek = undefined;
-    let to: CodeLocation;
-    if (goal.kind === "file") {
-      goal.view.land(goal.line, goal.column);
-      this.#setFileView(goal.view);
-      to = { kind: "file", view: goal.view, spot: this.#fileSpot(goal.view, goal.line, goal.column) };
-    } else if (goal.kind === "line") {
-      this.#pendingPick = undefined;
-      goal.view.land(goal.line, goal.column);
-      this.viewWantsFocus = true;
-      to = { kind: "file", view: goal.view, spot: this.#fileSpot(goal.view, goal.line, goal.column) };
-    } else {
-      this.#setFileView(undefined);
-      this.#land(goal.landing, view, { column: goal.column, text: goal.text });
-      this.diffWantsFocus = true;
-      const at = goal.landing.at;
-      const file = at.kind === "row" ? fileOf(view.files, at.row) : at.file;
-      const pickedLine: PickedLine =
-        at.kind === "row"
-          ? { kind: "row", row: at.row }
-          : { kind: "line", file: at.file, line: at.head_line };
-      const caret = this.#pick
-        ? { kind: "pick" as const, pick: this.#pick }
-        : this.#pendingPick !== undefined
-          ? { kind: "column" as const, column: goal.column }
-          : undefined;
-      to = {
-        kind: "diff",
-        spot: {
-          diff: diffKey(view),
-          file,
-          path: goal.path,
-          line: goal.line,
-          at: pickedLine,
-          side: goal.landing.side,
-          caret,
-          scrollTop: undefined,
-          mode: this.mode,
-        },
-      };
-    }
-    if (from !== undefined) this.#historyMoved({ kind: "jump", from, to });
-    else if (to.kind === "file") this.#historyMoved({ kind: "file", view: to.view });
+  /** The file view, while it shows over the tab (#453). */
+  get fileView(): FileView | undefined {
+    return this.definitionPeek.fileView;
   }
 
-  /** Builds a file-view stop from `view`'s current pick, or the hit's column while its chunk is unread. */
-  #fileSpot(view: FileView, line: number, column: number): FileSpot {
-    const pick = view.code.pick;
-    return {
-      line,
-      caret: pick
-        ? { kind: "pick", pick }
-        : view.code.hasPendingPick
-          ? { kind: "column", column }
-          : undefined,
-      scrollTop: undefined,
-    };
+  /** Opens `view` over the tab, which the history records (#456). */
+  openFileView(view: FileView) {
+    this.definitionPeek.openFileView(view);
   }
 
-  /** Captures the current diff or file-view stop before a Go to definition jump lands (#1236). */
-  #captureSource(view: Ready): CodeLocation | undefined {
-    const open = this.#fileView;
-    if (open !== undefined) {
-      const pick = open.code.pick;
-      return {
-        kind: "file",
-        view: open,
-        spot: {
-          line: pick?.line ?? open.landing.line,
-          caret: pick ? { kind: "pick", pick } : undefined,
-          scrollTop: open.code.currentScrollTop,
-        },
-      };
-    }
-    const pick = this.#pick;
-    const file = pick && view.files[pick.file];
-    if (pick === undefined || file === undefined) return undefined;
-    return {
-      kind: "diff",
-      spot: {
-        diff: diffKey(view),
-        file: pick.file,
-        path: pathOf(file, pick.side),
-        line: pick.line,
-        at: pick.at,
-        side: pick.side,
-        caret: { kind: "pick", pick },
-        scrollTop: this.diffScrollTop,
-        mode: this.mode,
-      },
-    };
+  /** Closes the file view, as Back and Esc do (#456, #457). */
+  closeFileView() {
+    this.definitionPeek.closeFileView();
   }
 
-  /** Shows `landing`, a line of a file the diff `view` changes, as Go to definition or search does: scrolls
-   * there, opening the file if it is collapsed, and marks the line for a moment (#445, #1236, #1238). With
-   * `destination`, moves the caret to its word on the matching side; an expanded row shows head text, so a
-   * base hit picks there only if `destination.text` matches that displayed text. */
+  /** Shows `view` over the tab, or the diff with none, as `Alt+←` and `Alt+→` go (#456, #1236). */
+  showFileView(view: FileView | undefined, spot?: FileSpot) {
+    this.definitionPeek.showFileView(view, spot);
+  }
+
+  /** Restores a saved diff stop from the Detail pane's history (#1236). */
+  restoreDiff(spot: DiffSpot) {
+    this.definitionPeek.restoreDiff(spot);
+  }
+
+  /** Updates `place`'s saved caret and scroll position from what this tab shows (#1236). */
+  snapshotPlace(place: HistoryPlace) {
+    this.definitionPeek.snapshotPlace(place);
+  }
+
+  /** Shows the peek's hit `index` (#441). */
+  showHit(index: number) {
+    this.definitionPeek.showHit(index);
+  }
+
+  /** Looks up the word picked in the hit the peek shows (#447). */
+  async followPick() {
+    await this.definitionPeek.followPick();
+  }
+
+  /** Brings back the peek that crumb `index` names (#447). */
+  backTo(index: number) {
+    this.definitionPeek.backTo(index);
+  }
+
+  /** Closes the Definition peek (#457). */
+  closePeek() {
+    this.definitionPeek.closePeek();
+  }
+
+  /** Shows `landing` in the diff `view`, marking it for a moment (#445, #1236, #1238). */
   #land(landing: Landing, view: Ready, destination?: { column: number; text: string }) {
     const at = landing.at;
     if (at.kind === "row") this.#moveTo(view.files, at.row);
     else this.#moveToLine(at.file, at.head_line);
     if (destination !== undefined) {
       if (at.kind === "row") {
-        this.#pickAt({ kind: "row", row: at.row }, landing.side, destination.column);
+        this.diffPick.pickAt({ kind: "row", row: at.row }, landing.side, destination.column);
       } else {
         const line: PickedLine = { kind: "line", file: at.file, line: at.head_line };
         const held = this.#lines.get(`${String(at.file)}:${String(at.head_line)}`);
         const verified =
           landing.side === "head" ||
           (destination.text !== "" && held !== undefined && held.text === destination.text);
-        if (verified) this.#pickAt(line, landing.side, destination.column);
+        if (verified) this.diffPick.pickAt(line, landing.side, destination.column);
         else this.dropPick();
       }
     }
-    this.marked = landing;
+    this.definitionPeek.marked = landing;
   }
 
-  /** The file view, while it shows over the tab (#453). */
-  get fileView(): FileView | undefined {
-    return this.#fileView;
+  say(words: string | undefined, forMs?: number) {
+    this.definitionPeek.say(words, forMs);
   }
 
-  /** Opens `view` over the tab, as search or a test does, which the history records (#456). The peek closes,
-   * as it shows on what the view covers or on another view. */
-  openFileView(view: FileView) {
-    this.#dropPeek();
-    this.#historyMoved({ kind: "file", view });
-    this.#setFileView(view);
+  /** The commits the diff on show runs between, for `HitCode` highlight checks (#839). */
+  ends(): DiffEnds | undefined {
+    return this.definitionPeek.ends();
   }
 
-  /** Closes the file view, as Back and Esc do, which the history records (#456), and hands the diff under
-   * it its focus back, scrolled where the user left it. A diff still on its way takes no focus when it
-   * comes, as the user may have moved on by then. A peek in the view closes with it (#457). */
-  closeFileView() {
-    this.#dropPeek();
-    this.#historyMoved({ kind: "file", view: undefined });
-    this.#pendingPick = undefined;
-    this.#setFileView(undefined);
-    this.diffWantsFocus = this.view?.state === "ready";
+  /** Builds `HitCode` tied to the PR's current diff ends (#839). */
+  hitCode(hit: Hit, index: number): HitCode {
+    return this.definitionPeek.hitCode(hit, index);
   }
 
-  /** Shows `view` over the tab, or the diff with none, as `Alt+←` and `Alt+→` go through the Detail
-   * pane's history (#456, #1236), which records nothing. With `spot`, restores that visit's line, caret,
-   * scroll position and code focus. A view whose file couldn't be read reads it again. A move to another
-   * view, another stop, or the diff closes the peek, which showed on the one left (#457). */
-  showFileView(view: FileView | undefined, spot?: FileSpot) {
-    this.#restoring = undefined;
-    this.#restoreSeq += 1;
-    this.#pendingPick = undefined;
-    view?.code.retry();
-    if (view !== this.#fileView || spot !== undefined) this.#dropPeek();
-    this.#setFileView(view);
-    if (view !== undefined && spot !== undefined) {
-      view.restore(spot);
-      this.viewWantsFocus = true;
-    }
+  /** Picks the word at offset `offset` of the line `at` shows in `column` (#437, #1240). */
+  pickWord(at: PickedLine, column: Column, offset: number, selected: boolean): Pick | undefined {
+    return this.diffPick.pickWord(at, column, offset, selected);
   }
 
-  /** Restores a saved diff stop from the Detail pane's history without adding a visit or running another
-   * lookup (#1236). Waits for the diff to load if the PR reopened. */
-  restoreDiff(spot: DiffSpot) {
-    this.#dropPeek();
-    this.#setFileView(undefined);
-    this.#pendingPick = undefined;
-    const seq = ++this.#restoreSeq;
-    const view = this.view;
-    if (view?.state !== "ready") {
-      this.#restoring = spot;
-      return;
-    }
-    this.#restoring = undefined;
-    if (diffKey(view) !== spot.diff) {
-      this.diffWantsFocus = true;
-      return;
-    }
-    if (spot.at.kind === "line" && !this.#lines.has(`${String(spot.at.file)}:${String(spot.at.line)}`)) {
-      void this.#openAround(spot.at.file, spot.at.line).then(() => {
-        if (seq === this.#restoreSeq && this.view?.state === "ready" && diffKey(this.view) === spot.diff) {
-          this.#applyDiffSpot(spot);
-        }
-      });
-      return;
-    }
-    this.#applyDiffSpot(spot);
+  /** Drops the pick and caret, clearing highlights (#437). */
+  dropPick() {
+    this.diffPick.dropPick();
   }
 
-  #applyDiffSpot(spot: DiffSpot) {
-    this.#openFile(spot.file);
-    if (spot.caret?.kind === "pick") {
-      this.#pendingPick = undefined;
-      this.#pendingMove = undefined;
-      const pick = spot.caret.pick;
-      this.#pick = pick;
-      const line = this.#pickable(this.view as Ready, pick.at);
-      this.#caret =
-        pick.caret === null
-          ? undefined
-          : {
-              at: pick.at,
-              column: pick.column,
-              offset: pick.caret,
-              preferred: line === undefined ? pick.caret : columnOfOffset(line.text, pick.caret),
-            };
-      this.#refreshHighlights();
-    } else if (spot.caret?.kind === "column") {
-      this.#pickAt(spot.at, spot.side, spot.caret.column);
-    } else {
-      this.dropPick();
-    }
-    if (spot.scrollTop !== undefined && spot.mode === this.mode) {
-      this.jump = { scrollTop: spot.scrollTop };
-    } else if (spot.at.kind === "row") {
-      this.jump = { row: spot.at.row };
-    } else {
-      this.jump = { file: spot.at.file, line: spot.at.line };
-    }
-    this.diffWantsFocus = true;
+  /** Clears any destination word pick waiting on an unread chunk, as when leaving the Files tab (#1238). */
+  cancelPendingPick() {
+    this.diffPick.cancelPendingPick();
   }
 
-  /** Updates `place`'s saved caret and scroll position from what this tab shows, before history moves away
-   * from it (#1236). */
-  snapshotPlace(place: HistoryPlace) {
-    if (place.kind === "file") {
-      if (this.#fileView !== place.view || place.spot === undefined) return;
-      const top = place.view.code.currentScrollTop;
-      if (top !== undefined) place.spot.scrollTop = top;
-      if (place.view.code.pick !== undefined) {
-        place.spot.caret = { kind: "pick", pick: place.view.code.pick };
-        place.spot.line = place.view.code.pick.line;
-      }
-      return;
-    }
-    if (place.kind !== "diff" || this.#fileView !== undefined || this.view?.state !== "ready") return;
-    if (diffKey(this.view) !== place.spot.diff) return;
-    place.spot.scrollTop = this.diffScrollTop;
-    place.spot.mode = this.mode;
-    const pick = this.#pick;
-    if (pick !== undefined) {
-      place.spot.caret = { kind: "pick", pick };
-      place.spot.at = pick.at;
-      place.spot.side = pick.side;
-      place.spot.line = pick.line;
-      place.spot.file = pick.file;
-      place.spot.path = pathOf(this.view.files[pick.file] as DiffFile, pick.side);
-    }
+  /** Moves the keyboard caret through displayed code lines (#1240). */
+  moveCaret(
+    direction: "left" | "right" | "up" | "down",
+    visible: { first: number; last: number },
+  ): "moved" | "scroll" | "none" {
+    return this.diffPick.moveCaret(direction, visible);
   }
 
-  /** Where Go to definition goes for `hit`, which the lookup `asked` found: another line of the file view
-   * it asked from, if the hit is in that view's file at its commit (#457), its line in a file the diff
-   * `view` changes, which a hunk shows or a gap hides, or the file view of a file the diff shows no lines
-   * of, which shows `code`, the hit's code the peek made. A hidden line opens the lines around it first, as
-   * a thread there does (#445), even from the file view, which covers them until the landing closes it. A
-   * line the core can't find, one whose lines don't come, and a hit outside the Repository go nowhere. */
-  async #goal(hit: Hit, view: Ready, code: HitCode, asked: Peek | undefined): Promise<Goal | undefined> {
-    if (!inRepository(hit)) return undefined;
-    const place = hit.place;
-    const from = asked?.at.kind === "view" ? asked.at.view : undefined;
-    if (from?.place.path === place.path && from.place.commit === place.commit)
-      return { kind: "line", view: from, line: hit.line, column: hit.column };
-    if (!diffShows(view.files, place))
-      return { kind: "file", view: new FileView(place, hit.line, code), line: hit.line, column: hit.column };
-    const line = {
-      repository: this.#repository,
-      number: this.#number,
-      head: view.head,
-      base: view.base,
-      path: place.path,
-      side: place.side,
-      line: hit.line,
-    };
-    const row = await commands.pullRequestRow(line).catch(() => undefined);
-    if (row?.status !== "ok" || row.data === null) return undefined;
-    const at = row.data;
-    if (at.kind === "hidden" && !(await this.#openAround(at.file, at.head_line))) return undefined;
-    return {
-      kind: "diff",
-      landing: { at, side: place.side },
-      path: place.path,
-      line: hit.line,
-      column: hit.column,
-      text: hit.text,
-    };
+  /** Completes a pending caret move once its chunk arrives (#1240). */
+  resumePendingMove(view: Ready, chunk: number) {
+    this.diffPick.resumePendingMove(view, chunk);
   }
 
-  /** Shows `words` over the diff, for `forMs` if it is given, or takes the words away. */
-  #say(words: string | undefined, forMs?: number) {
-    clearTimeout(this.#noticeTimer);
-    this.notice = words;
-    if (words !== undefined && forMs !== undefined) {
-      this.#noticeTimer = setTimeout(() => {
-        this.notice = undefined;
-      }, forMs);
-    }
+  /** Other occurrences of the picked symbol on the diff line `at` in `column` (#839). */
+  occurrencesIn(at: PickedLine, column: Column, old?: number): readonly Occurrence[] {
+    return this.diffPick.occurrencesIn(at, column, old);
   }
 
-  /** The lookup of the word picked in the diff `view`, at its line's commit, if a word is picked. */
-  #askedInDiff(view: Ready): Asked | undefined {
-    const pick = this.#pick;
-    const file = pick && view.files[pick.file];
-    if (pick === undefined || !file) return undefined;
-    const commit = pick.side === "base" ? view.base : view.head;
-    return {
-      peek: {
-        at: pick.at,
-        symbol: pick.word,
-        path: pathOf(file, pick.side),
-        side: pick.side,
-        commit,
-        // A word picked in the unified view has no half of the row, so the peek takes its line's commit's
-        // column, which a followed word then keeps (#1080).
-        column: pick.column ?? (pick.side === "base" ? "left" : "right"),
-      },
-      path: pathOf(file, pick.side),
-      line: pick.line,
-      column: pick.start,
-    };
+  /** Picks the word at `offset` on `at` for `side`, or once its row's chunk arrives (#1236, #1238). */
+  pickAt(at: PickedLine, side: DiffEnd, offset: number) {
+    this.diffPick.pickAt(at, side, offset);
   }
 
-  /** The lookup of the word picked in the file view, at the view's commit, if a word is picked there
-   * (#457). The core looks up at the commits of the diff on show, `diff`, so a view left at a commit the PR
-   * has moved on from says so for a moment instead: its lines and columns would name other text. */
-  #askedInView(view: FileView, diff: Ready): Asked | undefined {
-    const pick = view.code.pick;
-    if (pick === undefined) return undefined;
-    const place = view.place;
-    if (place.commit !== (place.side === "base" ? diff.base : diff.head)) {
-      const commit = place.commit.slice(0, 7);
-      this.#say(`The PR has moved on from ${commit}, so Tsugiki can't go to definitions from it.`, NOTICE_MS);
-      return undefined;
-    }
-    return askedIn({ kind: "view", view, line: pick.line }, place, pick);
-  }
-
-  /** Asks ty where a word is defined, the one `asking` names in the diff on show, which is the word picked
-   * in the file view while it shows (#457), and else the word picked in the diff, unless it says another.
-   * It gives the peek that shows the answer, the lookup's number and the diff it asked in. `starting` hears
-   * the peek while it looks, as the lookup starts. It gives nothing with no word to ask about, or once a
-   * newer lookup has started or the peek has closed. The peek shows where `layout` says, which for a new
-   * peek is what `[diff] peek` says as the lookup starts (#459). */
-  async #lookUp(
-    starting: (looking: Peek) => void,
-    layout: PeekLayout = this.#peekSetting(),
-    asking: (view: Ready) => Asked | undefined = (view) =>
-      this.#fileView ? this.#askedInView(this.#fileView, view) : this.#askedInDiff(view),
-  ): Promise<{ peek: Peek; lookup: number; view: Ready } | undefined> {
-    const view = this.view;
-    const asked = view?.state === "ready" ? asking(view) : undefined;
-    if (view?.state !== "ready" || asked === undefined) return undefined;
-    // A peek a newer lookup opens is for that lookup to focus.
-    this.peekFocus = undefined;
-    this.#lookups = nextTicket();
-    const lookup = this.#lookups;
-    const peek = { ...asked.peek, layout };
-    this.#stopGoing();
-    starting({ ...peek, lookup: { state: "looking" } });
-    const lookedUp = {
-      repository: this.#repository,
-      base: view.base,
-      head: view.head,
-      path: asked.path,
-      side: peek.side,
-      line: asked.line,
-      column: asked.column,
-      ticket: lookup,
-    };
-    // The core says what the lookup waits for: ty to start, or to answer (#440). A step may come after the
-    // answer, which it leaves be.
-    const waiting = new Channel<Waiting>();
-    waiting.onmessage = (step) => {
-      if (lookup !== this.#lookups || this.#peek?.lookup.state !== "looking") return;
-      this.#peek = { ...peek, lookup: { state: "looking", waiting: step, since: Date.now() } };
-    };
-    // The core says how the index of a server that answers while it builds it goes (#680).
-    const index = new Channel<IndexNews>();
-    index.onmessage = (news) => {
-      this.#heard(lookup, news);
-    };
-    // The core cancels the lookup running, if one is.
-    const answer = await ask(commands.definitions(lookedUp, waiting, index));
-    if (lookup !== this.#lookups) return undefined;
-    if (answer.status === "error") {
-      return { peek: { ...peek, lookup: { state: "failed", problem: answer.error.message } }, lookup, view };
-    }
-    // The hit's code lives with the peek, so the diff drawing the peek again doesn't read it again.
-    const hit = hitAt(answer.data, 0);
-    const answered: Peek = {
-      ...peek,
-      lookup: { state: "answered", answer: answer.data },
-      ...(hit && { code: this.#hitCode(hit, 0) }),
-    };
-    return { peek: answered, lookup, view };
-  }
-
-  /** Hears `news` of the index of the server that answered lookup `lookup` (#680). The peek that shows the
-   * answer takes it, and else it waits for the peek: the window may hear it before the answer, or while Go to
-   * definition finds the hit's row. */
-  #heard(lookup: number, news: IndexNews) {
-    if (lookup !== this.#lookups) return;
-    const peek = this.#peek;
-    if (peek?.lookup.state === "answered") this.#peek = this.#withNews(peek, peek.lookup.answer, news);
-    else this.#news = { lookup, news };
-  }
-
-  /** `peek`, the answer of lookup `lookup`, with what the core said of the server's index that no peek has
-   * shown yet, which it then lets go of. */
-  #withHeld(peek: Peek, lookup: number): Peek {
-    const held = this.#news;
-    this.#news = undefined;
-    return peek.lookup.state === "answered" && held?.lookup === lookup
-      ? this.#withNews(peek, peek.lookup.answer, held.news)
-      : peek;
-  }
-
-  /** Tells the core that no peek shows lookup `lookup`'s answer, so it stops watching the index of the
-   * server that answered, and asks it nothing more (#680). */
-  #unwatch(lookup: number) {
-    this.#news = undefined;
-    void commands.cancelDefinitions(lookup);
-  }
-
-  /** `peek`, which shows `answer`, with `news` of the index of the server that answered: how far it has
-   * got, which a line under the header says, or the places it names once it has built its index, or that it
-   * stopped. The places replace the hits, and the peek shows the first, unless the one it shows is at the
-   * same place and line in the new list: that keeps its code, so the peek reads nothing again and keeps its
-   * scroll. */
-  #withNews(peek: Peek, answer: Answer, news: IndexNews): Peek {
-    if (news.state === "building") return { ...peek, indexing: news };
-    const shown = { ...peek };
-    delete shown.indexing;
-    if (news.state === "stopped") return shown;
-    const index = peek.code?.index ?? 0;
-    const was = hitAt(answer, index);
-    const same = news.hits[index];
-    delete shown.code;
-    const kept = peek.code && was && same && sameHit(was, same) ? peek.code : undefined;
-    const hit = news.hits[0];
-    const code = kept ?? (hit && this.#hitCode(hit, 0));
-    const found: Answer = { state: "found", hits: news.hits };
-    return { ...shown, lookup: { state: "answered", answer: found }, ...(code && { code }) };
-  }
-
-  /** Shows the peek's hit `index`, counted from 0, with its code (#441). An index past either end of the
-   * hits changes nothing, and so does the hit the peek shows, whose code keeps where the user scrolled it,
-   * unless its file couldn't be read: that reads it again. */
-  showHit(index: number) {
-    const peek = this.#peek;
-    const hit = hitsOf(peek)?.[index];
-    const shown = peek?.code?.index === index && peek.code.problem === undefined;
-    if (peek === undefined || hit === undefined || shown) return;
-    peek.code?.clearHighlights();
-    this.#peek = { ...peek, code: this.#hitCode(hit, index) };
-  }
-
-  /** Looks up the word the user picked in the code of the hit the peek shows (#447), at that hit's commit,
-   * and shows its answer in the peek in place of the one it showed, which the breadcrumb then names. The
-   * peek stays under its line. The servers read only the Repository's files, so a word picked in a file
-   * outside it is said over the diff for a moment instead. */
-  async followPick() {
-    const peek = this.#peek;
-    const shown = shownHit(peek);
-    const pick = shown?.code.pick;
-    if (peek === undefined || shown === undefined || pick === undefined) return;
-    const hit = shown.hit;
-    if (!inRepository(hit)) {
-      this.#say("Tsugiki can't go to definitions from a file outside the Repository yet.", NOTICE_MS);
-      return;
-    }
-    const crumb: Crumb = {
-      at: peek.at,
-      layout: peek.layout,
-      symbol: peek.symbol,
-      path: peek.path,
-      side: peek.side,
-      commit: peek.commit,
-      column: peek.column,
-      lookup: { state: "answered", answer: { state: "found", hits: shown.hits } },
-      code: shown.code,
-    };
-    const asked = askedIn(peek.at, hit.place, pick, [...(peek.trail ?? []), crumb], peek.column);
-    shown.code.clearHighlights();
-    const looked = await this.#lookUp(
-      (looking) => {
-        this.#peek = looking;
-        // The code that had the focus goes while the peek looks, so the focus waits in the peek.
-        this.peekFocus = "take";
-      },
-      // The peek stays where it opened.
-      peek.layout,
-      () => asked,
-    );
-    if (looked === undefined) return;
-    this.#peek = this.#withHeld(looked.peek, looked.lookup);
-    this.peekFocus = "keep";
-  }
-
-  /** Brings back the peek that crumb `index` of the breadcrumb names, counted from the first, as the user
-   * left it, and drops the crumbs after it (#447). A lookup that still runs is cancelled. */
-  backTo(index: number) {
-    const peek = this.#peek;
-    const trail = peek?.trail ?? [];
-    const crumb = trail[index];
-    if (crumb === undefined) return;
-    this.#peek?.code?.clearHighlights();
-    this.#unwatch(this.#lookups);
-    this.#lookups = nextTicket();
-    this.#stopGoing();
-    crumb.code.refreshHighlights();
-    this.#peek = { ...crumb, trail: trail.slice(0, index) };
-    this.peekFocus = "take";
-  }
-
-  /** Closes the Definition peek, and hands the diff its focus back, or the file view's code while the view
-   * shows (#457). A Go to definition that still looks the word up goes nowhere. */
-  closePeek() {
-    this.#dropPeek();
-    if (this.#fileView === undefined) this.diffWantsFocus = true;
-    else this.viewWantsFocus = true;
-  }
-
-  /** Drops the Definition peek, and what Go to definition says. A lookup that still waits is cancelled, so
-   * ty stops working on it, and so is one that has answered: the core may watch clangd's index for it, and
-   * ask clangd again once the index is built (#680). */
-  #dropPeek() {
-    this.#peek?.code?.clearHighlights();
-    if (this.going || this.#peek !== undefined) void commands.cancelDefinitions(this.#lookups);
-    this.#peek = undefined;
-    this.#news = undefined;
-    this.peekFocus = undefined;
-    this.#lookups = nextTicket();
-    this.#stopGoing();
-  }
-
-  /** Takes away what Go to definition says, as a lookup it waits for goes nowhere. */
-  #stopGoing() {
-    this.going = false;
-    this.#say(undefined);
-  }
-
-  /** The pick's place in the line `at` shows in `column`, if the pick is on that line. A pick made unified
-   * shows on both halves of a line of context side by side. */
+  /** The pick's place in the line `at` shows in `column`, if the pick is on that line. */
   pickedIn(at: PickedLine, column: Column): Picked | undefined {
-    const pick = this.picked;
-    if (pick === undefined || !samePickedLine(at, pick.at) || !columnMatches(pick.column, column))
-      return undefined;
-    return { start: pick.start, end: pick.end, caret: pick.caret };
+    return this.diffPick.pickedIn(at, column);
   }
 
-  /** Whether the code line `at` shows in `column` takes the line tint (#1257): the caret's line, or the
-   * picked word's while a double-click leaves the caret off. A unified pick or caret maps to its side in
-   * side-by-side view as a move does (#1240). */
+  /** Whether the code line `at` shows in `column` takes the line tint (#1257). */
   tintedIn(at: PickedLine, column: Column): boolean {
-    const caret = this.#caret;
-    if (caret !== undefined) {
-      return samePickedLine(at, caret.at) && this.#resolvedColumn(caret.at, caret.column) === column;
-    }
-    const pick = this.#pick;
-    return (
-      pick !== undefined &&
-      samePickedLine(at, pick.at) &&
-      this.#resolvedColumn(pick.at, pick.column) === column
-    );
+    return this.diffPick.tintedIn(at, column);
   }
 
-  /** The keyboard caret's UTF-16 offset in the line `at` shows in `column`, if the caret sits on that line
-   * (#1240). */
+  /** The keyboard caret's UTF-16 offset in the line `at` shows in `column`, when it sits on that line. */
   caretIn(at: PickedLine, column: Column): number | undefined {
-    const caret = this.#caret;
-    if (caret === undefined || !samePickedLine(at, caret.at) || !columnMatches(caret.column, column))
-      return undefined;
-    return caret.offset;
-  }
-
-  /** The text of the line `at` shows, with where a lookup finds it, if it's a line of code the core sent. */
-  #pickable(
-    view: Ready,
-    at: PickedLine,
-  ): { text: string; file: number; side: Side; line: number } | undefined {
-    if (at.kind === "line") {
-      const held = this.#lines.get(`${String(at.file)}:${String(at.line)}`);
-      return held && { text: held.text, file: at.file, side: "head", line: at.line };
-    }
-    const row = this.row(at.row);
-    const file = fileOf(view.files, at.row);
-    if (row?.kind === "removed") return { text: row.text, file, side: "base", line: row.old };
-    if (row?.kind === "added" || row?.kind === "context")
-      return { text: row.text, file, side: "head", line: row.new };
-    return undefined;
+    return this.diffPick.caretIn(at, column);
   }
 
   /** Line `line` at the head of file `file`, which an expanded gap shows. The layout shows only lines the
@@ -3685,15 +2150,15 @@ export class PrFilesState {
     if (!this.#wanted(diff, chunk)) return;
     if (early !== undefined) this.#spans.set(chunk, early);
     this.#chunks.set(chunk, rows);
-    const pending = this.#pendingPick;
-    if (pending !== undefined && Math.floor(pending.at.row / CHUNK) === chunk) {
-      this.#pendingPick = undefined;
+    const pending = this.diffPick.pendingPickFor(chunk);
+    if (pending !== undefined) {
+      this.diffPick.takePendingPick(chunk);
       const row = this.row(pending.at.row);
       if (row !== undefined && rowMatchesSide(row, pending.side)) {
-        this.pickWord(pending.at, this.#columnFor(pending.side), pending.offset, false);
+        this.pickWord(pending.at, this.diffPick.columnFor(pending.side), pending.offset, false);
       }
     }
-    this.#resumePendingMove(diff, chunk);
+    this.diffPick.resumePendingMove(diff, chunk);
     jump?.rowsShown(early !== undefined);
     if (early !== undefined) return;
     const late = await spans;
@@ -3761,103 +2226,9 @@ function cycle(items: readonly number[], from: number, step: 1 | -1): number | u
     : (items.findLast((at) => at < from) ?? items.at(-1));
 }
 
-/** Whether a stored side-by-side column matches the rendered column (null matches either side). */
-function columnMatches(stored: Column, rendered: Column): boolean {
-  return stored === null || rendered === null || stored === rendered;
-}
-
-/** Whether two diff picks name the exact same symbol position. */
-function samePickedWord(one: Pick | undefined, other: Pick | undefined): boolean {
-  return (
-    one !== undefined &&
-    other !== undefined &&
-    one.file === other.file &&
-    one.side === other.side &&
-    one.line === other.line &&
-    one.start === other.start &&
-    one.end === other.end
-  );
-}
-
-/** Whether `row` shows code on `side`: a removed row is at the base, an added row at the head, and a context
- * row on both. */
-function rowMatchesSide(row: DiffRow, side: DiffEnd): boolean {
-  if (row.kind === "context") return true;
-  return side === "base" ? row.kind === "removed" : row.kind === "added";
-}
-
-/** The path of `file` on `side`: its old path at the base for a rename, and its path otherwise. */
-function pathOf(file: DiffFile, side: DiffEnd): string {
-  return side === "base" ? (file.old_path ?? file.path) : file.path;
-}
-
-/** The place among `files` of the file a code row `row` of the diff is in. */
-function fileOf(files: readonly DiffFile[], row: number): number {
-  return files.findLastIndex((file) => file.row < row);
-}
-
-/** The submitted comment whose edit composer is open, with its text when editing began, and the
- * place it opened at when the Files tab opened it (#1327). */
-export type EditSubmitted = {
-  comment: string;
-  original: string;
-  where?: { thread: string; at?: number };
-};
-
-/** Whether `comment`, at `at` in thread `id`, is where the open submitted edit `edit` shows (#1327):
- * the comment whose node ID the edit names, or the place it opened at once a refresh drops it,
- * unless another submitted comment shifted into that place. */
-export function submittedEditAt(
-  edit: EditSubmitted | undefined,
-  comment: DiffThread["comments"][number],
-  id: string,
-  at: number,
-): boolean {
-  if (edit === undefined) return false;
-  if (comment.posted !== undefined && comment.posted !== null) return comment.posted === edit.comment;
-  if (comment.submission !== "submitted") return false;
-  // The place fallback only claims the comment the Files tab itself opened the edit at: an edit
-  // opened elsewhere names its thread without an index, and that thread match carries it (#1348).
-  return edit.where?.thread === id && edit.where.at !== undefined && edit.where.at === at;
-}
-
-/** Whether `thread` holds the open submitted edit `edit`: at the thread the edit opened in, or at
- * a comment `submittedEditAt` names. The one thread match, so the fold and file rules, the orphan
- * check and the rendering in ReviewThread agree about the same edit. */
-export function submittedEditHolds(edit: EditSubmitted | undefined, thread: DiffThread): boolean {
-  return (
-    edit !== undefined &&
-    (thread.id === edit.where?.thread ||
-      thread.comments.some((comment, at) => submittedEditAt(edit, comment, thread.id, at)))
-  );
-}
-
-/** A key for new review thread `target`, the same whichever fields its shape leaves out. */
-export function newThreadKey(target: NewThreadTarget): string {
-  return target.kind === "file"
-    ? JSON.stringify(["file", target.path])
-    : JSON.stringify([
-        "line",
-        target.path,
-        target.side,
-        target.line,
-        target.start?.side ?? null,
-        target.start?.line ?? null,
-        target.head,
-      ]);
-}
-
-/** Whether two new review thread targets name the same place. */
-function sameTarget(one: NewThreadTarget, other: NewThreadTarget): boolean {
-  return newThreadKey(one) === newThreadKey(other);
-}
-
-/** The page `thread` shows on one file at a time: its file's, or the last for one on no file in the diff. */
-function pageOf(thread: DiffThread, files: readonly DiffFile[]): Page {
-  const at = thread.at;
-  if (at.kind === "gone") return { kind: "gone" };
-  return { kind: "file", file: at.kind === "row" ? fileOf(files, at.row) : at.file };
-}
+export { submittedEditAt, submittedEditHolds, type EditSubmitted } from "./submitted-edit-composer.svelte";
+export { newThreadKey } from "./new-thread-key";
+export type { SubmittedEditOwner } from "./submitted-edit-composer.svelte";
 
 /** The place `page` takes among the pages, for a comparison: the NEWS entries first and the threads on no
  * file last. */

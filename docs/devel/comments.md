@@ -213,8 +213,10 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   composer with the Read-only reason, “Copy and open on GitHub”, and “Discard”.
 - Edit on the user's own posted comment opens the composer at the comment's place, filled with its raw
   Markdown, and captures that text as the edit began: a Conversation comment on an Issue or a PR, and a
-  submitted review comment in a thread. While that edit is open, its comment shows no Edit or
-  “Open on GitHub to edit” beside it, and no action row stands under it. A thread holding the open
+  submitted review comment in a thread. In a mounted PR or Issue pane, while a Conversation
+  comment's edit is open its composer stands where the comment stood and no action row stands
+  under it; while a submitted review comment's edit is open the same holds in its thread row.
+  A thread holding the open
   submitted edit does not fold, nor does its file collapse under it. Opening the edit shows its
   thread — turning to its file and opening it when they are not on show, the open standing after
   the edit closes — and closing the

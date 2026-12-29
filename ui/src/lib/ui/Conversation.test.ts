@@ -1180,7 +1180,10 @@ it("offers no Edit or GitHub link while that submitted comment's edit is open", 
   expect(document.querySelector(".post-actions-row")).toBeNull();
   unmount();
 
-  // A writable Repository omits the row too, rather than rendering it empty (#1350).
+  // A writable Repository omits the row too, rather than rendering it empty (#1350). The edit
+  // opens by clicking Edit here, as the ticket's fail scenario does, with the closed row as the
+  // positive control for the same setup.
+  const writable = fakeFiles(ownOpeningComment());
   render(Conversation, {
     content: reviewed([reviewedThread(ownOpeningComment(), { words: "Why not a set?" })]),
     now: NOW,
@@ -1189,11 +1192,37 @@ it("offers no Edit or GitHub link while that submitted comment's edit is open", 
     number: 11,
     kind: "pull_request",
     viewer: "octocat",
-    diff: files,
+    diff: writable,
   });
+  expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();
+  expect(document.querySelector(".post-actions-row")).toBeTruthy();
+  await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   await screen.findByRole("form", { name: "Edit comment" });
   expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Open on GitHub to edit" })).toBeNull();
   expect(document.querySelector(".post-actions-row")).toBeNull();
+});
+
+it("offers no Edit or GitHub link while that posted comment's edit is open", async () => {
+  render(Conversation, {
+    content: reviewed([], { comments: [ownComment] }),
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "issue",
+    viewer: "octocat",
+    repositoryState: { read_only: ["token"], connection: "online" },
+    postedEditUnsent: () => savedDraft("Saved edit"),
+    notePostedEditUnsent: vi.fn(),
+  });
+  // The closed comment carries its action row, as the positive control.
+  expect(document.querySelector(".post-actions")).toBeTruthy();
+  await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  await screen.findByRole("textbox", { name: "Edit comment" });
+  expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Open on GitHub to edit" })).toBeNull();
+  expect(document.querySelector(".post-actions")).toBeNull();
 });
 
 it("shows no Edit on a submitted comment by another author in the Conversation", () => {

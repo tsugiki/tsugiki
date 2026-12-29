@@ -79,12 +79,17 @@ pub(crate) fn read_only_reasons(
         .collect())
 }
 
+/// What a send did not confirm, beside the subject and the time it began: the facts a `ReadBack` is
+/// built from (#1355).
+#[derive(Debug, Clone)]
+pub(super) struct Unconfirmed {
+    pub(super) subject: NodeId,
+    pub(super) began: OffsetDateTime,
+}
+
 #[derive(Debug)]
 pub(super) enum SendFailure {
-    Unconfirmed {
-        subject: NodeId,
-        began: OffsetDateTime,
-    },
+    Unconfirmed(Unconfirmed),
     /// Failed during local checks or while committing Sending, before transport was called.
     BeforeSend(Error),
     /// Transport returned a known refusal after Sending had been committed.
@@ -95,7 +100,7 @@ impl SendFailure {
     /// The error a failed write reports: its own, or an unknown outcome's.
     pub(super) fn problem(self) -> Error {
         match self {
-            Self::Unconfirmed { .. } => Error::write_outcome_unknown(),
+            Self::Unconfirmed(_) => Error::write_outcome_unknown(),
             Self::BeforeSend(problem) | Self::Refused(problem) => problem,
         }
     }
@@ -166,7 +171,7 @@ fn send_with<D: DeserializeOwned>(
             Err(SendFailure::Refused(problem))
         }
         Err(WriteError::Other(problem)) if problem.kind == ErrorKind::WriteOutcomeUnknown => {
-            Err(SendFailure::Unconfirmed { subject, began })
+            Err(SendFailure::Unconfirmed(Unconfirmed { subject, began }))
         }
         Err(WriteError::Other(problem)) => {
             on_refused(env.board, &problem);
@@ -492,10 +497,10 @@ pub(super) fn post_comment_now_thread(
     })?;
     // An answer that doesn't confirm the send is unconfirmed, not a refusal (#419): GitHub may
     // already have submitted the Review, so the caller reads the thread back instead.
-    let unconfirmed = SendFailure::Unconfirmed {
+    let unconfirmed = SendFailure::Unconfirmed(Unconfirmed {
         subject: sent.subject,
         began: sent.began,
-    };
+    });
     sent.answer
         .commented((target, body, &item.repository, item.number))
         .map_err(|problem| {
@@ -596,10 +601,10 @@ pub(super) fn submit_review(
     })?;
     // An answer that doesn't confirm the Submit is unconfirmed, not a refusal (#402): GitHub may
     // already have published the review, so the caller reads the review back instead.
-    let unconfirmed = SendFailure::Unconfirmed {
+    let unconfirmed = SendFailure::Unconfirmed(Unconfirmed {
         subject: sent.subject,
         began: sent.began,
-    };
+    });
     let confirmed = match target {
         SubmitTarget::Pending { review } => {
             sent.answer
@@ -789,10 +794,10 @@ pub(super) fn update_issue_comment(
     let sent = env.github.asking(asked, || {
         send_with::<UpdatedIssueCommentAnswer>(env, item_write, before_send, &mut on_refused)
     })?;
-    let unconfirmed = SendFailure::Unconfirmed {
+    let unconfirmed = SendFailure::Unconfirmed(Unconfirmed {
         subject: sent.subject,
         began: sent.began,
-    };
+    });
     sent.answer.accepted((comment, body)).map_err(|problem| {
         log::warn!(
             "GitHub's UpdateIssueComment answer confirmed nothing: {}",
@@ -827,10 +832,10 @@ pub(super) fn update_submitted_review_comment(
     let sent = env.github.asking(asked, || {
         send_with::<UpdatedReviewCommentAnswer>(env, item_write, before_send, &mut on_refused)
     })?;
-    let unconfirmed = SendFailure::Unconfirmed {
+    let unconfirmed = SendFailure::Unconfirmed(Unconfirmed {
         subject: sent.subject,
         began: sent.began,
-    };
+    });
     sent.answer
         .accepted_submitted((comment, body))
         .map_err(|problem| {
@@ -972,7 +977,7 @@ pub(super) fn update_item_with(
             "GitHub's item edit answer confirmed nothing: {}",
             problem.message
         );
-        SendFailure::Unconfirmed { subject, began }
+        SendFailure::Unconfirmed(Unconfirmed { subject, began })
     })
 }
 
@@ -1067,10 +1072,10 @@ pub(super) fn update_review_comment(
     let sent = env.github.asking(asked, || {
         send_with::<UpdatedReviewCommentAnswer>(env, item_write, before_send, &mut on_refused)
     })?;
-    let unconfirmed = SendFailure::Unconfirmed {
+    let unconfirmed = SendFailure::Unconfirmed(Unconfirmed {
         subject: sent.subject,
         began: sent.began,
-    };
+    });
     sent.answer
         .accepted((draft, review, body))
         .map_err(|problem| {
@@ -1106,7 +1111,7 @@ pub(super) fn delete_draft(
         send_with::<serde_json::Value>(env, item_write, before_send, on_refused)
     }) {
         Ok(sent) => Ok(sent.subject),
-        Err(SendFailure::Unconfirmed { subject, .. }) => Ok(subject),
+        Err(SendFailure::Unconfirmed(Unconfirmed { subject, .. })) => Ok(subject),
         Err(other) => Err(other),
     }
 }
@@ -1133,10 +1138,10 @@ pub(super) fn discard_review(
     let sent = env.github.asking(asked, || {
         send_with::<DeletedReviewAnswer>(env, item_write, |_, _| Ok(()), &mut on_refused)
     })?;
-    let unconfirmed = SendFailure::Unconfirmed {
+    let unconfirmed = SendFailure::Unconfirmed(Unconfirmed {
         subject: sent.subject,
         began: sent.began,
-    };
+    });
     sent.answer.deleted(review).map_err(|problem| {
         log::warn!(
             "GitHub's DeletePullRequestReview answer confirmed nothing: {}",
@@ -1192,10 +1197,10 @@ pub(super) fn close_item(
     {
         return Ok(observed);
     }
-    Err(SendFailure::Unconfirmed {
+    Err(SendFailure::Unconfirmed(Unconfirmed {
         subject: sent.subject,
         began: sent.began,
-    })
+    }))
 }
 
 /// The state the store last confirmed for review thread `thread` of `item`, or why Tsugiki can't send a
@@ -1245,10 +1250,10 @@ pub(super) fn change_thread(
     })?;
     match sent.answer.state() {
         Ok(state) if state.id == *thread && state.resolution == action.resolution() => Ok(state),
-        Ok(_) | Err(_) => Err(SendFailure::Unconfirmed {
+        Ok(_) | Err(_) => Err(SendFailure::Unconfirmed(Unconfirmed {
             subject: sent.subject,
             began: sent.began,
-        }),
+        })),
     }
 }
 
@@ -1312,10 +1317,10 @@ pub(super) fn change_viewed(
         Ok((id, answer_head)) if id == sent.subject.as_str() && answer_head == head => {
             Ok(action.state())
         }
-        Ok(_) | Err(_) => Err(SendFailure::Unconfirmed {
+        Ok(_) | Err(_) => Err(SendFailure::Unconfirmed(Unconfirmed {
             subject: sent.subject,
             began: sent.began,
-        }),
+        })),
     }
 }
 

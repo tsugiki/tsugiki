@@ -1018,6 +1018,100 @@ pub(super) fn keep_review_write(
     Ok(())
 }
 
+/// How an unconfirmed send settles: whether it announces `item`'s change before its read-back runs (#1355).
+/// Every kind announces then one way or the other, so a checker locks its composer at once and a view of
+/// the item rereads the store; a kind that can't say so names why beside its `ReadBack` instead.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum AnnounceOnUnconfirmed {
+    /// Announce only when the kind settles nothing for an Unconfirmed the read-back must explain, named in
+    /// the kind's `ReadBack` doc comment (for example Thread and Viewed, which hold the displayed state at
+    /// its last confirmed value until a check settles it).
+    Quiet,
+    /// Announce on an Unconfirmed too, so the locked composer and the read-back show at once.
+    Announce,
+}
+
+/// Runs one write's send and settles its outcome, once for every kind (#1355). `send` is the kind's
+/// transport in `write.rs` (`post`, `change`, `update` and their kin), which goes through `send_with`:
+/// the writable and closed-item checks, the write gate, the Sending record committed in `before_send`,
+/// the spaced transport and its refusal handling. On `Ok`, `on_confirmed` saves GitHub's answer through
+/// the kind's `keep_*` (which announces the change) and the send settles at `None`. On `Unconfirmed`,
+/// `on_unconfirmed` builds the kind's `ReadBack`, and `announce` is the one policy for telling the
+/// window then: a kind that must stay quiet names why in its `ReadBack`'s doc comment. `BeforeSend` and
+/// `Refused` go to `on_refused`, which propagates the problem unless the kind settles that refusal
+/// itself (a `NOT_FOUND` that reads back, a close that records its failure), and keeps naming it there.
+///
+/// The sender takes `&mut WriteEnv`, so a confirmed answer reaches `on_confirmed` with the board
+/// `send_with` borrowed: every `keep_*` builds its `ThreadParts` from `env` here, once.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the send, the three settlements and the announce policy name one send; threading them through a struct would scatter one settlement"
+)]
+fn run_write<Accepted>(
+    env: &mut write::WriteEnv<'_>,
+    item: &Item,
+    announce: AnnounceOnUnconfirmed,
+    send: impl FnOnce(&mut write::WriteEnv<'_>) -> Result<Accepted, write::SendFailure>,
+    on_confirmed: impl FnOnce(&mut write::WriteEnv<'_>, Accepted) -> Result<(), Error>,
+    on_unconfirmed: impl FnOnce(write::Unconfirmed) -> ReadBack,
+    on_refused: impl FnOnce(
+        &mut write::WriteEnv<'_>,
+        write::SendFailure,
+    ) -> Result<Option<ReadBack>, Error>,
+) -> Result<Option<ReadBack>, Error> {
+    match send(env) {
+        Ok(accepted) => on_confirmed(env, accepted).map(|()| None),
+        Err(write::SendFailure::Unconfirmed(unconfirmed)) => {
+            announce.apply(env.board, item);
+            Ok(Some(on_unconfirmed(unconfirmed)))
+        }
+        Err(failure) => on_refused(env, failure),
+    }
+}
+
+impl AnnounceOnUnconfirmed {
+    fn apply(self, board: &mut StatusBoard, item: &Item) {
+        if self == Self::Announce {
+            board.changed(&written_item(item));
+        }
+    }
+}
+
+/// Saves a Comment now reply GitHub accepted, on the send's own answer or on the read-back that finds
+/// it, so both settle through one place (#1355). A reply GitHub put into a Pending review opened
+/// meanwhile still saved, and the caller says where it went.
+pub(super) fn keep_reply(
+    parts: ThreadParts<'_>,
+    context: &WriteContext<'_>,
+    item: &Item,
+    (accepted, thread, revision, seen_at): (
+        AcceptedReviewWrite,
+        &ThreadId,
+        UnsentRevision,
+        OffsetDateTime,
+    ),
+) -> Result<(), Error> {
+    let into_pending = matches!(
+        &accepted,
+        AcceptedReviewWrite::Reply {
+            review: ReviewRef {
+                state: ReviewState::Pending,
+                ..
+            },
+            ..
+        }
+    );
+    let place = UnsentPlace::Reply {
+        number: item.number,
+        thread: thread.clone(),
+    };
+    let saved = keep_review_write(parts, context, item, (accepted, &place, revision, seen_at));
+    match saved {
+        Ok(()) if into_pending => Err(reply_went_into_pending()),
+        other => other,
+    }
+}
+
 /// The error a Comment now reply that GitHub put into a Pending review opened meanwhile reports
 /// (#419): the reply is saved there, and the review stands for the user to submit or discard.
 pub(super) fn reply_went_into_pending() -> Error {
@@ -1085,41 +1179,42 @@ fn send_new_thread(
     let on_refused = |board: &mut StatusBoard, _: &Error| {
         report_store_error(board, store.clear_sending_comment(key.clone(), revision));
     };
-    match write::post_review_thread(&mut env, (item, &target, &body), before_send, on_refused) {
-        Ok(accepted) => accept_new_thread(
-            ThreadParts {
-                board: env.board,
-                store,
-                github,
-            },
-            context,
-            item,
-            (
-                accepted,
-                anchor,
-                &target,
-                target_branch.as_deref(),
-                revision,
-                sent_at,
-            ),
-        ),
-        Err(write::SendFailure::Unconfirmed { subject, began }) => {
-            env.board.changed(&written_item(item));
-            Ok(Some(ReadBack::NewThread {
-                revision,
-                subject,
-                account,
-                since: whole_second_since(began, github_sent_at),
-                body,
-                anchor: prepared.anchor.clone(),
-                target,
-                target_branch,
-            }))
-        }
-        Err(write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem)) => {
-            Err(problem)
-        }
-    }
+    run_write(
+        &mut env,
+        item,
+        AnnounceOnUnconfirmed::Announce,
+        |env| write::post_review_thread(env, (item, &target, &body), before_send, on_refused),
+        |env, accepted| {
+            accept_new_thread(
+                ThreadParts {
+                    board: env.board,
+                    store,
+                    github,
+                },
+                context,
+                item,
+                (
+                    accepted,
+                    anchor.clone(),
+                    &target,
+                    target_branch.as_deref(),
+                    revision,
+                    sent_at,
+                ),
+            )
+        },
+        |write::Unconfirmed { subject, began }| ReadBack::NewThread {
+            revision,
+            subject,
+            account: account.clone(),
+            since: whole_second_since(began, github_sent_at),
+            body: body.clone(),
+            anchor: prepared.anchor.clone(),
+            target: target.clone(),
+            target_branch: target_branch.clone(),
+        },
+        |_, failure| Err(failure.problem()),
+    )
 }
 
 /// Checks a new thread's returned placement (#401) and the pending check to start once it is saved:
@@ -1211,7 +1306,7 @@ fn accept_new_thread(
         UnsentRevision,
         OffsetDateTime,
     ),
-) -> Result<Option<ReadBack>, Error> {
+) -> Result<(), Error> {
     let place = UnsentPlace::NewThread {
         number: item.number,
         target: anchor,
@@ -1222,7 +1317,6 @@ fn accept_new_thread(
         item,
         (accepted, target, target_branch, &place, revision, sent_at),
     )
-    .map(|()| None)
 }
 
 /// The baseline a Comment now thread records for its read-back (#419): the sending account's latest
@@ -1346,47 +1440,50 @@ fn send_comment_now_thread(
     let on_refused = |board: &mut StatusBoard, _: &Error| {
         report_store_error(board, store.clear_sending_comment(key.clone(), revision));
     };
-    match write::post_comment_now_thread(
+    run_write(
         &mut env,
-        (item, &commit_oid, &target, &body),
-        before_send,
-        on_refused,
-    ) {
-        Ok(accepted) => accept_comment_now_thread(
-            ThreadParts {
-                board: env.board,
-                store,
-                github,
-            },
-            context,
-            item,
-            (
-                accepted,
-                anchor,
-                &target,
-                target_branch.as_deref(),
-                revision,
-                sent_at,
-            ),
-        ),
-        Err(write::SendFailure::Unconfirmed { subject, began }) => {
-            env.board.changed(&written_item(item));
-            Ok(Some(ReadBack::CommentNowThread {
-                revision,
-                subject,
-                account,
-                since: whole_second_since(began, github_sent_at),
-                body,
-                anchor: prepared.anchor.clone(),
-                target,
-                target_branch,
-                baseline,
-            }))
-        }
-        Err(write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem)) => {
-            Err(problem)
-        }
-    }
+        item,
+        AnnounceOnUnconfirmed::Announce,
+        |env| {
+            write::post_comment_now_thread(
+                env,
+                (item, &commit_oid, &target, &body),
+                before_send,
+                on_refused,
+            )
+        },
+        |env, accepted| {
+            accept_comment_now_thread(
+                ThreadParts {
+                    board: env.board,
+                    store,
+                    github,
+                },
+                context,
+                item,
+                (
+                    accepted,
+                    anchor.clone(),
+                    &target,
+                    target_branch.as_deref(),
+                    revision,
+                    sent_at,
+                ),
+            )
+        },
+        |write::Unconfirmed { subject, began }| ReadBack::CommentNowThread {
+            revision,
+            subject,
+            account: account.clone(),
+            since: whole_second_since(began, github_sent_at),
+            body: body.clone(),
+            anchor: prepared.anchor.clone(),
+            target: target.clone(),
+            target_branch: target_branch.clone(),
+            baseline,
+        },
+        |_, failure| Err(failure.problem()),
+    )
 }
 
 /// Saves a Comment now thread GitHub accepted, checking its returned placement first and starting the
@@ -1403,7 +1500,7 @@ fn accept_comment_now_thread(
         UnsentRevision,
         OffsetDateTime,
     ),
-) -> Result<Option<ReadBack>, Error> {
+) -> Result<(), Error> {
     let ThreadParts {
         board,
         store,
@@ -1443,16 +1540,12 @@ fn accept_comment_now_thread(
             placement.start_pending_check();
         }
     }
-    saved.map(|()| None)
+    saved
 }
 
 /// Sends a Comment now reply (#419): the thread check, the sending record, the reply with no review
 /// named, and settling its outcome are one send. A reply GitHub puts into a Pending review opened
 /// meanwhile saves there, and the caller says where it went, leaving the review to submit.
-#[expect(
-    clippy::too_many_lines,
-    reason = "checking the thread is held, committing the sending record, posting the reply, and settling its outcome are one send in order"
-)]
 fn send_comment_now_reply(
     ThreadParts {
         board,
@@ -1501,28 +1594,13 @@ fn send_comment_now_reply(
     let on_refused = |board: &mut StatusBoard, _: &Error| {
         report_store_error(board, store.clear_sending_comment(key.clone(), revision));
     };
-    match write::post_review_reply(
+    run_write(
         &mut env,
-        (item, None, &thread, &body),
-        before_send,
-        on_refused,
-    ) {
-        Ok(accepted) => {
-            let into_pending = matches!(
-                &accepted,
-                AcceptedReviewWrite::Reply {
-                    review: ReviewRef {
-                        state: ReviewState::Pending,
-                        ..
-                    },
-                    ..
-                }
-            );
-            let place = UnsentPlace::Reply {
-                number: item.number,
-                thread,
-            };
-            let saved = keep_review_write(
+        item,
+        AnnounceOnUnconfirmed::Announce,
+        |env| write::post_review_reply(env, (item, None, &thread, &body), before_send, on_refused),
+        |env, accepted| {
+            keep_reply(
                 ThreadParts {
                     board: env.board,
                     store,
@@ -1530,27 +1608,18 @@ fn send_comment_now_reply(
                 },
                 context,
                 item,
-                (accepted, &place, revision, sent_at),
-            );
-            match saved {
-                Ok(()) if into_pending => Err(reply_went_into_pending()),
-                other => other.map(|()| None),
-            }
-        }
-        Err(write::SendFailure::Unconfirmed { subject: _, began }) => {
-            env.board.changed(&written_item(item));
-            Ok(Some(ReadBack::CommentNowReply {
-                revision,
-                account,
-                since: whole_second_since(began, github_sent_at),
-                body,
-                thread,
-            }))
-        }
-        Err(write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem)) => {
-            Err(problem)
-        }
-    }
+                (accepted, &thread, revision, sent_at),
+            )
+        },
+        |write::Unconfirmed { began, .. }| ReadBack::CommentNowReply {
+            revision,
+            account: account.clone(),
+            since: whole_second_since(began, github_sent_at),
+            body: body.clone(),
+            thread: thread.clone(),
+        },
+        |_, failure| Err(failure.problem()),
+    )
 }
 
 #[expect(
@@ -1614,16 +1683,22 @@ fn send_review_reply(
     let on_refused = |board: &mut StatusBoard, _: &Error| {
         report_store_error(board, store.clear_sending_comment(key.clone(), revision));
     };
-    match write::post_review_reply(
+    run_write(
         &mut env,
-        (item, Some(&review), &thread, &body),
-        before_send,
-        on_refused,
-    ) {
-        Ok(accepted) => {
+        item,
+        AnnounceOnUnconfirmed::Announce,
+        |env| {
+            write::post_review_reply(
+                env,
+                (item, Some(&review), &thread, &body),
+                before_send,
+                on_refused,
+            )
+        },
+        |env, accepted| {
             let place = UnsentPlace::Reply {
                 number: item.number,
-                thread,
+                thread: thread.clone(),
             };
             keep_review_write(
                 ThreadParts {
@@ -1635,51 +1710,50 @@ fn send_review_reply(
                 item,
                 (accepted, &place, revision, sent_at),
             )
-            .map(|()| None)
-        }
-        Err(write::SendFailure::Unconfirmed { subject: _, began }) => {
-            env.board.changed(&written_item(item));
-            Ok(Some(ReadBack::Reply {
-                revision,
-                account,
-                since: whole_second_since(began, github_sent_at),
-                body,
-                thread,
-                review: Some(review),
-            }))
-        }
-        Err(write::SendFailure::BeforeSend(problem)) => {
-            if saved_review.as_bool() {
-                env.board.changed(&written_item(item));
+        },
+        |write::Unconfirmed { began, .. }| ReadBack::Reply {
+            revision,
+            account: account.clone(),
+            since: whole_second_since(began, github_sent_at),
+            body: body.clone(),
+            thread: thread.clone(),
+            review: Some(review.clone()),
+        },
+        |env, failure| match failure {
+            write::SendFailure::BeforeSend(problem) => {
+                if saved_review.as_bool() {
+                    env.board.changed(&written_item(item));
+                }
+                Err(problem)
             }
-            Err(problem)
-        }
-        Err(write::SendFailure::Refused(problem)) => {
-            // GitHub may refuse because the review stopped being Pending between its write and this
-            // reply, or because the thread is gone. Reconcile the stored ID with GitHub's Pending review,
-            // keeping any newer ID a read saved meanwhile, and leave the reply unsent (#409). Refresh the
-            // PR's content whenever reconciliation clears or replaces the ID, since cached drafts would
-            // otherwise still look like an open review.
-            let (reconciled, refresh_review) = reconcile_refused_reply(
-                ThreadParts {
-                    board: env.board,
-                    store,
-                    github,
-                },
-                (item, &review, saved_review, &problem),
-            );
-            if reconciled {
-                env.board.changed(&written_item(item));
+            write::SendFailure::Refused(problem) => {
+                // GitHub may refuse because the review stopped being Pending between its write and this
+                // reply, or because the thread is gone. Reconcile the stored ID with GitHub's Pending
+                // review, keeping any newer ID a read saved meanwhile, and leave the reply unsent (#409).
+                // Refresh the PR's content whenever reconciliation clears or replaces the ID, since
+                // cached drafts would otherwise still look like an open review.
+                let (reconciled, refresh_review) = reconcile_refused_reply(
+                    ThreadParts {
+                        board: env.board,
+                        store,
+                        github,
+                    },
+                    (item, &review, saved_review, &problem),
+                );
+                if reconciled {
+                    env.board.changed(&written_item(item));
+                }
+                if refresh_review {
+                    context
+                        .refreshes
+                        .fetching
+                        .fetch_pull_request(item.repository.clone(), item.number);
+                }
+                Err(problem)
             }
-            if refresh_review {
-                context
-                    .refreshes
-                    .fetching
-                    .fetch_pull_request(item.repository.clone(), item.number);
-            }
-            Err(problem)
-        }
-    }
+            failure @ write::SendFailure::Unconfirmed(_) => Err(failure.problem()),
+        },
+    )
 }
 
 /// Whether a refused reply saved the Pending review, so reconciliation keeps an already-changed ID
@@ -1799,7 +1873,7 @@ fn start_pending_review(
         attempts += 1;
         match write::start_pending_review(env, item, head, |_, _| {}) {
             Ok(review) => break Ok(review.id),
-            Err(write::SendFailure::Unconfirmed { .. }) => {
+            Err(write::SendFailure::Unconfirmed(_)) => {
                 // Creation may have reached GitHub. Check for the viewer's Pending review
                 // before trying again, and never send the reply without its ID (#409).
                 if let Some(review) = find_pending()? {
@@ -1930,13 +2004,19 @@ fn send_submit(
             store.clear_sending_comment(key.clone(), sending_revision),
         );
     };
-    match write::submit_review(
+    run_write(
         &mut env,
-        (item, &target, event, body.as_deref()),
-        before_send,
-        on_refused,
-    ) {
-        Ok(submitted) => {
+        item,
+        AnnounceOnUnconfirmed::Announce,
+        |env| {
+            write::submit_review(
+                env,
+                (item, &target, event, body.as_deref()),
+                before_send,
+                on_refused,
+            )
+        },
+        |env, submitted| {
             let place = UnsentPlace::SubmitSummary {
                 number: item.number,
             };
@@ -1950,17 +2030,23 @@ fn send_submit(
                 item,
                 (submitted, &place, Some(sending_revision), sent_at, true),
             )
-            .map(|()| None)
-        }
-        Err(write::SendFailure::Unconfirmed { .. }) => {
-            env.board.changed(&written_item(item));
-            Ok(Some(submit_read_back(
+        },
+        |_| {
+            submit_read_back(
                 &target,
-                (sending_revision, baseline, event, account, body.as_deref()),
-            )))
-        }
-        Err(write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem)) => {
-            if problem.kind == ErrorKind::NotFound && matches!(target, SubmitTarget::Pending { .. })
+                (
+                    sending_revision,
+                    baseline,
+                    event,
+                    account.clone(),
+                    body.as_deref(),
+                ),
+            )
+        },
+        |_, failure| match failure {
+            write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem)
+                if problem.kind == ErrorKind::NotFound
+                    && matches!(target, SubmitTarget::Pending { .. }) =>
             {
                 // `NOT_FOUND`: the review was submitted or discarded on github.com. Read the PR again
                 // ahead of the sync, so the cached Pending review goes; the summary stays Unsent.
@@ -1968,14 +2054,17 @@ fn send_submit(
                     .refreshes
                     .fetching
                     .fetch_pull_request(item.repository.clone(), item.number);
-                return Err(Error::new(
+                Err(Error::new(
                     ErrorKind::NotFound,
                     "Your Pending review was submitted or discarded on GitHub.",
-                ));
+                ))
             }
-            Err(problem)
-        }
-    }
+            write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem) => {
+                Err(problem)
+            }
+            failure @ write::SendFailure::Unconfirmed(_) => Err(failure.problem()),
+        },
+    )
 }
 
 /// The read-back an unconfirmed Submit resumes with: the review it named, or the baseline it sent
@@ -2128,24 +2217,34 @@ fn send_discard(
         board,
     };
     let on_refused = |_: &mut StatusBoard, _: &Error| {};
-    match write::discard_review(&mut env, (item, review), on_refused) {
-        Ok(()) => {
+    // Quiet on Unconfirmed, as Discard names no Sending record to unlock and its read-back verdict
+    // announces on a confirmed save (#1355).
+    run_write(
+        &mut env,
+        item,
+        AnnounceOnUnconfirmed::Quiet,
+        |env| write::discard_review(env, (item, review), on_refused),
+        |env, ()| {
             write::save_discarded(store, item, review, sent_at)?;
-            board.changed(&written_item(item));
-            Ok(None)
-        }
-        Err(write::SendFailure::Unconfirmed { .. }) => Ok(Some(ReadBack::Discard {
+            env.board.changed(&written_item(item));
+            Ok(())
+        },
+        |_| ReadBack::Discard {
             review: review.clone(),
-        })),
-        Err(write::SendFailure::Refused(problem)) if problem.kind == ErrorKind::NotFound => {
-            Ok(Some(ReadBack::Discard {
-                review: review.clone(),
-            }))
-        }
-        Err(write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem)) => {
-            Err(problem)
-        }
-    }
+        },
+        |_, failure| match failure {
+            write::SendFailure::Refused(problem) if problem.kind == ErrorKind::NotFound => {
+                // `NOT_FOUND` deletes nothing to confirm, so it reads the exact review back too (#416).
+                Ok(Some(ReadBack::Discard {
+                    review: review.clone(),
+                }))
+            }
+            write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem) => {
+                Err(problem)
+            }
+            failure @ write::SendFailure::Unconfirmed(_) => Err(failure.problem()),
+        },
+    )
 }
 
 fn send_delete_draft(
@@ -2266,14 +2365,22 @@ fn send_edit_draft(
     let on_refused = |board: &mut StatusBoard, _: &Error| {
         report_store_error(board, store.clear_sending_comment(key.clone(), revision));
     };
-    match write::update_review_comment(
+    run_write(
         &mut env,
-        (item, &review, &draft, &body),
-        before_send,
-        on_refused,
-    ) {
-        Ok(accepted) => {
-            let place = UnsentPlace::DraftEdit { draft };
+        item,
+        AnnounceOnUnconfirmed::Announce,
+        |env| {
+            write::update_review_comment(
+                env,
+                (item, &review, &draft, &body),
+                before_send,
+                on_refused,
+            )
+        },
+        |env, accepted| {
+            let place = UnsentPlace::DraftEdit {
+                draft: draft.clone(),
+            };
             keep_review_write(
                 ThreadParts {
                     board: env.board,
@@ -2284,31 +2391,30 @@ fn send_edit_draft(
                 item,
                 (accepted, &place, revision, sent_at),
             )
-            .map(|()| None)
-        }
-        Err(write::SendFailure::Unconfirmed { .. }) => {
-            env.board.changed(&written_item(item));
-            Ok(Some(ReadBack::DraftEdit {
-                revision,
-                draft,
-                review,
-                body,
-            }))
-        }
-        Err(write::SendFailure::Refused(problem)) if problem.kind == ErrorKind::NotFound => {
-            context
-                .refreshes
-                .fetching
-                .fetch_pull_request(item.repository.clone(), item.number);
-            Err(Error::new(
-                ErrorKind::NotFound,
-                "This draft is no longer in your Pending review. Your edit was not saved.",
-            ))
-        }
-        Err(write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem)) => {
-            Err(problem)
-        }
-    }
+        },
+        |_| ReadBack::DraftEdit {
+            revision,
+            draft: draft.clone(),
+            review: review.clone(),
+            body: body.clone(),
+        },
+        |_, failure| match failure {
+            write::SendFailure::Refused(problem) if problem.kind == ErrorKind::NotFound => {
+                context
+                    .refreshes
+                    .fetching
+                    .fetch_pull_request(item.repository.clone(), item.number);
+                Err(Error::new(
+                    ErrorKind::NotFound,
+                    "This draft is no longer in your Pending review. Your edit was not saved.",
+                ))
+            }
+            write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem) => {
+                Err(problem)
+            }
+            failure @ write::SendFailure::Unconfirmed(_) => Err(failure.problem()),
+        },
+    )
 }
 
 /// Sends an edit of posted Conversation comment `comment` on `item` from `original_body` to `body`
@@ -2373,35 +2479,38 @@ fn send_edit_posted(
     let on_refused = |board: &mut StatusBoard, _: &Error| {
         report_store_error(board, store.clear_sending_comment(key.clone(), revision));
     };
-    match write::update_issue_comment(&mut env, (item, &comment, &body), before_send, on_refused) {
-        Ok(accepted) => {
-            let place = UnsentPlace::PostedEdit { comment };
+    run_write(
+        &mut env,
+        item,
+        AnnounceOnUnconfirmed::Announce,
+        |env| write::update_issue_comment(env, (item, &comment, &body), before_send, on_refused),
+        |env, accepted| {
+            let place = UnsentPlace::PostedEdit {
+                comment: comment.clone(),
+            };
             write::save_posted_edit(env.store, item, accepted, (&place, revision, sent_at))
                 .inspect_err(|problem| env.board.problem(problem.clone()))
-                .map(|()| {
-                    env.board.changed(&written_item(item));
-                    None
-                })
-        }
-        Err(write::SendFailure::Unconfirmed { .. }) => {
-            env.board.changed(&written_item(item));
-            Ok(Some(ReadBack::PostedEdit {
-                revision,
-                comment,
-                body,
-            }))
-        }
-        Err(write::SendFailure::Refused(problem)) if problem.kind == ErrorKind::NotFound => {
-            refresh_item(&context.refreshes.fetching, reader, item);
-            Err(Error::new(
-                ErrorKind::NotFound,
-                "This comment is no longer in the Conversation. Your edit was not saved.",
-            ))
-        }
-        Err(write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem)) => {
-            Err(problem)
-        }
-    }
+                .map(|()| env.board.changed(&written_item(item)))
+        },
+        |_| ReadBack::PostedEdit {
+            revision,
+            comment: comment.clone(),
+            body: body.clone(),
+        },
+        |_, failure| match failure {
+            write::SendFailure::Refused(problem) if problem.kind == ErrorKind::NotFound => {
+                refresh_item(&context.refreshes.fetching, reader, item);
+                Err(Error::new(
+                    ErrorKind::NotFound,
+                    "This comment is no longer in the Conversation. Your edit was not saved.",
+                ))
+            }
+            write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem) => {
+                Err(problem)
+            }
+            failure @ write::SendFailure::Unconfirmed(_) => Err(failure.problem()),
+        },
+    )
 }
 
 /// Sends an edit of submitted review comment `comment` on PR `item` from `original_body` to `body`
@@ -2466,14 +2575,22 @@ fn send_edit_submitted(
     let on_refused = |board: &mut StatusBoard, _: &Error| {
         report_store_error(board, store.clear_sending_comment(key.clone(), revision));
     };
-    match write::update_submitted_review_comment(
+    run_write(
         &mut env,
-        (item, &comment, &body),
-        before_send,
-        on_refused,
-    ) {
-        Ok(accepted) => {
-            let place = UnsentPlace::SubmittedEdit { comment };
+        item,
+        AnnounceOnUnconfirmed::Announce,
+        |env| {
+            write::update_submitted_review_comment(
+                env,
+                (item, &comment, &body),
+                before_send,
+                on_refused,
+            )
+        },
+        |env, accepted| {
+            let place = UnsentPlace::SubmittedEdit {
+                comment: comment.clone(),
+            };
             keep_review_write(
                 ThreadParts {
                     board: env.board,
@@ -2484,30 +2601,29 @@ fn send_edit_submitted(
                 item,
                 (accepted, &place, revision, sent_at),
             )
-            .map(|()| None)
-        }
-        Err(write::SendFailure::Unconfirmed { .. }) => {
-            env.board.changed(&written_item(item));
-            Ok(Some(ReadBack::SubmittedEdit {
-                revision,
-                comment,
-                body,
-            }))
-        }
-        Err(write::SendFailure::Refused(problem)) if problem.kind == ErrorKind::NotFound => {
-            context
-                .refreshes
-                .fetching
-                .fetch_pull_request(item.repository.clone(), item.number);
-            Err(Error::new(
-                ErrorKind::NotFound,
-                "This comment is no longer in the PR. Your edit was not saved.",
-            ))
-        }
-        Err(write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem)) => {
-            Err(problem)
-        }
-    }
+        },
+        |_| ReadBack::SubmittedEdit {
+            revision,
+            comment: comment.clone(),
+            body: body.clone(),
+        },
+        |_, failure| match failure {
+            write::SendFailure::Refused(problem) if problem.kind == ErrorKind::NotFound => {
+                context
+                    .refreshes
+                    .fetching
+                    .fetch_pull_request(item.repository.clone(), item.number);
+                Err(Error::new(
+                    ErrorKind::NotFound,
+                    "This comment is no longer in the PR. Your edit was not saved.",
+                ))
+            }
+            write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem) => {
+                Err(problem)
+            }
+            failure @ write::SendFailure::Unconfirmed(_) => Err(failure.problem()),
+        },
+    )
 }
 
 /// Sends an edit of item `item`'s title and body at once (#1328). The cached item must still hold the
@@ -2589,48 +2705,53 @@ fn send_edit_item(
     } else {
         Some(body.as_str())
     };
-    match write::update_item_with(
+    run_write(
         &mut env,
-        (item, changed_title, changed_body),
-        (title.as_str(), body.as_str()),
-        before_send,
-        on_refused,
-    ) {
-        Ok(accepted) => write::save_item_edit(
-            env.store,
-            item,
-            accepted,
-            &title_place,
-            title_revision,
-            &body_place,
-            body_revision,
-            sent_at,
-        )
-        .inspect_err(|problem| env.board.problem(problem.clone()))
-        .map(|()| {
-            env.board.changed(&written_item(item));
-            None
-        }),
-        Err(write::SendFailure::Unconfirmed { .. }) => {
-            env.board.changed(&written_item(item));
-            Ok(Some(ReadBack::ItemEdit {
+        item,
+        AnnounceOnUnconfirmed::Announce,
+        |env| {
+            write::update_item_with(
+                env,
+                (item, changed_title, changed_body),
+                (title.as_str(), body.as_str()),
+                before_send,
+                on_refused,
+            )
+        },
+        |env, accepted| {
+            write::save_item_edit(
+                env.store,
+                item,
+                accepted,
+                &title_place,
                 title_revision,
+                &body_place,
                 body_revision,
-                title,
-                body,
-            }))
-        }
-        Err(write::SendFailure::Refused(problem)) if problem.kind == ErrorKind::NotFound => {
-            refresh_item(&context.refreshes.fetching, reader, item);
-            Err(Error::new(
-                ErrorKind::NotFound,
-                "This item is no longer on GitHub. Your edit was not saved.",
-            ))
-        }
-        Err(write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem)) => {
-            Err(problem)
-        }
-    }
+                sent_at,
+            )
+            .inspect_err(|problem| env.board.problem(problem.clone()))
+            .map(|()| env.board.changed(&written_item(item)))
+        },
+        |_| ReadBack::ItemEdit {
+            title_revision,
+            body_revision,
+            title: title.clone(),
+            body: body.clone(),
+        },
+        |_, failure| match failure {
+            write::SendFailure::Refused(problem) if problem.kind == ErrorKind::NotFound => {
+                refresh_item(&context.refreshes.fetching, reader, item);
+                Err(Error::new(
+                    ErrorKind::NotFound,
+                    "This item is no longer on GitHub. Your edit was not saved.",
+                ))
+            }
+            write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem) => {
+                Err(problem)
+            }
+            failure @ write::SendFailure::Unconfirmed(_) => Err(failure.problem()),
+        },
+    )
 }
 
 fn send_thread(
@@ -2650,17 +2771,21 @@ fn send_thread(
         reader,
         board,
     };
-    match write::change_thread(&mut env, item, thread, action) {
-        Ok(state) => keep_thread(env.board, store, (item, &state, sent_at)).map(|()| None),
-        Err(write::SendFailure::Unconfirmed { .. }) => Ok(Some(ReadBack::Thread {
+    // Quiet on Unconfirmed, as `ReadBack::Thread` says: the displayed resolution stays at its last
+    // confirmed value, and the check's keep announces when it settles (#1355).
+    run_write(
+        &mut env,
+        item,
+        AnnounceOnUnconfirmed::Quiet,
+        |env| write::change_thread(env, item, thread, action),
+        |env, state| keep_thread(env.board, store, (item, &state, sent_at)),
+        |_| ReadBack::Thread {
             thread: thread.clone(),
             action,
             retried: false,
-        })),
-        Err(write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem)) => {
-            Err(problem)
-        }
-    }
+        },
+        |_, failure| Err(failure.problem()),
+    )
 }
 
 fn send_viewed(
@@ -2687,25 +2812,33 @@ fn send_viewed(
         reader,
         board,
     };
-    match write::change_viewed(&mut env, item, (path, &snapshot_head, action)) {
-        Ok(state) => keep_viewed(
-            env.board,
-            store,
-            context.refreshes,
-            (item, path, &snapshot_head, state),
-        )
-        .map(|()| None),
-        Err(write::SendFailure::Unconfirmed { .. }) => Ok(Some(ReadBack::Viewed {
+    // Quiet on Unconfirmed, as `ReadBack::Viewed` says: the displayed mark stays at its last
+    // confirmed value, and the check's keep announces when it settles (#1355).
+    run_write(
+        &mut env,
+        item,
+        AnnounceOnUnconfirmed::Quiet,
+        |env| write::change_viewed(env, item, (path, &snapshot_head, action)),
+        |env, state| {
+            keep_viewed(
+                env.board,
+                store,
+                context.refreshes,
+                (item, path, &snapshot_head, state),
+            )
+        },
+        |_| ReadBack::Viewed {
             path: path.to_owned(),
             action,
             retried: false,
-            snapshot_head,
-        })),
-        Err(write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem)) => {
+            snapshot_head: snapshot_head.clone(),
+        },
+        |env, failure| {
+            let problem = failure.problem();
             env.board.problem(problem.clone());
             Err(problem)
-        }
-    }
+        },
+    )
 }
 
 /// Whether a close belongs to a Comment and close follow-up whose failure a restart must resume as
@@ -2728,6 +2861,16 @@ impl CloseTracked {
     /// The close action a tracked read-back carries, and nothing for an untracked one.
     pub(super) fn comment_close(self, action: &CloseAction) -> Option<CloseAction> {
         (self.is_tracked()).then(|| action.clone())
+    }
+
+    /// How an unconfirmed close announces (#1355): a tracked close announces, so its locked composer
+    /// shows at once; an untracked one stays quiet, as it names no Sending record to unlock.
+    pub(super) fn announce_on_unconfirmed(self) -> AnnounceOnUnconfirmed {
+        if self.is_tracked() {
+            AnnounceOnUnconfirmed::Announce
+        } else {
+            AnnounceOnUnconfirmed::Quiet
+        }
     }
 }
 
@@ -2805,40 +2948,48 @@ fn send_close_action_inner(
             return Err(problem);
         }
     };
-    let mut store_commit_failed = false;
+    let store_commit_failed = std::cell::Cell::new(false);
     let before_send = checking_close(
         store,
         (item, action, sent_at, &close, tracked_comment_close),
-        &mut store_commit_failed,
+        &store_commit_failed,
     );
-    match write::close_item(&mut env, (item, &close), before_send, |board, problem| {
-        record_failure(board, problem);
-    }) {
-        Ok(observed) => keep_close(
-            env.board,
-            store,
-            context,
-            (item, observed, Some(sent_at), CloseRowUpdate::Clear),
-        )
-        .map(|()| None),
-        Err(write::SendFailure::Unconfirmed { subject, .. }) => {
-            if tracked_comment_close.is_tracked() {
-                env.board.changed(&written_item(item));
+    // An untracked close has no Sending record or composer to unlock, and its `ReadBack::Close`
+    // carries no comment close to offer Retry close for (#1355).
+    let announce = tracked_comment_close.announce_on_unconfirmed();
+    run_write(
+        &mut env,
+        item,
+        announce,
+        |env| {
+            write::close_item(env, (item, &close), before_send, |board, problem| {
+                record_failure(board, problem);
+            })
+        },
+        |env, observed| {
+            keep_close(
+                env.board,
+                store,
+                context,
+                (item, observed, Some(sent_at), CloseRowUpdate::Clear),
+            )
+        },
+        |write::Unconfirmed { subject, .. }| ReadBack::Close {
+            subject,
+            close: close.clone(),
+            comment_close: tracked_comment_close.comment_close(action),
+        },
+        |env, failure| match failure {
+            write::SendFailure::BeforeSend(problem) => {
+                if !store_commit_failed.get() {
+                    record_failure(env.board, &problem);
+                }
+                Err(problem)
             }
-            Ok(Some(ReadBack::Close {
-                subject,
-                close,
-                comment_close: tracked_comment_close.comment_close(action),
-            }))
-        }
-        Err(write::SendFailure::BeforeSend(problem)) => {
-            if !store_commit_failed {
-                record_failure(env.board, &problem);
-            }
-            Err(problem)
-        }
-        Err(write::SendFailure::Refused(problem)) => Err(problem),
-    }
+            write::SendFailure::Refused(problem) => Err(problem),
+            failure @ write::SendFailure::Unconfirmed(_) => Err(failure.problem()),
+        },
+    )
 }
 
 /// Records a tracked comment close's failure as Failed, so a restart resumes it as a failed close
@@ -2882,7 +3033,7 @@ fn checking_close<'a>(
         &'a Close,
         CloseTracked,
     ),
-    failed: &'a mut bool,
+    failed: &'a std::cell::Cell<bool>,
 ) -> impl FnMut(&NodeId) -> Result<(), Error> + 'a {
     move |subject: &NodeId| {
         if !tracked.is_tracked() {
@@ -2901,7 +3052,7 @@ fn checking_close<'a>(
         store
             .save_pending_comment_close(&checking)
             .inspect_err(|_| {
-                *failed = true;
+                failed.set(true);
             })
     }
 }
@@ -2927,8 +3078,9 @@ fn send_comment(
     let account = sending_account(board, store);
     let github_sent_at = github.clock().at(sent_at);
     let key = UnsentKey::conversation(item.repository.clone(), item.number);
+    let close_for_sending = close.clone();
     let before_send = |subject: &NodeId, began: OffsetDateTime| {
-        if let Some(action) = &close {
+        if let Some(action) = &close_for_sending {
             write::validate_local_close(reader, item, action)?;
         }
         let since = whole_second_since(began, github_sent_at);
@@ -2940,7 +3092,7 @@ fn send_comment(
             since,
             sent_at,
             body: body.clone(),
-            close: close.clone(),
+            close: close_for_sending.clone(),
             target: PendingWriteTarget::Conversation,
         };
         store.save_pending_comment_check(&sending)
@@ -2955,26 +3107,29 @@ fn send_comment(
     let on_refused = |board: &mut StatusBoard, _: &Error| {
         report_store_error(board, store.clear_sending_comment(key.clone(), revision));
     };
-    match write::post_comment(&mut env, (item, &body), before_send, on_refused) {
-        Ok(comment) => {
-            keep_comment(env.board, store, item, (comment, revision, sent_at, close)).map(|()| None)
-        }
-        Err(write::SendFailure::Unconfirmed { subject, began }) => {
-            let since = whole_second_since(began, github_sent_at);
-            env.board.changed(&written_item(item));
-            Ok(Some(ReadBack::Comment {
-                revision,
-                subject,
-                account,
-                since,
-                body,
-                close,
-            }))
-        }
-        Err(write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem)) => {
-            Err(problem)
-        }
-    }
+    run_write(
+        &mut env,
+        item,
+        AnnounceOnUnconfirmed::Announce,
+        |env| write::post_comment(env, (item, &body), before_send, on_refused),
+        |env, comment| {
+            keep_comment(
+                env.board,
+                store,
+                item,
+                (comment, revision, sent_at, close.clone()),
+            )
+        },
+        |write::Unconfirmed { subject, began }| ReadBack::Comment {
+            revision,
+            subject,
+            account: account.clone(),
+            since: whole_second_since(began, github_sent_at),
+            body: body.clone(),
+            close: close.clone(),
+        },
+        |_, failure| Err(failure.problem()),
+    )
 }
 
 #[expect(

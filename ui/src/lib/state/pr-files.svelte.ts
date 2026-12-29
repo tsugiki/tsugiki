@@ -80,7 +80,6 @@ import {
   type ViewLine,
 } from "./file-view.svelte";
 import { HitCode, type CodePick } from "./hit-code.svelte";
-import { HighlightState } from "./highlights.svelte";
 import { type Answer as CommandAnswer, ask } from "./answer";
 import { hud, type Jump, type JumpTimer } from "./hud.svelte";
 import { setFileViewed } from "./item-write";
@@ -96,20 +95,7 @@ import {
   type Peek,
   type PeekLayout,
 } from "./peek";
-import {
-  columnOfOffset,
-  offsetAtColumn,
-  samePickedLine,
-  stepOffset,
-  wordAt,
-  type Caret,
-  type Column,
-  type Occurrence,
-  type Pick,
-  type Picked,
-  type PickedLine,
-  type Side,
-} from "./pick";
+import type { Caret, Column, Occurrence, Pick, Picked, PickedLine } from "./pick";
 import { waitForSpans } from "./spans-wait";
 import {
   COMPOSER_ID,
@@ -127,6 +113,7 @@ import {
   type SubmittedEditOwner,
 } from "./submitted-edit-composer.svelte";
 import { newThreadKey } from "./new-thread-key";
+import { DiffPick, pathOf, rowMatchesSide, type DiffPickHost } from "./diff-pick.svelte";
 import type { RepositoryState } from "./repository-state.svelte";
 
 export type PrFiles = PrFiles_Serialize;
@@ -226,29 +213,6 @@ const sameHit = (one: Hit, other: Hit) =>
 /** Where Go to definition lands: the diff's row that shows the hit's line, or its line at the head where
  * no hunk shows it (#445), and the side the hit is at. */
 type Landing = { at: LineInDiff; side: DiffEnd };
-
-/** A line of code the keyboard caret can sit on, with its displayed text and lookup identity (#1240). */
-type CodeTarget = {
-  at: PickedLine;
-  column: Column;
-  text: string;
-  file: number;
-  side: Side;
-  line: number;
-};
-
-/** Result of inspecting a diff layout place for the keyboard caret (#1240). */
-type PlaceCheck = { kind: "code"; target: CodeTarget } | { kind: "skip" } | { kind: "unloaded"; row: number };
-
-/** A keyboard caret move waiting for an unread chunk to arrive (#1240). */
-type PendingMove =
-  | {
-      kind: "horizontal";
-      step: 1 | -1;
-      chunk: number;
-      origin: { at: PickedLine; place: number; column: Column; offset: number };
-    }
-  | { kind: "vertical"; from: number; step: 1 | -1; column: Column; preferred: number; chunk: number };
 
 /** Where Go to definition goes: a line of the diff, the file view of a file the PR doesn't change, or
  * another line of the file view it went from (#457). */
@@ -459,6 +423,8 @@ export class PrFilesState {
   set editSubmitted(next) {
     this.submittedEditComposer.editSubmitted = next;
   }
+  /** The picked word, keyboard caret and symbol highlights in the diff (#437, #839, #1240). */
+  readonly diffPick: DiffPick;
   /** The signed-in user, whose own submitted comments carry Edit (#1327). Set from the PR view. */
   viewer = $state<string | null>(null);
   /** Whether Ctrl+F has asked the search box for focus, until the box takes it. */
@@ -603,14 +569,6 @@ export class PrFilesState {
     return byRow;
   });
   #lastSearch = 0;
-  /** The word the user picked in the diff `view` shows. */
-  #pick = $state.raw<Pick>();
-  /** The keyboard caret in the diff `view` shows, kept between words and across short lines (#1240). */
-  #caret = $state.raw<Caret>();
-  /** A keyboard caret move waiting on an unread chunk (#1240). */
-  #pendingMove: PendingMove | undefined;
-  /** Other occurrences of the word picked in the diff, from the language server (#839). */
-  #highlights = new HighlightState<{ file: number; side: Side }>();
   /** The Definition peek, while it shows. */
   #peek = $state.raw<Peek>();
   /** The place `[diff] peek` names now, which each new peek asks for (#459). */
@@ -624,8 +582,6 @@ export class PrFilesState {
   #readDiffScroll: (() => number) | undefined;
   /** The last known `scrollTop` of the diff scroller (#1236). */
   #diffScrollTop = 0;
-  /** A diff caret waiting for its row's chunk to arrive (#1236, #1238). */
-  #pendingPick: { at: { kind: "row"; row: number }; side: DiffEnd; offset: number } | undefined;
   /** A diff history stop waiting for the diff to load before it can be restored (#1236). */
   #restoring: DiffSpot | undefined;
   /** Monotonic sequence for async diff history restores so a newer move cancels an earlier one (#1236). */
@@ -740,6 +696,36 @@ export class PrFilesState {
       closeOthers: () => tabs.#closeOtherComposers(),
     };
     this.submittedEditComposer = new SubmittedEditComposer(submittedHost, owner);
+    const pickHost: DiffPickHost = {
+      get view() {
+        return tabs.view;
+      },
+      get layout() {
+        return tabs.layout;
+      },
+      get shownAs() {
+        return tabs.shownAs;
+      },
+      row: (row) => tabs.row(row),
+      line: (file, line) => tabs.line(file, line),
+      heldLine: (key) => tabs.#lines.get(key),
+      need: (first, last) => tabs.need(first, last),
+      get jump() {
+        return tabs.jump;
+      },
+      set jump(next) {
+        tabs.jump = next;
+      },
+      get repository() {
+        return tabs.repository;
+      },
+      get stopped() {
+        return tabs.#stopped;
+      },
+      diffKeyOf: (view) => tabs.#diff(view),
+      cancelFileViewPick: () => tabs.#fileView?.code.cancelPendingPick(),
+    };
+    this.diffPick = new DiffPick(pickHost);
   }
 
   /** Closes every composer but the one opening, keeping each one's Unsent text. */
@@ -855,7 +841,7 @@ export class PrFilesState {
   stop() {
     this.#stopped = true;
     this.cancelPendingPick();
-    this.#highlights.clear();
+    this.diffPick.clearOccurrences();
     this.#fileView?.code.clearHighlights();
     this.#dropPeek();
     clearTimeout(this.#noticeTimer);
@@ -899,11 +885,7 @@ export class PrFilesState {
       this.#matchRow = undefined;
       // So do the pick, its caret, its occurrences, the peek under its line and the line Go to definition
       // marked.
-      this.#pick = undefined;
-      this.#caret = undefined;
-      this.#pendingPick = undefined;
-      this.#pendingMove = undefined;
-      this.#highlights.clear();
+      this.diffPick.resetOnNewDiff();
       this.#fileView?.code.clearHighlights();
       this.#diffScrollTop = 0;
       this.#dropPeek();
@@ -1301,8 +1283,7 @@ export class PrFilesState {
     this.#turnTo(page);
     this.#current = id;
     this.#threadFrom = undefined;
-    this.#pendingPick = undefined;
-    this.#pendingMove = undefined;
+    this.diffPick.clearPending();
     this.jump = { id };
   }
 
@@ -1471,8 +1452,7 @@ export class PrFilesState {
     const first = this.threads.findIndex((thread) => rank(pageOf(thread, view.files)) >= rank(page));
     this.#current = undefined;
     this.#threadFrom = (first === -1 ? this.threads.length : first) - 0.5;
-    this.#pendingPick = undefined;
-    this.#pendingMove = undefined;
+    this.diffPick.clearPending();
     this.jump = { page };
   }
 
@@ -1565,8 +1545,7 @@ export class PrFilesState {
 
   /** Scrolls to the diff's row `row`, and opens the file among `files` it is in if that is collapsed. */
   #moveTo(files: DiffFile[], row: number) {
-    this.#pendingPick = undefined;
-    this.#pendingMove = undefined;
+    this.diffPick.clearPending();
     this.#openFile(fileOf(files, row));
     this.jump = { row };
   }
@@ -1574,8 +1553,7 @@ export class PrFilesState {
   /** Scrolls to line `line` at the head of file `file`, which a gap or the file's end shows, and opens the
    * file if it is collapsed. */
   #moveToLine(file: number, line: number) {
-    this.#pendingPick = undefined;
-    this.#pendingMove = undefined;
+    this.diffPick.clearPending();
     this.#openFile(file);
     this.jump = { file, line };
   }
@@ -1730,10 +1708,8 @@ export class PrFilesState {
     if (this.#holdsEditFile(file)) return;
     const header = this.layout.headerOf({ kind: "file", file });
     const top = this.#top;
-    this.#pendingMove = undefined;
-    if (this.#pendingPick !== undefined && fileOf(view.files, this.#pendingPick.at.row) === file) {
-      this.#pendingPick = undefined;
-    }
+    this.diffPick.clearPending();
+    this.diffPick.clearPendingPickInFile(file, view.files);
     if (header !== undefined && top !== undefined && header < top) {
       this.jump = { page: { kind: "file", file } };
     }
@@ -1780,12 +1756,10 @@ export class PrFilesState {
     if (view?.state !== "ready" || view.files[file] === undefined) return;
     if (this.#holdsEditFile(file)) return;
     const opening = this.collapsed(file);
-    this.#pendingMove = undefined;
+    this.diffPick.clearPending();
     this.#chosen.set(file, !opening);
     if (opening) this.#opened(view, [file]);
-    else if (this.#pendingPick !== undefined && fileOf(view.files, this.#pendingPick.at.row) === file) {
-      this.#pendingPick = undefined;
-    }
+    else this.diffPick.clearPendingPickInFile(file, view.files);
   }
 
   /** How the file at `file` among the diff's files changed since the user's Review, by its path or its path
@@ -1877,12 +1851,12 @@ export class PrFilesState {
 
   /** The word the user picked. A newer diff drops it, as its rows are other lines. */
   get picked(): Pick | undefined {
-    return this.#pick;
+    return this.diffPick.picked;
   }
 
   /** The keyboard caret in the diff, even on punctuation, whitespace or an empty line (#1240). */
   get caret(): Caret | undefined {
-    return this.#caret;
+    return this.diffPick.caret;
   }
 
   /** Registers how to read the mounted diff scroller's live `scrollTop`, returning a cleanup that keeps the
@@ -1907,295 +1881,47 @@ export class PrFilesState {
     return this.#readDiffScroll ? this.#readDiffScroll() : this.#diffScrollTop;
   }
 
-  /** Picks the word at offset `offset` of the line `at` shows in `column`, selected for a double-click, and
-   * returns the pick. With no word there, or no line the core has sent, it drops the pick. A single-click
-   * pick places the caret for the next keypress (#1240). */
+  /** Picks the word at offset `offset` of the line `at` shows in `column` (#437, #1240). */
   pickWord(at: PickedLine, column: Column, offset: number, selected: boolean): Pick | undefined {
-    this.#pendingPick = undefined;
-    this.#pendingMove = undefined;
-    const before = this.#pick;
-    const view = this.view;
-    const line = view?.state === "ready" ? this.#pickable(view, at) : undefined;
-    const word = line && wordAt(line.text, offset);
-    this.#pick =
-      line === undefined || word === undefined
-        ? undefined
-        : {
-            at,
-            column,
-            file: line.file,
-            side: line.side,
-            line: line.line,
-            word: line.text.slice(word.start, word.end),
-            start: word.start,
-            end: word.end,
-            caret: selected ? null : offset,
-          };
-    this.#caret =
-      line === undefined || word === undefined || selected
-        ? undefined
-        : { at, column, offset, preferred: columnOfOffset(line.text, offset) };
-    if (!(selected && samePickedWord(before, this.#pick))) this.#refreshHighlights();
-    return this.#pick;
+    return this.diffPick.pickWord(at, column, offset, selected);
   }
 
+  /** Drops the pick and caret, clearing highlights (#437). */
   dropPick() {
-    this.#pendingPick = undefined;
-    this.#pendingMove = undefined;
-    this.#pick = undefined;
-    this.#caret = undefined;
-    this.#highlights.clear();
+    this.diffPick.dropPick();
   }
 
   /** Clears any destination word pick waiting on an unread chunk, as when leaving the Files tab (#1238). */
   cancelPendingPick() {
-    this.#pendingPick = undefined;
-    this.#pendingMove = undefined;
-    this.#fileView?.code.cancelPendingPick();
+    this.diffPick.cancelPendingPick();
   }
 
-  /** Moves the keyboard caret through displayed code lines, or places it at the start of the first visible
-   * code line when there is no caret or visible pick (#1240). Returns `"scroll"` when neither exists and no
-   * code line is visible in `visible`, so vertical arrows fall back to scrolling the viewport. */
+  /** Moves the keyboard caret through displayed code lines (#1240). */
   moveCaret(
     direction: "left" | "right" | "up" | "down",
     visible: { first: number; last: number },
   ): "moved" | "scroll" | "none" {
-    const view = this.view;
-    if (view?.state !== "ready") return "none";
-    const origin = this.#caretOrigin(view, visible);
-    if (origin === undefined) return this.#placeInitialCaret(view, direction, visible);
-    if (direction === "left" || direction === "right") {
-      return this.#moveHorizontal(view, origin, direction === "right" ? 1 : -1);
-    }
-    return this.#moveVertical(
-      view,
-      origin.place,
-      origin.column,
-      origin.preferred,
-      direction === "down" ? 1 : -1,
-    );
-  }
-
-  /** The starting caret position for a keyboard move: the existing caret (even off screen), else the current
-   * pick if it is visible (#1240). */
-  #caretOrigin(
-    view: Ready,
-    visible: { first: number; last: number },
-  ): { at: PickedLine; place: number; column: Column; offset: number; preferred: number } | undefined {
-    const caret = this.#caret;
-    if (caret !== undefined) {
-      const place = this.layout.placeOf(caret.at);
-      if (place !== undefined) {
-        return {
-          at: caret.at,
-          place,
-          column: this.#resolvedColumn(caret.at, caret.column),
-          offset: caret.offset,
-          preferred: caret.preferred,
-        };
-      }
-    }
-    const pick = this.#pick;
-    if (pick !== undefined) {
-      const place = this.layout.placeOf(pick.at);
-      if (place !== undefined && place >= visible.first && place <= visible.last) {
-        const line = this.#pickable(view, pick.at);
-        return {
-          at: pick.at,
-          place,
-          column: this.#resolvedColumn(pick.at, pick.column),
-          offset: pick.start,
-          preferred: line === undefined ? pick.start : columnOfOffset(line.text, pick.start),
-        };
-      }
-    }
-    return undefined;
-  }
-
-  /** Places the caret at column 0 of the first visible code line, or asks vertical arrows to scroll when no
-   * code line is visible (#1240). */
-  #placeInitialCaret(
-    view: Ready,
-    direction: "left" | "right" | "up" | "down",
-    visible: { first: number; last: number },
-  ): "moved" | "scroll" | "none" {
-    const first = Math.max(0, visible.first);
-    const last = Math.min(this.layout.count - 1, visible.last);
-    for (let place = first; place <= last; place++) {
-      const check = this.#codeAt(view, place, "initial");
-      if (check.kind === "code") {
-        this.#setCaret(check.target, 0, 0);
-        this.jump = { reveal: place };
-        return "moved";
-      }
-    }
-    return direction === "up" || direction === "down" ? "scroll" : "none";
-  }
-
-  /** Moves the caret one character left or right within its line, stopping at the line's ends (#1240). */
-  #moveHorizontal(
-    view: Ready,
-    origin: { at: PickedLine; place: number; column: Column; offset: number },
-    step: 1 | -1,
-  ): "moved" {
-    const line = this.#pickable(view, origin.at);
-    if (line === undefined) {
-      const row = (origin.at as { kind: "row"; row: number }).row;
-      this.#pendingMove = { kind: "horizontal", step, chunk: Math.floor(row / CHUNK), origin };
-      this.need(origin.place, origin.place);
-      this.jump = { reveal: origin.place };
-      return "moved";
-    }
-    const next = stepOffset(line.text, origin.offset, step);
-    const preferred = columnOfOffset(line.text, next);
-    this.#setCaret({ at: origin.at, column: origin.column, ...line }, next, preferred);
-    this.jump = { reveal: origin.place };
-    return "moved";
-  }
-
-  /** Moves the caret to the next displayed code line up or down, keeping `preferred` across short lines and
-   * staying on `column` in split mode (#1240). */
-  #moveVertical(view: Ready, fromPlace: number, column: Column, preferred: number, step: 1 | -1): "moved" {
-    const count = this.layout.count;
-    for (let place = fromPlace + step; place >= 0 && place < count; place += step) {
-      const check = this.#codeAt(view, place, column);
-      if (check.kind === "skip") continue;
-      if (check.kind === "unloaded") {
-        this.#pendingMove = {
-          kind: "vertical",
-          from: place - step,
-          step,
-          column,
-          preferred,
-          chunk: Math.floor(check.row / CHUNK),
-        };
-        this.need(place, place);
-        this.jump = { reveal: place };
-        return "moved";
-      }
-      const offset = offsetAtColumn(check.target.text, preferred);
-      this.#setCaret(check.target, offset, preferred);
-      this.jump = { reveal: place };
-      return "moved";
-    }
-    this.#pendingMove = undefined;
-    this.jump = { reveal: fromPlace };
-    return "moved";
+    return this.diffPick.moveCaret(direction, visible);
   }
 
   /** Completes a pending caret move once its chunk arrives (#1240). */
-  #resumePendingMove(view: Ready, chunk: number) {
-    const move = this.#pendingMove;
-    if (move === undefined || move.chunk !== chunk) return;
-    this.#pendingMove = undefined;
-    if (move.kind === "horizontal") this.#moveHorizontal(view, move.origin, move.step);
-    else this.#moveVertical(view, move.from, move.column, move.preferred, move.step);
+  resumePendingMove(view: Ready, chunk: number) {
+    this.diffPick.resumePendingMove(view, chunk);
   }
 
-  /** Resolves `stored` for the active diff view: null unified, left for a removed row side by side, and
-   * right for a two-sided line when no side was stored (#1240). */
-  #resolvedColumn(at: PickedLine, stored: Column): Column {
-    if (this.shownAs === "unified") return null;
-    if (stored !== null) return stored;
-    return at.kind === "row" && this.row(at.row)?.kind === "removed" ? "left" : "right";
+  /** Other occurrences of the picked symbol on the diff line `at` in `column` (#839). */
+  occurrencesIn(at: PickedLine, column: Column, old?: number): readonly Occurrence[] {
+    return this.diffPick.occurrencesIn(at, column, old);
   }
 
-  /** Inspects layout `place` for the keyboard caret on `column`, or `"initial"` for initial placement
-   * (preferring the right side on two-sided rows) (#1240). */
-  #codeAt(view: Ready, place: number, column: Column | "initial"): PlaceCheck {
-    const shown = this.layout.at(place);
-    if (shown.kind === "line") {
-      const col: Column = this.shownAs === "side-by-side" ? (column === "initial" ? "right" : column) : null;
-      return {
-        kind: "code",
-        target: {
-          at: { kind: "line", file: shown.file, line: shown.new },
-          column: col,
-          text: this.line(shown.file, shown.new).text,
-          file: shown.file,
-          side: "head",
-          line: shown.new,
-        },
-      };
-    }
-    if (shown.kind === "pair") {
-      if (column === "initial") {
-        if (shown.added !== null) {
-          const right = this.#rowTarget(view, shown.added, "right");
-          if (right.kind !== "skip") return right;
-        }
-        return shown.removed === null ? { kind: "skip" } : this.#rowTarget(view, shown.removed, "left");
-      }
-      const row = column === "left" ? shown.removed : shown.added;
-      return row === null ? { kind: "skip" } : this.#rowTarget(view, row, column);
-    }
-    if (shown.kind === "row") {
-      if (this.layout.fileAt(shown.row) !== undefined || this.layout.gapAt(shown.row) !== undefined) {
-        return { kind: "skip" };
-      }
-      const col: Column = this.shownAs === "side-by-side" ? (column === "initial" ? "right" : column) : null;
-      return this.#rowTarget(view, shown.row, col);
-    }
-    return { kind: "skip" };
+  /** Picks the word at `offset` on `at` for `side`, or once its row's chunk arrives (#1236, #1238). */
+  pickAt(at: PickedLine, side: DiffEnd, offset: number) {
+    this.diffPick.pickAt(at, side, offset);
   }
 
-  /** Inspects diff row `row` as a caret target on `column` (#1240). */
-  #rowTarget(view: Ready, row: number, column: Column): PlaceCheck {
-    const data = this.row(row);
-    if (data === undefined) return { kind: "unloaded", row };
-    if (data.kind === "removed") {
-      return {
-        kind: "code",
-        target: {
-          at: { kind: "row", row },
-          column,
-          text: data.text,
-          file: fileOf(view.files, row),
-          side: "base",
-          line: data.old,
-        },
-      };
-    }
-    if (data.kind === "added" || data.kind === "context") {
-      return {
-        kind: "code",
-        target: {
-          at: { kind: "row", row },
-          column,
-          text: data.text,
-          file: fileOf(view.files, row),
-          side: "head",
-          line: data.new,
-        },
-      };
-    }
-    return { kind: "skip" };
-  }
-
-  /** Places the caret on `target` at UTF-16 `offset` with `preferred` character column, syncing the word
-   * pick when on an identifier and clearing it on punctuation, whitespace or an empty line (#1240). */
-  #setCaret(target: CodeTarget, offset: number, preferred: number) {
-    this.#pendingPick = undefined;
-    this.#pendingMove = undefined;
-    this.#caret = { at: target.at, column: target.column, offset, preferred };
-    const before = this.#pick;
-    const word = wordAt(target.text, offset);
-    this.#pick =
-      word === undefined
-        ? undefined
-        : {
-            at: target.at,
-            column: target.column,
-            file: target.file,
-            side: target.side,
-            line: target.line,
-            word: target.text.slice(word.start, word.end),
-            start: word.start,
-            end: word.end,
-            caret: offset,
-          };
-    if (!samePickedWord(before, this.#pick)) this.#refreshHighlights();
+  /** The side-by-side column for `side`, or null in the unified view. */
+  columnFor(side: DiffEnd): Column {
+    return this.diffPick.columnFor(side);
   }
 
   /** Switches the active file view, clearing highlights and any pending pick on what is left
@@ -2205,79 +1931,8 @@ export class PrFilesState {
       this.#fileView?.code.clearHighlights();
       this.#fileView?.code.cancelPendingPick();
     }
-    if (next !== undefined) this.#pendingPick = undefined;
+    if (next !== undefined) this.diffPick.clearPending();
     this.#fileView = next;
-  }
-
-  /** Requests symbol occurrence highlights for the diff's current pick (#839). */
-  #refreshHighlights() {
-    const pick = this.#pick;
-    const view = this.view;
-    const file = pick !== undefined && view?.state === "ready" ? view.files[pick.file] : undefined;
-    if (pick === undefined || view?.state !== "ready" || file === undefined) {
-      this.#highlights.clear();
-      return;
-    }
-    const key = diffKey(view);
-    void this.#highlights.ask(
-      {
-        repository: this.#repository,
-        base: view.base,
-        head: view.head,
-        path: pathOf(file, pick.side),
-        side: pick.side,
-        line: pick.line,
-        column: pick.start,
-      },
-      { file: pick.file, side: pick.side },
-      () => !this.#stopped && this.#diff(this.view) === key && samePickedWord(this.#pick, pick),
-    );
-  }
-
-  /** Other occurrences of the picked symbol on the diff line `at` in `column`, with `old` as the base line
-   * number of an expanded gap line (#839). */
-  occurrencesIn(at: PickedLine, column: Column, old?: number): readonly Occurrence[] {
-    const current = this.#highlights.current;
-    const view = this.view;
-    if (current === undefined || view?.state !== "ready") return [];
-    const { file, side } = current.meta;
-    const line = this.#occurrenceLine(view, at, column, side, file, old);
-    return line === undefined ? [] : (current.byLine.get(line) ?? []);
-  }
-
-  /** The 1-based line number in `side` that diff line `at` in `column` maps to, if it belongs to `file`. */
-  #occurrenceLine(
-    view: Ready,
-    at: PickedLine,
-    column: Column,
-    side: Side,
-    file: number,
-    old: number | undefined,
-  ): number | undefined {
-    if (at.kind === "line") {
-      if (at.file !== file) return undefined;
-      return side === "base"
-        ? column === "right"
-          ? undefined
-          : old
-        : column === "left"
-          ? undefined
-          : at.line;
-    }
-    if (fileOf(view.files, at.row) !== file) return undefined;
-    const row = this.row(at.row);
-    if (row?.kind === "removed") return side === "base" ? row.old : undefined;
-    if (row?.kind === "added") return side === "head" ? row.new : undefined;
-    if (row?.kind === "context") {
-      return side === "base"
-        ? column === "right"
-          ? undefined
-          : row.old
-        : column === "left"
-          ? undefined
-          : row.new;
-    }
-    return undefined;
   }
 
   /** The commits the diff on show runs between, for `HitCode` highlight checks (#839). */
@@ -2289,30 +1944,6 @@ export class PrFilesState {
   /** Builds `HitCode` tied to the PR's current diff ends so file views and peeks can highlight symbols. */
   #hitCode(hit: Hit, index: number): HitCode {
     return new HitCode(this.#repository, hit, index, () => this.#ends());
-  }
-
-  /** Picks the word at `offset` on `at` for `side`, or once its row's chunk arrives if it hasn't been read
-   * yet (#1236, #1238). */
-  #pickAt(at: PickedLine, side: DiffEnd, offset: number) {
-    this.#pendingPick = undefined;
-    if (at.kind === "row") {
-      const row = this.row(at.row);
-      if (row === undefined) {
-        this.dropPick();
-        this.#pendingPick = { at, side, offset };
-        return;
-      }
-      if (!rowMatchesSide(row, side)) {
-        this.dropPick();
-        return;
-      }
-    }
-    this.pickWord(at, this.#columnFor(side), offset, false);
-  }
-
-  /** The side-by-side column for `side`, or null in the unified view. */
-  #columnFor(side: DiffEnd): Column {
-    return this.shownAs === "side-by-side" ? (side === "base" ? "left" : "right") : null;
   }
 
   /** The Definition peek, while it shows. */
@@ -2480,7 +2111,7 @@ export class PrFilesState {
       this.#setFileView(goal.view);
       to = { kind: "file", view: goal.view, spot: this.#fileSpot(goal.view, goal.line, goal.column) };
     } else if (goal.kind === "line") {
-      this.#pendingPick = undefined;
+      this.diffPick.clearPending();
       goal.view.land(goal.line, goal.column);
       this.viewWantsFocus = true;
       to = { kind: "file", view: goal.view, spot: this.#fileSpot(goal.view, goal.line, goal.column) };
@@ -2494,11 +2125,13 @@ export class PrFilesState {
         at.kind === "row"
           ? { kind: "row", row: at.row }
           : { kind: "line", file: at.file, line: at.head_line };
-      const caret = this.#pick
-        ? { kind: "pick" as const, pick: this.#pick }
-        : this.#pendingPick !== undefined
-          ? { kind: "column" as const, column: goal.column }
-          : undefined;
+      const picked = this.picked;
+      const caret =
+        picked !== undefined
+          ? { kind: "pick" as const, pick: picked }
+          : this.diffPick.hasPendingPick
+            ? { kind: "column" as const, column: goal.column }
+            : undefined;
       to = {
         kind: "diff",
         spot: {
@@ -2547,7 +2180,7 @@ export class PrFilesState {
         },
       };
     }
-    const pick = this.#pick;
+    const pick = this.picked;
     const file = pick && view.files[pick.file];
     if (pick === undefined || file === undefined) return undefined;
     return {
@@ -2576,14 +2209,14 @@ export class PrFilesState {
     else this.#moveToLine(at.file, at.head_line);
     if (destination !== undefined) {
       if (at.kind === "row") {
-        this.#pickAt({ kind: "row", row: at.row }, landing.side, destination.column);
+        this.diffPick.pickAt({ kind: "row", row: at.row }, landing.side, destination.column);
       } else {
         const line: PickedLine = { kind: "line", file: at.file, line: at.head_line };
         const held = this.#lines.get(`${String(at.file)}:${String(at.head_line)}`);
         const verified =
           landing.side === "head" ||
           (destination.text !== "" && held !== undefined && held.text === destination.text);
-        if (verified) this.#pickAt(line, landing.side, destination.column);
+        if (verified) this.diffPick.pickAt(line, landing.side, destination.column);
         else this.dropPick();
       }
     }
@@ -2609,7 +2242,7 @@ export class PrFilesState {
   closeFileView() {
     this.#dropPeek();
     this.#historyMoved({ kind: "file", view: undefined });
-    this.#pendingPick = undefined;
+    this.diffPick.clearPending();
     this.#setFileView(undefined);
     this.diffWantsFocus = this.view?.state === "ready";
   }
@@ -2621,7 +2254,7 @@ export class PrFilesState {
   showFileView(view: FileView | undefined, spot?: FileSpot) {
     this.#restoring = undefined;
     this.#restoreSeq += 1;
-    this.#pendingPick = undefined;
+    this.diffPick.clearPending();
     view?.code.retry();
     if (view !== this.#fileView || spot !== undefined) this.#dropPeek();
     this.#setFileView(view);
@@ -2636,7 +2269,7 @@ export class PrFilesState {
   restoreDiff(spot: DiffSpot) {
     this.#dropPeek();
     this.#setFileView(undefined);
-    this.#pendingPick = undefined;
+    this.diffPick.clearPending();
     const seq = ++this.#restoreSeq;
     const view = this.view;
     if (view?.state !== "ready") {
@@ -2662,23 +2295,9 @@ export class PrFilesState {
   #applyDiffSpot(spot: DiffSpot) {
     this.#openFile(spot.file);
     if (spot.caret?.kind === "pick") {
-      this.#pendingPick = undefined;
-      this.#pendingMove = undefined;
-      const pick = spot.caret.pick;
-      this.#pick = pick;
-      const line = this.#pickable(this.view as Ready, pick.at);
-      this.#caret =
-        pick.caret === null
-          ? undefined
-          : {
-              at: pick.at,
-              column: pick.column,
-              offset: pick.caret,
-              preferred: line === undefined ? pick.caret : columnOfOffset(line.text, pick.caret),
-            };
-      this.#refreshHighlights();
+      this.diffPick.restorePick(spot.caret.pick);
     } else if (spot.caret?.kind === "column") {
-      this.#pickAt(spot.at, spot.side, spot.caret.column);
+      this.diffPick.pickAt(spot.at, spot.side, spot.caret.column);
     } else {
       this.dropPick();
     }
@@ -2709,7 +2328,7 @@ export class PrFilesState {
     if (diffKey(this.view) !== place.spot.diff) return;
     place.spot.scrollTop = this.diffScrollTop;
     place.spot.mode = this.mode;
-    const pick = this.#pick;
+    const pick = this.picked;
     if (pick !== undefined) {
       place.spot.caret = { kind: "pick", pick };
       place.spot.at = pick.at;
@@ -2770,7 +2389,7 @@ export class PrFilesState {
 
   /** The lookup of the word picked in the diff `view`, at its line's commit, if a word is picked. */
   #askedInDiff(view: Ready): Asked | undefined {
-    const pick = this.#pick;
+    const pick = this.picked;
     const file = pick && view.files[pick.file];
     if (pick === undefined || !file) return undefined;
     const commit = pick.side === "base" ? view.base : view.head;
@@ -3011,55 +2630,19 @@ export class PrFilesState {
     this.#say(undefined);
   }
 
-  /** The pick's place in the line `at` shows in `column`, if the pick is on that line. A pick made unified
-   * shows on both halves of a line of context side by side. */
+  /** The pick's place in the line `at` shows in `column`, if the pick is on that line. */
   pickedIn(at: PickedLine, column: Column): Picked | undefined {
-    const pick = this.picked;
-    if (pick === undefined || !samePickedLine(at, pick.at) || !columnMatches(pick.column, column))
-      return undefined;
-    return { start: pick.start, end: pick.end, caret: pick.caret };
+    return this.diffPick.pickedIn(at, column);
   }
 
-  /** Whether the code line `at` shows in `column` takes the line tint (#1257): the caret's line, or the
-   * picked word's while a double-click leaves the caret off. A unified pick or caret maps to its side in
-   * side-by-side view as a move does (#1240). */
+  /** Whether the code line `at` shows in `column` takes the line tint (#1257). */
   tintedIn(at: PickedLine, column: Column): boolean {
-    const caret = this.#caret;
-    if (caret !== undefined) {
-      return samePickedLine(at, caret.at) && this.#resolvedColumn(caret.at, caret.column) === column;
-    }
-    const pick = this.#pick;
-    return (
-      pick !== undefined &&
-      samePickedLine(at, pick.at) &&
-      this.#resolvedColumn(pick.at, pick.column) === column
-    );
+    return this.diffPick.tintedIn(at, column);
   }
 
-  /** The keyboard caret's UTF-16 offset in the line `at` shows in `column`, if the caret sits on that line
-   * (#1240). */
+  /** The keyboard caret's UTF-16 offset in the line `at` shows in `column`, when it sits on that line. */
   caretIn(at: PickedLine, column: Column): number | undefined {
-    const caret = this.#caret;
-    if (caret === undefined || !samePickedLine(at, caret.at) || !columnMatches(caret.column, column))
-      return undefined;
-    return caret.offset;
-  }
-
-  /** The text of the line `at` shows, with where a lookup finds it, if it's a line of code the core sent. */
-  #pickable(
-    view: Ready,
-    at: PickedLine,
-  ): { text: string; file: number; side: Side; line: number } | undefined {
-    if (at.kind === "line") {
-      const held = this.#lines.get(`${String(at.file)}:${String(at.line)}`);
-      return held && { text: held.text, file: at.file, side: "head", line: at.line };
-    }
-    const row = this.row(at.row);
-    const file = fileOf(view.files, at.row);
-    if (row?.kind === "removed") return { text: row.text, file, side: "base", line: row.old };
-    if (row?.kind === "added" || row?.kind === "context")
-      return { text: row.text, file, side: "head", line: row.new };
-    return undefined;
+    return this.diffPick.caretIn(at, column);
   }
 
   /** Line `line` at the head of file `file`, which an expanded gap shows. The layout shows only lines the
@@ -3207,15 +2790,15 @@ export class PrFilesState {
     if (!this.#wanted(diff, chunk)) return;
     if (early !== undefined) this.#spans.set(chunk, early);
     this.#chunks.set(chunk, rows);
-    const pending = this.#pendingPick;
-    if (pending !== undefined && Math.floor(pending.at.row / CHUNK) === chunk) {
-      this.#pendingPick = undefined;
+    const pending = this.diffPick.pendingPickFor(chunk);
+    if (pending !== undefined) {
+      this.diffPick.takePendingPick(chunk);
       const row = this.row(pending.at.row);
       if (row !== undefined && rowMatchesSide(row, pending.side)) {
-        this.pickWord(pending.at, this.#columnFor(pending.side), pending.offset, false);
+        this.pickWord(pending.at, this.diffPick.columnFor(pending.side), pending.offset, false);
       }
     }
-    this.#resumePendingMove(diff, chunk);
+    this.diffPick.resumePendingMove(diff, chunk);
     jump?.rowsShown(early !== undefined);
     if (early !== undefined) return;
     const late = await spans;
@@ -3281,36 +2864,6 @@ function cycle(items: readonly number[], from: number, step: 1 | -1): number | u
   return step === 1
     ? (items.find((at) => at > from) ?? items[0])
     : (items.findLast((at) => at < from) ?? items.at(-1));
-}
-
-/** Whether a stored side-by-side column matches the rendered column (null matches either side). */
-function columnMatches(stored: Column, rendered: Column): boolean {
-  return stored === null || rendered === null || stored === rendered;
-}
-
-/** Whether two diff picks name the exact same symbol position. */
-function samePickedWord(one: Pick | undefined, other: Pick | undefined): boolean {
-  return (
-    one !== undefined &&
-    other !== undefined &&
-    one.file === other.file &&
-    one.side === other.side &&
-    one.line === other.line &&
-    one.start === other.start &&
-    one.end === other.end
-  );
-}
-
-/** Whether `row` shows code on `side`: a removed row is at the base, an added row at the head, and a context
- * row on both. */
-function rowMatchesSide(row: DiffRow, side: DiffEnd): boolean {
-  if (row.kind === "context") return true;
-  return side === "base" ? row.kind === "removed" : row.kind === "added";
-}
-
-/** The path of `file` on `side`: its old path at the base for a rename, and its path otherwise. */
-function pathOf(file: DiffFile, side: DiffEnd): string {
-  return side === "base" ? (file.old_path ?? file.path) : file.path;
 }
 
 export { submittedEditAt, submittedEditHolds, type EditSubmitted } from "./submitted-edit-composer.svelte";

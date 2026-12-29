@@ -351,10 +351,9 @@ fn settle_read_back<Found, Accepted>(
     reason = "its callers are the settlements `settle_read_back` calls, which return a Result"
 )]
 fn no_retry(active: ActiveWrite<'_>) -> Result<CheckOutcome, Error> {
-    debug_assert!(false, "only Thread and Viewed yield RetryOnce");
     let _ = active;
     Ok(CheckOutcome::Done {
-        result: Err(Error::new(ErrorKind::WriteOutcomeUnknown, "Not sent")),
+        result: Err(Error::write_outcome_unknown()),
         follow_up: None,
     })
 }
@@ -363,9 +362,15 @@ fn no_retry(active: ActiveWrite<'_>) -> Result<CheckOutcome, Error> {
     clippy::unnecessary_wraps,
     reason = "its callers are the refusal closures `settle_read_back` calls, which return a Result"
 )]
+#[expect(
+    clippy::unreachable,
+    reason = "Refresh is constructed only by Discard's judge, which settles it in its own refusal closure; this is our judges' invariant, not GitHub data reaching a case that looked impossible"
+)]
 /// Settles a refusal through the checker's own settlement (#1355): an unmatched refusal finishes the
 /// check through `settle`, a `Final` one settles done `Err` with the failure itself. The nine lines
-/// of that match, repeated at every checker, live here once.
+/// of that match, repeated at every checker, live here once. `Refresh` never reaches here — Discard
+/// is the only kind that yields it and settles it itself — so the arm asserts that instead of
+/// silently dropping the refresh (#1355 review).
 fn unmatched_done(
     refusal: Refusal,
     settle: impl FnOnce(&'static str) -> CheckOutcome,
@@ -376,12 +381,8 @@ fn unmatched_done(
             result: Err(problem),
             follow_up: None,
         }),
-        Refusal::Refresh(message) => {
-            debug_assert!(
-                false,
-                "Refresh is Discard's alone and never reaches unmatched_done"
-            );
-            Ok(settle(message))
+        Refusal::Refresh(_) => {
+            unreachable!("Refresh is Discard's alone and settles in its own closure")
         }
     }
 }
@@ -619,7 +620,9 @@ impl PendingWrite {
         settle_read_back(
             active,
             Ok(verdict),
-            FinalRead::Settle,
+            // No read happens here — the verdict arrived already read, and the PR read inside
+            // `save_submitted` gates its own final failures (#1355 review).
+            FinalRead::Propagate,
             |verdict| match verdict {
                 Some(verdict) => Verdict::Confirmed(verdict),
                 None => Verdict::Refused(Refusal::Unmatched("Not sent")),

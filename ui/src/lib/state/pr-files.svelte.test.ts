@@ -568,6 +568,55 @@ it("skips a locally noted stranded text with no target in the read or a local st
   expect(files.stranded).toEqual([]);
 });
 
+it("skips a stranded draft a later read drops, and shows it again when a read brings its target back (#1336)", async () => {
+  const target = { kind: "line", path: "NEWS", side: "RIGHT", line: 1, start: null, head: "abc" } as const;
+  const saved = { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } as const;
+  const files = await loaded(readyFiles(1, { files: [diffFile("NEWS", 0)], unsent: [{ target, saved }] }));
+  expect(files.stranded).toEqual([{ target, saved, file: 0 }]);
+
+  // The composer edits the text locally, so the tab holds a stranded note of its own.
+  files.noteLineUnsent(target, {
+    revision: 2,
+    state: { kind: "stranded", body: "Edited words", not_sent: false },
+  });
+  const edited = { revision: 2, state: { kind: "stranded", body: "Edited words", not_sent: false } } as const;
+  expect(files.stranded).toEqual([{ target, saved: edited, file: 0 }]);
+
+  // A later read drops the entry: nothing names the target any more, so the getter skips the
+  // place instead of throwing on its missing target, and the layout still derives.
+  core.pullRequestFiles.mockResolvedValue(ok(readyFiles(1, { files: [diffFile("NEWS", 0)] })));
+  await files.ask();
+  expect(files.stranded).toEqual([]);
+  expect(files.layout).toBeDefined();
+
+  // The text stays saved here and reappears if a later read brings the target back.
+  core.pullRequestFiles.mockResolvedValue(
+    ok(readyFiles(1, { files: [diffFile("NEWS", 0)], unsent: [{ target, saved }] })),
+  );
+  await files.ask();
+  expect(files.stranded).toEqual([{ target, saved: edited, file: 0 }]);
+});
+
+it("keeps a stranded draft whose file left the diff above the diff when the read still carries its target (#1336)", async () => {
+  const target = {
+    kind: "line",
+    path: "gone.txt",
+    side: "RIGHT",
+    line: 9,
+    start: null,
+    head: "def5678",
+  } as const;
+  const saved = {
+    revision: 1,
+    state: { kind: "stranded", body: "Recovered words", not_sent: false },
+  } as const;
+  const files = await loaded(readyFiles(1, { files: [diffFile("NEWS", 0)], unsent: [{ target, saved }] }));
+
+  expect(files.stranded).toEqual([{ target, saved, file: undefined }]);
+  expect(files.orphanStranded).toEqual([{ target, saved }]);
+  expect(files.layout).toBeDefined();
+});
+
 it("places nothing when the flush finds the stranded text cleared, and flushes only its own composer", async () => {
   const target = { kind: "line", path: "NEWS", side: "RIGHT", line: 1, start: null, head: "abc" } as const;
   const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;

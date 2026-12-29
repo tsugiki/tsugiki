@@ -104,8 +104,8 @@ export interface DiffPickHost {
   heldLine(key: string): HeadLine | undefined;
   /** Asks for the rows at `places`, so a pending move can finish when they come. */
   need(first: number, last: number): void;
-  /** Where the tab scrolls next: a reveal of a place, as the caret moves set it. */
-  jump: JumpDestination | undefined;
+  /** Sets where the tab scrolls next: a reveal of a place, as the caret moves set it. */
+  setJump(next: JumpDestination | undefined): void;
   /** The repository whose PR the diff is of. */
   readonly repository: string;
   /** Whether this tab has stopped listening, so a highlight reply no longer lands. */
@@ -357,7 +357,7 @@ export class DiffPick {
       const check = this.#codeAt(view, place, "initial");
       if (check.kind === "code") {
         this.#setCaret(check.target, 0, 0);
-        this.#host.jump = { reveal: place };
+        this.#host.setJump({ reveal: place });
         return "moved";
       }
     }
@@ -375,13 +375,13 @@ export class DiffPick {
       const row = (origin.at as { kind: "row"; row: number }).row;
       this.#pendingMove = { kind: "horizontal", step, chunk: Math.floor(row / CHUNK), origin };
       this.#host.need(origin.place, origin.place);
-      this.#host.jump = { reveal: origin.place };
+      this.#host.setJump({ reveal: origin.place });
       return "moved";
     }
     const next = stepOffset(line.text, origin.offset, step);
     const preferred = columnOfOffset(line.text, next);
     this.#setCaret({ at: origin.at, column: origin.column, ...line }, next, preferred);
-    this.#host.jump = { reveal: origin.place };
+    this.#host.setJump({ reveal: origin.place });
     return "moved";
   }
 
@@ -402,16 +402,16 @@ export class DiffPick {
           chunk: Math.floor(check.row / CHUNK),
         };
         this.#host.need(place, place);
-        this.#host.jump = { reveal: place };
+        this.#host.setJump({ reveal: place });
         return "moved";
       }
       const offset = offsetAtColumn(check.target.text, preferred);
       this.#setCaret(check.target, offset, preferred);
-      this.#host.jump = { reveal: place };
+      this.#host.setJump({ reveal: place });
       return "moved";
     }
     this.#pendingMove = undefined;
-    this.#host.jump = { reveal: fromPlace };
+    this.#host.setJump({ reveal: fromPlace });
     return "moved";
   }
 

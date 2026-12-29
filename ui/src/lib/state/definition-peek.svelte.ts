@@ -133,20 +133,16 @@ export interface DefinitionPeekHost {
   readonly mode: import("./file-pages").FilesMode;
   /** The diff's key, which names the diff a landing was on. */
   diffKeyOf(view: import("$lib/data/bindings").PrFiles_Serialize | null | undefined): string | undefined;
-  /** Where the tab scrolls next. */
-  jump: JumpDestination | undefined;
-  /** Whether the file view's code hands the diff its focus back. */
-  diffWantsFocus: boolean;
-  /** Whether the file view's code should take the focus. */
-  viewWantsFocus: boolean;
+  /** Sets where the tab scrolls next. */
+  setJump(next: JumpDestination | undefined): void;
+  /** Hands the diff its focus back when the file view gives it up. */
+  wantDiffFocus(): void;
+  /** Lets the file view's code take the focus. */
+  wantViewFocus(): void;
   /** Tells the Detail pane's history when a file view opens or closes, or Go to definition jumps. */
   historyMoved(move: HistoryMove): void;
   /** What `[diff] peek` says now, which each new peek asks for. */
   peekSetting(): PeekLayout;
-  /** Scrolls to the diff's row `row`, opening its file if collapsed. */
-  moveTo(files: import("$lib/data/bindings").DiffFile_Serialize[], row: number): void;
-  /** Scrolls to line `line` at the head of file `file`, opening its file if collapsed. */
-  moveToLine(file: number, line: number): void;
   /** Opens file `file` if it is collapsed, and turns to its page. */
   openFile(file: number): void;
   /** Opens the lines around line `line` of file `file`, once. */
@@ -381,7 +377,7 @@ export class DefinitionPeek {
     if (open?.place.path === path && open.place.commit === place.commit) {
       this.#dropPeek();
       open.land(line);
-      this.#host.viewWantsFocus = true;
+      this.#host.wantViewFocus();
       return;
     }
     const hit: RepositoryHit = { place, line, column: 0, text: "" };
@@ -393,7 +389,7 @@ export class DefinitionPeek {
       if (this.#fileView !== undefined) this.closeFileView();
       this.#dropPeek();
       this.#host.land(goal.landing, view);
-      this.#host.diffWantsFocus = true;
+      this.#host.wantDiffFocus();
     } else {
       // With no lookup to have asked from, the goal is a file view of its own.
       this.openFileView(goal.view);
@@ -415,12 +411,12 @@ export class DefinitionPeek {
     } else if (goal.kind === "line") {
       this.#host.diffPick.clearPendingPick();
       goal.view.land(goal.line, goal.column);
-      this.#host.viewWantsFocus = true;
+      this.#host.wantViewFocus();
       to = { kind: "file", view: goal.view, spot: this.#fileSpot(goal.view, goal.line, goal.column) };
     } else {
       this.#setFileView(undefined);
       this.#host.land(goal.landing, view, { column: goal.column, text: goal.text });
-      this.#host.diffWantsFocus = true;
+      this.#host.wantDiffFocus();
       const at = goal.landing.at;
       const file = at.kind === "row" ? fileOf(view.files, at.row) : at.file;
       const pickedLine: PickedLine =
@@ -522,7 +518,7 @@ export class DefinitionPeek {
     this.#host.historyMoved({ kind: "file", view: undefined });
     this.#host.diffPick.clearPendingPick();
     this.#setFileView(undefined);
-    this.#host.diffWantsFocus = this.#host.view?.state === "ready";
+    if (this.#host.view?.state === "ready") this.#host.wantDiffFocus();
   }
 
   /** Shows `view` over the tab, or the diff with none, as `Alt+←` and `Alt+→` go through the Detail
@@ -538,7 +534,7 @@ export class DefinitionPeek {
     this.#setFileView(view);
     if (view !== undefined && spot !== undefined) {
       view.restore(spot);
-      this.#host.viewWantsFocus = true;
+      this.#host.wantViewFocus();
     }
   }
 
@@ -556,7 +552,7 @@ export class DefinitionPeek {
     }
     this.#restoring = undefined;
     if (diffKey(view) !== spot.diff) {
-      this.#host.diffWantsFocus = true;
+      this.#host.wantDiffFocus();
       return;
     }
     if (
@@ -587,13 +583,13 @@ export class DefinitionPeek {
       this.#host.dropPick();
     }
     if (spot.scrollTop !== undefined && spot.mode === this.#host.mode) {
-      this.#host.jump = { scrollTop: spot.scrollTop };
+      this.#host.setJump({ scrollTop: spot.scrollTop });
     } else if (spot.at.kind === "row") {
-      this.#host.jump = { row: spot.at.row };
+      this.#host.setJump({ row: spot.at.row });
     } else {
-      this.#host.jump = { file: spot.at.file, line: spot.at.line };
+      this.#host.setJump({ file: spot.at.file, line: spot.at.line });
     }
-    this.#host.diffWantsFocus = true;
+    this.#host.wantDiffFocus();
   }
 
   /** Updates `place`'s saved caret and scroll position from what this tab shows, before history moves away
@@ -892,8 +888,8 @@ export class DefinitionPeek {
    * shows (#457). A Go to definition that still looks the word up goes nowhere. */
   closePeek() {
     this.#dropPeek();
-    if (this.#fileView === undefined) this.#host.diffWantsFocus = true;
-    else this.#host.viewWantsFocus = true;
+    if (this.#fileView === undefined) this.#host.wantDiffFocus();
+    else this.#host.wantViewFocus();
   }
 
   /** Drops the Definition peek, and what Go to definition says. A lookup that still waits is cancelled, so

@@ -347,6 +347,26 @@ export class PrFilesState {
   /** Whether the file view's code should take the focus, until it does: the peek in it closed, or Go to
    * definition from the peek landed on another line of it (#457). */
   viewWantsFocus = $state(false);
+
+  /** Forgets the reveal still waiting for the diff for thread `id`, when it is `id`'s. */
+  forgetReveal(id: string) {
+    if (this.#revealing === id) this.#revealing = undefined;
+  }
+
+  /** Sets where the tab scrolls next, as the pick, caret and peek move it. */
+  setJump(next: JumpDestination | undefined) {
+    this.jump = next;
+  }
+
+  /** Asks the file view's code to hand the diff its focus back the next time it shows. */
+  wantDiffFocus() {
+    this.diffWantsFocus = true;
+  }
+
+  /** Asks the file view's code to take the focus the next time it shows. */
+  wantViewFocus() {
+    this.viewWantsFocus = true;
+  }
   /** The line Go to definition landed on, at the side of the diff its hit is at (#444). */
   get marked(): Landing | undefined {
     return this.definitionPeek.marked;
@@ -594,9 +614,7 @@ export class PrFilesState {
       },
       reveal: (id) => tabs.reveal(id),
       revealingThread: () => tabs.#revealing,
-      forgetReveal: (id) => {
-        if (tabs.#revealing === id) tabs.#revealing = undefined;
-      },
+      forgetReveal: (id) => tabs.forgetReveal(id),
       closeOthers: () => tabs.#closeOtherComposers(),
     };
     this.submittedEditComposer = new SubmittedEditComposer(submittedHost, owner);
@@ -614,12 +632,7 @@ export class PrFilesState {
       line: (file, line) => tabs.line(file, line),
       heldLine: (key) => tabs.#lines.get(key),
       need: (first, last) => tabs.need(first, last),
-      get jump() {
-        return tabs.jump;
-      },
-      set jump(next) {
-        tabs.jump = next;
-      },
+      setJump: (next) => tabs.setJump(next),
       get repository() {
         return tabs.repository;
       },
@@ -650,28 +663,11 @@ export class PrFilesState {
         return tabs.mode;
       },
       diffKeyOf: (view) => tabs.#diff(view),
-      get jump() {
-        return tabs.jump;
-      },
-      set jump(next) {
-        tabs.jump = next;
-      },
-      get diffWantsFocus() {
-        return tabs.diffWantsFocus;
-      },
-      set diffWantsFocus(next) {
-        tabs.diffWantsFocus = next;
-      },
-      get viewWantsFocus() {
-        return tabs.viewWantsFocus;
-      },
-      set viewWantsFocus(next) {
-        tabs.viewWantsFocus = next;
-      },
+      setJump: (next) => tabs.setJump(next),
+      wantDiffFocus: () => tabs.wantDiffFocus(),
+      wantViewFocus: () => tabs.wantViewFocus(),
       historyMoved: (move) => tabs.#historyMoved(move),
       peekSetting: () => tabs.#peekSetting(),
-      moveTo: (files, row) => tabs.#moveTo(files, row),
-      moveToLine: (file, line) => tabs.#moveToLine(file, line),
       openFile: (file) => tabs.#openFile(file),
       openAround: (file, line) => tabs.#openAround(file, line),
       hasHeldLine: (key) => tabs.#lines.has(key),

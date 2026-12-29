@@ -7426,3 +7426,210 @@ it("handles keyboard caret movement across unloaded chunks, split pairs, mode sw
   expect(split.moveCaret("down", { first: addedPlace, last: addedPlace })).toBe("moved");
   expect(split.caret).toMatchObject({ at: { kind: "row", row: 7 }, column: "right", offset: 0 });
 });
+
+// Composers delegate their fields to the state classes each kind owns, so a write through the tab
+// reads back through the tab.
+it("reads and writes each composer's open place through the tab", async () => {
+  const files = await loaded();
+
+  files.composer = { row: 2, target: newsTarget };
+  expect(files.composer).toEqual({ row: 2, target: newsTarget });
+  files.composer = undefined;
+  expect(files.composer).toBeUndefined();
+
+  files.replyThread = "T1";
+  expect(files.replyThread).toBe("T1");
+  files.replyThread = undefined;
+  expect(files.replyThread).toBeUndefined();
+
+  files.editDraft = { draft: "PRRC_1", original: "Old draft" };
+  expect(files.editDraft).toEqual({ draft: "PRRC_1", original: "Old draft" });
+  files.editDraft = undefined;
+  expect(files.editDraft).toBeUndefined();
+
+  files.editSubmitted = { comment: "PRRC_9", original: "Old text" };
+  expect(files.editSubmitted).toEqual({ comment: "PRRC_9", original: "Old text" });
+  files.editSubmitted = undefined;
+  expect(files.editSubmitted).toBeUndefined();
+});
+
+// The peek's notice and going delegate to the peek, which the tab's own say forwards to.
+it("says over the diff and takes the words away through the tab", async () => {
+  const files = await loaded();
+  vi.useFakeTimers();
+
+  files.say("Searching…");
+  expect(files.notice).toBe("Searching…");
+  files.notice = "Still searching";
+  expect(files.notice).toBe("Still searching");
+  files.say(undefined);
+  expect(files.notice).toBeUndefined();
+
+  files.going = true;
+  expect(files.going).toBe(true);
+  files.going = false;
+  expect(files.going).toBe(false);
+});
+
+// A pending destination's jump lands on the tab's jump through its host.
+it("takes the jump a pending caret move asks for", async () => {
+  const files = await pickable();
+  files.pickWord({ kind: "row", row: 4 }, null, 16, false);
+  expect(files.moveCaret("down", { first: 0, last: picking.length - 1 })).toBe("moved");
+  expect(files.jump).toMatchObject({ reveal: expect.any(Number) });
+  expect(files.jump).toMatchObject({ reveal: expect.any(Number) });
+});
+
+// The strand a read carries names its target through the tab, for the composer that places it.
+it("names a stranded draft's target through the tab", async () => {
+  const files = await loaded({
+    ...readyFiles(3, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [{ target: strandedGone.target, saved: strandedGone.saved }],
+    }),
+  });
+  const view = files.view;
+  if (view?.state !== "ready") throw new Error("expected a ready diff");
+  expect(files.targetOfStranded(newThreadKey(strandedGone.target), view)).toEqual(strandedGone.target);
+  expect(files.targetOfStranded(newThreadKey(newsTarget), view)).toBeUndefined();
+});
+
+// The commits a hit's code checks against are the diff on show's ends.
+it("gives a hit's code the ends of the diff on show", async () => {
+  const files = await loaded(ready("abc", 3));
+  const hit: Hit = {
+    place: { kind: "outside", path: "Include/spam.h", side: "head", commit: "abc" },
+    line: 3,
+    text: "",
+  };
+  expect(files.ends()).toEqual({ base: "base", head: "abc" });
+  const code = files.hitCode(hit, 0);
+  expect(codes).toEqual([code]);
+});
+
+// A pending caret move completes through the tab once its chunk arrives.
+it("resumes a pending caret move through the tab when its chunk arrives", async () => {
+  const files = await pickable();
+  files.pickWord({ kind: "row", row: 2 }, null, 6, false);
+  // Caret on row 2, then evict chunk 0 by asking for a far chunk, so Down waits for an unread row.
+  files.need(3 * CHUNK, 3 * CHUNK + 9);
+  expect(files.moveCaret("down", { first: 0, last: picking.length - 1 })).toBe("moved");
+  const view = files.view;
+  if (view?.state !== "ready") throw new Error("expected a ready diff");
+  files.jump = undefined;
+  files.resumePendingMove(view, 1);
+  expect(files.jump).toBeUndefined();
+  files.resumePendingMove(view, 0);
+  expect(files.jump).toMatchObject({ reveal: expect.any(Number) });
+});
+
+// A destination pick waits for its chunk, then lands through the tab.
+it("picks a waiting destination through the tab once its row arrives", async () => {
+  const bigRows: DiffRow[] = [
+    ...picking,
+    ...Array.from({ length: 2 * CHUNK + 10 }, (_, i) => ({
+      kind: "added" as const,
+      new: 10 + i,
+      text: "    return target",
+    })),
+  ];
+  core.pullRequestFiles.mockResolvedValue(ok(ready("abc", bigRows.length, [diffFile("a.py", 0)])));
+  core.pullRequestRows.mockImplementation(({ start }) =>
+    Promise.resolve(ok(bigRows.slice(start, start + CHUNK))),
+  );
+  const files = bareFiles(11, timer());
+  await files.load();
+  files.need(0, 4);
+  await vi.waitFor(() => {
+    expect(files.row(2)).toBeDefined();
+  });
+
+  const farRow = 2 * CHUNK + 2;
+  files.pickAt({ kind: "row", row: farRow }, "head", 4);
+  expect(files.diffPick.hasPendingPick).toBe(true);
+
+  files.need(farRow, farRow);
+  await vi.waitFor(() => {
+    expect(files.picked).toMatchObject({ at: { kind: "row", row: farRow }, word: "return" });
+  });
+  expect(files.diffPick.hasPendingPick).toBe(false);
+  expect(core.documentHighlights).toHaveBeenCalled();
+});
+
+// An edit opened before the diff comes waits, and forgetting its reveal clears the wait.
+it("forgets a waiting submitted-edit reveal through the tab", async () => {
+  const files = await loaded({ state: "fetching" });
+  files.openSubmittedEdit("PRRC_9", "Old text", false, { thread: "T1" });
+  files.submittedEditComposer.forgetEditReveal();
+
+  core.pullRequestFiles.mockResolvedValue(
+    ok({
+      ...readyFiles(3, { files: [diffFile("a.py", 0, { generated: true })] }),
+      threads: { kind: "shown", threads: [{ ...diffThread("T1", 2), resolution: "resolved", comments: [] }] },
+    }),
+  );
+  await files.ask();
+  expect(files.jump).toBeUndefined();
+});
+
+// Closing an edit whose reveal still waits for the diff forgets the wait, and the peek's closes and
+// restores write the tab's jump and focus flags through their hosts.
+it("writes the peek's jump and focus flags through the tab", async () => {
+  const files = await loaded({ state: "fetching" });
+  files.openSubmittedEdit("PRRC_9", "Old text", false, { thread: "T1" });
+  files.closeSubmittedEdit();
+
+  core.pullRequestFiles.mockResolvedValue(
+    ok({
+      ...readyFiles(3, { files: [diffFile("a.py", 0, { generated: true })] }),
+      threads: {
+        kind: "shown",
+        threads: [{ ...diffThread("T1", 2), resolution: "resolved", comments: [] }],
+      },
+    }),
+  );
+  await files.ask();
+  // The wait stays until its own thread forgets it: forgetting T2 leaves the T1 wait to land.
+  const waiting = await loaded({ state: "fetching" });
+  waiting.openSubmittedEdit("PRRC_9", "Old text", false, { thread: "T1" });
+  waiting.forgetReveal("T2");
+  core.pullRequestFiles.mockResolvedValue(
+    ok({
+      ...readyFiles(3, { files: [diffFile("a.py", 0, { generated: true })] }),
+      threads: {
+        kind: "shown",
+        threads: [{ ...diffThread("T1", 2), resolution: "resolved", comments: [] }],
+      },
+    }),
+  );
+  await waiting.ask();
+  expect(waiting.jump).toEqual({ id: "T1" });
+  expect(files.jump).toBeUndefined();
+
+  const pickableFiles = await pickable();
+  pickableFiles.diffWantsFocus = false;
+  pickableFiles.closePeek();
+  expect(pickableFiles.diffWantsFocus).toBe(true);
+
+  pickableFiles.viewWantsFocus = false;
+  await pickableFiles.openMatch("Lib/os.py", 12, MATCHED);
+  expect(pickableFiles.fileView).toBeDefined();
+  pickableFiles.diffWantsFocus = false;
+  pickableFiles.closePeek();
+  expect(pickableFiles.viewWantsFocus).toBe(true);
+  expect(pickableFiles.diffWantsFocus).toBe(false);
+
+  pickableFiles.diffWantsFocus = false;
+  pickableFiles.restoreDiff({
+    diff: "other..diff",
+    file: 0,
+    path: "a.py",
+    line: 2,
+    at: { kind: "row", row: 2 },
+    side: "head",
+    caret: undefined,
+    scrollTop: undefined,
+    mode: "all",
+  });
+  expect(pickableFiles.diffWantsFocus).toBe(true);
+});

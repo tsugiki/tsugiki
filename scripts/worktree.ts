@@ -69,8 +69,10 @@ function deleteFolder(path: string, ticket: number): void {
   }
 }
 
-/** The branch a new ticket worktree starts from: the milestone branch that exists, else `main`. */
-function milestoneBase(askMain: boolean): string {
+/** The branch a new ticket worktree starts from: the milestone branch that exists, else `main`. A failed
+ * milestone lookup starts it from `main` for this worktree only; `record` says so, so `add` leaves the
+ * guess off the branch and a later run decides again (#1392). */
+function milestoneBase(askMain: boolean): { base: string; record: boolean } {
   return milestoneBaseFor(openMilestones, milestoneBranchExists, "", askMain);
 }
 
@@ -100,7 +102,7 @@ function add(ticket: number, slug: string, askMain: boolean): void {
     stop(`The branch ${branch} is there already. Delete it, or name another slug.`);
   }
 
-  const base = milestoneBase(askMain);
+  const { base, record } = milestoneBase(askMain);
   run("git fetch failed.", "git", "-C", main, "fetch", "-q", "origin", base);
   run(
     `git couldn't make the worktree ${folder}.`,
@@ -117,8 +119,12 @@ function add(ticket: number, slug: string, askMain: boolean): void {
     `origin/${base}`,
   );
   // Record the base on the branch itself, so ship, gate-summary and prose-check read the same answer
-  // later without asking GitHub again — and a `--main` hotfix branch stays one.
-  run("git couldn't record the branch's base.", "git", "-C", main, "config", baseConfigKey(branch), base);
+  // later without asking GitHub again, and a `--main` hotfix branch stays one. A base a failed milestone
+  // lookup fell back to is left unrecorded (#1392). The worktree starts from `main` this once, and the
+  // first later run with working credentials records what it decides then.
+  if (record) {
+    run("git couldn't record the branch's base.", "git", "-C", main, "config", baseConfigKey(branch), base);
+  }
   const tools = join(main, "target", "tools");
   if (existsSync(tools)) {
     // A folder test-servers.ts left half unpacked would only be unpacked again.

@@ -46,15 +46,18 @@ const openPrBase = baseFromPr(
   attempt("gh", "pr", "view", branch, "--json", "state,baseRefName", "--jq", "tojson") ?? "",
 );
 const recorded = attempt("git", "config", "--get", baseConfigKey(branch));
+const decision = branchBase(recorded, openMilestones, milestoneBranchExists, branch, main || release);
 const { base, gates } = shipTarget({
   branch,
-  base: openPrBase ?? branchBase(recorded, openMilestones, milestoneBranchExists, branch, main || release),
+  base: openPrBase ?? decision.base,
   release,
   check: asked === "check",
 });
 // Same rule for a branch made before the base was recorded: after this ship it is on the branch. An open
-// PR's base is skipped too, so an inferred base is never written over the one GitHub already holds.
-if (openPrBase === undefined && recorded !== base) {
+// PR's base is skipped, so an inferred base is never written over the one GitHub already holds. A failed
+// milestone lookup's fallback to `main` is skipped too (#1392). This run ships to it; the next run decides
+// again, now that credentials may work.
+if (openPrBase === undefined && decision.record && recorded !== base) {
   run("git couldn't record the branch's base.", "git", "config", baseConfigKey(branch), base);
 }
 const result = loggedCommand(`ship-${gates}`, "just", [gates], { stdin: "ignore" });

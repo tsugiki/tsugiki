@@ -178,28 +178,40 @@ function milestoneFallbackNotice(cause: unknown, fallback: string): void {
   }
 }
 
+/** A base decision: the branch a ticket starts from and ships to, and whether it may be recorded as the
+ * branch's permanent base. A lookup that failed falls back to `main` for that run only. Recording that
+ * fallback would pin one run's guess on every later run (#1392). */
+export interface MilestoneBase {
+  base: string;
+  record: boolean;
+}
+
 /**
  * The branch a ticket branch starts from and ships to, for the branch it runs on: the milestone branch for
  * the release being built when it exists on GitHub, else `main`. From a milestone branch it is `main`, from
  * a release branch `main`, and `--main` asks for `main`; none of those ask GitHub. `fetch` and `exists`
  * ask GitHub and git; tests pass their own. A lookup that fails — no network, no `gh` credentials —
- * targets `main`, as it did before the milestone branch existed, and says so on stderr.
+ * targets `main`, as it did before the milestone branch existed, and says so on stderr; that fallback is
+ * not recordable, so the next run with working credentials decides again (#1392).
  */
 export function milestoneBaseFor(
   fetch: () => readonly MilestoneSummary[],
   exists: (version: string) => boolean,
   branch: string,
   askMain: boolean,
-): string {
+): MilestoneBase {
   if (askMain || isMilestoneBranch(branch) || isReleaseBranch(branch)) {
-    return "main";
+    return { base: "main", record: true };
   }
   try {
     const version = currentMilestoneVersion(fetch());
-    return milestoneBase(version, version !== undefined && exists(version), askMain, branch);
+    return {
+      base: milestoneBase(version, version !== undefined && exists(version), askMain, branch),
+      record: true,
+    };
   } catch (cause) {
     milestoneFallbackNotice(cause, "this targets main");
-    return "main";
+    return { base: "main", record: false };
   }
 }
 
@@ -245,7 +257,8 @@ export function branchDiffBase(
 /**
  * The base `branch` ships to: the one recorded on it when `just worktree` made it, else
  * `milestoneBaseFor`'s decision. `recorded` reads git config; tests pass their own. `--main` asks for
- * `main` ahead of the record, so an explicit ask always wins.
+ * `main` ahead of the record. An explicit ask is recorded as the branch's base, as a recorded base already
+ * is; `record: false` marks the failed-lookup fallback, which `just ship` must not write down (#1392).
  */
 export function branchBase(
   recorded: string | undefined,
@@ -253,12 +266,12 @@ export function branchBase(
   exists: (version: string) => boolean,
   branch: string,
   askMain: boolean,
-): string {
+): MilestoneBase {
   if (askMain) {
-    return "main";
+    return { base: "main", record: true };
   }
   if (recorded !== undefined && recorded !== "") {
-    return recorded;
+    return { base: recorded, record: true };
   }
   return milestoneBaseFor(fetch, exists, branch, askMain);
 }

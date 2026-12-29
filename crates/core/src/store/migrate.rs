@@ -431,7 +431,7 @@ fn remove_old_backups(path: &Path, written: &Path) {
     }
 }
 
-pub(super) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut longer = path.as_os_str().to_owned();
     longer.push(suffix);
     PathBuf::from(longer)

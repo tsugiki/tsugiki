@@ -6,6 +6,7 @@ use serde_json::json;
 
 use super::*;
 use crate::github::testing::{RATE_LIMIT, Scripted, github, pr_content, pull_request_answer};
+use crate::store::with_suffix;
 use crate::testing::{TempPath, temp_path};
 
 /// A scratch path in its own temp folder, and that folder. The folder drops last, after every
@@ -16,21 +17,19 @@ fn scratch_path(name: &str) -> (PathBuf, TempPath) {
     (folder.join("tsugiki.db"), folder)
 }
 
-/// `path` with `suffix` appended to its file name, as the store's own `-wal` and `.lock`
-/// siblings are named.
-fn sibling(path: &Path, suffix: &str) -> PathBuf {
-    let mut named = path.as_os_str().to_owned();
-    named.push(suffix);
-    PathBuf::from(named)
-}
-
-/// Whether the `.lock` file beside `path` is held right now.
+/// Whether the `.lock` file beside `path` is held right now. A lock that cannot even be
+/// asked about fails the test rather than reading as free.
 fn locked(path: &Path) -> bool {
+    let lock_path = with_suffix(path, ".lock");
     let file = OpenOptions::new()
         .write(true)
-        .open(sibling(path, ".lock"))
-        .unwrap();
-    matches!(file.try_lock(), Err(TryLockError::WouldBlock))
+        .open(&lock_path)
+        .unwrap_or_else(|cause| panic!("the lock file {lock_path:?} won't open: {cause}"));
+    match file.try_lock() {
+        Ok(()) => false,
+        Err(TryLockError::WouldBlock) => true,
+        Err(cause) => panic!("the lock file {lock_path:?} won't answer a lock probe: {cause}"),
+    }
 }
 
 /// Asserts the database at `path` was closed synchronously: its lock is free at once, with
@@ -38,11 +37,11 @@ fn locked(path: &Path) -> bool {
 fn assert_freed(path: &Path, what: &str) {
     assert!(!locked(path), "{what} left its database locked");
     assert!(
-        !sibling(path, "-wal").exists(),
+        !with_suffix(path, "-wal").exists(),
         "{what} left its -wal behind"
     );
     assert!(
-        !sibling(path, "-shm").exists(),
+        !with_suffix(path, "-shm").exists(),
         "{what} left its -shm behind"
     );
 }
@@ -60,6 +59,7 @@ fn dropping_a_scratch_without_closing_it_frees_its_database() {
 fn closing_a_scratch_then_dropping_it_frees_its_database() {
     let (path, _folder) = scratch_path("closed");
     let scratch = Scratch::open(&path).unwrap();
+    assert!(locked(&path), "the open scratch never took its lock");
     scratch.close();
     assert_freed(&path, "a closed scratch");
 }

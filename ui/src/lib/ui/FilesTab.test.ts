@@ -5062,14 +5062,7 @@ describe("the new review thread composer", () => {
     const move = vi.mocked(moveUnsentText);
     const readOnly = { read_only: ["token" as const], connection: "online" as const };
     const number = nextNumber();
-    const first = {
-      kind: "line",
-      path: "gone.txt",
-      side: "RIGHT",
-      line: 9,
-      start: null,
-      head: "def5678",
-    } as const;
+    const first = strandedGone.target;
     const second = {
       kind: "line",
       path: "news.txt",
@@ -5079,8 +5072,8 @@ describe("the new review thread composer", () => {
       head: "def5678",
     } as const;
     const saved = (body: string): SavedUnsent => ({
-      revision: 1,
-      state: { kind: "stranded", body, not_sent: false },
+      ...strandedGone.saved,
+      state: { ...strandedGone.saved.state, body },
     });
     const files = await tab(number).shown(
       ready(rows.length, {
@@ -5227,6 +5220,14 @@ describe("the new review thread composer", () => {
       expect(lines()[4]).toBe("2+new line");
       expect(box()!.value).toBe("Recovered words");
     });
+    // A local edit wins over the read's saved text where the orphan composer renders it.
+    files.noteLineUnsent(goneTarget, {
+      revision: 2,
+      state: { kind: "stranded", body: "Recovered, edited", not_sent: false },
+    });
+    await vi.waitFor(() => {
+      expect(box()!.value).toBe("Recovered, edited");
+    });
     expect(files.orphanStranded).toHaveLength(1);
     const former = document.querySelector(".former");
     expect(former?.querySelector("s")?.textContent).toBe("+9");
@@ -5234,26 +5235,16 @@ describe("the new review thread composer", () => {
 
     await fireEvent.click(commentButton("2+new line")!);
     await vi.waitFor(() => expect(move).toHaveBeenCalledTimes(1));
-    expect(move).toHaveBeenCalledWith(keyFor(number, goneTarget), keyFor(number, addedTarget), 1);
+    expect(move).toHaveBeenCalledWith(keyFor(number, goneTarget), keyFor(number, addedTarget), 2);
     await vi.waitFor(() => expect(files.composer?.target).toEqual(addedTarget));
     expect(files.stranded).toHaveLength(0);
-    expect(box()!.value).toBe("Recovered words");
+    expect(box()!.value).toBe("Recovered, edited");
   });
 
   it("hides a stranded composer on a file no longer in the diff on Cancel", async () => {
     const number = nextNumber();
-    const goneTarget = {
-      kind: "line",
-      path: "gone.txt",
-      side: "LEFT",
-      line: 9,
-      start: null,
-      head: "def5678",
-    } as const;
-    const saved: SavedUnsent = {
-      revision: 1,
-      state: { kind: "stranded", body: "Recovered words", not_sent: false },
-    };
+    const goneTarget = { ...strandedGone.target, side: "LEFT" as const };
+    const saved = strandedGone.saved;
     const files = await tab(number).shown(ready(rows.length, { unsent: [{ target: goneTarget, saved }] }));
     await vi.waitFor(() => {
       expect(lines()[4]).toBe("2+new line");

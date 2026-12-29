@@ -4,6 +4,7 @@ import {
   diffFile,
   diffThread,
   foundText,
+  newsTarget,
   ok,
   readyFiles,
   refused,
@@ -559,7 +560,7 @@ it("names no stranded text before the first read", () => {
 });
 
 it("skips a locally noted stranded text with no target in the read or a local stranding", async () => {
-  const target = { kind: "line", path: "NEWS", side: "RIGHT", line: 1, start: null, head: "abc" } as const;
+  const target = newsTarget;
   const files = await loaded(readyFiles(1, { files: [diffFile("NEWS", 0)] }));
   files.noteLineUnsent(target, {
     revision: 1,
@@ -570,12 +571,12 @@ it("skips a locally noted stranded text with no target in the read or a local st
 });
 
 it("skips a stranded draft a later read drops, and shows it again when a read brings its target back (#1336)", async () => {
-  const target = { kind: "line", path: "NEWS", side: "RIGHT", line: 1, start: null, head: "abc" } as const;
+  const target = newsTarget;
   const saved = { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } as const;
   const files = await loaded(readyFiles(1, { files: [diffFile("NEWS", 0)], unsent: [{ target, saved }] }));
   expect(files.stranded).toEqual([{ target, saved, file: 0 }]);
   expect(files.layout.threadAt(strandedId(newThreadKey(target)))).toBeDefined();
-  expect(files.layout.count).toBeGreaterThan(0);
+  expect(files.layout.count).toBe(1 + 12);
 
   // The composer edits the text locally, so the tab holds a stranded note of its own.
   files.noteLineUnsent(target, {
@@ -592,7 +593,7 @@ it("skips a stranded draft a later read drops, and shows it again when a read br
   await files.ask();
   expect(files.stranded).toEqual([]);
   expect(files.layout.threadAt(strandedId(newThreadKey(target)))).toBeUndefined();
-  expect(files.layout.count).toBeGreaterThan(0);
+  expect(files.layout.count).toBe(1);
 
   // The text stays saved here and reappears if a later read brings the target back.
   core.pullRequestFiles.mockResolvedValue(
@@ -604,7 +605,7 @@ it("skips a stranded draft a later read drops, and shows it again when a read br
 });
 
 it("keeps a locally stranded draft when a later read drops its entry (#1336)", async () => {
-  const target = { kind: "line", path: "NEWS", side: "RIGHT", line: 1, start: null, head: "abc" } as const;
+  const target = newsTarget;
   const saved = { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } as const;
   const files = await loaded(readyFiles(1, { files: [diffFile("NEWS", 0)] }));
 
@@ -617,6 +618,13 @@ it("keeps a locally stranded draft when a later read drops its entry (#1336)", a
   await files.ask();
   expect(files.stranded).toEqual([{ target, saved, file: 0 }]);
   expect(files.layout.threadAt(strandedId(newThreadKey(target)))).toBeDefined();
+
+  // The same holds when the dropping read also takes the target's file out of the diff: the
+  // local stranding still names it, now as an orphan above the diff.
+  core.pullRequestFiles.mockResolvedValue(ok(readyFiles(1, { head: "ghi", files: [] })));
+  await files.ask();
+  expect(files.stranded).toEqual([{ target, saved, file: undefined }]);
+  expect(files.orphanStranded).toEqual([{ target, saved }]);
 });
 
 it("names a stranded draft on a file that left the diff as an orphan, with its locally edited text (#1336)", async () => {
@@ -643,7 +651,7 @@ it("names a stranded draft on a file that left the diff as an orphan, with its l
 });
 
 it("places nothing when the flush finds the stranded text cleared, and flushes only its own composer", async () => {
-  const target = { kind: "line", path: "NEWS", side: "RIGHT", line: 1, start: null, head: "abc" } as const;
+  const target = newsTarget;
   const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
   const files = await loaded(
     readyFiles(1, {
@@ -675,7 +683,7 @@ it("places nothing when the flush finds the stranded text cleared, and flushes o
 });
 
 it("keys a refused placement's reason to the stranded composer it refused, and clears it with that composer (#1334)", async () => {
-  const first = { kind: "line", path: "NEWS", side: "RIGHT", line: 1, start: null, head: "abc" } as const;
+  const first = newsTarget;
   const second = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
   const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 5, start: null, head: "abc" } as const;
   const files = await loaded(
@@ -723,7 +731,7 @@ it("keys a refused placement's reason to the stranded composer it refused, and c
 });
 
 it("clears a refused placement's reason on a successful placement, and opens the composer at the new place (#1334)", async () => {
-  const target = { kind: "line", path: "NEWS", side: "RIGHT", line: 1, start: null, head: "abc" } as const;
+  const target = newsTarget;
   const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
   const files = await loaded(
     readyFiles(1, {
@@ -745,7 +753,7 @@ it("clears a refused placement's reason on a successful placement, and opens the
 });
 
 it("drops a placement's answer when its composer is dismissed while the move is in flight (#1334)", async () => {
-  const target = { kind: "line", path: "NEWS", side: "RIGHT", line: 1, start: null, head: "abc" } as const;
+  const target = newsTarget;
   const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
   const files = await loaded(
     readyFiles(1, {
@@ -772,7 +780,7 @@ it("drops a placement's answer when its composer is dismissed while the move is 
 });
 
 it("syncs the tab after a dismissal during the move, but opens no destination composer (#1334)", async () => {
-  const target = { kind: "line", path: "NEWS", side: "RIGHT", line: 1, start: null, head: "abc" } as const;
+  const target = newsTarget;
   const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
   const files = await loaded(
     readyFiles(1, {
@@ -805,7 +813,7 @@ it("syncs the tab after a dismissal during the move, but opens no destination co
 });
 
 it("inherits no placement refusal once a read or a cleared note ends the stranding (#1334)", async () => {
-  const target = { kind: "line", path: "NEWS", side: "RIGHT", line: 1, start: null, head: "abc" } as const;
+  const target = newsTarget;
   const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
   const saved = { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } as const;
   const files = await loaded(readyFiles(1, { files: [diffFile("NEWS", 0)], unsent: [{ target, saved }] }));
@@ -1837,7 +1845,7 @@ it("leaves a Viewed change alone when the view or file has no known mark", async
 });
 
 it("knows whether its new review thread composers hold Unsent text", async () => {
-  const target = { kind: "line", path: "NEWS", side: "RIGHT", line: 1, start: null, head: "abc" } as const;
+  const target = newsTarget;
   const empty = {
     revision: 1,
     state: { kind: "draft", body: "", not_sent: false },

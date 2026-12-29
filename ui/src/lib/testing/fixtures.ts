@@ -274,6 +274,17 @@ export const strandedGone = {
   saved: { revision: 1, state: { kind: "stranded", body: "Recovered words", not_sent: false } } as const,
 };
 
+/** The first line of NEWS at the head the ready fixtures carry (#1336), the target many stranded tests
+ * strand a draft on. */
+export const newsTarget = {
+  kind: "line",
+  path: "NEWS",
+  side: "RIGHT",
+  line: 1,
+  start: null,
+  head: "abc",
+} as const;
+
 /** A NEWS entry for the Library section, which names gh-1 and links PEP 8, with each piece in it, unless
  * `more` says otherwise. */
 export const newsEntry = (more: Partial<NewsEntry> = {}): NewsEntry => ({

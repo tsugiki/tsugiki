@@ -35,8 +35,10 @@ for (const problem of problems) {
   console.error(problem.problem === "over" ? describeSized(problem) : describeStale(problem));
 }
 if (problems.length > 0) {
+  const files = new Set(problems.map((problem) => problem.file)).size;
   console.error(
-    `${String(problems.length)} files need splitting or an exemption. Split each past ` +
+    `${String(files)} ${files === 1 ? "file" : "files"} need splitting or an exemption ` +
+      `(${String(problems.length)} problems). Split each past ` +
       `${String(PRODUCTION_LIMIT)} production lines or ${String(TEST_LIMIT)} test lines, or add it to ` +
       "EXEMPTED in scripts/file-size.ts with its band, why it stays one file, and the ticket that shrinks it.",
   );

@@ -27,8 +27,19 @@ describe("isMeasured", () => {
       "ui/eslint/layers.ts",
       "scripts/dupes.ts",
       "crates/core/examples/record.rs",
+      "ui/vite.config.ts",
+      "ui/eslint.config.ts",
+      "ui/playwright.config.ts",
+      "ui/svelte.config.js",
+      "ui/vite.bench.config.ts",
+      "eslint.config.ts",
     ];
     expect(paths.filter(isMeasured)).toEqual(paths);
+  });
+
+  it("leaves the ui/ root's settings and generated folders alone", () => {
+    const paths = ["ui/package.json", "ui/static/a.ts", "ui/.svelte-kit/a.ts", "ui/node_modules/a.ts"];
+    expect(paths.filter(isMeasured)).toEqual([]);
   });
 
   it("leaves generated code, samples, prose, data and lockfiles alone", () => {
@@ -61,6 +72,9 @@ describe("isTest", () => {
       "crates/app/src/wiring/tests.rs",
       "crates/core/benches/store.rs",
       "ui/src/lib/state/a.svelte.bench.ts",
+      "ui/src/lib/ui/Foo.test.svelte",
+      "ui/src/lib/ui/Foo.spec.svelte",
+      "ui/vite.bench.config.ts",
       "scripts/copies.test.ts",
       "ui/eslint/coverage.test.ts",
     ];
@@ -89,6 +103,8 @@ describe("lineCount", () => {
     expect(lineCount("one\ntwo")).toBe(2);
     expect(lineCount("one\ntwo\n")).toBe(2);
     expect(lineCount("one\r\ntwo\r\n")).toBe(2);
+    expect(lineCount("one\rtwo\r")).toBe(2);
+    expect(lineCount("one\rtwo")).toBe(2);
   });
 });
 
@@ -147,27 +163,76 @@ describe("judge", () => {
     const giant = sized("a.ts", 4538, "production");
     expect(judge([giant], [entry("a.ts", [2501, 3000])]).problems).toEqual([
       { ...giant, problem: "over" },
-      { file: "a.ts", lines: 4538, kind: "production", problem: "stale", band: [2501, 3000] },
+      {
+        file: "a.ts",
+        lines: 4538,
+        kind: "production",
+        problem: "stale",
+        band: [2501, 3000],
+        measured: true,
+      },
     ]);
   });
 
   it("fails an exemption whose file shrank under its limit, and one whose file is gone", () => {
     const shrunk = sized("a.ts", 1500, "production");
     expect(judge([shrunk], [entry("a.ts", [2001, 2500])]).problems).toEqual([
-      { file: "a.ts", lines: 1500, kind: "production", problem: "stale", band: [2001, 2500] },
+      {
+        file: "a.ts",
+        lines: 1500,
+        kind: "production",
+        problem: "stale",
+        band: [2001, 2500],
+        measured: true,
+      },
     ]);
     expect(judge([], [entry("gone.ts", [2001, 2500])]).problems).toEqual([
-      { file: "gone.ts", lines: 0, kind: "production", problem: "stale", band: [2001, 2500] },
+      {
+        file: "gone.ts",
+        lines: 0,
+        kind: "production",
+        problem: "stale",
+        band: [2001, 2500],
+        measured: false,
+      },
     ]);
     expect(judge([], [entry("gone.test.ts", [3001, 3500])]).problems).toEqual([
-      { file: "gone.test.ts", lines: 0, kind: "test", problem: "stale", band: [3001, 3500] },
+      {
+        file: "gone.test.ts",
+        lines: 0,
+        kind: "test",
+        problem: "stale",
+        band: [3001, 3500],
+        measured: false,
+      },
     ]);
   });
 
   it("fails an exemption on a file that fits under its limit in its band", () => {
     const fits = sized("a.ts", 900, "production");
     expect(judge([fits], [entry("a.ts", [501, 1000])]).problems).toEqual([
-      { file: "a.ts", lines: 900, kind: "production", problem: "stale", band: [501, 1000] },
+      {
+        file: "a.ts",
+        lines: 900,
+        kind: "production",
+        problem: "stale",
+        band: [501, 1000],
+        measured: true,
+      },
+    ]);
+  });
+
+  it("reports an emptied exempted file as measured at 0 lines, not as gone", () => {
+    const emptied = sized("a.ts", 0, "production");
+    expect(judge([emptied], [entry("a.ts", [2001, 2500])]).problems).toEqual([
+      {
+        file: "a.ts",
+        lines: 0,
+        kind: "production",
+        problem: "stale",
+        band: [2001, 2500],
+        measured: true,
+      },
     ]);
   });
 });
@@ -181,19 +246,53 @@ describe("describeSized and describeStale", () => {
 
   it("names a stale band, a shrink under the limit, and a missing file", () => {
     expect(
-      describeStale({ file: "a.ts", lines: 4538, kind: "production", problem: "stale", band: [2501, 3000] }),
+      describeStale({
+        file: "a.ts",
+        lines: 4538,
+        kind: "production",
+        problem: "stale",
+        band: [2501, 3000],
+        measured: true,
+      }),
     ).toBe(
       "a.ts is 4538 lines, outside the 2501-3000 band its exemption in file-size.ts names. " +
         "Put it in the band it sits in now, with why it stays one file.",
     );
     expect(
-      describeStale({ file: "a.ts", lines: 1500, kind: "production", problem: "stale", band: [2001, 2500] }),
+      describeStale({
+        file: "a.ts",
+        lines: 1500,
+        kind: "production",
+        problem: "stale",
+        band: [2001, 2500],
+        measured: true,
+      }),
     ).toBe(
       "a.ts is 1500 lines, under its production limit of 2000, so its exemption in file-size.ts is " +
         "stale. Remove it.",
     );
     expect(
-      describeStale({ file: "gone.ts", lines: 0, kind: "production", problem: "stale", band: [2001, 2500] }),
+      describeStale({
+        file: "a.ts",
+        lines: 0,
+        kind: "production",
+        problem: "stale",
+        band: [2001, 2500],
+        measured: true,
+      }),
+    ).toBe(
+      "a.ts is 0 lines, under its production limit of 2000, so its exemption in file-size.ts is stale. " +
+        "Remove it.",
+    );
+    expect(
+      describeStale({
+        file: "gone.ts",
+        lines: 0,
+        kind: "production",
+        problem: "stale",
+        band: [2001, 2500],
+        measured: false,
+      }),
     ).toBe(
       "gone.ts is exempted in file-size.ts but the gate did not measure it: it is gone, renamed, or " +
         "no longer a source file. Remove its exemption.",
@@ -223,5 +322,11 @@ describe("EXEMPTED", () => {
     expect(files).toContain("crates/core/src/store/mod.rs");
     // #1357 brought it under 2,000 lines, so an exemption would be stale.
     expect(files).not.toContain("crates/core/src/session/write.rs");
+  });
+
+  it("cites no ticket as the shrinker of a file only a past split left behind", () => {
+    for (const { file, ticket } of EXEMPTED) {
+      expect(ticket, file).toBeUndefined();
+    }
   });
 });

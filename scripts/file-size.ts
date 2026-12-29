@@ -13,11 +13,21 @@ export const WARN_FROM = 1000;
  */
 const BAND = 500;
 
-/** The source folders and extensions the gate reads. Everything else is data, a lockfile or prose. */
+/**
+ * The source folders and extensions the gate reads, plus the config files at the repo root and the `ui/`
+ * root (`eslint.config.ts`, `ui/vite.config.ts` and their kin). Everything else is data, a lockfile or
+ * prose. A new folder under `ui/` is not source until it is listed here, and `ui/static/` and
+ * `ui/.svelte-kit/` stay unmeasured.
+ */
 const FOLDERS = ["crates/", "ui/src/", "ui/e2e/", "ui/eslint/", "scripts/"];
-const EXTENSIONS = new Set(["rs", "ts", "svelte"]);
+const EXTENSIONS = new Set(["rs", "ts", "svelte", "js"]);
+const ROOT_CONFIG = /^(?:ui\/)?[^/]+\.(?:ts|js)$/;
 
-/** Generated from the Rust commands and the core's key table, so their size is nobody's to split. */
+/**
+ * Generated from the Rust commands and the core's key table, so their size is nobody's to split. A new
+ * generated file must be added here when its generator lands: the gate fails closed on it until then, by
+ * design, so nobody splits generated code by accident.
+ */
 const GENERATED = new Set(["ui/src/lib/data/bindings.ts", "ui/src/lib/data/keymap.ts"]);
 
 /** The highlighter's samples: code in each language it reads, written to be highlighted, not ours. */
@@ -27,7 +37,7 @@ const SAMPLES = "crates/core/src/highlight/samples/";
 export function isMeasured(path: string): boolean {
   const extension = path.slice(path.lastIndexOf(".") + 1);
   return (
-    FOLDERS.some((folder) => path.startsWith(folder)) &&
+    (FOLDERS.some((folder) => path.startsWith(folder)) || ROOT_CONFIG.test(path)) &&
     EXTENSIONS.has(extension) &&
     !GENERATED.has(path) &&
     !path.startsWith(SAMPLES)
@@ -38,22 +48,25 @@ export function isMeasured(path: string): boolean {
 export function isTest(path: string): boolean {
   return (
     path.includes(".test.ts") ||
+    path.includes(".test.svelte") ||
     path.includes(".spec.ts") ||
+    path.includes(".spec.svelte") ||
     path.startsWith("ui/e2e/") ||
     path.includes("/tests/") ||
     path.endsWith("/tests.rs") ||
     path.includes("/benches/") ||
-    path.endsWith(".bench.ts")
+    path.endsWith(".bench.ts") ||
+    path.includes(".bench.")
   );
 }
 
-/** The lines in `source`, however its last line ends. */
+/** The lines in `source`, however its last line ends. `.gitattributes` forces LF for tracked files. */
 export function lineCount(source: string): number {
   if (source === "") {
     return 0;
   }
-  const lines = source.split(/\r?\n/).length;
-  return /(?:\r?\n)$/.test(source) ? lines - 1 : lines;
+  const lines = source.split(/\r\n|\r|\n/).length;
+  return /(?:\r\n|\r|\n)$/.test(source) ? lines - 1 : lines;
 }
 
 /** The 500-line band `lines` sits in, as `[from, to]`: 2,281 lines sit in `[2001, 2500]`. */
@@ -100,6 +113,8 @@ export interface Problem {
   problem: "over" | "stale";
   /** The band the exemption named, for a stale one. */
   band?: readonly [number, number];
+  /** Whether the gate measured the file at all, for a stale one: an emptied file is measured at 0 lines. */
+  measured?: boolean;
 }
 
 /** Whether an entry for `file` covers a file of `lines` lines: its band holds the count. */
@@ -137,6 +152,7 @@ export function judge(
         kind: isTest(entry.file) ? "test" : "production",
         problem: "stale",
         band: entry.band,
+        measured: sized !== undefined,
       });
     }
   }
@@ -167,9 +183,8 @@ export const EXEMPTED: readonly Exempted[] = [
     file: "crates/core/src/session/github_thread.rs",
     band: [4501, 5000],
     why:
-      "The GitHub thread's loop and send dispatch, joined by shared plumbing; #1356 moved settlement " +
-      "out, and the rest has no split ticket yet.",
-    ticket: "#1356",
+      "The GitHub thread's loop and send dispatch, joined by shared plumbing; settlement moved out in " +
+      "#1356, and the rest has no split ticket yet.",
   },
   {
     file: "crates/core/src/settings.rs",
@@ -189,9 +204,8 @@ export const EXEMPTED: readonly Exempted[] = [
     file: "crates/core/src/session/github_thread/read_back.rs",
     band: [2501, 3000],
     why:
-      "Write settlement #1356 split out: its settlers and queue are one subsystem, split further when " +
-      "a settler family grows.",
-    ticket: "#1356",
+      "Write settlement, split out in #1356: its settlers and queue are one subsystem, split further " +
+      "when a settler family grows.",
   },
   {
     file: "ui/src/lib/ui/RepositoryHome.svelte",
@@ -212,8 +226,7 @@ export const EXEMPTED: readonly Exempted[] = [
     band: [2001, 2500],
     why:
       "The Files tab itself: #1358 extracted the composers, DiffPick and DefinitionPeek, leaving the " +
-      "tab's loading, layout and one-line delegates.",
-    ticket: "#1358",
+      "tab's loading, layout and one-line delegates; no further split ticket exists yet.",
   },
   {
     file: "crates/core/src/mirror.rs",
@@ -225,72 +238,92 @@ export const EXEMPTED: readonly Exempted[] = [
   {
     file: "ui/src/lib/ui/RepositoryHome.test.ts",
     band: [8501, 9000],
-    why: "RepositoryHome's scenario suites stay in one file (#831); split a suite when it next changes.",
+    why:
+      "RepositoryHome's scenario suites share one set of command mocks and fixtures, so they stay " +
+      "together; split a suite when it next changes.",
   },
   {
     file: "ui/src/lib/state/pr-files.svelte.test.ts",
     band: [7501, 8000],
     why:
-      "PrFilesState's and its composers' suites stay in one file (#831); split a suite when it " +
-      "next changes.",
+      "PrFilesState's and its composers' suites share one set of command mocks, so they stay " +
+      "together; split a suite when it next changes.",
   },
   {
     file: "ui/src/lib/ui/FilesTab.test.ts",
     band: [6501, 7000],
-    why: "FilesTab's scenario suites stay in one file (#831); split a suite when it next changes.",
+    why:
+      "FilesTab's scenario suites share one set of command mocks, so they stay together; split a " +
+      "suite when it next changes.",
   },
   {
     file: "crates/core/src/session/tests.rs",
     band: [6501, 7000],
     why:
-      "The session's own suites, beside the module they drive (#831); split a suite when it next " +
-      "changes.",
+      "The session's own suites, beside the module they drive, share their seeded stores and " +
+      "transports; split a suite when it next changes.",
   },
   {
     file: "crates/core/src/settings/tests.rs",
     band: [5001, 5500],
-    why: "Settings' suites, beside the module they drive (#831); split a suite when it next changes.",
+    why:
+      "Settings' suites, beside the module they drive, share their settings fixtures; split a suite " +
+      "when it next changes.",
   },
   {
     file: "crates/core/src/session/tests/review_thread.rs",
     band: [4001, 4500],
-    why: "Thread writes and their read-backs stay in one file (#831); split a family when it next changes.",
+    why:
+      "Thread writes and their read-backs share one seeded thread, so they stay together; split a " +
+      "family when it next changes.",
   },
   {
     file: "crates/core/src/sync/refresh/tests.rs",
     band: [4001, 4500],
-    why: "Refresh's phases stay in one file (#831); split a phase when it next changes.",
+    why:
+      "Refresh's phases share one sync's seeded store, so they stay together; split a phase when it " +
+      "next changes.",
   },
   {
     file: "crates/app/src/wiring/tests.rs",
     band: [3501, 4000],
-    why: "The app wiring's suites stay in one file (#831); split a suite when it next changes.",
+    why:
+      "The app wiring's suites share one mock runtime setup, so they stay together; split a suite " +
+      "when it next changes.",
   },
   {
     file: "crates/core/src/definitions/tests.rs",
     band: [3001, 3500],
-    why: "Real-server and fake-server suites stay in one file (#831); split a suite when it next changes.",
+    why:
+      "Real-server and fake-server suites share one fake-server harness, so they stay together; " +
+      "split a suite when it next changes.",
   },
   {
     file: "crates/core/src/store/pull_request_content/tests.rs",
     band: [3001, 3500],
-    why: "The saved Conversation's suites stay in one file (#831); split a suite when it next changes.",
+    why:
+      "The saved Conversation's suites share one seeded store, so they stay together; split a suite " +
+      "when it next changes.",
   },
   {
     file: "ui/src/routes/page.test.ts",
     band: [3001, 3500],
-    why: "The whole page's scenario suites stay in one file (#831); split a suite when it next changes.",
+    why:
+      "The whole page's scenario suites share one set of command mocks, so they stay together; " +
+      "split a suite when it next changes.",
   },
   {
     file: "ui/src/lib/state/workbench.svelte.test.ts",
     band: [3001, 3500],
-    why: "The Workbench state's suites stay in one file (#831); split a suite when it next changes.",
+    why:
+      "The Workbench state's suites share one set of command mocks, so they stay together; split a " +
+      "suite when it next changes.",
   },
 ];
 
 /** What the gate says about a stale exemption: the band it named, or that its file is gone. */
 export function describeStale(problem: Problem): string {
-  if (problem.lines === 0) {
+  if (problem.measured === false) {
     return (
       `${problem.file} is exempted in file-size.ts but the gate did not measure it: it is gone, ` +
       "renamed, or no longer a source file. Remove its exemption."

@@ -1186,7 +1186,7 @@ it("keeps a submitted edit open above the Conversation when its thread goes away
   await fireEvent.blur(box);
   const saved = vi.mocked(files.noteSubmittedUnsent).mock.calls.at(-1)?.[1] as SavedUnsent;
   expect(saved.state.kind === "draft" && saved.state.body).toBe("My edit");
-  files.unsentSubmitted = () => saved;
+  files.unsentSubmitted = () => vi.mocked(files.noteSubmittedUnsent).mock.calls.at(-1)?.[1] as SavedUnsent;
   files.submittedEditProblem = () =>
     "This comment is no longer in the PR. Your edit is kept; reopen the PR to see it.";
 
@@ -1205,8 +1205,11 @@ it("keeps a submitted edit open above the Conversation when its thread goes away
   const orphanBox = within(orphanForm).getByRole("textbox") as HTMLTextAreaElement;
   expect(orphanBox.value).toBe("My edit");
   expect(within(orphanForm).getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
-  await fireEvent.click(within(orphanForm).getByRole("button", { name: "Cancel" }));
+  const discard = within(orphanForm).getByRole("button", { name: "Discard" });
+  expect(discard).toHaveProperty("disabled", false);
+  await fireEvent.click(discard);
   await waitFor(() => expect(screen.queryByRole("form", { name: "Edit comment" })).toBeNull());
+  expect(files.unsentSubmitted("PRRC_9")?.state.kind).toBe("empty");
 });
 
 it("blocks a posted edit over GitHub's byte limit and lifts the block when it shortens", async () => {

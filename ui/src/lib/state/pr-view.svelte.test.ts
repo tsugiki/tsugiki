@@ -601,8 +601,18 @@ describe("PrViewState", () => {
     expect(state.submittedEditProblem("PRRC_9", "Old text")).toBeUndefined();
     expect(state.files.submittedEditProblem("PRRC_9", "Old text")).toBeUndefined();
 
-    // It holds another body now, so the edit is unsafe and keeps its text with the reason (#1327).
-    state.view = withReviews(content([review("Changed on GitHub")]));
+    // It holds another body now, so the edit is unsafe and keeps its text with the reason (#1327). The
+    // thread's words stay the captured text, so only its comment body can refuse the save.
+    state.view = withReviews(
+      content([
+        reviewedThread(
+          ownOpeningComment({ body: "Changed on GitHub", body_html: "<p>Changed on GitHub</p>" }),
+          {
+            words: "Old text",
+          },
+        ),
+      ]),
+    );
     expect(state.submittedEditProblem("PRRC_9", "Old text")).toBe(
       "This comment has changed on GitHub since you opened it. Your edit is kept; reopen the PR to see the change.",
     );

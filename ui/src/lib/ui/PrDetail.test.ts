@@ -412,9 +412,14 @@ it("refuses a submitted edit a refresh changed before the Files tab loaded", asy
   onShow!.view = withOpening("Changed on GitHub");
   await tick();
   const refreshed = screen.getByRole("form", { name: "Edit comment" });
+  const discard = within(refreshed).getByRole("button", { name: "Discard" });
   expect(within(refreshed).getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
-  expect(within(refreshed).getByRole("button", { name: "Discard" })).toBeTruthy();
+  expect(discard).toHaveProperty("disabled", false);
   expect(refreshed.textContent).toContain("has changed on GitHub");
+
+  await fireEvent.click(discard);
+  expect(screen.queryByRole("form", { name: "Edit comment" })).toBeNull();
+  expect(onShow!.submittedEditUnsent("PRRC_9")?.state.kind).toBe("empty");
 });
 
 it("refuses a submitted edit a refresh deleted before the Files tab loaded", async () => {
@@ -437,12 +442,17 @@ it("refuses a submitted edit a refresh deleted before the Files tab loaded", asy
   onShow!.view = content([]);
   await tick();
   const orphan = await screen.findByRole("form", { name: "Edit comment" });
+  const discard = within(orphan).getByRole("button", { name: "Discard" });
   expect(within(orphan).getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
-  expect(within(orphan).getByRole("button", { name: "Discard" })).toBeTruthy();
+  expect(discard).toHaveProperty("disabled", false);
   expect(orphan.textContent).toContain("no longer in the PR");
+
+  await fireEvent.click(discard);
+  expect(screen.queryByRole("form", { name: "Edit comment" })).toBeNull();
+  expect(onShow!.submittedEditUnsent("PRRC_9")?.state.kind).toBe("empty");
 });
 
-it("keeps a read-only saved submitted edit open on the Files tab before its diff loads", async () => {
+it("keeps a read-only saved submitted edit open when the Files diff loads with no thread holding it", async () => {
   const readOnly: RepositoryState = { read_only: ["token"], connection: "online" };
   // The diff the Files tab loads has no thread holding the comment, so the tab's orphan composer renders it.
   core.pullRequestFiles.mockResolvedValue(ok(readyFiles(0)));

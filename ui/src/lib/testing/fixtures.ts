@@ -398,6 +398,10 @@ export const reviewComment = (
   ...more,
 });
 
+/** `more` with its undefined-valued keys dropped, so an explicit undefined never overwrites a default. */
+const given = <T extends object>(more: Partial<T>): Partial<T> =>
+  Object.fromEntries(Object.entries(more).filter(([, value]) => value !== undefined)) as Partial<T>;
+
 /** The viewer's own submitted comment opening a review thread, with what `more` says instead. */
 export const ownOpeningComment = (
   more: Partial<NonNullable<ThreadLine["opening_comment"]>> = {},
@@ -411,7 +415,7 @@ export const ownOpeningComment = (
   submission: "submitted",
   draft: null,
   posted: "PRRC_9",
-  ...more,
+  ...given(more),
 });
 
 /** One thread line on `Lib/ast.py` line 12, with what `more` says instead. */
@@ -426,7 +430,7 @@ export const conversationThread = (
   resolution: "open",
   anchor: "current",
   action: null,
-  ...more,
+  ...given(more),
 });
 
 /** A Review by some-reviewer at `0123abc`, with no threads, with what `more` says instead. */
@@ -439,7 +443,7 @@ export const reviewOf = (more: Partial<Review> = {}): Review => ({
   body_html: "",
   hidden: null,
   threads: [],
-  ...more,
+  ...given(more),
 });
 
 /** A Review by octocat holding one thread on `Lib/ast.py` line 12, opened by `opening`, with what `more`
@@ -450,17 +454,18 @@ export const reviewedThread = (
   opening: ThreadLine["opening_comment"],
   more: { words?: string } & Omit<Partial<Review>, "threads"> = {},
 ): Review => {
-  const { words, ...review } = more;
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- Dropping a threads a caller smuggled in.
+  const { words, threads: _threads, ...review } = more as { words?: string } & Partial<Review>;
   return reviewOf({
     id: 2,
     author: "octocat",
+    ...given(review),
     threads: [
       conversationThread({
         opening: { kind: "words", words: words ?? opening?.body ?? "" },
         ...(opening === undefined ? {} : { opening_comment: opening }),
       }),
     ],
-    ...review,
   });
 };
 

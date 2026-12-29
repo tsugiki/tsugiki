@@ -48,7 +48,7 @@ export class UnsentDraft {
     key: UnsentKey,
     unsent: SavedUnsent | null | undefined,
     onsaved?: (saved: SavedUnsent) => void,
-    seed = "",
+    seed?: string,
   ) {
     this.id = id;
     this.key = key;
@@ -56,8 +56,9 @@ export class UnsentDraft {
     const initialUnsent = untrack(() => unsent);
     this.saved = initialUnsent;
     this.revision = Math.max(initialUnsent?.revision ?? 0, activeSends.get(id)?.revision ?? 0);
-    // A seeded edit starts at revision 1, so saving it untouched sends a positive revision (#1327).
-    if (this.revision === 0 && seed !== "") this.revision = 1;
+    // A seeded edit starts at revision 1, so saving it untouched sends a positive revision (#1327,
+    // #1346). An empty seed is still a seed: an edit of an empty description takes it too.
+    if (this.revision === 0 && seed !== undefined) this.revision = 1;
     const initialLive = this.live;
     this.body =
       initialLive &&
@@ -67,7 +68,7 @@ export class UnsentDraft {
           ? ""
           : initialUnsent && initialUnsent.state.kind !== "empty"
             ? initialUnsent.state.body
-            : seed;
+            : (seed ?? "");
   }
 
   /** The live send state at this revision or a newer one, if the window holds one. */

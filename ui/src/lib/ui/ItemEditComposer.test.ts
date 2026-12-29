@@ -160,6 +160,24 @@ it("sends revision 1 for a field nobody typed in, whose seed was empty", async (
   );
 });
 
+it("saves both fields untouched at revision 1", async () => {
+  updateItemMock.mockReset();
+  updateItemMock.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValue(done);
+
+  render(ItemEditComposer, { ...base, mode: "title" });
+  const form = await screen.findByRole("form", { name: "Edit title" });
+  await fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+
+  await waitFor(() =>
+    expect(updateItemMock).toHaveBeenCalledWith(
+      expect.objectContaining({ title_revision: 1, body_revision: 1 }),
+      expect.anything(),
+    ),
+  );
+});
+
 it("keeps the composer open on a refused save, and bumps an untouched title's revision from zero", async () => {
   updateItemMock.mockReset();
   updateItemMock.mockResolvedValue(refused("GitHub refused it"));

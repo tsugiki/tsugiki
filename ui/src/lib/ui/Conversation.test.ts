@@ -727,6 +727,43 @@ it("offers Edit on the viewer's own posted comment and saves the edit, and none 
   );
 });
 
+it("saves an untouched posted edit at revision 1", async () => {
+  updatePosted.mockReset();
+  updatePosted.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValue(done);
+  render(Conversation, {
+    content: reviewed([], { comments: [ownComment] }),
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "issue",
+    viewer: "octocat",
+    postedEditUnsent: () => undefined,
+    notePostedEditUnsent: vi.fn(),
+  });
+
+  await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const box = screen.getByRole("textbox", { name: "Edit comment" }) as HTMLTextAreaElement;
+  expect(box.value).toBe("Old text");
+  await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  await waitFor(() =>
+    expect(updatePosted).toHaveBeenCalledWith(
+      {
+        repository: "owner/project",
+        number: 11,
+        comment: "IC_1",
+        original_body: "Old text",
+        body: "Old text",
+        revision: 1,
+      },
+      expect.any(Function),
+    ),
+  );
+});
+
 it("keeps a posted edit open when Save is refused, and ignores other keys", async () => {
   updatePosted.mockReset();
   updatePosted.mockResolvedValue(refused("Turned down"));
@@ -1037,6 +1074,44 @@ it("offers Edit on the viewer's own submitted comment in the Conversation and sa
         original_body: "Old text",
         body: "New text",
         revision: 2,
+      },
+      expect.any(Function),
+    ),
+  );
+});
+
+it("saves an untouched submitted edit in the Conversation at revision 1", async () => {
+  updateSubmitted.mockReset();
+  updateSubmitted.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValue(done);
+  const content = reviewed([reviewedThread(ownOpeningComment(), { words: "Why not a set?" })]);
+  render(Conversation, {
+    content,
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "pull_request",
+    viewer: "octocat",
+    diff: fakeFiles(ownOpeningComment()),
+  });
+
+  await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const form = await screen.findByRole("form", { name: "Edit comment" });
+  const box = within(form).getByRole("textbox") as HTMLTextAreaElement;
+  expect(box.value).toBe("Old text");
+  await fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+
+  await waitFor(() =>
+    expect(updateSubmitted).toHaveBeenCalledWith(
+      {
+        repository: "owner/project",
+        number: 11,
+        comment: "PRRC_9",
+        original_body: "Old text",
+        body: "Old text",
+        revision: 1,
       },
       expect.any(Function),
     ),

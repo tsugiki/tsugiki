@@ -346,10 +346,16 @@ export class LineComposer {
   }
 
   /** Whether a click on row `row`'s line number offers anything: the composer, or placing stranded text
-   * there (#420) while stranded text waits, or a writable Repository or Unsent text already saved there. */
+   * there (#420) while stranded text waits, or a writable Repository or Unsent text already saved there.
+   * The stranded draft's own line offers nothing (#1366): a click there places nothing and opens no second
+   * composer (#1333), so it renders as plain text. */
   canOpenLine(row: number, readOnly: boolean): boolean {
     const target = this.lineTarget(row);
-    return target !== undefined && (!readOnly || hasText(this.unsentFor(target)) || this.stranded.length > 0);
+    return (
+      target !== undefined &&
+      !this.strandedAt(target) &&
+      (!readOnly || hasText(this.unsentFor(target)) || this.stranded.length > 0)
+    );
   }
 
   /** Strands the Unsent text at `target` locally (#420): the core's changed-lines refusal marked it in the

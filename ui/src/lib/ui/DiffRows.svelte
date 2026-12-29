@@ -377,7 +377,7 @@
      (#406). `picked` is the half the number sits in side by side, which says the target's side. -->
 {#snippet commentNumber(index: number, line: number, picked?: Column)}
   {@const lines = diff.lineTarget(index, picked)}
-  {#if lines?.kind === "line" && (!readOnly || diff.canOpenLine(index, readOnly) || diff.stranded.length > 0)}
+  {#if lines?.kind === "line" && (!readOnly || diff.canOpenLine(index, readOnly)) && !diff.strandedAt(lines)}
     <button
       type="button"
       class="number"

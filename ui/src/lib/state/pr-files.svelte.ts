@@ -468,6 +468,12 @@ export class PrFilesState {
     return this.lineComposer.placementProblem(target);
   }
 
+  /** Whether `target` is stranded, waiting for placement (#1333): its own line shows no comment button
+   * (#1366), as a click there opens no second composer for the stranded one above its file. */
+  strandedAt(target: NewThreadTarget): boolean {
+    return this.lineComposer.strandedAt(target);
+  }
+
   /** Registers `flush` as `target`'s stranded composer's way to save its latest edit, and returns its
    * unregister (#420). The unregister clears the placement claim when the claim is still this
    * composer's own, by key and sequence: a newer claim elsewhere keeps it (#1331). */

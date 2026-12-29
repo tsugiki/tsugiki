@@ -130,7 +130,7 @@ function add(ticket: number, slug: string, askMain: boolean): void {
   // `just prose-check` — read the same answer without asking GitHub again, and a `--main` hotfix branch
   // stays one. `baseToRecord` leaves a failed lookup's fallback to `main` off the branch (#1392): the
   // worktree starts from `main` this once, and `just ship` records what it decides when credentials work.
-  const toRecord = baseToRecord(decision, undefined, false);
+  const toRecord = baseToRecord(decision, undefined);
   if (toRecord !== undefined) {
     run(
       "git couldn't record the branch's base.",

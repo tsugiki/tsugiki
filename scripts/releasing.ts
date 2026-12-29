@@ -280,18 +280,40 @@ export function branchBase(
  * The base to write under `baseConfigKey(branch)` after a decision, or `undefined` to write nothing. Both
  * recording sites — `just worktree` making the branch and `just ship` settling a branch made before the
  * record existed — ask here, so the failed-lookup fallback stays unrecorded at both (#1392). It is also
- * left off when the branch already holds this base, or when the branch already has an open PR:
- * `just ship` must never write over the base GitHub holds.
+ * left off when the branch already holds this base, so `just ship` writes a decision once. An empty
+ * `alreadyRecorded` — a config key present but blank — holds no base, as `branchBase` reads it.
  */
 export function baseToRecord(
   decision: MilestoneBase,
   alreadyRecorded: string | undefined,
-  hasOpenPr: boolean,
 ): string | undefined {
-  if (!decision.record || hasOpenPr) {
+  if (!decision.record) {
     return undefined;
   }
   return alreadyRecorded === decision.base ? undefined : decision.base;
+}
+
+/**
+ * The base `branch` ships to and the base to record on it: an open PR's base when the branch has one, so
+ * re-shipping never moves it and nothing is recorded over the base GitHub holds; else `branchBase`'s
+ * decision. `recorded` is the base already on the branch, read lazily so the open-PR path never asks
+ * GitHub for a decision it discards — on a failed lookup that would print a fallback notice for a base
+ * this run never ships to. `just ship` keeps the whole choice here, tested, rather than in its script body.
+ */
+export function shipBase(
+  openPrBase: string | undefined,
+  recorded: () => string | undefined,
+  fetch: () => readonly MilestoneSummary[],
+  exists: (version: string) => boolean,
+  branch: string,
+  askMain: boolean,
+): { base: string; toRecord: string | undefined } {
+  if (openPrBase !== undefined) {
+    return { base: openPrBase, toRecord: undefined };
+  }
+  const already = recorded();
+  const decision = branchBase(already, fetch, exists, branch, askMain);
+  return { base: decision.base, toRecord: baseToRecord(decision, already) };
 }
 
 /** An open milestone with its number, for the calls that name a milestone by number. */

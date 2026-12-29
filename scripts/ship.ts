@@ -13,14 +13,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 import { loggedCommand } from "./logged-command.ts";
 import { baseFromPr, branchRefusal, failureLogPath, failureSummary, shipArgs, shipTarget } from "./pr.ts";
-import {
-  baseConfigKey,
-  baseToRecord,
-  branchBase,
-  milestoneBranchExists,
-  openMilestones,
-  shipRefusal,
-} from "./releasing.ts";
+import { baseConfigKey, milestoneBranchExists, openMilestones, shipBase, shipRefusal } from "./releasing.ts";
 import { attempt, run, stop } from "./run.ts";
 
 const args = shipArgs(process.argv.slice(2));
@@ -46,24 +39,25 @@ if (release) {
 const openPrBase = baseFromPr(
   attempt("gh", "pr", "view", branch, "--json", "state,baseRefName", "--jq", "tojson") ?? "",
 );
-const recorded = attempt("git", "config", "--get", baseConfigKey(branch));
-// Decided only when there is no open PR to take the base from: asking GitHub for a base the PR already
-// holds would decide again for nothing, and on a lookup failure print a fallback notice for a base this
-// run never ships to.
-const decision =
-  openPrBase === undefined
-    ? branchBase(recorded, openMilestones, milestoneBranchExists, branch, main || release)
-    : { base: openPrBase, record: false };
+// `shipBase` decides where the PR goes and what this run records on the branch, and asks for the recorded
+// base only when it needs one: with an open PR it takes the PR's base and records nothing.
+const { base: decidedBase, toRecord } = shipBase(
+  openPrBase,
+  () => attempt("git", "config", "--get", baseConfigKey(branch)),
+  openMilestones,
+  milestoneBranchExists,
+  branch,
+  main || release,
+);
 const { base, gates } = shipTarget({
   branch,
-  base: decision.base,
+  base: decidedBase,
   release,
   check: asked === "check",
 });
 // Same rule for a branch made before the base was recorded: after this ship it is on the branch, unless
-// `baseToRecord` leaves it off — for a failed lookup's fallback to `main` it does (#1392), so this run
-// ships to it and the next run decides again, now that credentials may work.
-const toRecord = baseToRecord(decision, recorded, openPrBase !== undefined);
+// `shipBase` leaves it off — for a failed lookup's fallback to `main` it does (#1392), so this run ships
+// to it and the next run decides again, now that credentials may work.
 if (toRecord !== undefined) {
   run("git couldn't record the branch's base.", "git", "config", baseConfigKey(branch), toRecord);
 }

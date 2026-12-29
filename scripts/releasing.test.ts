@@ -24,6 +24,7 @@ import {
   prepareRefusal,
   releaseBranch,
   releaseVersion,
+  shipBase,
   shipRefusal,
   tagRefusal,
   withReleasedWip,
@@ -397,19 +398,20 @@ describe("branchBase", () => {
 
 describe("baseToRecord", () => {
   it("records a decided base the branch doesn't hold yet", () => {
-    expect(baseToRecord({ base: "milestone/0.3.13", record: true }, undefined, false)).toBe(
-      "milestone/0.3.13",
-    );
-    expect(baseToRecord({ base: "main", record: true }, undefined, false)).toBe("main");
+    expect(baseToRecord({ base: "milestone/0.3.13", record: true }, undefined)).toBe("milestone/0.3.13");
+    expect(baseToRecord({ base: "main", record: true }, undefined)).toBe("main");
   });
 
   it("records nothing for a failed lookup's fallback to main", () => {
-    expect(baseToRecord({ base: "main", record: false }, undefined, false)).toBeUndefined();
+    expect(baseToRecord({ base: "main", record: false }, undefined)).toBeUndefined();
   });
 
-  it("records nothing over an open PR's base, or when the branch already holds this base", () => {
-    expect(baseToRecord({ base: "main", record: true }, undefined, true)).toBeUndefined();
-    expect(baseToRecord({ base: "main", record: true }, "main", false)).toBeUndefined();
+  it("records nothing when the branch already holds this base", () => {
+    expect(baseToRecord({ base: "main", record: true }, "main")).toBeUndefined();
+  });
+
+  it("treats a blank recorded base as holding nothing", () => {
+    expect(baseToRecord({ base: "main", record: true }, "")).toBe("main");
   });
 
   it("settles a branch a failed lookup left unrecorded once the lookup works again", () => {
@@ -419,9 +421,57 @@ describe("baseToRecord", () => {
     const fetch = (): MilestoneSummary[] => [{ title: "0.3.13", open: true, openIssues: 8 }];
     const exists = (version: string): boolean => version === "0.3.13";
     const fallback = branchBase(undefined, deadFetch, exists, "1339-x", false);
-    expect(baseToRecord(fallback, undefined, false)).toBeUndefined();
+    expect(baseToRecord(fallback, undefined)).toBeUndefined();
     const settled = branchBase(undefined, fetch, exists, "1339-x", false);
-    expect(baseToRecord(settled, undefined, false)).toBe("milestone/0.3.13");
+    expect(baseToRecord(settled, undefined)).toBe("milestone/0.3.13");
+  });
+});
+
+describe("shipBase", () => {
+  const fetch = (): MilestoneSummary[] => [{ title: "0.3.13", open: true, openIssues: 8 }];
+  const exists = (version: string): boolean => version === "0.3.13";
+  const neverFetch = (): MilestoneSummary[] => {
+    throw new Error("asked GitHub");
+  };
+
+  it("takes an open PR's base and records nothing, asking for neither the recorded base nor GitHub", () => {
+    const recorded = vi.fn((): string | undefined => {
+      throw new Error("asked git config");
+    });
+    expect(shipBase("milestone/0.3.13", recorded, neverFetch, exists, "1339-x", false)).toEqual({
+      base: "milestone/0.3.13",
+      toRecord: undefined,
+    });
+    expect(recorded).not.toHaveBeenCalled();
+  });
+
+  it("decides and records when the branch has no open PR and holds no base yet", () => {
+    expect(shipBase(undefined, () => undefined, fetch, exists, "1339-x", false)).toEqual({
+      base: "milestone/0.3.13",
+      toRecord: "milestone/0.3.13",
+    });
+  });
+
+  it("ships to the recorded base and records nothing more", () => {
+    expect(shipBase(undefined, () => "milestone/0.3.13", neverFetch, exists, "1339-x", false)).toEqual({
+      base: "milestone/0.3.13",
+      toRecord: undefined,
+    });
+  });
+
+  it("ships to a failed lookup's fallback to main this run, and records nothing for the next", () => {
+    expect(shipBase(undefined, () => undefined, neverFetch, exists, "1339-x", false)).toEqual({
+      base: "main",
+      toRecord: undefined,
+    });
+    expect(notices()).toEqual(["Couldn't decide the milestone base (asked GitHub), so this targets main."]);
+  });
+
+  it("records a deliberate main, ahead of a recorded milestone base", () => {
+    expect(shipBase(undefined, () => "milestone/0.3.13", neverFetch, exists, "1339-x", true)).toEqual({
+      base: "main",
+      toRecord: "main",
+    });
   });
 });
 

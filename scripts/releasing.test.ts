@@ -432,29 +432,44 @@ describe("mainCi", () => {
 });
 
 describe("openMilestones", () => {
-  it("asks GraphQL for open milestones and their open-issue counts", () => {
+  it("asks GraphQL for open milestones and their open-issue counts, paging through every page", () => {
     vi.mocked(gh).mockReturnValue(
-      JSON.stringify({
-        data: {
-          repository: {
-            milestones: {
-              nodes: [
-                { number: 9, title: "0.3.13", issues: { totalCount: 8 } },
-                { number: 4, title: "security", issues: { totalCount: 0 } },
-              ],
+      JSON.stringify([
+        {
+          data: {
+            repository: {
+              milestones: {
+                nodes: [
+                  { number: 9, title: "0.3.13", issues: { totalCount: 8 } },
+                  { number: 4, title: "security", issues: { totalCount: 0 } },
+                ],
+              },
             },
           },
         },
-      }),
+        {
+          data: {
+            repository: {
+              milestones: {
+                // Past the first 100: a single-page read would miss this one.
+                nodes: [{ number: 12, title: "0.3.14", issues: { totalCount: 3 } }],
+              },
+            },
+          },
+        },
+      ]),
     );
     expect(openMilestones()).toEqual([
       { number: 9, title: "0.3.13", open: true, openIssues: 8 },
       { number: 4, title: "security", open: true, openIssues: 0 },
+      { number: 12, title: "0.3.14", open: true, openIssues: 3 },
     ]);
     const call = vi.mocked(gh).mock.calls[0];
-    expect(call?.slice(0, 2)).toEqual(["api", "graphql"]);
+    expect(call?.slice(0, 4)).toEqual(["api", "graphql", "--paginate", "--slurp"]);
     // Issues only, as `just next` reads them: REST's open_issues would count open PRs too.
     expect(call?.at(-1)).toContain("issues(states: OPEN) { totalCount }");
+    expect(call?.at(-1)).toContain("milestones(first: 100, states: OPEN, after: $endCursor)");
+    expect(call?.at(-1)).toContain("pageInfo { hasNextPage endCursor }");
   });
 });
 

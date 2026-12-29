@@ -65,20 +65,23 @@ function github(open: { number: number; title: string; openIssues: number }[], l
       return JSON.stringify([listed]);
     }
     const query = args.find((arg) => arg.startsWith("query=")) ?? "";
-    if (query.includes("milestones(first: 100, states: OPEN)")) {
-      return JSON.stringify({
-        data: {
-          repository: {
-            milestones: {
-              nodes: open.map((entry) => ({
-                number: entry.number,
-                title: entry.title,
-                issues: { totalCount: entry.openIssues },
-              })),
+    if (query.includes("milestones(first: 100, states: OPEN,")) {
+      // `--paginate --slurp`, as `gh` answers it: one page per entry of the array.
+      return JSON.stringify([
+        {
+          data: {
+            repository: {
+              milestones: {
+                nodes: open.map((entry) => ({
+                  number: entry.number,
+                  title: entry.title,
+                  issues: { totalCount: entry.openIssues },
+                })),
+              },
             },
           },
         },
-      });
+      ]);
     }
     if (!query.includes("milestone(number: $number)")) {
       throw new Error(`unexpected GraphQL query ${query}`);

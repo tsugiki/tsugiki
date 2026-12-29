@@ -248,35 +248,51 @@ export interface OpenMilestone extends MilestoneSummary {
 /**
  * The open milestones GitHub answered, as `milestoneBaseFor` reads them. The count is open issues only,
  * as `just next` reads it: GitHub's REST `open_issues` counts open pull requests too, and a milestone
- * holding none but PRs is not the release being built.
+ * holding none but PRs is not the release being built. Every page is read, a page of 100 at a time: a
+ * repository with more than 100 open milestones would otherwise hide the earliest one with open tickets
+ * past the first page. `gh` fills only a cursor named `$endCursor`, so the connection is paged that way.
  */
 export function openMilestones(): OpenMilestone[] {
-  const query = `query($owner: String!, $name: String!) {
+  const query = `query($owner: String!, $name: String!, $endCursor: String) {
   repository(owner: $owner, name: $name) {
-    milestones(first: 100, states: OPEN) {
+    milestones(first: 100, states: OPEN, after: $endCursor) {
       nodes {
         number
         title
         issues(states: OPEN) { totalCount }
       }
+      pageInfo { hasNextPage endCursor }
     }
   }
 }`;
-  const reply = JSON.parse(
-    gh("api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-f", `query=${query}`),
+  const pages = JSON.parse(
+    gh(
+      "api",
+      "graphql",
+      "--paginate",
+      "--slurp",
+      "-F",
+      "owner={owner}",
+      "-F",
+      "name={repo}",
+      "-f",
+      `query=${query}`,
+    ),
   ) as {
     data: {
       repository: {
         milestones: { nodes: { number: number; title: string; issues: { totalCount: number } }[] };
       };
     };
-  };
-  return reply.data.repository.milestones.nodes.map((milestone) => ({
-    number: milestone.number,
-    title: milestone.title,
-    open: true,
-    openIssues: milestone.issues.totalCount,
-  }));
+  }[];
+  return pages.flatMap((page) =>
+    page.data.repository.milestones.nodes.map((milestone) => ({
+      number: milestone.number,
+      title: milestone.title,
+      open: true,
+      openIssues: milestone.issues.totalCount,
+    })),
+  );
 }
 
 /**

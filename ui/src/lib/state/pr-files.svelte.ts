@@ -114,6 +114,17 @@ import {
 import { waitForSpans } from "./spans-wait";
 import type { RepositoryState } from "./repository-state.svelte";
 
+/** The PR view that owns submitted-edit Unsent text for a Files tab and answers reads of it
+ * (#1327, #1347): the one owner. Required at construction, so no Files state can run ownerless and
+ * silently drop a submitted edit's text. Production's owner is the PR view itself; tests that drive
+ * the tab alone pass a real DetailState. */
+export type SubmittedEditOwner = {
+  noteSubmittedEditUnsent: (comment: string, saved: SavedUnsent) => void;
+  submittedEditUnsent: (comment: string) => SavedUnsent | undefined;
+  submittedEditComments: () => string[];
+  submittedEditProblem: (comment: string, original: string) => string | undefined;
+};
+
 export type PrFiles = PrFiles_Serialize;
 export type DiffFile = DiffFile_Serialize;
 export type DiffRow = DiffRow_Serialize;
@@ -509,10 +520,10 @@ export class PrFilesState {
   #replySaved = new SvelteMap<string, SavedUnsent>();
   /** Unsent text for draft edits as the composers last saved it, before a read brings it (#417). */
   #editSaved = new SvelteMap<string, SavedUnsent>();
-  /** Unsent text for submitted comment edits as the composers last saved it, only until the PR view
-   * takes the note (#1327). The view is the one owner; this holds the note while no PR view owns this
-   * Files state, as in tests that drive the tab alone. */
-  #submittedSaved = new SvelteMap<string, SavedUnsent>();
+  /** Unsent text for submitted comment edits lives on the PR view that owns this Files state
+   * (#1327, #1347): no second map here. Each read of the diff hands its submitted edits to that
+   * owner, and notes and reads delegate there. Bare, as in tests that drive the tab alone, a stub
+   * owner stands in. */
   /** The places of each open thread the tab has measured, by its id and the view it was drawn in: a thread
    * side by side is as wide as its column, so it wraps and takes more places than in the unified view. */
   #measured = new SvelteMap<string, number>();
@@ -693,32 +704,15 @@ export class PrFilesState {
    * a drag never saves the default widths over the user's. `historyMoved` hears of each file view opened or
    * closed and each successful Go to definition jump, for the Detail pane's history (#456, #1236).
    * `peekLayout` says what `[diff] peek` says at the time a peek opens (#459). */
-  /** Where a submitted-edit note also goes, and where the persisted text is read from: the PR view
-   * that holds the persisted edits (#1327). Set by the view that owns this Files state; undefined in
-   * tests that drive the Files tab alone. */
-  onPrView:
-    | {
-        noteSubmittedEditUnsent: (comment: string, saved: SavedUnsent) => void;
-        submittedEditUnsent: (comment: string) => SavedUnsent | undefined;
-        submittedEditProblem: (comment: string, original: string) => string | undefined;
-      }
-    | undefined;
-
-  /** The saved state of the edit of submitted `comment` as the PR view holds it, when this Files state
-   * belongs to one (#1327). The Conversation reads it there, before the diff has loaded. */
-  submittedEditUnsent(comment: string): SavedUnsent | undefined {
-    return this.onPrView?.submittedEditUnsent(comment);
-  }
-
-  /** Keeps the saved state a submitted-edit composer handed over on the PR view too (#1327). */
-  noteSubmittedEditUnsent(comment: string, saved: SavedUnsent) {
-    this.onPrView?.noteSubmittedEditUnsent(comment, saved);
-  }
+  /** The PR view that owns submitted-edit Unsent text and answers reads of it (#1327, #1347): the
+   * one owner, required at construction so no path runs ownerless. */
+  readonly onPrView: SubmittedEditOwner;
 
   constructor(
     repository: string,
     number: number,
     panes: PanesState,
+    owner: SubmittedEditOwner,
     jumps: JumpTimer = hud,
     choice: DiffViewChoice = new DiffViewChoice(),
     mode: FilesMode = "all",
@@ -728,6 +722,7 @@ export class PrFilesState {
     this.#repository = repository;
     this.#number = number;
     this.panes = panes;
+    this.onPrView = owner;
     this.#jumps = jumps;
     this.#choice = choice;
     this.mode = mode;
@@ -902,6 +897,12 @@ export class PrFilesState {
     // The threads the tab showed with the same diff, whose lines it has opened.
     const before = anew ? [] : this.threads;
     this.view = answer;
+    // The PR view owns submitted-edit Unsent text (#1347): hand this read's edits to it, so its
+    // reader answers the same merged state the Files helpers answer from.
+    if (answer?.state === "ready") {
+      for (const entry of answer.unsent_submitted_edits)
+        this.onPrView.noteSubmittedEditUnsent(entry.comment, entry.saved);
+    }
     // Judge the landed answer itself, not the merged local-plus-view state (#1334): on a ready answer,
     // a place the answer holds absent, as a draft or empty is no longer waiting, so its stored refusal
     // goes. A non-ready answer says nothing about any place and deletes none.
@@ -1007,15 +1008,13 @@ export class PrFilesState {
       ...this.#replySaved.keys(),
     ];
     const edits = [...(ready?.unsent_edits.map((entry) => entry.draft) ?? []), ...this.#editSaved.keys()];
-    const submitted = [
-      ...(ready?.unsent_submitted_edits.map((entry) => entry.comment) ?? []),
-      ...this.#submittedSaved.keys(),
-    ];
     return (
       keys.some((key) => hasText(this.#savedAt(key))) ||
       replies.some((thread) => hasText(this.#replySavedAt(thread))) ||
       edits.some((draft) => hasText(this.#editSavedAt(draft))) ||
-      submitted.some((comment) => hasText(this.#submittedSavedAt(comment)))
+      // The owner's enumeration alone: each ready read feeds its submitted edits to the owner
+      // as it lands, so the owner already names every comment this tab's read named (#1347).
+      this.onPrView.submittedEditComments().some((comment) => hasText(this.unsentSubmitted(comment)))
     );
   }
 
@@ -1624,7 +1623,7 @@ export class PrFilesState {
    * (#1327). Before the Files view loads, the PR view's Conversation content says the same, so an edit
    * opened there checks against it too. */
   submittedEditProblem(comment: string, original: string): string | undefined {
-    const fromPr = this.onPrView?.submittedEditProblem(comment, original);
+    const fromPr = this.onPrView.submittedEditProblem(comment, original);
     if (fromPr !== undefined) return fromPr;
     const view = this.view;
     if (view?.state !== "ready" || view.threads.kind === "held_back") return undefined;
@@ -1640,39 +1639,17 @@ export class PrFilesState {
     return undefined;
   }
 
-  /** The saved state of the edit of submitted comment `comment`, as the PR view holds it where one
-   * owns this Files state, else as this tab's view last read or a composer last saved it (#1327). */
+  /** The saved state of the edit of submitted comment `comment`, as the PR view that owns this
+   * Files state holds it (#1327, #1347). The one reader: the Files helpers, the composer seed and
+   * the Conversation badge all answer from the owner, whose state each Files read feeds. */
   unsentSubmitted(comment: string): SavedUnsent | undefined {
-    const held = this.onPrView?.submittedEditUnsent(comment);
-    if (held !== undefined) return held;
-    return this.#submittedSavedAt(comment);
+    return this.onPrView.submittedEditUnsent(comment);
   }
 
-  /** The saved state of the edit of submitted `comment`, with a newer read winning over what a composer
-   * saved before it, where no PR view owns this state (#1327). */
-  #submittedSavedAt(comment: string): SavedUnsent | undefined {
-    const local = this.#submittedSaved.get(comment);
-    const view = this.view;
-    const remote =
-      view?.state === "ready"
-        ? view.unsent_submitted_edits.find((entry) => entry.comment === comment)?.saved
-        : undefined;
-    if (local === undefined) return remote;
-    if (remote === undefined || local.revision >= remote.revision) return local;
-    return remote;
-  }
-
-  /** Keeps the saved state a submitted edit composer handed over: on the PR view, the one owner, where
-   * one owns this Files state, else here (#1327). */
+  /** Hands the saved state a submitted-edit composer handed over to the PR view that owns it
+   * (#1327, #1347). The owner guards it against the merged state it answers with. */
   noteSubmittedUnsent(comment: string, saved: SavedUnsent) {
-    const view = this.onPrView;
-    if (view !== undefined) {
-      view.noteSubmittedEditUnsent(comment, saved);
-      return;
-    }
-    const held = this.#submittedSaved.get(comment);
-    if (held !== undefined && saved.revision < held.revision) return;
-    this.#submittedSaved.set(comment, saved);
+    this.onPrView.noteSubmittedEditUnsent(comment, saved);
   }
 
   /** The PR's newer head the mirror is fetching, and how many threads wait for its diff, while the tab

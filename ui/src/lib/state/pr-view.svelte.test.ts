@@ -568,6 +568,28 @@ describe("PrViewState", () => {
     state.stop();
   });
 
+  it("feeds each Files read's submitted edits to the one owner, so the seed reader sees the newer draft", async () => {
+    const state = new PrViewState("python/cpython", 11, undefined, new PanesState());
+    await state.load();
+    const draft = (revision: number, body: string) =>
+      ({
+        revision,
+        state: { kind: "draft", body, not_sent: false },
+      }) as const;
+    // The Detail note holds an older empty tombstone; the Files read holds the newer draft.
+    state.files.noteSubmittedUnsent("PRRC_1", { revision: 2, state: { kind: "empty" } });
+    // A later Files load feeds its read to the owner (#1347).
+    vi.mocked(commands.pullRequestFiles).mockResolvedValue(
+      ok(readyFiles(0, { unsent_submitted_edits: [{ comment: "PRRC_1", saved: draft(3, "From Files") }] })),
+    );
+    await state.files.ask();
+    // The seed path — the Conversation badge and the composer — answers from the owner alone.
+    expect(state.submittedEditUnsent("PRRC_1")).toEqual(draft(3, "From Files"));
+    expect(state.files.unsentSubmitted("PRRC_1")).toEqual(draft(3, "From Files"));
+    expect(state.hasSubmittedEditText).toBe(true);
+    state.stop();
+  });
+
   it("says whether a submitted edit is safe from the Conversation alone, before the diff loads", async () => {
     const state = new PrViewState("python/cpython", 11, undefined, new PanesState());
     expect(state.submittedEditProblem("PRRC_9", "Old text")).toBeUndefined();

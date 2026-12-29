@@ -78,8 +78,17 @@ export class PrViewState extends DetailState<PrView> {
       read: (repository, number) => commands.pullRequest(repository, number),
     });
     this.issue = issue;
-    this.files = new PrFilesState(repository, number, panes, hud, choice, mode, historyMoved, peekLayout);
-    this.files.onPrView = this;
+    this.files = new PrFilesState(
+      repository,
+      number,
+      panes,
+      this,
+      hud,
+      choice,
+      mode,
+      historyMoved,
+      peekLayout,
+    );
     this.search = new TextSearchState(repository, () => this.files.ask());
     this.tree = new FileTreeState(this.files);
   }

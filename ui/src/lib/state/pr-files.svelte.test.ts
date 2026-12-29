@@ -13,6 +13,7 @@ import {
   type ReadyFiles,
 } from "$lib/testing/fixtures";
 import { nextTask } from "$lib/testing/helpers";
+import { bareDetail } from "$lib/testing/state";
 import normalizationCases from "$lib/testing/markdown-normalization.json";
 import {
   CHUNK,
@@ -31,10 +32,11 @@ import {
   type PrFiles,
 } from "./pr-files.svelte";
 import { FileView, type DiffSpot, type HistoryMove, type HistoryPlace } from "./file-view.svelte";
+import { hud } from "./hud.svelte";
 import type { HitCode } from "./hit-code.svelte";
 import { remapKeys } from "./keymap.svelte";
 import { PanesState } from "./panes.svelte";
-import { PEEK_ID, PEEK_ROWS, type IndexNews, type Peek } from "./peek";
+import { PEEK_ID, PEEK_ROWS, type IndexNews, type Peek, type PeekLayout } from "./peek";
 import type { YourReview } from "./workbench.svelte";
 
 type Heard = (event: { payload: unknown }) => void;
@@ -161,17 +163,48 @@ const timer = () => {
   return { jumped, seen };
 };
 
+/** A bare Files tab for #`number` with a real DetailState owning its submitted-edit text (#1347),
+ * as production's PrViewState owns its tab with itself. The owner is required by the constructor,
+ * so no test state runs ownerless. Omitting an argument the tab has a default for passes the
+ * default through. */
+const bareFiles = (
+  number: number,
+  jumps: ConstructorParameters<typeof PrFilesState>[4] = hud,
+  choice: DiffViewChoice | undefined = undefined,
+  mode: "all" | "one" | undefined = undefined,
+  historyMoved: ((move: HistoryMove) => void) | undefined = undefined,
+  peekLayout: (() => PeekLayout) | undefined = undefined,
+) =>
+  new PrFilesState(
+    "python/cpython",
+    number,
+    new PanesState(),
+    bareDetail("python/cpython", number),
+    jumps,
+    choice,
+    mode,
+    historyMoved,
+    peekLayout,
+  );
+
+const bare = async (
+  answer: PrFiles | null = { state: "fetching" },
+  jumps = timer(),
+  choice = new DiffViewChoice(),
+  number = 11,
+) => {
+  core.pullRequestFiles.mockResolvedValue(ok(answer));
+  const files = bareFiles(number, jumps, choice);
+  await files.load();
+  return files;
+};
+
 /** A Files tab for PR 11 that has loaded, with the core answering `answer`. */
 const loaded = async (
   answer: PrFiles | null = { state: "fetching" },
   jumps = timer(),
   choice = new DiffViewChoice(),
-) => {
-  core.pullRequestFiles.mockResolvedValue(ok(answer));
-  const files = new PrFilesState("python/cpython", 11, new PanesState(), jumps, choice);
-  await files.load();
-  return files;
-};
+) => bare(answer, jumps, choice);
 
 /** Rows that come only when the test answers them. */
 const heldRows = () => {
@@ -426,7 +459,7 @@ it("asks again when the clone comes to wait for an answer while the core answers
     }),
   );
   core.pullRequestFiles.mockResolvedValue(ok({ state: "asking" }));
-  const files = new PrFilesState("python/cpython", 11, new PanesState());
+  const files = bareFiles(11);
   const loading = files.load();
   await vi.waitFor(() => {
     expect(core.pullRequestFiles).toHaveBeenCalledOnce();
@@ -476,7 +509,7 @@ it("keeps mirror states and a hold it heard of while asking over the older answe
     core.heard.mirrorsHeldChanged?.({ payload: true });
     return Promise.resolve(false);
   });
-  const files = new PrFilesState("python/cpython", 11, new PanesState());
+  const files = bareFiles(11);
 
   await files.load();
 
@@ -522,7 +555,7 @@ it("keeps a clone it heard of while asking over the older answer", async () => {
     core.heard.cloningChanged?.({ payload: cloning });
     return Promise.resolve(null);
   });
-  const files = new PrFilesState("python/cpython", 11, new PanesState());
+  const files = bareFiles(11);
 
   await files.load();
 
@@ -543,7 +576,7 @@ it("stops listening, even when it stops before it started", async () => {
   ]);
 
   core.stopped = [];
-  const early = new PrFilesState("python/cpython", 11, new PanesState());
+  const early = bareFiles(11);
   const loading = early.load();
   early.stop();
   await loading;
@@ -553,7 +586,7 @@ it("stops listening, even when it stops before it started", async () => {
 });
 
 it("names no stranded text before the first read", () => {
-  const files = new PrFilesState("python/cpython", 11, new PanesState());
+  const files = bareFiles(11);
 
   expect(files.stranded).toEqual([]);
   expect(files.orphanStranded).toEqual([]);
@@ -1590,7 +1623,7 @@ it("places nothing when the claimed composer already sits at the clicked line", 
 it("says why it can't listen", async () => {
   core.pullRequestFiles.mockResolvedValue(ok(null));
   core.cloning.mockRejectedValue(new Error("no core"));
-  const files = new PrFilesState("python/cpython", 11, new PanesState());
+  const files = bareFiles(11);
 
   await files.load();
 
@@ -1599,7 +1632,7 @@ it("says why it can't listen", async () => {
 
 it("says why the core couldn't answer, and forgets it once the core answers", async () => {
   core.pullRequestFiles.mockResolvedValue({ status: "error", error: { message: "The mirror has no main" } });
-  const files = new PrFilesState("python/cpython", 11, new PanesState());
+  const files = bareFiles(11);
   await files.load();
   expect(files.error).toBe("The mirror has no main");
   expect(files.view).toBeUndefined();
@@ -1679,7 +1712,7 @@ it("publishes the diff it still shows while a newer head is fetched", async () =
 });
 
 it("publishes no diff for a view the user left while its read finished", async () => {
-  const files = new PrFilesState("python/cpython", 11, new PanesState());
+  const files = bareFiles(11);
   let answer: (answer: unknown) => void = () => {};
   core.pullRequestFiles.mockReturnValueOnce(
     new Promise((resolve) => {
@@ -1702,12 +1735,12 @@ it("publishes the diff on screen when a read of a PR the user left finishes late
       answerOld = resolve;
     }),
   );
-  const old = new PrFilesState("python/cpython", 11, new PanesState());
+  const old = bareFiles(11);
   const loadingOld = old.load();
   await vi.waitFor(() => expect(core.pullRequestFiles).toHaveBeenCalledOnce());
 
   core.pullRequestFiles.mockResolvedValue(ok(ready("new", 3, [diffFile("Lib/new.py", 0)], "new-base")));
-  const shown = new PrFilesState("python/cpython", 12, new PanesState());
+  const shown = bareFiles(12);
   await shown.load();
   old.stop();
   answerOld(ok(ready("old", 3, [diffFile("Lib/old.py", 0)], "old-base")));
@@ -1724,10 +1757,10 @@ it("publishes the diff on screen when a read of a PR the user left finishes late
 
 it("gives accepted diffs across Files views one window-wide sequence", async () => {
   core.pullRequestFiles.mockResolvedValueOnce(ok(ready("one", 3, [diffFile("Lib/one.py", 0)])));
-  const first = new PrFilesState("python/cpython", 11, new PanesState());
+  const first = bareFiles(11);
   await first.load();
   core.pullRequestFiles.mockResolvedValueOnce(ok(ready("two", 3, [diffFile("Lib/two.py", 0)])));
-  const second = new PrFilesState("python/cpython", 12, new PanesState());
+  const second = bareFiles(12);
   await second.load();
 
   const sequences = core.acceptDiff.mock.calls.map(([diff]) => (diff as { sequence: number }).sequence);
@@ -1743,7 +1776,7 @@ it("waits for the core to accept the diff before the read finishes", async () =>
       accepted = () => resolve();
     }),
   );
-  const files = new PrFilesState("python/cpython", 11, new PanesState());
+  const files = bareFiles(11);
   let finished = false;
   const asking = files.ask().then(() => {
     finished = true;
@@ -1760,7 +1793,7 @@ it("waits for the core to accept the diff before the read finishes", async () =>
 it("finishes the read when the core rejects the accepted diff", async () => {
   core.pullRequestFiles.mockResolvedValueOnce(ok(ready("abc", 3)));
   core.acceptDiff.mockRejectedValueOnce(new Error("gone"));
-  const files = new PrFilesState("python/cpython", 11, new PanesState());
+  const files = bareFiles(11);
 
   await files.ask();
 
@@ -2039,7 +2072,7 @@ it("knows whether its new review thread composers hold Unsent text", async () =>
     state: { kind: "draft", body: "Waiting", not_sent: false },
   } as const;
   const checking = { revision: 3, state: { kind: "checking", body: "" } } as const;
-  const fresh = new PrFilesState("python/cpython", 11, new PanesState(), timer());
+  const fresh = bareFiles(11, timer());
   const files = await loaded(readyFiles(0));
   const remote = async (saved: typeof empty | typeof draft | typeof checking) =>
     (await loaded(readyFiles(0, { unsent: [{ target, saved }] }))).hasUnsentText;
@@ -2249,15 +2282,64 @@ it("keeps submitted-edit Unsent text keyed by comment and counts it among the ta
     readyFiles(0, { unsent_submitted_edits: [{ comment: "PRRC_9", saved: empty }] }),
   );
   offline.view = { state: "fetching" };
-  expect(offline.unsentSubmitted("PRRC_9")).toBeUndefined();
+  // The read fed the owner when it landed, so the owner still holds it while the tab shows no diff.
+  expect(offline.unsentSubmitted("PRRC_9")).toEqual(empty);
   offline.noteSubmittedUnsent("PRRC_9", draft);
-  expect(offline.unsentSubmitted("PRRC_9")).toEqual(draft);
+  expect(offline.unsentSubmitted("PRRC_9")).toEqual(empty);
   // An older note loses to the one held here, as on the PR view.
   offline.noteSubmittedUnsent("PRRC_9", {
     revision: 1,
     state: { kind: "draft", body: "Stale", not_sent: false },
   });
-  expect(offline.unsentSubmitted("PRRC_9")).toEqual(draft);
+  expect(offline.unsentSubmitted("PRRC_9")).toEqual(empty);
+  // A newer note still lands while the tab shows no diff.
+  offline.noteSubmittedUnsent("PRRC_9", {
+    revision: 4,
+    state: { kind: "draft", body: "Fresh", not_sent: false },
+  });
+  expect(offline.unsentSubmitted("PRRC_9")).toEqual({
+    revision: 4,
+    state: { kind: "draft", body: "Fresh", not_sent: false },
+  });
+});
+
+it("lets the owner answer a composed Files tab's submitted-edit reads, newer revision winning", async () => {
+  const empty = { revision: 2, state: { kind: "empty" } } as const;
+  const draft = {
+    revision: 3,
+    state: { kind: "draft", body: "Local edit", not_sent: false },
+  } as const;
+  const files = await loaded(readyFiles(0));
+  // The owner holds the note a composer handed it; the next read holds the newer draft. Each read
+  // feeds the owner, so the draft wins in the tab's reader and the tab counts the text.
+  files.noteSubmittedUnsent("PRRC_9", empty);
+  core.pullRequestFiles.mockResolvedValue(
+    ok(readyFiles(0, { unsent_submitted_edits: [{ comment: "PRRC_9", saved: draft }] })),
+  );
+  await files.ask();
+  expect(files.unsentSubmitted("PRRC_9")).toEqual(draft);
+  expect(files.hasUnsentText).toBe(true);
+});
+
+it("answers a composed Files tab's submitted-edit reads from the owner alone once the draft is held there", async () => {
+  const draft = {
+    revision: 3,
+    state: { kind: "draft", body: "Local edit", not_sent: false },
+  } as const;
+  const files = await loaded(readyFiles(0));
+  files.noteSubmittedUnsent("PRRC_9", draft);
+  // The next read holds an older empty tombstone. The owner holds the newer draft, and its guard
+  // drops the older feed, so the draft wins in the tab's reader.
+  core.pullRequestFiles.mockResolvedValue(
+    ok(
+      readyFiles(0, {
+        unsent_submitted_edits: [{ comment: "PRRC_9", saved: { revision: 2, state: { kind: "empty" } } }],
+      }),
+    ),
+  );
+  await files.ask();
+  expect(files.unsentSubmitted("PRRC_9")).toEqual(draft);
+  expect(files.hasUnsentText).toBe(true);
 });
 
 it("normalizes draft Markdown as the shared cases say", () => {
@@ -2444,6 +2526,32 @@ it("reports a submitted comment gone or changed elsewhere before its edit saves"
     threads: { kind: "held_back", newer: "def", count: 0 },
   });
   expect(held.submittedEditProblem("PRRC_9", "Line\nNext")).toBeUndefined();
+});
+
+it("refuses a submitted edit from the bare owner view before the Files diff answers", async () => {
+  const own = reviewComment({ author: "octocat", posted: "PRRC_9", body: "Line\nNext" });
+  const owner = bareDetail("python/cpython", 11);
+  // Loading the bare owner runs its open and read, as a shown PR's view would.
+  await owner.load();
+  // The owner's Conversation holds another body for the comment than the Files diff holds the
+  // captured text, so the owner refuses first and the Files side is never asked (#1347).
+  owner.view = {
+    content: {
+      reviews: [
+        {
+          threads: [{ opening_comment: { posted: "PRRC_9", body: "Other", submission: "submitted" } }],
+        },
+      ],
+    },
+  } as never;
+  const files = new PrFilesState("python/cpython", 11, new PanesState(), owner, timer());
+  files.view = {
+    ...readyFiles(0),
+    threads: { kind: "shown", threads: [{ ...diffThread("T1", 4), comments: [own] }] },
+  };
+  expect(files.submittedEditProblem("PRRC_9", "Line\nNext")).toBe(
+    "This comment has changed on GitHub since you opened it. Your edit is kept; reopen the PR to see the change.",
+  );
 });
 
 it("keeps one composer open at a time between a reply and a draft edit", async () => {
@@ -2670,7 +2778,7 @@ const reviewedDiff = () => {
 /** A Files tab for PR 11 that has loaded `answer`, whose PR view says the user's Review is `review`. */
 const reviewed = async (answer: PrFiles, review: YourReview | undefined) => {
   core.pullRequestFiles.mockResolvedValue(ok(answer));
-  const files = new PrFilesState("python/cpython", 11, new PanesState(), timer());
+  const files = bareFiles(11, timer());
   files.followReview(review);
   await files.load();
   return files;
@@ -2769,7 +2877,7 @@ it("moves to whichever of a thread and the changes was asked for last before the
       answer = resolve;
     }),
   );
-  const files = new PrFilesState("python/cpython", 11, new PanesState(), timer());
+  const files = bareFiles(11, timer());
   files.followReview(staleReview("Lib/ast.py"));
   const loading = files.load();
   await nextTask();
@@ -2796,7 +2904,7 @@ it("shows the first changed file, opened, and one asked for before the diff came
       answer = resolve;
     }),
   );
-  const files = new PrFilesState("python/cpython", 11, new PanesState(), timer());
+  const files = bareFiles(11, timer());
   files.followReview(staleReview("Lib/re.py", "~Lib/os.py"));
   const loading = files.load();
   await nextTask();
@@ -3219,8 +3327,8 @@ it("lays the diff out in the view the window chose, which one choice holds for e
   const choice = new DiffViewChoice();
   const changed = diffFile("a.py", 0, { pairs: [{ row: 2, removed: 2, added: 1 }] });
   core.pullRequestFiles.mockResolvedValue(ok(ready("abc", 6, [changed])));
-  const one = new PrFilesState("python/cpython", 11, new PanesState(), timer(), choice);
-  const other = new PrFilesState("python/cpython", 12, new PanesState(), timer(), choice);
+  const one = bareFiles(11, timer(), choice);
+  const other = bareFiles(12, timer(), choice);
   await Promise.all([one.load(), other.load()]);
   const unified = one.layout.count;
 
@@ -3275,7 +3383,7 @@ it("folds a resolved thread to a line and leaves an open one open, as the user t
 it("measures a thread apart in each view, as side by side it wraps in half the width", async () => {
   const choice = new DiffViewChoice();
   core.pullRequestFiles.mockResolvedValue(ok(threaded()));
-  const files = new PrFilesState("python/cpython", 11, new PanesState(), timer(), choice);
+  const files = bareFiles(11, timer(), choice);
   await files.load();
   const lengths = () => files.layout.threadsIn(0, 99).map((placed) => placed.length);
 
@@ -3334,7 +3442,7 @@ it("reveals a thread open, even a resolved one, and one asked for before the dif
       answer = resolve;
     }),
   );
-  const files = new PrFilesState("python/cpython", 11, new PanesState(), timer());
+  const files = bareFiles(11, timer());
   const loading = files.load();
   await nextTask();
 
@@ -3519,7 +3627,7 @@ it("asks again when the read its first question queued fails before the answer l
       answer = resolve;
     }),
   );
-  const files = new PrFilesState("python/cpython", 11, new PanesState());
+  const files = bareFiles(11);
   const loading = files.load();
   await vi.waitFor(() => {
     expect(core.pullRequestFiles).toHaveBeenCalledTimes(1);
@@ -3802,14 +3910,7 @@ it("closes the search, forgetting its text and its matches", async () => {
 /** A Files tab for PR 11 that shows one file at a time, as `[diff] files = "one"` opens it. */
 const oneAtATime = async (answer: PrFiles) => {
   core.pullRequestFiles.mockResolvedValue(ok(answer));
-  const files = new PrFilesState(
-    "python/cpython",
-    11,
-    new PanesState(),
-    timer(),
-    new DiffViewChoice(),
-    "one",
-  );
+  const files = bareFiles(11, timer(), new DiffViewChoice(), "one");
   await files.load();
   return files;
 };
@@ -4243,9 +4344,9 @@ it("opens nothing for a path the diff doesn't change, which it says, nor before 
 });
 
 it("has no paths until the core first answers, and none once it fails to", async () => {
-  const unread = new PrFilesState("python/cpython", 11, new PanesState(), timer());
+  const unread = bareFiles(11, timer());
   core.pullRequestFiles.mockResolvedValue({ status: "error", error: { message: "The mirror has no main" } });
-  const failed = new PrFilesState("python/cpython", 11, new PanesState(), timer());
+  const failed = bareFiles(11, timer());
   await failed.load();
 
   expect([unread.paths, failed.paths, failed.view]).toEqual([undefined, [], undefined]);
@@ -5745,7 +5846,7 @@ it("tells the history of each file view the user opens or closes, and nothing th
   const moved = vi.fn();
   core.pullRequestRows.mockResolvedValue(ok(picking));
   core.pullRequestFiles.mockResolvedValue(ok(ready("abc", picking.length, [diffFile("a.py", 0)])));
-  const files = new PrFilesState("python/cpython", 11, new PanesState(), timer(), undefined, "all", moved);
+  const files = bareFiles(11, timer(), undefined, "all", moved);
   await files.load();
   files.need(0, picking.length - 1);
   await vi.waitFor(() => {
@@ -6039,7 +6140,7 @@ it("lets a lookup from the file view go nowhere once the PR leaves the Detail pa
   core.definitions.mockResolvedValueOnce(hitsFound(hitAt("Lib/shapes.py", "base", 3)));
   core.pullRequestRows.mockResolvedValue(ok(picking));
   core.pullRequestFiles.mockResolvedValue(ok(ready("abc", picking.length, [diffFile("a.py", 0)])));
-  const files = new PrFilesState("python/cpython", 11, new PanesState(), timer(), undefined, "all", moved);
+  const files = bareFiles(11, timer(), undefined, "all", moved);
   await files.load();
   files.need(0, picking.length - 1);
   await vi.waitFor(() => {
@@ -6187,9 +6288,7 @@ it("records a single jump move for diff-to-diff, file-to-file, and file-to-diff 
   core.pullRequestRows.mockResolvedValue(ok(picking));
   core.pullRequestFiles.mockResolvedValue(ok(ready("abc", picking.length, [diffFile("a.py", 0)])));
   const choice = new DiffViewChoice();
-  const files = new PrFilesState("python/cpython", 11, new PanesState(), timer(), choice, "all", (move) =>
-    moves.push(move),
-  );
+  const files = bareFiles(11, timer(), choice, "all", (move) => moves.push(move));
   await files.load();
   files.need(0, picking.length - 1);
   await vi.waitFor(() => {
@@ -6356,9 +6455,7 @@ it("applies a pending diff caret once an unread chunk arrives, and restores diff
   core.pullRequestRows.mockImplementation(({ start }) =>
     Promise.resolve(ok(bigRows.slice(start, start + CHUNK))),
   );
-  const files = new PrFilesState("python/cpython", 11, new PanesState(), timer(), undefined, "all", (move) =>
-    moves.push(move),
-  );
+  const files = bareFiles(11, timer(), undefined, "all", (move) => moves.push(move));
   await files.load();
   files.need(0, 4);
   await vi.waitFor(() => {
@@ -6384,7 +6481,7 @@ it("applies a pending diff caret once an unread chunk arrives, and restores diff
   });
 
   // Restoring a diff stop before the diff loads applies it once ask() returns ready.
-  const fresh = new PrFilesState("python/cpython", 11, new PanesState(), timer());
+  const fresh = bareFiles(11, timer());
   const hiddenSpot: DiffSpot = {
     diff: "base..abc",
     file: 0,
@@ -6465,7 +6562,7 @@ it("highlights other occurrences at the picked row's revision across unified, sp
   const file1 = diffFile("other.py", 5);
   core.pullRequestFiles.mockResolvedValue(ok(ready("head-1", renamedRows.length, [file0, file1], "base-1")));
   core.pullRequestRows.mockResolvedValue(ok(renamedRows));
-  const files = new PrFilesState("python/cpython", 11, new PanesState());
+  const files = bareFiles(11);
   await files.load();
   files.need(0, 7);
   await vi.waitFor(() => {
@@ -6588,9 +6685,7 @@ it("picks the destination word on the matching diff side, and skips unverified b
   choice.toggle();
   core.pullRequestRows.mockResolvedValue(ok(picking));
   core.pullRequestFiles.mockResolvedValue(ok(ready("abc", picking.length, [diffFile("a.py", 0)])));
-  const files = new PrFilesState("python/cpython", 11, new PanesState(), timer(), choice, "all", (move) =>
-    moves.push(move),
-  );
+  const files = bareFiles(11, timer(), choice, "all", (move) => moves.push(move));
   await files.load();
   files.need(0, picking.length - 1);
   await vi.waitFor(() => {
@@ -6773,7 +6868,7 @@ it("clears a pending diff pick on navigation away, newer landing, search match, 
     core.pullRequestRows.mockImplementation(({ start }) =>
       Promise.resolve(ok(bigRows.slice(start, start + CHUNK))),
     );
-    const files = new PrFilesState("python/cpython", 11, new PanesState(), timer(), choice);
+    const files = bareFiles(11, timer(), choice);
     await files.load();
     files.need(0, 4);
     await vi.waitFor(() => {
@@ -6900,9 +6995,7 @@ it("picks a file view's destination word when its chunk loads, unless superseded
   const moves: HistoryMove[] = [];
   core.pullRequestRows.mockResolvedValue(ok(picking));
   core.pullRequestFiles.mockResolvedValue(ok(ready("abc", picking.length, [diffFile("a.py", 0)])));
-  const tracked = new PrFilesState("python/cpython", 11, new PanesState(), timer(), undefined, "all", (m) =>
-    moves.push(m),
-  );
+  const tracked = bareFiles(11, timer(), undefined, "all", (m) => moves.push(m));
   await tracked.load();
   tracked.need(0, picking.length - 1);
   await vi.waitFor(() => {
@@ -6935,7 +7028,7 @@ it("picks a file view's destination word when its chunk loads, unless superseded
 it("handles keyboard caret movement across unloaded chunks, split pairs, mode switches and history restores (#1240)", async () => {
   // Before the diff is ready, moveCaret does nothing.
   core.pullRequestFiles.mockResolvedValueOnce(ok({ state: "fetching", head: "abc" }));
-  const waiting = new PrFilesState("python/cpython", 11, new PanesState(), timer());
+  const waiting = bareFiles(11, timer());
   await waiting.load();
   expect(waiting.moveCaret("down", { first: 0, last: 10 })).toBe("none");
 
@@ -6956,7 +7049,7 @@ it("handles keyboard caret movement across unloaded chunks, split pairs, mode sw
     return new Promise((resolve) => (deliverChunk1 = resolve));
   });
   core.pullRequestFiles.mockResolvedValue(ok(ready("abc", bigRows.length, [diffFile("a.py", 0)])));
-  const big = new PrFilesState("python/cpython", 11, new PanesState(), timer());
+  const big = bareFiles(11, timer());
   await big.load();
   big.need(0, 10);
   deliverChunk0(ok(bigRows.slice(0, CHUNK)));
@@ -7005,7 +7098,7 @@ it("handles keyboard caret movement across unloaded chunks, split pairs, mode sw
     return Promise.resolve(ok(hugeRows.slice(start, start + CHUNK)));
   });
   core.pullRequestFiles.mockResolvedValue(ok(ready("abc", hugeRows.length, [diffFile("a.py", 0)])));
-  const huge = new PrFilesState("python/cpython", 11, new PanesState(), timer());
+  const huge = bareFiles(11, timer());
   await huge.load();
   huge.need(0, 10);
   await vi.waitFor(() => {
@@ -7052,7 +7145,7 @@ it("handles keyboard caret movement across unloaded chunks, split pairs, mode sw
   );
   const choice = new DiffViewChoice();
   choice.toggle();
-  const split = new PrFilesState("python/cpython", 11, new PanesState(), timer(), choice);
+  const split = bareFiles(11, timer(), choice);
   await split.load();
   split.need(0, splitRows.length - 1);
   await vi.waitFor(() => {

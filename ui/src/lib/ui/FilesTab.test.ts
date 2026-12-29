@@ -51,6 +51,7 @@ import {
   strandedGone,
 } from "$lib/testing/fixtures";
 import { clickAt, nextTask, pickedWords, pressed } from "$lib/testing/helpers";
+import { bareDetail } from "$lib/testing/state";
 import { ChordAction } from "./chord.svelte";
 import FilesTab from "./FilesTab.svelte";
 
@@ -200,6 +201,7 @@ const shownView = async (
     "python/cpython",
     number,
     new PanesState(),
+    bareDetail("python/cpython", number),
     untimed,
     choice,
     "all",
@@ -415,7 +417,13 @@ it("shows nothing for a PR Tsugiki doesn't hold", async () => {
 
 it("says why it can't show the files", async () => {
   core.pullRequestFiles.mockResolvedValue({ status: "error", error: { message: "The mirror has no main" } });
-  const files = new PrFilesState("python/cpython", 11, new PanesState(), untimed);
+  const files = new PrFilesState(
+    "python/cpython",
+    11,
+    new PanesState(),
+    bareDetail("python/cpython", 11),
+    untimed,
+  );
   await files.load();
   render(FilesTab, { files, now: NOW, onlink, onperson });
 
@@ -1609,6 +1617,7 @@ const shownOne = async (answer: PrFiles) => {
     "python/cpython",
     11,
     new PanesState(),
+    bareDetail("python/cpython", 11),
     untimed,
     new DiffViewChoice(),
     "one",
@@ -3896,7 +3905,14 @@ describe("the new review thread composer", () => {
     files.view = view;
     await tick();
 
-    const bare = new PrFilesState("python/cpython", nextNumber(), new PanesState(), untimed);
+    const number = nextNumber();
+    const bare = new PrFilesState(
+      "python/cpython",
+      number,
+      new PanesState(),
+      bareDetail("python/cpython", number),
+      untimed,
+    );
     expect(bare.lineTarget(4)).toBeUndefined();
     expect(bare.unsentFor(addedTarget)).toBeUndefined();
     expect(newThreadKey({ kind: "file", path: "news.txt" })).toBe('["file","news.txt"]');

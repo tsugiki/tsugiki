@@ -9,7 +9,7 @@ import {
   type SavedPostedUnsent,
   type SavedUnsent,
 } from "$lib/data/bindings";
-import { SvelteMap } from "svelte/reactivity";
+import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { hasText, normalizedDraft } from "./unsent-text";
 import { ask, problemIn } from "./answer";
 import { hud, type ItemKind } from "./hud.svelte";
@@ -188,11 +188,23 @@ export class DetailState<
     return view?.unsent_submitted_edits?.find((entry) => entry.comment === comment)?.saved;
   }
 
-  /** Keeps the saved state a submitted-edit composer handed over before a read brings it back (#1327). */
+  /** Keeps the saved state a submitted-edit composer handed over before a read brings it back (#1327).
+   * The guard compares against the merged state this reader answers with — note and read alike — so
+   * a note older than either never replaces the newer one (#1347). */
   noteSubmittedEditUnsent(comment: string, saved: SavedUnsent) {
-    const held = this.#submittedEdits.get(comment);
-    if (held !== undefined && saved.revision < held.saved.revision) return;
+    const held = this.#submittedAt(comment);
+    if (held !== undefined && saved.revision < held.revision) return;
     this.#submittedEdits.set(comment, { comment, saved });
+  }
+
+  /** The comments whose submitted edits this view holds a saved state for, from its reads and its
+   * notes alike (#1347). One enumeration for this view's count and the Files tab's alike. */
+  submittedEditComments(): string[] {
+    const remote = this.view?.unsent_submitted_edits ?? [];
+    const comments = new SvelteSet<string>();
+    for (const entry of remote) comments.add(entry.comment);
+    for (const entry of this.#submittedEdits.values()) comments.add(entry.comment);
+    return [...comments];
   }
 
   /** Saving submitted `comment`'s edit from `original` is unsafe once the Conversation no longer
@@ -232,14 +244,7 @@ export class DetailState<
 
   /** Whether a submitted comment edit of this item holds Unsent text (#1327). */
   get hasSubmittedEditText(): boolean {
-    const view = this.view;
-    const remote = view != null && "unsent_submitted_edits" in view ? view.unsent_submitted_edits : [];
-    const edited: { comment: string }[] = [...remote, ...this.#submittedEdits.values()];
-    return edited.some(
-      (entry, at) =>
-        edited.findIndex((one) => one.comment === entry.comment) === at &&
-        hasText(this.#submittedAt(entry.comment)),
-    );
+    return this.submittedEditComments().some((comment) => hasText(this.#submittedAt(comment)));
   }
 
   /** The title edit the composer last handed over, kept until a read brings it back (#1328). */

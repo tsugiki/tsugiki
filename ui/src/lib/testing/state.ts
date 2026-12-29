@@ -2,10 +2,21 @@
 // test that only presses a key doesn't load them.
 import { vi } from "vitest";
 import { events, type Acted_Serialize, type Hit } from "../data/bindings";
+import { DetailState } from "../state/detail-view.svelte";
 import { HitCode } from "../state/hit-code.svelte";
 import { browserClock, HudState, type HudCore } from "../state/hud.svelte";
 import type { Peek } from "../state/peek";
 import type { DarkQuery } from "../state/theme.svelte";
+
+/** A real DetailState owning a bare Files tab's submitted-edit text (#1347): the production owner
+ * class itself, not a copy of its guard, so a guard change fails the tests that use it too. Most
+ * bare tests never load it, so its view stays unset and only the note guard runs; a test that
+ * loads it sets its view and exercises the owner's problem check too. */
+export const bareDetail = (repository: string, number: number) =>
+  new DetailState(repository, number, "pull_request", {
+    open: async () => ({ status: "ok" as const, data: null }),
+    read: async () => ({ status: "ok" as const, data: null }),
+  });
 
 /** A HUD on a fixed clock that asks for no real frame, while cancelling a frame and reporting a paint stay
  * the browser's. */

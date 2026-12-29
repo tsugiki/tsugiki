@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { commands, events, type FailedRead, type SavedUnsent } from "$lib/data/bindings";
-import { diffFile, diffThread, done, ok, readyFiles, workbenchRow } from "$lib/testing/fixtures";
+import {
+  conversationThread,
+  diffFile,
+  diffThread,
+  done,
+  ok,
+  readyFiles,
+  workbenchRow,
+} from "$lib/testing/fixtures";
 import { hud } from "./hud.svelte";
 import { PanesState } from "./panes.svelte";
 import { PrViewState, type PrView } from "./pr-view.svelte";
@@ -384,18 +392,7 @@ describe("PrViewState", () => {
             submitted_at: "2026-11-04T10:00:00Z",
             body_html: "",
             hidden: null,
-            threads: [
-              {
-                id: "T1",
-                path: "Lib/ast.py",
-                subject: { kind: "line", side: "RIGHT", line: 12, original: 12, start: null },
-                opening: { kind: "words", words: "Why?" },
-                replies: 0,
-                resolution,
-                anchor: "current",
-                action,
-              },
-            ],
+            threads: [conversationThread({ opening: { kind: "words", words: "Why?" }, resolution, action })],
           },
         ],
         earlier_reviews: 0,

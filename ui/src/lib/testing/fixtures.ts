@@ -20,6 +20,8 @@ import type {
   PrFiles_Serialize as PrFiles,
   PrView_Serialize as PrView,
   RepositoryCheck_Serialize as RepositoryCheck,
+  Review_Serialize as Review,
+  ThreadLine_Serialize as ThreadLine,
   RepositorySettings_Serialize as RepositorySettings,
   Settings_Serialize as Settings,
   ShowMuted,
@@ -393,6 +395,59 @@ export const reviewComment = (
   hidden: null,
   submission: "submitted",
   draft: null,
+  ...more,
+});
+
+/** The viewer's own submitted comment opening a review thread, with what `more` says instead. */
+export const ownOpeningComment = (
+  more: Partial<NonNullable<ThreadLine["opening_comment"]>> = {},
+): NonNullable<ThreadLine["opening_comment"]> => ({
+  id: 91,
+  author: "octocat",
+  created_at: "2026-11-04T10:00:00Z",
+  body: "Old text",
+  body_html: "<p>Old text</p>",
+  hidden: null,
+  submission: "submitted",
+  draft: null,
+  posted: "PRRC_9",
+  ...more,
+});
+
+/** One thread line on `Lib/ast.py` line 12, with what `more` says instead. */
+export const conversationThread = (
+  more: Partial<Review["threads"][number]> = {},
+): Review["threads"][number] => ({
+  id: "T1",
+  path: "Lib/ast.py",
+  subject: { kind: "line", side: "RIGHT", line: 12, original: 12, start: null },
+  opening: { kind: "words", words: "Old text" },
+  replies: 0,
+  resolution: "open",
+  anchor: "current",
+  action: null,
+  ...more,
+});
+
+/** A Review by octocat holding one thread on `Lib/ast.py` line 12, opened by its own comment, with what
+ * `more` says instead. The thread's opening comment is what `opening` says. */
+export const reviewedThread = (
+  opening: ThreadLine["opening_comment"],
+  more: Partial<Review> = {},
+): Review => ({
+  id: 2,
+  author: "octocat",
+  state: "COMMENTED",
+  commit: "0123abcdef",
+  submitted_at: "2026-11-04T10:00:00Z",
+  body_html: "",
+  hidden: null,
+  threads: [
+    conversationThread({
+      opening: { kind: "words", words: opening?.body ?? "" },
+      ...(opening === undefined ? {} : { opening_comment: opening }),
+    }),
+  ],
   ...more,
 });
 

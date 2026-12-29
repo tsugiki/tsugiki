@@ -66,8 +66,9 @@ export class ReplyComposer {
     this.replyThread = undefined;
   }
 
-  /** Keeps the saved state a reply composer handed over before a read brings it back in the view. */
+  /** Keeps the saved state a reply composer handed over before a read brings it back in the view.
+   * A note older than the merged state this reader answers with is dropped (#1372). */
   noteReplyUnsent(thread: string, saved: SavedUnsent) {
-    this.#places.note(thread, saved);
+    this.#places.note(thread, saved, this.unsentReply(thread));
   }
 }

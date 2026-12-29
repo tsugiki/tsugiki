@@ -139,6 +139,10 @@
     );
     if (draftAt !== -1) return draftAt === at;
     if (comment.submission !== "pending") return false;
+    // Only the placeholder the kept draft itself left hosts the fallback: a pending comment with
+    // an explicit null draft. A pending comment with no draft field was kept from before Tsugiki
+    // asked for it and may be another comment's, so it stays visible over the composer at the
+    // thread end.
     if (comment.draft !== null) return false;
     return edit.where?.thread === thread.id && edit.where.at === at;
   }

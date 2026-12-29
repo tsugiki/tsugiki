@@ -519,6 +519,82 @@ it("keeps a shifted-in submitted comment visible when the edited draft is gone",
   expect(screen.getAllByRole("form", { name: "Edit draft comment" })).toHaveLength(1);
 });
 
+it("keeps the edited draft's own submitted comment visible at its place", () => {
+  const diff = {
+    editDraft: { draft: "PRRC_1", original: "Old draft", where: { thread: "T1", at: 0 } },
+    editSubmitted: undefined,
+    ...submittedPredicates(undefined),
+    canOpenEdit: () => false,
+    canOpenReply: () => false,
+    isOwnSubmitted: (one: DiffThread["comments"][number]) => one.posted === "PRRC_1",
+    submittedEditProblem: () => undefined,
+    editProblem: () =>
+      "This draft is no longer in your Pending review. Your edit is kept; reopen the PR to see your drafts.",
+    unsentEdit: () => undefined,
+    noteEditUnsent: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+  } as unknown as PrFilesState;
+  render(ReviewThread, {
+    thread: thread({
+      comments: [
+        comment({
+          submission: "submitted",
+          posted: "PRRC_1",
+          draft: null,
+          author: "octocat",
+          body: "Old draft",
+          body_html: "<p>Old draft</p>",
+        }),
+      ],
+    }),
+    folded: false,
+    now: NOW,
+    ontoggle: vi.fn(),
+    onlink: vi.fn(),
+    onperson: vi.fn(),
+    diff,
+  });
+  expect(screen.getByText("Old draft")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();
+  expect(screen.getAllByRole("form", { name: "Edit draft comment" })).toHaveLength(1);
+});
+
+it("keeps a pending comment whose draft a read has not named yet visible at the draft edit's place", () => {
+  const diff = {
+    editDraft: { draft: "PRRC_1", original: "Old draft", where: { thread: "T1", at: 0 } },
+    editSubmitted: undefined,
+    ...submittedPredicates(undefined),
+    canOpenEdit: () => false,
+    canOpenReply: () => false,
+    editProblem: () => undefined,
+    unsentEdit: () => undefined,
+    noteEditUnsent: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+  } as unknown as PrFilesState;
+  const unnamed = reviewComment({
+    submission: "pending",
+    author: "octocat",
+    body: "Other pending",
+    body_html: "<p>Other pending</p>",
+  });
+  delete (unnamed as Partial<DiffThread["comments"][number]>).draft;
+  render(ReviewThread, {
+    thread: thread({
+      comments: [unnamed],
+    }),
+    folded: false,
+    now: NOW,
+    ontoggle: vi.fn(),
+    onlink: vi.fn(),
+    onperson: vi.fn(),
+    diff,
+  });
+  expect(screen.getByText("Other pending")).toBeTruthy();
+  expect(screen.getAllByRole("form", { name: "Edit draft comment" })).toHaveLength(1);
+});
+
 it("keeps a shifted-in draft visible when its place names the submitted edit's comment", () => {
   const editSubmitted = {
     comment: "PRRC_9",

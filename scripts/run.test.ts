@@ -1,10 +1,16 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { attempt, gh, git, messageOf, run, stop, tryRun, untracked } from "./run.ts";
+import { attempt, gh, ghGraphqlPages, git, messageOf, run, stop, tryRun, untracked } from "./run.ts";
+
+vi.mock("node:child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:child_process")>();
+  return { ...actual, execFileSync: vi.fn(actual.execFileSync) };
+});
 
 const NODE = process.execPath;
 
@@ -20,6 +26,7 @@ function catchExit(): string[] {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.mocked(execFileSync).mockRestore();
 });
 
 describe("stop", () => {
@@ -82,6 +89,33 @@ describe("gh", () => {
   it("gives gh's output", () => {
     expect(gh("--version")).toMatch(/^gh version \d/);
   }, 30_000);
+});
+
+describe("ghGraphqlPages", () => {
+  it("asks gh for every page of the query, paging on $endCursor, and parses each page", () => {
+    const runGh = vi.fn(() => '[{"data":1},{"data":2}]');
+    vi.mocked(execFileSync).mockImplementation(runGh as never);
+    expect(ghGraphqlPages<{ data: number }>("query { viewer { login } }")).toEqual([
+      { data: 1 },
+      { data: 2 },
+    ]);
+    expect(runGh).toHaveBeenCalledWith(
+      "gh",
+      [
+        "api",
+        "graphql",
+        "--paginate",
+        "--slurp",
+        "-F",
+        "owner={owner}",
+        "-F",
+        "name={repo}",
+        "-f",
+        "query=query { viewer { login } }",
+      ],
+      { encoding: "utf8", maxBuffer: 2 ** 28 },
+    );
+  });
 });
 
 describe("git", () => {

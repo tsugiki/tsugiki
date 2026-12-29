@@ -28,17 +28,15 @@ import {
   withReleasedWip,
   withVersion,
 } from "./releasing.ts";
-import { attempt, gh, ghGraphqlPages, git } from "./run.ts";
+import { attempt, ghGraphqlPages, git } from "./run.ts";
 
 vi.mock("./run.ts", () => ({
-  gh: vi.fn(),
   ghGraphqlPages: vi.fn(),
   attempt: vi.fn(),
   git: vi.fn(),
 }));
 
 beforeEach(() => {
-  vi.mocked(gh).mockReset();
   vi.mocked(ghGraphqlPages).mockReset();
   vi.mocked(attempt).mockReset();
   vi.mocked(git).mockReset();

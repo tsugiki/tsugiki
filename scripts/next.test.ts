@@ -58,7 +58,7 @@ interface Node {
 function github(open: { number: number; title: string; openIssues: number }[], listed: Node[] = []): void {
   // The open summaries, paged: one page holding every open milestone the test names.
   vi.mocked(ghGraphqlPages).mockImplementation((query: string) => {
-    if (!query.includes("milestones(first: 100, states: OPEN") || !query.includes("$endCursor")) {
+    if (!query.includes("milestones(first: 100, states: OPEN") || !query.includes("$endCursor: String")) {
       throw new Error(`unexpected paged GraphQL query ${query}`);
     }
     return [
@@ -88,7 +88,7 @@ function github(open: { number: number; title: string; openIssues: number }[], l
       return JSON.stringify([listed]);
     }
     const query = args.find((arg) => arg.startsWith("query=")) ?? "";
-    if (query.includes("milestones(first: 100, states: OPEN") && query.includes("$endCursor")) {
+    if (query.includes("milestones(first: 100, states: OPEN") && query.includes("$endCursor: String")) {
       // The paged summaries go through `ghGraphqlPages`, not `gh`, so this branch should not be reached.
       throw new Error("the open summaries were asked through gh, not ghGraphqlPages");
     }
@@ -199,6 +199,7 @@ test("stops, naming the requested milestone and the extra one, when more than on
 
   await expect(next("0.3.12", "oops")).rejects.toThrow('just next takes one milestone, not "0.3.12" "oops"');
   expect(gh).not.toHaveBeenCalled();
+  expect(vi.mocked(ghGraphqlPages)).not.toHaveBeenCalled();
 });
 
 test("treats a present but empty milestone as usage, not as no argument", async () => {
@@ -206,4 +207,5 @@ test("treats a present but empty milestone as usage, not as no argument", async 
 
   await expect(next("")).rejects.toThrow("Usage: `just next` or `just next <milestone>`");
   expect(gh).not.toHaveBeenCalled();
+  expect(vi.mocked(ghGraphqlPages)).not.toHaveBeenCalled();
 });

@@ -100,6 +100,21 @@ jobs:
           node-version-file: .node-version
       - run: npm run doc-width
 
+  # Fails when a production file runs past 2,000 lines or a test file past 3,000, unless file-size.ts
+  # exempts it. It takes seconds, so it runs on every PR, as doc-width does.
+  filesize:
+    name: filesize
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - run: npm run filesize
+
   # Runs the hooks in .pre-commit-config.yaml on every PR, docs-only and ui-only too: typos reads the docs,
   # and any PR can change a workflow. CONTRIBUTING.md pins the same pre-commit.
   pre-commit:
@@ -534,6 +549,7 @@ jobs:
     needs:
       - changes
       - doc-width
+      - filesize
       - pre-commit
       - rust
       - dependencies
@@ -563,7 +579,7 @@ jobs:
           results=$(jq -r 'to_entries[] | "\(.key) \(.value.result)"' <<< "$NEEDS")
           while read -r job result; do
             case "$job" in
-              changes | doc-width | pre-commit | release-check) reads='"always"'; heavy_job=false; macos_skip=false ;;
+              changes | doc-width | filesize | pre-commit | release-check) reads='"always"'; heavy_job=false; macos_skip=false ;;
               rust) reads='"rust"'; heavy_job=false; macos_skip=false ;;
               rust-coverage) reads='"rust"'; heavy_job=true; macos_skip=false ;;
               dependencies) reads='"dependencies"'; heavy_job=false; macos_skip=false ;;

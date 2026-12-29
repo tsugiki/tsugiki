@@ -59,6 +59,21 @@ impl Scratch {
     fn open(path: &std::path::Path) -> Result<Self, Error> {
         let store = Store::open(path)?;
         let (to_open, reader) = crate::store::reader();
+        Self::open_with(path, store, to_open, reader)
+    }
+
+    /// Opens the reader beside an already-open `store` at `path`. Split from `open` so a test
+    /// can hand it a reader that fails where the same path would not (#1389).
+    ///
+    /// # Errors
+    ///
+    /// Returns the reader's error when it can't open, having closed `store` first.
+    fn open_with(
+        path: &std::path::Path,
+        store: Store,
+        to_open: crate::store::ReaderToOpen,
+        reader: StoreReader,
+    ) -> Result<Self, Error> {
         let opened = match to_open.open(path) {
             Ok(opened) => opened,
             Err(cause) => {

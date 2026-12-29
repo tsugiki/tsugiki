@@ -1,6 +1,12 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { expect, it, vi } from "vitest";
-import { submittedEditAt, type DiffThread, type PrFilesState } from "$lib/state/pr-files.svelte";
+import {
+  submittedEditAt,
+  submittedEditHolds,
+  type DiffThread,
+  type EditSubmitted,
+  type PrFilesState,
+} from "$lib/state/pr-files.svelte";
 import { ActionNotice } from "$lib/state/action-notice.svelte";
 import { restoreDraft } from "$lib/state/draft-deletion";
 import { deleteReviewComment, setThreadResolution } from "$lib/state/item-write";
@@ -28,15 +34,11 @@ const thread = (changes: Partial<DiffThread> = {}): DiffThread => ({
   ...changes,
 });
 
-/** The submitted-edit predicates for a stub diff, decided by the state's own `submittedEditAt`. */
-const submittedPredicates = (
-  edit: { comment: string; where?: { thread: string; at: number } } | undefined,
-) => ({
+/** The submitted-edit predicates for a stub diff, from the helpers the state itself uses. */
+const submittedPredicates = (edit: EditSubmitted | undefined) => ({
   editingSubmitted: (comment: DiffThread["comments"][number], id: string, at: number) =>
     submittedEditAt(edit, comment, id, at),
-  submittedEditThread: (one: DiffThread) =>
-    edit !== undefined &&
-    (one.id === edit.where?.thread || one.comments.some((c, at) => submittedEditAt(edit, c, one.id, at))),
+  submittedEditThread: (one: DiffThread) => submittedEditHolds(edit, one),
 });
 
 const shown = (shown: DiffThread, folded = false, now = NOW) => {

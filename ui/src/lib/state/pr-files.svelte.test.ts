@@ -2525,10 +2525,48 @@ it("offers Edit on the viewer's own submitted comment, in a writable Repository 
       ],
     },
   });
-  long.openSubmittedEdit("PRRC_9", "Old text", false, { thread: "T1", at: 0 });
+  long.openSubmittedEdit("PRRC_9", "Old text", false, { thread: "T1" });
   expect(long.submittedEditThread(long.threads[0]!)).toBe(true);
   expect(long.folded(0)).toBe(false);
   expect(long.orphanSubmittedEdit).toBeUndefined();
+
+  // Opening the edit where its thread already shows moves nothing: no jump, and its file stays
+  // as it was (#1348).
+  const here = await loaded({
+    ...readyFiles(3, { files: [diffFile("a.py", 0)] }),
+    threads: { kind: "shown", threads: [{ ...diffThread("T1", 2), comments: [own] }] },
+  });
+  expect(here.collapsed(0)).toBe(false);
+  here.jump = undefined;
+  here.openSubmittedEdit("PRRC_9", "Old text");
+  expect(here.jump).toBeUndefined();
+  expect(here.collapsed(0)).toBe(false);
+
+  // The file holding the open edit does not collapse, by its chevron or a recorded choice (#1348).
+  here.toggle(0);
+  expect(here.collapsed(0)).toBe(false);
+  here.closeSubmittedEdit();
+  here.toggle(0);
+  expect(here.collapsed(0)).toBe(true);
+
+  // An edit closed before the diff comes settles its waiting reveal: the read landing later opens
+  // nothing and jumps nowhere (#1348).
+  const waiting = await loaded({ state: "fetching" });
+  waiting.openSubmittedEdit("PRRC_9", "Old text", false, { thread: "T1" });
+  waiting.closeSubmittedEdit();
+  core.pullRequestFiles.mockResolvedValue(
+    ok({
+      ...readyFiles(3, { files: [diffFile("a.py", 0, { generated: true })] }),
+      threads: {
+        kind: "shown",
+        threads: [{ ...diffThread("T1", 2), resolution: "resolved", comments: [own] }],
+      },
+    }),
+  );
+  await waiting.ask();
+  expect(waiting.jump).toBeUndefined();
+  expect(waiting.collapsed(0)).toBe(true);
+  expect(waiting.folded(0)).toBe(true);
 });
 
 it("reports a submitted comment gone or changed elsewhere before its edit saves", async () => {

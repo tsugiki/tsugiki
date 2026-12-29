@@ -492,7 +492,7 @@ it("keeps a read-only saved submitted edit open when the Files diff loads with n
   expect(onShow!.files.editSubmitted).toEqual({
     comment: "PRRC_9",
     original: "Old text",
-    where: { thread: "T1", at: 0 },
+    where: { thread: "T1" },
   });
 
   onShow!.tab = "files";
@@ -501,7 +501,7 @@ it("keeps a read-only saved submitted edit open when the Files diff loads with n
     expect(onShow!.files.editSubmitted).toEqual({
       comment: "PRRC_9",
       original: "Old text",
-      where: { thread: "T1", at: 0 },
+      where: { thread: "T1" },
     });
   });
 
@@ -575,7 +575,7 @@ it("keeps a submitted edit opened in the Conversation visible in its resolved th
   expect(onShow!.files.editSubmitted).toEqual({
     comment: "PRRC_9",
     original: "Old text",
-    where: { thread: "T1", at: 0 },
+    where: { thread: "T1" },
   });
 
   onShow!.tab = "files";

@@ -509,12 +509,10 @@ export class PrFilesState {
   #replySaved = new SvelteMap<string, SavedUnsent>();
   /** Unsent text for draft edits as the composers last saved it, before a read brings it (#417). */
   #editSaved = new SvelteMap<string, SavedUnsent>();
-  /** Unsent text for submitted comment edits as the composers last saved it, before a read brings it
-   * (#1327). Where a PR view owns this Files state, every note also lands there — the PR view is the
-   * one owner — and this map keeps what the composer handed over so its own reads stay live until
-   * the view's read brings it back; bare, as in tests that drive the tab alone, this map is the
-   * whole state. */
-  #submittedSaved = new SvelteMap<string, SavedUnsent>();
+  /** Unsent text for submitted comment edits lives on the PR view that owns this Files state
+   * (#1327, #1347): no second map here. Each read of the diff hands its submitted edits to that
+   * owner, and notes and reads delegate there. Bare, as in tests that drive the tab alone, a stub
+   * owner stands in. */
   /** The places of each open thread the tab has measured, by its id and the view it was drawn in: a thread
    * side by side is as wide as its column, so it wraps and takes more places than in the unified view. */
   #measured = new SvelteMap<string, number>();
@@ -695,22 +693,17 @@ export class PrFilesState {
    * a drag never saves the default widths over the user's. `historyMoved` hears of each file view opened or
    * closed and each successful Go to definition jump, for the Detail pane's history (#456, #1236).
    * `peekLayout` says what `[diff] peek` says at the time a peek opens (#459). */
-  /** Where a submitted-edit note also goes, and where the persisted text is read from: the PR view
-   * that holds the persisted edits (#1327). Set by the view that owns this Files state; undefined in
-   * tests that drive the Files tab alone. */
+  /** The PR view that owns submitted-edit Unsent text and answers reads of it (#1327, #1347): the
+   * one owner. Set by the view that owns this Files state. Bare, as in tests that drive the tab
+   * alone, a stub owner stands in; production always sets it. */
   onPrView:
     | {
         noteSubmittedEditUnsent: (comment: string, saved: SavedUnsent) => void;
         submittedEditUnsent: (comment: string) => SavedUnsent | undefined;
+        submittedEditComments: () => string[];
         submittedEditProblem: (comment: string, original: string) => string | undefined;
       }
     | undefined;
-
-  /** The saved state of the edit of submitted `comment` as the PR view holds it, when this Files state
-   * belongs to one (#1327). The Conversation reads it there, before the diff has loaded. */
-  submittedEditUnsent(comment: string): SavedUnsent | undefined {
-    return this.onPrView?.submittedEditUnsent(comment);
-  }
 
   constructor(
     repository: string,
@@ -899,6 +892,12 @@ export class PrFilesState {
     // The threads the tab showed with the same diff, whose lines it has opened.
     const before = anew ? [] : this.threads;
     this.view = answer;
+    // The PR view owns submitted-edit Unsent text (#1347): hand this read's edits to it, so its
+    // reader answers the same merged state the Files helpers answer from.
+    if (answer?.state === "ready") {
+      for (const entry of answer.unsent_submitted_edits)
+        this.onPrView?.noteSubmittedEditUnsent(entry.comment, entry.saved);
+    }
     // Judge the landed answer itself, not the merged local-plus-view state (#1334): on a ready answer,
     // a place the answer holds absent, as a draft or empty is no longer waiting, so its stored refusal
     // goes. A non-ready answer says nothing about any place and deletes none.
@@ -1006,7 +1005,7 @@ export class PrFilesState {
     const edits = [...(ready?.unsent_edits.map((entry) => entry.draft) ?? []), ...this.#editSaved.keys()];
     const submitted = [
       ...(ready?.unsent_submitted_edits.map((entry) => entry.comment) ?? []),
-      ...this.#submittedSaved.keys(),
+      ...(this.onPrView?.submittedEditComments() ?? []),
     ];
     return (
       keys.some((key) => hasText(this.#savedAt(key))) ||
@@ -1642,44 +1641,16 @@ export class PrFilesState {
     return undefined;
   }
 
-  /** The saved state of the edit of submitted comment `comment`, as the PR view holds it where one
-   * owns this Files state, else as this tab's view last read or a composer last saved it (#1327).
-   * Where a PR view owns this state it is the one owner, and the tab's answer is the newer of what
-   * the PR view holds and what this tab's own read and notes hold — the same rule every other map
-   * here follows, so the composer and the Files helpers can't disagree about a submitted edit's
-   * text (#1347). */
+  /** The saved state of the edit of submitted comment `comment`, as the PR view that owns this
+   * Files state holds it (#1327, #1347). The one reader: the Files helpers, the composer seed and
+   * the Conversation badge all answer from the owner, whose state each Files read feeds. */
   unsentSubmitted(comment: string): SavedUnsent | undefined {
-    const local = this.#submittedSavedAt(comment);
-    const prView = this.onPrView;
-    if (prView === undefined) return local;
-    const held = prView.submittedEditUnsent(comment);
-    if (held === undefined) return local;
-    if (local === undefined || held.revision >= local.revision) return held;
-    return local;
+    return this.onPrView?.submittedEditUnsent(comment);
   }
 
-  /** The saved state of the edit of submitted `comment`, with a newer read winning over what a composer
-   * saved before it (#1327). */
-  #submittedSavedAt(comment: string): SavedUnsent | undefined {
-    const local = this.#submittedSaved.get(comment);
-    const view = this.view;
-    const remote =
-      view?.state === "ready"
-        ? view.unsent_submitted_edits.find((entry) => entry.comment === comment)?.saved
-        : undefined;
-    if (local === undefined) return remote;
-    if (remote === undefined || local.revision >= remote.revision) return local;
-    return remote;
-  }
-
-  /** Keeps the saved state a submitted edit composer handed over, on this tab's map and, where a PR
-   * view owns this Files state, on the PR view too: the PR view is the one owner there, and this
-   * map holds the note until the view's read brings it back (#1327, #1347). A note older than the
-   * one held here is dropped, as the PR view drops it (#1347). */
+  /** Hands the saved state a submitted-edit composer handed over to the PR view that owns it
+   * (#1327, #1347). The owner guards it against the merged state it answers with. */
   noteSubmittedUnsent(comment: string, saved: SavedUnsent) {
-    const held = this.#submittedSaved.get(comment);
-    if (held !== undefined && saved.revision < held.revision) return;
-    this.#submittedSaved.set(comment, saved);
     this.onPrView?.noteSubmittedEditUnsent(comment, saved);
   }
 

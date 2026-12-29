@@ -49,6 +49,7 @@ import {
   refused,
   reviewComment,
   strandedGone,
+  submittedOwner,
 } from "$lib/testing/fixtures";
 import { clickAt, nextTask, pickedWords, pressed } from "$lib/testing/helpers";
 import { ChordAction } from "./chord.svelte";
@@ -206,6 +207,7 @@ const shownView = async (
     undefined,
     peekLayout,
   );
+  files.onPrView = submittedOwner();
   files.followReview(review);
   await files.load();
   const view = render(FilesTab, {
@@ -1613,6 +1615,7 @@ const shownOne = async (answer: PrFiles) => {
     new DiffViewChoice(),
     "one",
   );
+  files.onPrView = submittedOwner();
   await files.load();
   render(FilesTab, { files, now: NOW, onlink, onperson });
   return files;

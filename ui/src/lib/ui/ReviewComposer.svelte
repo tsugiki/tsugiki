@@ -95,7 +95,7 @@
       : target.kind === "edit"
         ? diff.unsentEdit(target.draft)
         : target.kind === "submitted_edit"
-          ? (diff.submittedEditUnsent?.(target.comment) ?? diff.unsentSubmitted(target.comment))
+          ? diff.unsentSubmitted(target.comment)
           : diff.unsentFor(target);
   const keep = (state: SavedUnsent) => {
     if (target.kind === "reply") diff.noteReplyUnsent(target.thread, state);

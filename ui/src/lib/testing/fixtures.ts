@@ -451,7 +451,7 @@ export const reviewOf = (more: Partial<Review> = {}): Review => ({
  * comment's body: pass `words` to say a snippet the core cut short. `more` names no threads, so the built
  * thread always stands. */
 export const reviewedThread = (
-  opening: ThreadLine["opening_comment"],
+  opening: NonNullable<ThreadLine["opening_comment"]>,
   more: { words?: string } & Omit<Partial<Review>, "threads"> = {},
 ): Review => {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars -- Dropping a threads a caller smuggled in.
@@ -462,8 +462,8 @@ export const reviewedThread = (
     ...given(review),
     threads: [
       conversationThread({
-        opening: { kind: "words", words: words ?? opening?.body ?? "" },
-        ...(opening === undefined ? {} : { opening_comment: opening }),
+        opening: { kind: "words", words: words ?? opening.body },
+        opening_comment: opening,
       }),
     ],
   });

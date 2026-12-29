@@ -730,6 +730,190 @@ it("keys a refused placement's reason to the stranded composer it refused, and c
   expect(files.placementProblem(second)).toBeUndefined();
 });
 
+it("holds no placement refusal for no new-thread composer at all", async () => {
+  const files = await loaded(readyFiles(1, { files: [diffFile("NEWS", 0)] }));
+  expect(files.placementProblem(undefined)).toBeUndefined();
+});
+
+it("places nothing when its flush is overtaken by an edit past the saved revision", async () => {
+  const target = newsTarget;
+  const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
+  const files = await loaded(
+    readyFiles(1, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        { target, saved: { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } },
+      ],
+    }),
+  );
+  // The flush saves a newer stranded edit at a higher revision: the place moved under it, so the
+  // move is sent against the text as it now stands, on the next click.
+  files.registerStrandedFlush(target, async () => {
+    files.noteLineUnsent(target, {
+      revision: 2,
+      state: { kind: "stranded", body: "Edited while flushing", not_sent: false },
+    });
+  });
+  core.moveUnsentText.mockResolvedValue(ok(2));
+
+  await files.placeStranded(files.stranded[0]!, elsewhere, 0);
+
+  expect(core.moveUnsentText).not.toHaveBeenCalled();
+  expect(files.composer).toBeUndefined();
+  expect(files.unsentFor(target)?.state).toEqual({
+    kind: "stranded",
+    body: "Edited while flushing",
+    not_sent: false,
+  });
+});
+
+it("opens no inline composer for a target a read strands under the open composer (#1333)", async () => {
+  const target = newsTarget;
+  const files = await loaded(
+    readyFiles(CHUNK, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [{ target, saved: { revision: 1, state: { kind: "draft", body: "Words", not_sent: false } } }],
+    }),
+  );
+  core.pullRequestRows.mockResolvedValue(
+    ok([
+      { kind: "file", path: "NEWS", old_path: null, change: { kind: "lines", added: 1, removed: 0 } },
+      { kind: "added", new: 1, text: "row 0" },
+      { kind: "added", new: 2, text: "row 1" },
+    ]),
+  );
+  files.need(0, 2);
+  await vi.waitFor(() => expect(files.row(2)).toBeDefined());
+
+  // Open the inline composer on the line, then a read strands its very place: no inline composer
+  // stands over stranded text, so the open one closes as the read lands.
+  files.openLine(1);
+  expect(files.composer?.target).toEqual(target);
+  core.pullRequestFiles.mockResolvedValue(
+    ok(
+      readyFiles(CHUNK, {
+        files: [diffFile("NEWS", 0)],
+        unsent: [
+          { target, saved: { revision: 2, state: { kind: "stranded", body: "Words", not_sent: false } } },
+        ],
+      }),
+    ),
+  );
+  await files.ask();
+  expect(files.stranded).toHaveLength(1);
+  expect(files.composer).toBeUndefined();
+
+  // Placing the text on the line below lands it there and opens its composer: the destination is
+  // no longer stranded once the move strands nothing, so the inline composer may stand (#1333).
+  const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
+  core.moveUnsentText.mockResolvedValue(ok(3));
+  await files.placeStranded(files.stranded[0]!, elsewhere, 2);
+  expect(files.unsentFor(elsewhere)?.state).toEqual({ kind: "draft", body: "Words", not_sent: false });
+  expect(files.composer).toEqual({ row: 2, target: elsewhere });
+});
+
+it("opens no destination composer when a read strands the destination during the move (#1333)", async () => {
+  const target = newsTarget;
+  const destination = {
+    kind: "line",
+    path: "NEWS",
+    side: "RIGHT",
+    line: 2,
+    start: null,
+    head: "abc",
+  } as const;
+  const files = await loaded(
+    readyFiles(1, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        { target, saved: { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } },
+      ],
+    }),
+  );
+  let release!: (answer: { status: "ok"; data: number }) => void;
+  core.moveUnsentText.mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
+  const placing = files.placeStranded(files.stranded[0]!, destination, 0);
+  await vi.waitFor(() => expect(core.moveUnsentText).toHaveBeenCalledTimes(1));
+
+  // A read lands while the move is out and strands the destination at a newer revision than the
+  // move will land: its stranded composer above the file is the one place for that text, so no
+  // inline composer opens there (#1333).
+  core.pullRequestFiles.mockResolvedValue(
+    ok(
+      readyFiles(1, {
+        files: [diffFile("NEWS", 0)],
+        unsent: [
+          { target, saved: { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } },
+          {
+            target: destination,
+            saved: { revision: 3, state: { kind: "stranded", body: "Words", not_sent: false } },
+          },
+        ],
+      }),
+    ),
+  );
+  await files.ask();
+  release(ok(2));
+  await placing;
+
+  expect(files.composer).toBeUndefined();
+  expect(files.unsentFor(destination)?.state).toEqual({ kind: "stranded", body: "Words", not_sent: false });
+});
+
+it("keeps a stored placement refusal when a ready read still strands its place (#1334)", async () => {
+  const target = newsTarget;
+  const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
+  const files = await loaded(
+    readyFiles(1, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        { target, saved: { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } },
+      ],
+    }),
+  );
+  core.moveUnsentText.mockResolvedValue(refused("That line already holds a draft."));
+  await files.placeStranded(files.stranded[0]!, elsewhere, 0);
+  expect(files.placementProblem(target)).toBe("That line already holds a draft.");
+
+  // The next ready read still strands the place, so its refusal stands and is judged again.
+  core.pullRequestFiles.mockResolvedValue(
+    ok(
+      readyFiles(1, {
+        files: [diffFile("NEWS", 0)],
+        unsent: [
+          { target, saved: { revision: 2, state: { kind: "stranded", body: "Words", not_sent: false } } },
+        ],
+      }),
+    ),
+  );
+  await files.ask();
+
+  expect(files.placementProblem(target)).toBe("That line already holds a draft.");
+});
+
+it("drops a stored placement refusal when a ready read no longer holds its place at all (#1334)", async () => {
+  const target = newsTarget;
+  const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
+  const files = await loaded(
+    readyFiles(1, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        { target, saved: { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } },
+      ],
+    }),
+  );
+  core.moveUnsentText.mockResolvedValue(refused("That line already holds a draft."));
+  await files.placeStranded(files.stranded[0]!, elsewhere, 0);
+  expect(files.placementProblem(target)).toBe("That line already holds a draft.");
+
+  // The next ready read holds nothing for the place: its refusal goes with the wait it judged.
+  core.pullRequestFiles.mockResolvedValue(ok(readyFiles(1, { files: [diffFile("NEWS", 0)], unsent: [] })));
+  await files.ask();
+
+  expect(files.placementProblem(target)).toBeUndefined();
+  expect(files.stranded).toEqual([]);
+});
+
 it("clears a refused placement's reason on a successful placement, and opens the composer at the new place (#1334)", async () => {
   const target = newsTarget;
   const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;

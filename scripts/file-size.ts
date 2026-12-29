@@ -267,7 +267,7 @@ export const EXEMPTED: readonly Exempted[] = [
   },
   {
     file: "ui/src/lib/ui/FilesTab.test.ts",
-    band: [6501, 7000],
+    band: [7001, 7500],
     why:
       "FilesTab's scenario suites share one set of command mocks, so they stay together; split a " +
       "suite when it next changes.",

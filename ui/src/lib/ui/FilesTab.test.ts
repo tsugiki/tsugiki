@@ -3657,6 +3657,11 @@ describe("the new review thread composer", () => {
     rowByText(rowText)?.querySelectorAll<HTMLElement>(".number")[at];
   const commentButton = (rowText: string, at = 0) =>
     rowByText(rowText)?.querySelectorAll<HTMLButtonElement>("button.number")[at];
+  /** The plain number span of `rowText` showing `shown`, for a line whose number is no button (#1366). */
+  const plainNumber = (rowText: string, shown: string) =>
+    [...(rowByText(rowText)?.querySelectorAll<HTMLElement>("span.number") ?? [])].find(
+      (one) => one.textContent === shown,
+    );
   const composer = () => document.querySelector<HTMLElement>(".composer");
   const box = () => screen.queryByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
 
@@ -5305,19 +5310,23 @@ describe("the new review thread composer", () => {
     expect(files.stranded).toHaveLength(1);
     expect(files.composer).toBeUndefined();
 
-    // A plain click on the stranded draft's own line places nothing and opens no second composer.
-    await fireEvent.click(commentButton("2+new line")!);
-    await tick();
+    // The stranded draft's own line number is plain text (#1366): no button there to click, and the
+    // stranded composer above the file is the one place for that text.
+    expect(commentButton("2+new line")).toBeUndefined();
+    expect(plainNumber("2+new line", "2")?.textContent).toBe("2");
     expect(move).not.toHaveBeenCalled();
     expect(files.composer).toBeUndefined();
     expect(screen.getAllByRole<HTMLTextAreaElement>("textbox", { name: "Comment" })).toHaveLength(1);
     expect(box()!.value).toBe("Here words");
 
-    // A Shift-click and a drag that stays on that line are the same target: still no second composer.
-    await fireEvent.click(commentButton("2+new line")!, { shiftKey: true });
+    // A click, Shift-click or drag on that plain number opens no second composer either (#1333).
+    await fireEvent.click(plainNumber("2+new line", "2")!);
     await tick();
     expect(files.composer).toBeUndefined();
-    await fireEvent.pointerDown(commentButton("2+new line")!, { button: 0 });
+    await fireEvent.click(plainNumber("2+new line", "2")!, { shiftKey: true });
+    await tick();
+    expect(files.composer).toBeUndefined();
+    await fireEvent.pointerDown(plainNumber("2+new line", "2")!, { button: 0 });
     await fireEvent.pointerUp(window);
     await tick();
     expect(files.composer).toBeUndefined();
@@ -5403,8 +5412,11 @@ describe("the new review thread composer", () => {
     await fireEvent.focus(firstBox);
     await tick();
 
-    // Each file keeps its stranded composer; clicking the first file's own line opens no inline one.
-    await fireEvent.click(commentButton("2+new line")!);
+    // Each file keeps its stranded composer; each stranded draft's own line number is plain text (#1366),
+    // so no click there opens an inline one.
+    expect(commentButton("2+new line")).toBeUndefined();
+    expect(plainNumber("2+new line", "2")?.textContent).toBe("2");
+    await fireEvent.click(plainNumber("2+new line", "2")!);
     await tick();
     expect(move).not.toHaveBeenCalled();
     expect(files.composer).toBeUndefined();
@@ -5417,7 +5429,8 @@ describe("the new review thread composer", () => {
       .find((one) => one.value === "Second file words")!;
     await fireEvent.focus(secondBox);
     await tick();
-    await fireEvent.click(commentButton("2+ast line")!);
+    expect(commentButton("2+ast line")).toBeUndefined();
+    await fireEvent.click(plainNumber("2+ast line", "2")!);
     await tick();
     expect(move).not.toHaveBeenCalled();
     expect(files.composer).toBeUndefined();
@@ -5429,6 +5442,115 @@ describe("the new review thread composer", () => {
     expect(
       screen.getAllByRole<HTMLTextAreaElement>("textbox", { name: "Comment" }).map((one) => one.value),
     ).toContain("Second file words");
+  });
+
+  it("shows the stranded draft's own line as plain text in a Read-only Repository, and other lines as buttons (#1366)", async () => {
+    const move = vi.mocked(moveUnsentText);
+    const readOnly = { read_only: ["token" as const], connection: "online" as const };
+    const number = nextNumber();
+    const saved: SavedUnsent = {
+      revision: 1,
+      state: { kind: "stranded", body: "Here words", not_sent: false },
+    };
+    const files = await tab(number).shown(
+      ready(rows.length, { unsent: [{ target: addedTarget, saved }] }),
+      readOnly,
+    );
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+      expect(box()!.value).toBe("Here words");
+    });
+    expect(files.stranded).toHaveLength(1);
+
+    // The stranded draft's own line number is plain text: no button there for a click to do nothing on.
+    expect(commentButton("2+new line")).toBeUndefined();
+    expect(plainNumber("2+new line", "2")?.textContent).toBe("2");
+    await fireEvent.click(plainNumber("2+new line", "2")!);
+    await tick();
+    expect(move).not.toHaveBeenCalled();
+    expect(files.composer).toBeUndefined();
+
+    // Another line still places the stranded text there in one move, from its button.
+    expect(commentButton("11 Notes", 1)).toBeTruthy();
+    await fireEvent.click(commentButton("11 Notes", 1)!);
+    await vi.waitFor(() => expect(move).toHaveBeenCalledTimes(1));
+    expect(move).toHaveBeenCalledWith(keyFor(number, addedTarget), keyFor(number, contextTarget), 1);
+    await vi.waitFor(() => expect(files.composer?.target).toEqual(contextTarget));
+    expect(files.stranded).toHaveLength(0);
+  });
+
+  it("shows a stranded draft's own line as plain text after a push moved the head (#1366)", async () => {
+    const move = vi.mocked(moveUnsentText);
+    const number = nextNumber();
+    // The stranded entry keeps the head it was stranded at; the row's target is built at the view's
+    // head, "abc". Head plays no part in whether the line is the draft's own.
+    const atOldHead = { ...addedTarget, head: "def5678" } as const;
+    const saved: SavedUnsent = {
+      revision: 1,
+      state: { kind: "stranded", body: "Pushed words", not_sent: false },
+    };
+    const files = await tab(number).shown(ready(rows.length, { unsent: [{ target: atOldHead, saved }] }));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+      expect(box()!.value).toBe("Pushed words");
+    });
+    expect(files.stranded).toHaveLength(1);
+
+    expect(commentButton("2+new line")).toBeUndefined();
+    expect(plainNumber("2+new line", "2")?.textContent).toBe("2");
+    await fireEvent.click(plainNumber("2+new line", "2")!);
+    await tick();
+    expect(move).not.toHaveBeenCalled();
+    expect(files.composer).toBeUndefined();
+
+    // Another line still places the text there, in one move to the current head.
+    await fireEvent.click(commentButton("11 Notes", 1)!);
+    await vi.waitFor(() => expect(move).toHaveBeenCalledTimes(1));
+    expect(move).toHaveBeenCalledWith(keyFor(number, atOldHead), keyFor(number, contextTarget), 1);
+    await vi.waitFor(() => expect(files.composer?.target).toEqual(contextTarget));
+    expect(files.stranded).toHaveLength(0);
+  });
+
+  it("shows both endpoint lines of a stranded range draft as plain text (#1366)", async () => {
+    const move = vi.mocked(moveUnsentText);
+    const number = nextNumber();
+    const rangeTarget = {
+      kind: "line",
+      path: "news.txt",
+      side: "RIGHT",
+      line: 2,
+      start: { side: "LEFT", line: 2 },
+      head: "def5678",
+    } as const;
+    const saved: SavedUnsent = {
+      revision: 1,
+      state: { kind: "stranded", body: "Range words", not_sent: false },
+    };
+    const files = await tab(number).shown(ready(rows.length, { unsent: [{ target: rangeTarget, saved }] }));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+      expect(box()!.value).toBe("Range words");
+    });
+    expect(files.stranded).toHaveLength(1);
+
+    // Each end of the stranded range is the draft's own line: plain number, no button, at either head.
+    // The hunk's two rows are its ends, so neither row's number is a button.
+    expect(commentButton("2+new line")).toBeUndefined();
+    expect(plainNumber("2+new line", "2")?.textContent).toBe("2");
+    expect(commentButton("2-old line")).toBeUndefined();
+    expect(plainNumber("2-old line", "2")?.textContent).toBe("2");
+    await fireEvent.click(plainNumber("2+new line", "2")!);
+    await fireEvent.click(plainNumber("2-old line", "2")!);
+    await tick();
+    expect(move).not.toHaveBeenCalled();
+    expect(files.composer).toBeUndefined();
+
+    // Another line still places the text there, in one move to the current head.
+    await fireEvent.click(commentButton("11 Notes", 1)!);
+    await vi.waitFor(() => expect(move).toHaveBeenCalledTimes(1));
+    expect(move).toHaveBeenCalledWith(keyFor(number, rangeTarget), keyFor(number, contextTarget), 1);
+    await vi.waitFor(() => expect(files.composer?.target).toEqual(contextTarget));
+    expect(files.stranded).toHaveLength(0);
   });
 
   it("gives way without asking the Store when the stranded text was cleared", async () => {
@@ -5486,8 +5608,17 @@ describe("the new review thread composer", () => {
       expect(lines()[4]).toBe("2+new line");
       expect(box()!.value).toBe("Dragged words");
     });
+    // The stranded draft's own line is plain text now (#1366), so a drag over it lands nowhere: the
+    // pointerover that used to end the drag there reaches no comment button.
     await fireEvent.pointerDown(commentButton("11 Notes", 1)!, { button: 0 });
-    await fireEvent.pointerOver(commentButton("2+new line")!);
+    await fireEvent.pointerOver(plainNumber("2+new line", "2")!);
+    await fireEvent.pointerUp(window);
+    await tick();
+    expect(move).not.toHaveBeenCalled();
+
+    // A drag between ordinary lines still places the text on its starting line.
+    await fireEvent.pointerDown(commentButton("11 Notes", 1)!, { button: 0 });
+    await fireEvent.pointerOver(commentButton("2-old line")!);
     await fireEvent.pointerUp(window);
     await vi.waitFor(() => expect(move).toHaveBeenCalledTimes(1));
     expect(move).toHaveBeenCalledWith(keyFor(number, addedTarget), keyFor(number, contextTarget), 1);
@@ -5530,13 +5661,24 @@ describe("the new review thread composer", () => {
     const block = document.querySelector<HTMLElement>(".composer-block");
     expect(block?.classList.contains("right")).toBe(true);
 
-    // The added line's number sits on the right half side by side; clicking it places the text there.
-    await fireEvent.click(commentButton("2-b2+B", 1)!);
+    // The stranded entry is on the right at line 2, head aside (#1366): neither number of its paired
+    // row is a comment button, so no click there places the text or opens a second composer.
+    expect(commentButton("2-b2+B")).toBeUndefined();
+    expect(rowByText("2-b2+B")?.querySelectorAll("span.number")[0]?.textContent).toBe("2");
+    expect(rowByText("2-b2+B")?.querySelectorAll("span.number")[1]?.textContent).toBe("2");
+    await fireEvent.click(plainNumber("2-b2+B", "2")!);
+    await tick();
+    expect(move).not.toHaveBeenCalled();
+    expect(files.composer).toBeUndefined();
+
+    // Clicking another row's number places the text there, at that side's line and the current head:
+    // the context line below counts as RIGHT on its new line.
+    await fireEvent.click(commentButton("4 d3 d", 1)!);
     const placed = {
       kind: "line",
       path: "a.py",
       side: "RIGHT",
-      line: 2,
+      line: 3,
       start: null,
       head: "abc",
     } as const;
@@ -5582,6 +5724,15 @@ describe("the new review thread composer", () => {
     const block = document.querySelector<HTMLElement>(".composer-block");
     expect(block?.classList.contains("left")).toBe(true);
     expect(block?.classList.contains("right")).toBe(false);
+
+    // The entry is on the left at line 2, head aside (#1366): neither number of its paired row is a
+    // comment button, left or right, so a click on either opens nothing.
+    expect(commentButton("2-b2+B")).toBeUndefined();
+    expect(rowByText("2-b2+B")?.querySelectorAll("span.number")[0]?.textContent).toBe("2");
+    expect(rowByText("2-b2+B")?.querySelectorAll("span.number")[1]?.textContent).toBe("2");
+    await fireEvent.click(rowByText("2-b2+B")!.querySelectorAll<HTMLElement>("span.number")[1]!);
+    await tick();
+    expect(files.composer).toBeUndefined();
   });
 
   it.each([

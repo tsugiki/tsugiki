@@ -10,6 +10,7 @@ import {
   workspaceVersion,
   workspaceVersionLine,
 } from "./release-notes.ts";
+import { previewLine } from "./log-preview.ts";
 import { attempt, ghGraphqlPages, git, messageOf } from "./run.ts";
 
 /** The clone's branch, whether it has changes, and the commits of HEAD and `origin/main`. */
@@ -160,15 +161,18 @@ export function milestoneBase(
 /**
  * Says on stderr that the milestone lookup failed, with its error, so a fallback built on it is never silent:
  * the caller names the base it fell back to, or that a failed `branchDiffBase` leaves it with none. `#1381`.
- * The error is capped to one readable line, since a `gh` failure can carry the whole query and command
- * behind it, and printing never defeats the fallback: a throw here is swallowed so the caller still
- * returns its base.
+ * The error is its first non-empty line, capped by `previewLine` to one readable line, since a `gh` failure
+ * can carry the whole query and command behind it; an empty cause reads as `unknown error` rather than empty
+ * parentheses. Printing never defeats the fallback: a throw here is swallowed so the caller still returns
+ * its base.
  */
 function milestoneFallbackNotice(cause: unknown, fallback: string): void {
   try {
-    const detail = messageOf(cause).split("\n")[0] ?? "";
-    const capped = detail.length > 160 ? `${detail.slice(0, 159)}…` : detail;
-    console.error(`Couldn't decide the milestone base (${capped}), so ${fallback}.`);
+    const lines = messageOf(cause)
+      .split("\n")
+      .map((line) => line.replace(/\r$/, ""));
+    const first = lines.find((line) => line.trim() !== "") ?? "unknown error";
+    console.error(`Couldn't decide the milestone base (${previewLine(first, 160)}), so ${fallback}.`);
   } catch {
     // The notice is best-effort: the fallback it announces matters more than the line itself.
   }

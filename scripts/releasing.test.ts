@@ -33,7 +33,17 @@ import { notices, silenceConsoleError } from "./testing/notices.ts";
 
 vi.mock("./run.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./run.ts")>();
-  return { ...actual, ghGraphqlPages: vi.fn(), attempt: vi.fn(), git: vi.fn() };
+  return {
+    ...actual,
+    gh: vi.fn(),
+    ghGraphqlPages: vi.fn(),
+    attempt: vi.fn(),
+    git: vi.fn(),
+    run: vi.fn(),
+    stop: vi.fn(),
+    tryRun: vi.fn(),
+    untracked: vi.fn(),
+  };
 });
 
 beforeEach(() => {
@@ -240,6 +250,51 @@ describe("milestoneBaseFor", () => {
     ]);
     expect(notices()[0]).not.toContain("\n");
     expect(notices()[0]).not.toContain("second line");
+  });
+
+  it("reads the reason past a leading blank line, and drops a CRLF ending", () => {
+    const blankThen = (): MilestoneSummary[] => {
+      throw new Error("\r\ngh is signed out\r\nsecond line");
+    };
+    expect(milestoneBaseFor(blankThen, exists, "1339-x", false)).toBe("main");
+    expect(notices()).toEqual([
+      "Couldn't decide the milestone base (gh is signed out), so this targets main.",
+    ]);
+    expect(notices()[0]).not.toContain("\r");
+  });
+
+  it("says unknown error for an empty or whitespace-only cause, never empty parentheses", () => {
+    for (const message of ["", "   ", "\n\r\n  \n"]) {
+      vi.mocked(console.error).mockClear();
+      expect(
+        milestoneBaseFor(
+          () => {
+            throw new Error(message);
+          },
+          exists,
+          "1339-x",
+          false,
+        ),
+      ).toBe("main");
+      expect(notices()).toEqual([
+        "Couldn't decide the milestone base (unknown error), so this targets main.",
+      ]);
+    }
+  });
+
+  it("caps by code points, so a character straddling the cap is never split", () => {
+    const emoji = "😀";
+    const straddling = (): MilestoneSummary[] => {
+      throw new Error(`${"x".repeat(158)}${emoji}${"y".repeat(10)}`);
+    };
+    expect(milestoneBaseFor(straddling, exists, "1339-x", false)).toBe("main");
+    expect(notices()).toEqual([
+      `Couldn't decide the milestone base (${"x".repeat(158)}${emoji}…), so this targets main.`,
+    ]);
+    expect(notices()[0]).not.toMatch(
+      /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/,
+    );
+    expect(notices()[0]).not.toContain("\uFFFD");
   });
 
   it("still targets main when printing the notice throws", () => {

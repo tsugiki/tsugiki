@@ -14,7 +14,17 @@ import { notices, silenceConsoleError } from "./testing/notices.ts";
 
 vi.mock("./run.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./run.ts")>();
-  return { ...actual, attempt: vi.fn() };
+  return {
+    ...actual,
+    attempt: vi.fn(),
+    gh: vi.fn(),
+    ghGraphqlPages: vi.fn(),
+    git: vi.fn(),
+    run: vi.fn(),
+    stop: vi.fn(),
+    tryRun: vi.fn(),
+    untracked: vi.fn(),
+  };
 });
 
 beforeEach(() => {
@@ -335,14 +345,17 @@ describe("gateFailureExcerpt", () => {
   );
 
   it("falls back to a bounded tail with line-length truncation when no diagnostic matches", async () => {
-    const long = "x".repeat(240);
+    const long = "x".repeat(300);
     const lines = [
       "old line",
       ...Array<string>(11).fill("plain output"),
       `${long}extra`,
       "error: Recipe `lint` failed on line 116 with exit code 1",
     ];
-    expect(await gateFailureExcerpt(lines)).toEqual([...Array<string>(11).fill("plain output"), `${long}…`]);
+    expect(await gateFailureExcerpt(lines)).toEqual([
+      ...Array<string>(11).fill("plain output"),
+      `${long.slice(0, 239)}…`,
+    ]);
   });
 });
 

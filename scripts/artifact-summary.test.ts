@@ -62,8 +62,8 @@ test.each([
 });
 
 test("bounds the fallback for an unfamiliar failure", async () => {
-  const long = "x".repeat(240);
+  const long = "x".repeat(300);
   const lines = ["old", ...Array<string>(11).fill("noise"), long + "more"];
   const { excerpt } = await artifactSummary(lines, "build", true);
-  expect(excerpt).toEqual([...Array<string>(11).fill("noise"), long + "…"]);
+  expect(excerpt).toEqual([...Array<string>(11).fill("noise"), `${long.slice(0, 239)}…`]);
 });

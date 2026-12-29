@@ -234,6 +234,16 @@ export const ALLOWED: readonly Allowed[] = [
     tokens: [74],
     why: "Each entry-script test resets its modules and silences the console the same way in its own file; each then drives its own script.",
   },
+  {
+    files: ["scripts/gate-summary.test.ts", "scripts/next.test.ts"],
+    tokens: [75],
+    why: "Each test doubles every side-effecting run.ts export the same way in its own file, which #831 keeps in the file; gate-summary then drives its scope logic and next drives its entry script.",
+  },
+  {
+    files: ["scripts/gate-summary.test.ts", "scripts/releasing.test.ts"],
+    tokens: [62],
+    why: "Each test doubles every side-effecting run.ts export the same way in its own file, which #831 keeps in the file; gate-summary then drives its scope logic and releasing drives its base decisions.",
+  },
 ];
 
 const jscpd = createRequire(import.meta.url).resolve("jscpd/run-jscpd.js");

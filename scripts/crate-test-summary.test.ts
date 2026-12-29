@@ -22,10 +22,10 @@ test("reports a failing test and its summary", async () => {
 });
 
 test("bounds the fallback tail by line count and length", async () => {
-  const long = "x".repeat(240);
+  const long = "x".repeat(300);
   const lines = ["old", ...Array<string>(11).fill("noise"), long + "more"];
   expect(await crateTestSummary(lines, true)).toEqual({
     summary: "",
-    excerpt: [...Array<string>(11).fill("noise"), long + "…"],
+    excerpt: [...Array<string>(11).fill("noise"), `${long.slice(0, 239)}…`],
   });
 });

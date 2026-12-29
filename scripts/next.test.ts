@@ -14,6 +14,8 @@ vi.mock("./run.ts", async (importOriginal) => {
     stop: (message: string): never => {
       throw new Error(message);
     },
+    tryRun: vi.fn(),
+    untracked: vi.fn(),
   };
 });
 

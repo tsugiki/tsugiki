@@ -200,9 +200,7 @@ export class DetailState<
   /** The comments whose submitted edits this view holds a saved state for, from its reads and its
    * notes alike (#1347). One enumeration for this view's count and the Files tab's alike. */
   submittedEditComments(): string[] {
-    const view = this.view;
-    const remote =
-      view != null && "unsent_submitted_edits" in view ? (view.unsent_submitted_edits ?? []) : [];
+    const remote = this.view?.unsent_submitted_edits ?? [];
     const comments = new SvelteSet<string>();
     for (const entry of remote) comments.add(entry.comment);
     for (const entry of this.#submittedEdits.values()) comments.add(entry.comment);

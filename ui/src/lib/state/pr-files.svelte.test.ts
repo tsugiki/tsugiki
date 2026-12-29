@@ -2528,6 +2528,32 @@ it("reports a submitted comment gone or changed elsewhere before its edit saves"
   expect(held.submittedEditProblem("PRRC_9", "Line\nNext")).toBeUndefined();
 });
 
+it("refuses a submitted edit from the bare owner view before the Files diff answers", async () => {
+  const own = reviewComment({ author: "octocat", posted: "PRRC_9", body: "Line\nNext" });
+  const owner = bareDetail("python/cpython", 11);
+  // Loading the bare owner runs its open and read, as a shown PR's view would.
+  await owner.load();
+  // The owner's Conversation holds another body for the comment than the Files diff holds the
+  // captured text, so the owner refuses first and the Files side is never asked (#1347).
+  owner.view = {
+    content: {
+      reviews: [
+        {
+          threads: [{ opening_comment: { posted: "PRRC_9", body: "Other", submission: "submitted" } }],
+        },
+      ],
+    },
+  } as never;
+  const files = new PrFilesState("python/cpython", 11, new PanesState(), owner, timer());
+  files.view = {
+    ...readyFiles(0),
+    threads: { kind: "shown", threads: [{ ...diffThread("T1", 4), comments: [own] }] },
+  };
+  expect(files.submittedEditProblem("PRRC_9", "Line\nNext")).toBe(
+    "This comment has changed on GitHub since you opened it. Your edit is kept; reopen the PR to see the change.",
+  );
+});
+
 it("keeps one composer open at a time between a reply and a draft edit", async () => {
   const files = await loaded({
     ...readyFiles(0),

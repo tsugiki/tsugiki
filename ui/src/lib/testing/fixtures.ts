@@ -269,10 +269,6 @@ export const readyFiles = (rows: number, more: Partial<Omit<ReadyFiles, "state">
   ...more,
 });
 
-/** The submitted-edit owner a bare Files tab is built with: a real DetailState, not a copy of its
- * guard (#1347). It lives here beside the fixtures it reads beside, and each test file that builds
- * bare tabs constructs its own, since this module must stay free of app imports for the mocks. */
-
 /** A stranded new-thread draft on a file no longer in the diff, as a read still carries it (#420, #1336):
  * its target at the former head, and its text waiting for placement. */
 export const strandedGone = {

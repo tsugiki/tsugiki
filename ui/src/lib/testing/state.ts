@@ -9,8 +9,9 @@ import type { Peek } from "../state/peek";
 import type { DarkQuery } from "../state/theme.svelte";
 
 /** A real DetailState owning a bare Files tab's submitted-edit text (#1347): the production owner
- * class itself, not a copy of its guard, so a guard change fails the tests that use it too. It
- * reads nothing until a test sets its view. */
+ * class itself, not a copy of its guard, so a guard change fails the tests that use it too. Most
+ * bare tests never load it, so its view stays unset and only the note guard runs; a test that
+ * loads it sets its view and exercises the owner's problem check too. */
 export const bareDetail = (repository: string, number: number) =>
   new DetailState(repository, number, "pull_request", {
     open: async () => ({ status: "ok" as const, data: null }),

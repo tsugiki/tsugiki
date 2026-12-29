@@ -82,12 +82,7 @@ export class PrViewState extends DetailState<PrView> {
       repository,
       number,
       panes,
-      {
-        noteSubmittedEditUnsent: (comment, saved) => this.noteSubmittedEditUnsent(comment, saved),
-        submittedEditUnsent: (comment) => this.submittedEditUnsent(comment),
-        submittedEditComments: () => this.submittedEditComments(),
-        submittedEditProblem: (comment, original) => this.submittedEditProblem(comment, original),
-      },
+      this,
       hud,
       choice,
       mode,

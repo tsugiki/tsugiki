@@ -1008,20 +1008,13 @@ export class PrFilesState {
       ...this.#replySaved.keys(),
     ];
     const edits = [...(ready?.unsent_edits.map((entry) => entry.draft) ?? []), ...this.#editSaved.keys()];
-    const submitted = [
-      ...(ready?.unsent_submitted_edits.map((entry) => entry.comment) ?? []),
-      ...this.onPrView.submittedEditComments(),
-    ];
     return (
       keys.some((key) => hasText(this.#savedAt(key))) ||
       replies.some((thread) => hasText(this.#replySavedAt(thread))) ||
       edits.some((draft) => hasText(this.#editSavedAt(draft))) ||
-      // One entry per edited comment, as on the PR view: a comment the read and a note both name
-      // is tested once, against the newer of the two (#1347).
-      submitted.some(
-        (comment, at) =>
-          submitted.findIndex((one) => one === comment) === at && hasText(this.unsentSubmitted(comment)),
-      )
+      // The owner's enumeration alone: each ready read feeds its submitted edits to the owner
+      // as it lands, so the owner already names every comment this tab's read named (#1347).
+      this.onPrView.submittedEditComments().some((comment) => hasText(this.unsentSubmitted(comment)))
     );
   }
 

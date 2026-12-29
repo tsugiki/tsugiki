@@ -17,11 +17,12 @@ const BAND = 500;
  * The source folders and extensions the gate reads, plus the config files at the repo root and the `ui/`
  * root (`eslint.config.ts`, `ui/vite.config.ts` and their kin). Everything else is data, a lockfile or
  * prose. A new folder under `ui/` is not source until it is listed here, and `ui/static/` and
- * `ui/.svelte-kit/` stay unmeasured.
+ * `ui/.svelte-kit/` stay unmeasured. Any `<name>.config.*` at either root is measured on purpose: a
+ * scratch `types.ts` there is not.
  */
 const FOLDERS = ["crates/", "ui/src/", "ui/e2e/", "ui/eslint/", "scripts/"];
-const EXTENSIONS = new Set(["rs", "ts", "svelte", "js"]);
-const ROOT_CONFIG = /^(?:ui\/)?[^/]+\.(?:ts|js)$/;
+const EXTENSIONS = new Set(["rs", "ts", "svelte", "js", "mts", "mjs", "cjs"]);
+const ROOT_CONFIG = /^(?:ui\/)?[^/]+\.config\.(?:ts|mts|js|mjs|cjs)$/;
 
 /**
  * Generated from the Rust commands and the core's key table, so their size is nobody's to split. A new
@@ -44,19 +45,26 @@ export function isMeasured(path: string): boolean {
   );
 }
 
-/** Whether `path` holds tests: a test suite, a spec, or a Rust test module and its folder. */
+/** Whether `path` holds tests: a test suite, a spec, a benchmark, or a Rust test module and its folder. */
 export function isTest(path: string): boolean {
   return (
     path.includes(".test.ts") ||
+    path.includes(".test.js") ||
+    path.includes(".test.mts") ||
     path.includes(".test.svelte") ||
     path.includes(".spec.ts") ||
+    path.includes(".spec.js") ||
+    path.includes(".spec.mts") ||
     path.includes(".spec.svelte") ||
     path.startsWith("ui/e2e/") ||
     path.includes("/tests/") ||
     path.endsWith("/tests.rs") ||
     path.includes("/benches/") ||
     path.endsWith(".bench.ts") ||
-    path.includes(".bench.")
+    path.endsWith(".bench.js") ||
+    path.endsWith(".bench.mts") ||
+    path.endsWith(".bench.svelte") ||
+    path.includes(".bench.config.")
   );
 }
 
@@ -84,18 +92,15 @@ export function limitOf(kind: Kind): number {
 }
 
 /**
- * A file allowed past its limit for now: its path, the band it sits in today, why it stays one file, and
- * the ticket that will shrink it where one exists. The band ties an entry to the file it was written for: a
- * shrink below it or a growth past it fails the gate until someone looks again, as `ALLOWED` in copies.ts
- * does for a copy.
+ * A file allowed past its limit for now: its path, the band it sits in today, and why it stays one file.
+ * The band ties an entry to the file it was written for: a shrink below it or a growth past it fails the
+ * gate until someone looks again, as `ALLOWED` in copies.ts does for a copy.
  */
 export interface Exempted {
   file: string;
   /** The `[from, to]` band the file sits in, in lines. */
   band: readonly [number, number];
   why: string;
-  /** The ticket that shrinks the file, where one exists. */
-  ticket?: string;
 }
 
 /** One file the gate measured: where it is, how long it runs, and which limit it answers to. */
@@ -105,17 +110,28 @@ export interface Sized {
   kind: Kind;
 }
 
-/** A file past its limit with no exemption, or an exemption its file no longer matches. */
-export interface Problem {
+/** A file past its limit with no exemption. */
+export interface OverProblem {
   file: string;
   lines: number;
   kind: Kind;
-  problem: "over" | "stale";
-  /** The band the exemption named, for a stale one. */
-  band?: readonly [number, number];
-  /** Whether the gate measured the file at all, for a stale one: an emptied file is measured at 0 lines. */
-  measured?: boolean;
+  problem: "over";
 }
+
+/** An exemption its file no longer matches: gone, emptied, shrunk under its limit, or past its band. */
+export interface StaleProblem {
+  file: string;
+  lines: number;
+  kind: Kind;
+  problem: "stale";
+  /** The band the exemption named. */
+  band: readonly [number, number];
+  /** Whether the gate measured the file at all: an emptied file is measured at 0 lines, a gone one isn't. */
+  measured: boolean;
+}
+
+/** A file past its limit with no exemption, or an exemption its file no longer matches. */
+export type Problem = OverProblem | StaleProblem;
 
 /** Whether an entry for `file` covers a file of `lines` lines: its band holds the count. */
 function covers(entry: Exempted, lines: number): boolean {
@@ -174,9 +190,9 @@ export function describeSized(sized: Sized): string {
 }
 
 /**
- * The giants allowed past their limit, each with why it stays one file and, where one exists, the ticket
- * that shrinks it. #1356 and #1358 already split their files once and left these remainders; #1357 brought
- * `session/write.rs` under its limit, so it needs no entry. The gate fails a band the file has left.
+ * The giants allowed past their limit, each with why it stays one file. #1356 and #1358 already split
+ * their files once and left these remainders; #1357 brought `session/write.rs` under its limit, so it
+ * needs no entry. The gate fails a band the file has left.
  */
 export const EXEMPTED: readonly Exempted[] = [
   {
@@ -322,20 +338,20 @@ export const EXEMPTED: readonly Exempted[] = [
 ];
 
 /** What the gate says about a stale exemption: the band it named, or that its file is gone. */
-export function describeStale(problem: Problem): string {
-  if (problem.measured === false) {
+export function describeStale(problem: StaleProblem): string {
+  if (!problem.measured) {
     return (
       `${problem.file} is exempted in file-size.ts but the gate did not measure it: it is gone, ` +
       "renamed, or no longer a source file. Remove its exemption."
     );
   }
-  if (problem.band !== undefined && problem.lines <= limitOf(problem.kind)) {
+  if (problem.lines <= limitOf(problem.kind)) {
     return (
       `${problem.file} is ${String(problem.lines)} lines, under its ${problem.kind} limit of ` +
       `${String(limitOf(problem.kind))}, so its exemption in file-size.ts is stale. Remove it.`
     );
   }
-  const [from, to] = problem.band ?? bandOf(problem.lines);
+  const [from, to] = problem.band;
   return (
     `${problem.file} is ${String(problem.lines)} lines, outside the ${String(from)}-${String(to)} band ` +
     "its exemption in file-size.ts names. Put it in the band it sits in now, with why it stays one file."

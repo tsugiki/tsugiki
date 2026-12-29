@@ -148,8 +148,8 @@ copy goes stale.
 goes in `ALLOWED` in `scripts/copies.ts`, with why. Repeats inside one file pass.
 
 `just filesize` fails when a production file runs past 2,000 lines or a test file past 3,000, and warns past
-1,000. A giant that stays goes in `EXEMPTED` in `scripts/file-size.ts`, with its band, why it stays one file
-and the ticket that shrinks it; a file that leaves its band fails until someone looks again.
+1,000. A giant that stays goes in `EXEMPTED` in `scripts/file-size.ts`, with its band and why it stays one
+file; a file that leaves its band fails until someone looks again.
 
 ## Rust design rules
 

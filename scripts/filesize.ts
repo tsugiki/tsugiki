@@ -36,11 +36,12 @@ for (const problem of problems) {
 }
 if (problems.length > 0) {
   const files = new Set(problems.map((problem) => problem.file)).size;
+  const count = problems.length;
   console.error(
-    `${String(files)} ${files === 1 ? "file" : "files"} need splitting or an exemption ` +
-      `(${String(problems.length)} problems). Split each past ` +
+    `${String(files)} ${files === 1 ? "file needs" : "files need"} splitting or an exemption ` +
+      `(${String(count)} ${count === 1 ? "problem" : "problems"}). Split each past ` +
       `${String(PRODUCTION_LIMIT)} production lines or ${String(TEST_LIMIT)} test lines, or add it to ` +
-      "EXEMPTED in scripts/file-size.ts with its band, why it stays one file, and the ticket that shrinks it.",
+      "EXEMPTED in scripts/file-size.ts with its band and why it stays one file.",
   );
   process.exit(1);
 }

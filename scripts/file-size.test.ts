@@ -42,6 +42,20 @@ describe("isMeasured", () => {
     expect(paths.filter(isMeasured)).toEqual([]);
   });
 
+  it("measures a root config in every spelling, and no other root file", () => {
+    const configs = [
+      "ui/vite.mts",
+      "ui/playwright.mjs",
+      "ui/eslint.cjs",
+      "ui/vite.config.mts",
+      "ui/playwright.config.mjs",
+      "eslint.config.cjs",
+    ];
+    // Only the *.config.* spellings are configs on purpose; a scratch root file is not source.
+    expect(configs.filter(isMeasured)).toEqual(configs.slice(3));
+    expect(["ui/types.ts", "types.js", "ui/.hidden.ts"].filter(isMeasured)).toEqual([]);
+  });
+
   it("leaves generated code, samples, prose, data and lockfiles alone", () => {
     const paths = [
       "ui/src/lib/data/bindings.ts",
@@ -79,6 +93,19 @@ describe("isTest", () => {
       "ui/eslint/coverage.test.ts",
     ];
     expect(paths.filter(isTest)).toEqual(paths);
+  });
+
+  it("takes JavaScript and mts test spellings, and no production helper named for a benchmark", () => {
+    const tests = [
+      "ui/src/lib/ui/A.test.js",
+      "ui/src/lib/ui/A.spec.js",
+      "ui/src/lib/ui/A.test.mts",
+      "ui/src/lib/ui/A.bench.js",
+      "ui/src/lib/state/a.bench.mts",
+      "ui/src/lib/state/a.bench.svelte",
+    ];
+    expect(tests.filter(isTest)).toEqual(tests);
+    expect(["ui/src/lib/ui/foo.bench.helpers.ts", "ui/src/lib/ui/bench.ts"].filter(isTest)).toEqual([]);
   });
 
   it("treats test helpers in a testing file as production, so they answer to the lower limit", () => {
@@ -322,11 +349,5 @@ describe("EXEMPTED", () => {
     expect(files).toContain("crates/core/src/store/mod.rs");
     // #1357 brought it under 2,000 lines, so an exemption would be stale.
     expect(files).not.toContain("crates/core/src/session/write.rs");
-  });
-
-  it("cites no ticket as the shrinker of a file only a past split left behind", () => {
-    for (const { file, ticket } of EXEMPTED) {
-      expect(ticket, file).toBeUndefined();
-    }
   });
 });

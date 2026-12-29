@@ -373,6 +373,7 @@ export class LineComposer {
     const target = this.lineTarget(row, picked);
     if (target === undefined) return false;
     const stranded = this.stranded;
+    if (stranded.length === 0) return !readOnly || hasText(this.unsentFor(target));
     // A side-by-side pair shares one place, its two halves two rows: a stranded entry on either half's
     // line touches the whole place, so neither number is a button (#1366).
     const place = this.#host.layout.placeOfRow(row);
@@ -525,16 +526,19 @@ export class LineComposer {
       editingKey === undefined
         ? undefined
         : entries.find((entry) => newThreadKey(entry.target) === editingKey);
+    // The own-line exemption is head-aside (#1366): a drag or click can still reach the row through a
+    // range gesture, and the entry keeps its former head while `target` is built at the view's, so
+    // exact-target equality would place the text back onto its own line.
     if (editing !== undefined) {
-      return sameTarget(editing.target, target) ? undefined : editing;
+      return touchesEntry([editing], target) ? undefined : editing;
     }
     if (readOnly) {
-      return entries.find((entry) => !sameTarget(entry.target, target));
+      return entries.find((entry) => !touchesEntry([entry], target));
     }
     if (entries.length !== 1) return undefined;
     // Length one gives the entry; the assertion answers the type checker, which indexes unchecked.
     const only = entries[0]!;
-    return sameTarget(only.target, target) ? undefined : only;
+    return touchesEntry([only], target) ? undefined : only;
   }
 
   /** Opens the composer under row `row`, unless it is already open there. `picked` is the half a

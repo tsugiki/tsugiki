@@ -1388,6 +1388,64 @@ it("opens no inline composer for a stranded draft's own line on a Shift-range or
   expect(files.stranded).toHaveLength(1);
 });
 
+it("refuses a Shift-range and a drag ending on a stranded range's endpoint at an old head (#1366)", async () => {
+  // The stranded range runs from line 10 to line 11 at its former head; the rows below are at the
+  // view's "abc". The endpoint test is head-aside on the refusal side too, not only in the render guard.
+  const rangeTarget = {
+    kind: "line",
+    path: "NEWS",
+    side: "RIGHT",
+    line: 11,
+    start: { side: "RIGHT", line: 10 },
+    head: "def5678",
+  } as const;
+  const files = await loaded(
+    readyFiles(CHUNK, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        {
+          target: rangeTarget,
+          saved: { revision: 1, state: { kind: "stranded", body: "Range", not_sent: false } },
+        },
+      ],
+    }),
+  );
+  core.pullRequestRows.mockResolvedValue(
+    ok([
+      { kind: "file", path: "NEWS", old_path: null, change: { kind: "lines", added: 3, removed: 0 } },
+      { kind: "added", new: 10, text: "row 0" },
+      { kind: "added", new: 11, text: "row 1" },
+      { kind: "added", new: 12, text: "row 2" },
+    ]),
+  );
+  files.need(0, 10);
+  await vi.waitFor(() => expect(files.row(3)).toBeDefined());
+  core.moveUnsentText.mockResolvedValue(ok(2));
+
+  // A Shift-click on line 11, the range's end row, with no anchor yet: it ranges from itself, so it
+  // ends on the stranded endpoint and is refused. The old head plays no part.
+  files.openLine(2, false, undefined, true);
+  await nextTask();
+  expect(files.composer).toBeUndefined();
+  expect(core.moveUnsentText).not.toHaveBeenCalled();
+  expect(files.stranded).toHaveLength(1);
+
+  // The blocked Shift-click above moved the anchor to line 11. A drag from line 11 to line 12 starts
+  // on the endpoint: the dragged range starts there, refused the same way.
+  files.dragLines(2, undefined, 3, undefined);
+  await nextTask();
+  expect(files.composer).toBeUndefined();
+  expect(core.moveUnsentText).not.toHaveBeenCalled();
+  expect(files.stranded).toHaveLength(1);
+
+  // Anchored at 11 by that drag, a Shift-click on line 12 ranges 11–12: its start end is the stranded
+  // endpoint line, so it too is refused.
+  files.openLine(3, false, undefined, true);
+  await nextTask();
+  expect(files.composer).toBeUndefined();
+  expect(core.moveUnsentText).not.toHaveBeenCalled();
+});
+
 it("moves the range anchor to a blocked stranded line, and refuses a range touching it (#1333)", async () => {
   const strandedHere = {
     kind: "line",

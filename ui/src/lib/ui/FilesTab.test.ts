@@ -5664,7 +5664,8 @@ describe("the new review thread composer", () => {
     // The stranded entry is on the right at line 2, head aside (#1366): neither number of its paired
     // row is a comment button, so no click there places the text or opens a second composer.
     expect(commentButton("2-b2+B")).toBeUndefined();
-    expect(plainNumber("2-b2+B", "2")?.textContent).toBe("2");
+    expect(rowByText("2-b2+B")?.querySelectorAll("span.number")[0]?.textContent).toBe("2");
+    expect(rowByText("2-b2+B")?.querySelectorAll("span.number")[1]?.textContent).toBe("2");
     await fireEvent.click(plainNumber("2-b2+B", "2")!);
     await tick();
     expect(move).not.toHaveBeenCalled();
@@ -5723,6 +5724,15 @@ describe("the new review thread composer", () => {
     const block = document.querySelector<HTMLElement>(".composer-block");
     expect(block?.classList.contains("left")).toBe(true);
     expect(block?.classList.contains("right")).toBe(false);
+
+    // The entry is on the left at line 2, head aside (#1366): neither number of its paired row is a
+    // comment button, left or right, so a click on either opens nothing.
+    expect(commentButton("2-b2+B")).toBeUndefined();
+    expect(rowByText("2-b2+B")?.querySelectorAll("span.number")[0]?.textContent).toBe("2");
+    expect(rowByText("2-b2+B")?.querySelectorAll("span.number")[1]?.textContent).toBe("2");
+    await fireEvent.click(rowByText("2-b2+B")!.querySelectorAll<HTMLElement>("span.number")[1]!);
+    await tick();
+    expect(files.composer).toBeUndefined();
   });
 
   it.each([

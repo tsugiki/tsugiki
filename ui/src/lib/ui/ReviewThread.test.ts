@@ -9,12 +9,16 @@ import {
 } from "$lib/state/pr-files.svelte";
 import { ActionNotice } from "$lib/state/action-notice.svelte";
 import { restoreDraft } from "$lib/state/draft-deletion";
-import { deleteReviewComment, setThreadResolution } from "$lib/state/item-write";
+import { deleteReviewComment, setThreadResolution, updateReviewComment } from "$lib/state/item-write";
 import { diffThread, done, reviewComment } from "$lib/testing/fixtures";
 import { stampOf } from "./time";
 import ReviewThread from "./ReviewThread.svelte";
 
-vi.mock("$lib/state/item-write", () => ({ deleteReviewComment: vi.fn(), setThreadResolution: vi.fn() }));
+vi.mock("$lib/state/item-write", () => ({
+  deleteReviewComment: vi.fn(),
+  setThreadResolution: vi.fn(),
+  updateReviewComment: vi.fn(),
+}));
 
 vi.mock("$lib/state/draft-deletion", async (original) => ({
   ...(await original<typeof import("$lib/state/draft-deletion")>()),
@@ -22,6 +26,7 @@ vi.mock("$lib/state/draft-deletion", async (original) => ({
 }));
 
 const resolve = vi.mocked(setThreadResolution);
+const updateDraft = vi.mocked(updateReviewComment);
 
 const NOW = new Date("2026-11-04T12:00:00Z");
 
@@ -517,6 +522,108 @@ it("keeps a shifted-in submitted comment visible when the edited draft is gone",
   });
   expect(screen.getByText("Submitted reply")).toBeTruthy();
   expect(screen.getAllByRole("form", { name: "Edit draft comment" })).toHaveLength(1);
+});
+
+it("keeps the edited draft's own submitted comment visible and refuses its draft edit on Save", async () => {
+  updateDraft.mockClear();
+  const gone =
+    "This draft is no longer in your Pending review. Your edit is kept; reopen the PR to see your drafts.";
+  const diff = {
+    editDraft: { draft: "PRRC_1", original: "Old draft", where: { thread: "T1", at: 0 } },
+    editSubmitted: undefined,
+    ...submittedPredicates(undefined),
+    canOpenEdit: () => false,
+    canOpenReply: () => false,
+    isOwnSubmitted: (one: DiffThread["comments"][number]) => one.posted === "PRRC_1",
+    submittedEditProblem: () => undefined,
+    editProblem: () => gone,
+    unsentEdit: () => undefined,
+    noteEditUnsent: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+  } as unknown as PrFilesState;
+  render(ReviewThread, {
+    thread: thread({
+      comments: [
+        comment({
+          submission: "submitted",
+          posted: "PRRC_1",
+          draft: null,
+          author: "octocat",
+          body: "Old draft",
+          body_html: "<p>Old draft</p>",
+        }),
+      ],
+    }),
+    folded: false,
+    now: NOW,
+    ontoggle: vi.fn(),
+    onlink: vi.fn(),
+    onperson: vi.fn(),
+    diff,
+  });
+  expect(screen.getByText("Old draft")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();
+  expect(screen.getAllByRole("form", { name: "Edit draft comment" })).toHaveLength(1);
+  expect(screen.getByText(gone)).toBeTruthy();
+  const save = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
+  expect(save.disabled).toBe(true);
+  await fireEvent.click(save);
+  await fireEvent.keyDown(screen.getByRole("textbox", { name: "Comment" }), {
+    key: "Enter",
+    ctrlKey: true,
+  });
+  expect(updateDraft).not.toHaveBeenCalled();
+});
+
+it("hosts the draft edit on a pending comment with no draft ID that shifted into its place", async () => {
+  updateDraft.mockClear();
+  const gone =
+    "This draft is no longer in your Pending review. Your edit is kept; reopen the PR to see your drafts.";
+  const diff = {
+    editDraft: { draft: "PRRC_1", original: "Old draft", where: { thread: "T1", at: 0 } },
+    editSubmitted: undefined,
+    ...submittedPredicates(undefined),
+    canOpenEdit: () => false,
+    canOpenReply: () => false,
+    editProblem: () => gone,
+    unsentEdit: () => undefined,
+    noteEditUnsent: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+  } as unknown as PrFilesState;
+  render(ReviewThread, {
+    thread: thread({
+      comments: [
+        comment({
+          submission: "pending",
+          draft: null,
+          author: "octocat",
+          body: "Other pending",
+          body_html: "<p>Other pending</p>",
+        }),
+      ],
+    }),
+    folded: false,
+    now: NOW,
+    ontoggle: vi.fn(),
+    onlink: vi.fn(),
+    onperson: vi.fn(),
+    diff,
+  });
+  // The where fallback hosts this comment by design: it has an explicit null draft, so the guard
+  // cannot tell it from the draft the edit opened on. Save stays safe through editProblem's refusal.
+  expect(screen.queryByText("Other pending")).toBeNull();
+  expect(screen.getAllByRole("form", { name: "Edit draft comment" })).toHaveLength(1);
+  expect(screen.getByText(gone)).toBeTruthy();
+  const save = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
+  expect(save.disabled).toBe(true);
+  await fireEvent.click(save);
+  await fireEvent.keyDown(screen.getByRole("textbox", { name: "Comment" }), {
+    key: "Enter",
+    ctrlKey: true,
+  });
+  expect(updateDraft).not.toHaveBeenCalled();
 });
 
 it("keeps a shifted-in draft visible when its place names the submitted edit's comment", () => {

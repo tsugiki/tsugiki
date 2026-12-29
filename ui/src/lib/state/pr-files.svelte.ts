@@ -902,10 +902,14 @@ export class PrFilesState {
     // The threads the tab showed with the same diff, whose lines it has opened.
     const before = anew ? [] : this.threads;
     this.view = answer;
-    // A read that no longer strands a place ends its wait (#1334): drop its stored placement refusal,
-    // so a later stranding under the same key inherits none.
-    for (const key of [...this.#placementProblem.keys()]) {
-      if (!needsPlacement(this.#savedAt(key))) this.#placementProblem.delete(key);
+    // Judge the landed answer itself, not the merged local-plus-view state (#1334): on a ready answer,
+    // a place the answer holds absent, as a draft or empty is no longer waiting, so its stored refusal
+    // goes. A non-ready answer says nothing about any place and deletes none.
+    if (answer?.state === "ready") {
+      for (const key of [...this.#placementProblem.keys()]) {
+        const saved = answer.unsent.find((one) => newThreadKey(one.target) === key)?.saved;
+        if (!needsPlacement(saved)) this.#placementProblem.delete(key);
+      }
     }
     // A read can strand the open composer's target (#1333): settle it as the read lands.
     this.#settleComposer();
@@ -1190,9 +1194,9 @@ export class PrFilesState {
   /** Places the stranded Unsent text of `entry` on `destination` at row `row` (#420): flushes the active
    * edit first, then asks the Store to move the text in one transaction, and opens the composer at the
    * new place only once the Store confirms. A refusal keeps both places and says why at the stranded
-   * composer. The flush and the move both wait, so the answer lands only while `entry`'s saved state
-   * still stands and its composer is still on show: a dismissal or a newer saved state during the wait
-   * drops the answer, refusal and all (#1334). */
+   * composer. Both waits can be overtaken, so the place is re-checked after the flush and judged again
+   * when the answer lands. An ok answer has moved the text in the Store, so the tab takes its notes;
+   * a refusal shows while the place waits for placement (#1334). */
   async placeStranded(
     entry: { target: NewThreadTarget; saved: SavedUnsent },
     destination: NewThreadTarget,
@@ -1202,10 +1206,15 @@ export class PrFilesState {
     this.#placing = true;
     try {
       const key = newThreadKey(entry.target);
+      const before = this.unsentFor(entry.target)?.revision;
       await this.#flushStranded.get(key)?.();
       const current = this.unsentFor(entry.target) as SavedUnsent;
       // Cleared (or started checking) text has nothing to place: the stranded composer gives way.
       if (current.state.kind !== "draft" && current.state.kind !== "stranded") return;
+      // The flush was overtaken: dismissed, or edited past the saved state the flush started from.
+      // Send no move then; the next click places the text as it now stands. A flush that saved an
+      // edit lands at the composer's current revision, the pass case here.
+      if (this.#dismissedStranded.has(key) || current.revision !== before) return;
       const { revision } = current;
       const { body } = current.state;
       const answer = await moveUnsentText(
@@ -1213,21 +1222,23 @@ export class PrFilesState {
         { repository: this.repository, kind: "new_thread", number: this.number, target: destination },
         revision,
       );
-      // Still placing what the tab now shows for that place, with its composer still on show? A
-      // dismissal or a newer saved state in the meantime took the place over, so the answer is stale.
-      const still = this.unsentFor(entry.target);
-      if (
-        this.#dismissedStranded.has(key) ||
-        still?.revision !== revision ||
-        still?.state.kind !== current.state.kind
-      ) {
-        return;
-      }
       if (answer.status === "error") {
-        this.#placementProblem.set(key, answer.error.message);
+        // The move kept both places. Say why only while this place still waits for placement and its
+        // composer is still on show: a read that ended the stranding during the flight leaves no
+        // refusal for a later stranding to inherit, and a dismissed composer shows none either, while
+        // an edit during the move still earns its answer at the stranded composer.
+        if (needsPlacement(this.unsentFor(entry.target)) && !this.#dismissedStranded.has(key)) {
+          this.#placementProblem.set(key, answer.error.message);
+        }
         return;
       }
       const landed = answer.data;
+      // The Store moved the text, whatever happened during the flight: take the notes that say so, or
+      // the tab disagrees with the Store until a later read. The dismissal mark clears with them, and
+      // opening the destination composer is the one part that belongs to the moment: skip it when the
+      // source composer was dismissed during the move, and `#showComposer` itself stays shut for a
+      // stranded destination.
+      const dismissed = this.#dismissedStranded.has(key);
       this.#placementProblem.delete(key);
       this.#dismissedStranded.delete(key);
       this.noteLineUnsent(entry.target, { revision: revision + 1, state: { kind: "empty" } });
@@ -1235,8 +1246,10 @@ export class PrFilesState {
         revision: landed,
         state: { kind: "draft", body, not_sent: false },
       });
-      this.#anchor = undefined;
-      this.#showComposer(row, destination);
+      if (!dismissed) {
+        this.#anchor = undefined;
+        this.#showComposer(row, destination);
+      }
     } finally {
       this.#placing = false;
     }
@@ -1411,12 +1424,13 @@ export class PrFilesState {
   }
 
   /** Keeps the saved state a composer handed over before a read brings it back in the view. A note
-   * that is no longer stranded text ends that place's wait for placement, so its stored refusal goes
-   * with it (#1334). */
+   * that is itself no longer stranded text ends that place's wait, so its stored refusal goes with
+   * it (#1334). No answer reaches this site, so it judges the note it wrote; `ask` judges the landed
+   * answer. */
   noteLineUnsent(target: NewThreadTarget, saved: SavedUnsent) {
     const key = newThreadKey(target);
     this.#lineSaved.set(key, saved);
-    if (!needsPlacement(this.#savedAt(key))) this.#placementProblem.delete(key);
+    if (!needsPlacement(saved)) this.#placementProblem.delete(key);
     // A note can strand the open composer's own target (#1333): settle it here, where the saved
     // state changes, so no hidden composer later resurrects beside the stranded one.
     this.#settleComposer();

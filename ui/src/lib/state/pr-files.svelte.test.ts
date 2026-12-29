@@ -697,6 +697,39 @@ it("drops a placement's answer when its composer is dismissed while the move is 
   expect(files.stranded).toEqual([]);
 });
 
+it("syncs the tab after a dismissal during the move, but opens no destination composer (#1334)", async () => {
+  const target = { kind: "line", path: "NEWS", side: "RIGHT", line: 1, start: null, head: "abc" } as const;
+  const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
+  const files = await loaded(
+    readyFiles(1, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        { target, saved: { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } },
+      ],
+    }),
+  );
+  let release!: (answer: { status: "ok"; data: number }) => void;
+  core.moveUnsentText.mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
+  const placing = files.placeStranded(files.stranded[0]!, elsewhere, 0);
+  await vi.waitFor(() => expect(core.moveUnsentText).toHaveBeenCalledTimes(1));
+
+  // Dismissed while the move is out, but the Store still moves the text and answers ok.
+  files.dismissStranded(target);
+  release(ok(2));
+  await placing;
+
+  // The tab takes the move's notes, so it agrees with the Store, and the dismissal mark is cleared;
+  // only the destination composer stays shut.
+  expect(files.unsentFor(target)).toEqual({ revision: 2, state: { kind: "empty" } });
+  expect(files.unsentFor(elsewhere)).toEqual({
+    revision: 2,
+    state: { kind: "draft", body: "Words", not_sent: false },
+  });
+  expect(files.placementProblem(target)).toBeUndefined();
+  expect(files.composer).toBeUndefined();
+  expect(files.stranded).toEqual([]);
+});
+
 it("inherits no placement refusal once a read or a cleared note ends the stranding (#1334)", async () => {
   const target = { kind: "line", path: "NEWS", side: "RIGHT", line: 1, start: null, head: "abc" } as const;
   const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
@@ -724,12 +757,13 @@ it("inherits no placement refusal once a read or a cleared note ends the strandi
   await files.ask();
   expect(files.placementProblem(target)).toBeUndefined();
 
-  // Refuse again, fresh-strand the target by hand, and clear it with a note: same story.
-  await files.placeStranded(
-    { target, saved: { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } },
-    elsewhere,
-    0,
+  // Refuse again at the stranded entry the read left, fresh-strand it by hand, and clear it with a
+  // note: same story.
+  core.pullRequestFiles.mockResolvedValue(
+    ok(readyFiles(1, { files: [diffFile("NEWS", 0)], unsent: [{ target, saved }] })),
   );
+  await files.ask();
+  await files.placeStranded(files.stranded[0]!, elsewhere, 0);
   expect(files.placementProblem(target)).toBe("That line already holds a draft.");
   files.noteLineUnsent(target, { revision: 3, state: { kind: "empty" } });
   expect(files.placementProblem(target)).toBeUndefined();

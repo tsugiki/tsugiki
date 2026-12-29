@@ -8,6 +8,7 @@ import {
   readyFiles,
   refused,
   reviewComment,
+  strandedGone,
   type ReadyFiles,
 } from "$lib/testing/fixtures";
 import { nextTask } from "$lib/testing/helpers";
@@ -573,6 +574,8 @@ it("skips a stranded draft a later read drops, and shows it again when a read br
   const saved = { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } as const;
   const files = await loaded(readyFiles(1, { files: [diffFile("NEWS", 0)], unsent: [{ target, saved }] }));
   expect(files.stranded).toEqual([{ target, saved, file: 0 }]);
+  expect(files.layout.threadAt(strandedId(newThreadKey(target)))).toBeDefined();
+  expect(files.layout.count).toBeGreaterThan(0);
 
   // The composer edits the text locally, so the tab holds a stranded note of its own.
   files.noteLineUnsent(target, {
@@ -582,39 +585,61 @@ it("skips a stranded draft a later read drops, and shows it again when a read br
   const edited = { revision: 2, state: { kind: "stranded", body: "Edited words", not_sent: false } } as const;
   expect(files.stranded).toEqual([{ target, saved: edited, file: 0 }]);
 
-  // A later read drops the entry: nothing names the target any more, so the getter skips the
-  // place instead of throwing on its missing target, and the layout still derives.
-  core.pullRequestFiles.mockResolvedValue(ok(readyFiles(1, { files: [diffFile("NEWS", 0)] })));
+  // A push moves the head and a later read drops the entry: nothing names the target any more,
+  // so the getter skips the place instead of throwing on its missing target. The layout keeps
+  // the diff's rows and drops the stranded block that anchored to the dropped entry.
+  core.pullRequestFiles.mockResolvedValue(ok(readyFiles(1, { head: "def", files: [diffFile("NEWS", 0)] })));
   await files.ask();
   expect(files.stranded).toEqual([]);
-  expect(files.layout).toBeDefined();
+  expect(files.layout.threadAt(strandedId(newThreadKey(target)))).toBeUndefined();
+  expect(files.layout.count).toBeGreaterThan(0);
 
   // The text stays saved here and reappears if a later read brings the target back.
   core.pullRequestFiles.mockResolvedValue(
-    ok(readyFiles(1, { files: [diffFile("NEWS", 0)], unsent: [{ target, saved }] })),
+    ok(readyFiles(1, { head: "def", files: [diffFile("NEWS", 0)], unsent: [{ target, saved }] })),
   );
   await files.ask();
   expect(files.stranded).toEqual([{ target, saved: edited, file: 0 }]);
+  expect(files.layout.threadAt(strandedId(newThreadKey(target)))).toBeDefined();
 });
 
-it("keeps a stranded draft whose file left the diff above the diff when the read still carries its target (#1336)", async () => {
-  const target = {
-    kind: "line",
-    path: "gone.txt",
-    side: "RIGHT",
-    line: 9,
-    start: null,
-    head: "def5678",
-  } as const;
-  const saved = {
-    revision: 1,
-    state: { kind: "stranded", body: "Recovered words", not_sent: false },
-  } as const;
+it("keeps a locally stranded draft when a later read drops its entry (#1336)", async () => {
+  const target = { kind: "line", path: "NEWS", side: "RIGHT", line: 1, start: null, head: "abc" } as const;
+  const saved = { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } as const;
+  const files = await loaded(readyFiles(1, { files: [diffFile("NEWS", 0)] }));
+
+  // The changed-lines refusal strands the text locally, before any read carries it.
+  files.strandLocally(target, saved);
+  expect(files.stranded).toEqual([{ target, saved, file: 0 }]);
+
+  // A later read without the entry does not skip it: the local stranding still names its target.
+  core.pullRequestFiles.mockResolvedValue(ok(readyFiles(1, { head: "def", files: [diffFile("NEWS", 0)] })));
+  await files.ask();
+  expect(files.stranded).toEqual([{ target, saved, file: 0 }]);
+  expect(files.layout.threadAt(strandedId(newThreadKey(target)))).toBeDefined();
+});
+
+it("names a stranded draft on a file that left the diff as an orphan, with its locally edited text (#1336)", async () => {
+  const { target, saved } = strandedGone;
   const files = await loaded(readyFiles(1, { files: [diffFile("NEWS", 0)], unsent: [{ target, saved }] }));
 
+  // The read still carries the target, so the entry is named; its file is gone from the diff,
+  // so it is an orphan. The layout loop skips file-less entries, so orphanStranded's shape is
+  // what pins it here; FilesTab.test.ts pins that it shows above the diff.
   expect(files.stranded).toEqual([{ target, saved, file: undefined }]);
   expect(files.orphanStranded).toEqual([{ target, saved }]);
-  expect(files.layout).toBeDefined();
+
+  // A local edit wins over the read's revision, in the orphan too.
+  files.noteLineUnsent(target, {
+    revision: 2,
+    state: { kind: "stranded", body: "Recovered, edited", not_sent: false },
+  });
+  const edited = {
+    revision: 2,
+    state: { kind: "stranded", body: "Recovered, edited", not_sent: false },
+  } as const;
+  expect(files.stranded).toEqual([{ target, saved: edited, file: undefined }]);
+  expect(files.orphanStranded).toEqual([{ target, saved: edited }]);
 });
 
 it("places nothing when the flush finds the stranded text cleared, and flushes only its own composer", async () => {

@@ -48,6 +48,7 @@ import {
   readyFiles,
   refused,
   reviewComment,
+  strandedGone,
 } from "$lib/testing/fixtures";
 import { clickAt, nextTask, pickedWords, pressed } from "$lib/testing/helpers";
 import { ChordAction } from "./chord.svelte";
@@ -5220,18 +5221,7 @@ describe("the new review thread composer", () => {
     const move = vi.mocked(moveUnsentText);
     move.mockResolvedValue(ok(2));
     const number = nextNumber();
-    const goneTarget = {
-      kind: "line",
-      path: "gone.txt",
-      side: "RIGHT",
-      line: 9,
-      start: null,
-      head: "def5678",
-    } as const;
-    const saved: SavedUnsent = {
-      revision: 1,
-      state: { kind: "stranded", body: "Recovered words", not_sent: false },
-    };
+    const { target: goneTarget, saved } = strandedGone;
     const files = await tab(number).shown(ready(rows.length, { unsent: [{ target: goneTarget, saved }] }));
     await vi.waitFor(() => {
       expect(lines()[4]).toBe("2+new line");

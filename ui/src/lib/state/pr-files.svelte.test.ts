@@ -978,6 +978,43 @@ it("opens no destination composer when a read strands the destination during the
   expect(files.unsentFor(destination)?.state).toEqual({ kind: "stranded", body: "Words", not_sent: false });
 });
 
+it("takes the move's tombstone over an edit handed over during the flight (#1384)", async () => {
+  const target = newsTarget;
+  const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
+  const files = await loaded(
+    readyFiles(1, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        { target, saved: { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } },
+      ],
+    }),
+  );
+  let release!: (answer: { status: "ok"; data: number }) => void;
+  core.moveUnsentText.mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
+  const placing = files.placeStranded(files.stranded[0]!, elsewhere, 0);
+  await vi.waitFor(() => expect(core.moveUnsentText).toHaveBeenCalledTimes(1));
+
+  // Two edits to the still-mounted stranded composer land while the move is out, at a revision
+  // above the tombstone the move will note: the guard would drop that tombstone and leave the
+  // text showing at the source beside its moved copy (#1384).
+  files.noteLineUnsent(target, {
+    revision: 2,
+    state: { kind: "stranded", body: "Edited once", not_sent: false },
+  });
+  files.noteLineUnsent(target, {
+    revision: 3,
+    state: { kind: "stranded", body: "Edited twice", not_sent: false },
+  });
+  release(ok(2));
+  await placing;
+
+  // The Store's confirmed move wins at the source: empty there, the moved text at the destination,
+  // and no stranded entry left standing beside it.
+  expect(files.unsentFor(target)).toEqual({ revision: 2, state: { kind: "empty" } });
+  expect(files.unsentFor(elsewhere)?.state).toEqual({ kind: "draft", body: "Words", not_sent: false });
+  expect(files.stranded).toEqual([]);
+});
+
 it("keeps a stored placement refusal when a ready read still strands its place (#1334)", async () => {
   const target = newsTarget;
   const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;

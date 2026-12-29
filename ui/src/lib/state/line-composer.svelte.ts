@@ -475,7 +475,16 @@ export class LineComposer {
       const dismissed = this.#dismissedStranded.has(key);
       this.#placementProblem.delete(key);
       this.#dismissedStranded.delete(key);
-      this.noteLineUnsent(entry.target, { revision: revision + 1, state: { kind: "empty" } });
+      const tombstone: SavedUnsent = { revision: revision + 1, state: { kind: "empty" } };
+      if (!this.noteLineUnsent(entry.target, tombstone)) {
+        // An edit handed over during the flight outranked the tombstone, so the source would still
+        // show its text beside the moved copy (#1384). The Store's answer outranks that note: the
+        // move confirmed the source empty, so the tab takes the tombstone explicitly.
+        this.#places.set(key, tombstone);
+        this.settleComposer();
+      }
+      // A dropped destination note needs no forcing: a newer state already stands there — a read
+      // landed during the flight — and `unsentFor` answers with it, which is the Store's truth.
       this.noteLineUnsent(destination, {
         revision: landed,
         state: { kind: "draft", body, not_sent: false },

@@ -102,7 +102,6 @@
     else if (target.kind === "edit") diff.noteEditUnsent(target.draft, state);
     else if (target.kind === "submitted_edit") {
       diff.noteSubmittedUnsent(target.comment, state);
-      diff.noteSubmittedEditUnsent?.(target.comment, state);
     } else {
       diff.noteLineUnsent(target, state);
       // This composer took an edit, so a line click places its stranded text (#1331).

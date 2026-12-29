@@ -2260,6 +2260,72 @@ it("keeps submitted-edit Unsent text keyed by comment and counts it among the ta
   expect(offline.unsentSubmitted("PRRC_9")).toEqual(draft);
 });
 
+it("holds a bare Files tab's submitted-edit notes behind the revision guard and its hasUnsentText", async () => {
+  const draft = {
+    revision: 3,
+    state: { kind: "draft", body: "Local edit", not_sent: false },
+  } as const;
+  const files = await loaded(
+    readyFiles(0, { unsent_submitted_edits: [{ comment: "PRRC_9", saved: draft }] }),
+  );
+
+  // An older note never replaces the newer saved state, through either reader.
+  files.noteSubmittedUnsent("PRRC_9", {
+    revision: 1,
+    state: { kind: "draft", body: "Stale", not_sent: false },
+  });
+  expect(files.unsentSubmitted("PRRC_9")).toEqual(draft);
+  expect(files.hasUnsentText).toBe(true);
+
+  // A newer empty note clears both.
+  files.noteSubmittedUnsent("PRRC_9", { revision: 4, state: { kind: "empty" } });
+  expect(files.unsentSubmitted("PRRC_9")).toEqual({ revision: 4, state: { kind: "empty" } });
+  expect(files.hasUnsentText).toBe(false);
+});
+
+it("lets one owner answer a composed Files tab's submitted-edit reads, newer revision winning", async () => {
+  const empty = { revision: 2, state: { kind: "empty" } } as const;
+  const draft = {
+    revision: 3,
+    state: { kind: "draft", body: "Local edit", not_sent: false },
+  } as const;
+  const files = await loaded(readyFiles(0));
+  // The PR view holds an older empty tombstone; the Files read holds the newer draft. The composed
+  // readers answer from one owner, so the draft wins in both and the tab counts the text.
+  files.onPrView = {
+    submittedEditUnsent: () => empty,
+    noteSubmittedEditUnsent: () => {},
+    submittedEditProblem: () => undefined,
+  };
+  files.view = {
+    ...files.view!,
+    unsent_submitted_edits: [{ comment: "PRRC_9", saved: draft }],
+  } as typeof files.view;
+  expect(files.unsentSubmitted("PRRC_9")).toEqual(draft);
+  expect(files.hasUnsentText).toBe(true);
+});
+
+it("answers a composed Files tab's submitted-edit reads from the PR view alone once the draft is held there", async () => {
+  const draft = {
+    revision: 3,
+    state: { kind: "draft", body: "Local edit", not_sent: false },
+  } as const;
+  const files = await loaded(readyFiles(0));
+  files.onPrView = {
+    submittedEditUnsent: () => draft,
+    noteSubmittedEditUnsent: () => {},
+    submittedEditProblem: () => undefined,
+  };
+  // The Files read holds an older empty tombstone. The PR view is the one owner, so its draft wins
+  // in both composed readers.
+  files.view = {
+    ...files.view!,
+    unsent_submitted_edits: [{ comment: "PRRC_9", saved: { revision: 2, state: { kind: "empty" } } }],
+  } as typeof files.view;
+  expect(files.unsentSubmitted("PRRC_9")).toEqual(draft);
+  expect(files.hasUnsentText).toBe(true);
+});
+
 it("normalizes draft Markdown as the shared cases say", () => {
   for (const [text, expected] of normalizationCases as [string, string][]) {
     expect(normalizedDraft(text)).toBe(expected);

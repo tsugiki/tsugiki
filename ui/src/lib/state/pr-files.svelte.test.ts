@@ -253,6 +253,7 @@ beforeEach(() => {
   core.documentHighlights.mockResolvedValue(ok([]));
   core.cancelHighlights.mockResolvedValue();
   core.setFileViewed.mockResolvedValue(ok(null));
+  core.saveUnsentText.mockResolvedValue(ok(null));
 });
 
 afterEach(() => {
@@ -1044,9 +1045,9 @@ it("settles a stranded draft edited once during the flight, and saves nothing ba
   const placing = files.placeStranded(files.stranded[0]!, elsewhere, 0);
   await vi.waitFor(() => expect(core.moveUnsentText).toHaveBeenCalledTimes(1));
 
-  // One edit during the flight: the draft stands at revision 2 — the tombstone's own revision, so
-  // the tombstone note lands yet the draft never follows it, and its pending save survives to write
-  // its text back over the cleared source unless the tombstone is taken above it (#1384).
+  // One edit during the flight puts the draft at revision 2, the tombstone's own revision. The
+  // tombstone note lands, the draft never follows it, and its pending save survives to write its
+  // text back over the cleared source, unless the tombstone sits above it (#1384).
   draft.edited();
   draft.follow(files.unsentFor(target));
 
@@ -1055,8 +1056,8 @@ it("settles a stranded draft edited once during the flight, and saves nothing ba
   draft.follow(files.unsentFor(target));
   draft.destroy();
 
-  // The draft took the tombstone above its own edit: empty, its pending save dropped, so neither
-  // its flush on destroy nor any later call saves the source's text back.
+  // The draft took the tombstone above its own edit and stands empty, its pending save dropped.
+  // Neither its flush on destroy nor any later call saves the source's text back.
   expect(draft.body).toBe("");
   expect(files.unsentFor(target)?.state).toEqual({ kind: "empty" });
   expect(files.stranded).toEqual([]);
@@ -1073,6 +1074,33 @@ it("settles a stranded draft edited once during the flight, and saves nothing ba
   );
   await files.ask();
   expect(files.unsentFor(target)?.state).toEqual({ kind: "empty" });
+});
+
+it("leaves a checking state held at the source unsuperseded by the move's tombstone (#1384)", async () => {
+  const target = newsTarget;
+  const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
+  const files = await loaded(
+    readyFiles(1, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        { target, saved: { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } },
+      ],
+    }),
+  );
+  let release!: (answer: { status: "ok"; data: number }) => void;
+  core.moveUnsentText.mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
+  const placing = files.placeStranded(files.stranded[0]!, elsewhere, 0);
+  await vi.waitFor(() => expect(core.moveUnsentText).toHaveBeenCalledTimes(1));
+
+  // A read-back lands during the flight over a later revision's uncertain send. It is not an edit
+  // of the stranded composer, and it stands above the tombstone, so the move leaves it held (#1384).
+  files.noteLineUnsent(target, { revision: 3, state: { kind: "checking", body: "Words" } });
+
+  release(ok(2));
+  await placing;
+
+  expect(files.unsentFor(target)).toEqual({ revision: 3, state: { kind: "checking", body: "Words" } });
+  expect(files.unsentFor(elsewhere)?.state).toEqual({ kind: "draft", body: "Words", not_sent: false });
 });
 
 it("keeps a stored placement refusal when a ready read still strands its place (#1334)", async () => {

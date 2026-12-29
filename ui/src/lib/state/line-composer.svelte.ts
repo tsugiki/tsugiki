@@ -476,25 +476,27 @@ export class LineComposer {
       this.#placementProblem.delete(key);
       this.#dismissedStranded.delete(key);
       const tombstone: SavedUnsent = { revision: revision + 1, state: { kind: "empty" } };
-      // An edit handed over during the flight either outranked the tombstone, so the guard drops the
-      // note, or sits at its revision, so the note lands but the draft never follows it and its
-      // pending save writes its text back over the cleared source (#1384). Judge the text held at
-      // the source before noting: any text there is the flight's own edit, and the Store's confirmed
-      // move outranks it. Take the tombstone above that held revision, not at its own, so the
-      // still-mounted composer's draft follows the newer state and drops its pending save.
+      // During the flight an edit can outrank the tombstone, so the guard drops the note. Or it can
+      // sit at the tombstone's revision, so the note lands, the draft never follows it, and its
+      // pending save writes its text back over the cleared source (#1384). Look at the editable
+      // text held at the source before noting. A draft or stranded draft there is an edit from
+      // this flight. The Store's confirmed move outranks it. The edit does not survive the move:
+      // the destination carries the text as it stood when the move was asked, and nothing keeps
+      // the flight's revision of it. A `checking` state is an uncertain send awaiting its
+      // read-back, not an edit, so it stays held. Take the tombstone above the held revision.
+      // The still-mounted composer's draft then follows the newer state and drops its pending save.
       const held = this.unsentFor(entry.target);
-      const heldText = held !== undefined && held.state.kind !== "empty";
-      this.noteLineUnsent(entry.target, tombstone);
-      if (heldText) {
+      if (held !== undefined && (held.state.kind === "draft" || held.state.kind === "stranded")) {
         this.#places.set(key, {
-          revision: Math.max(tombstone.revision, (held?.revision ?? 0) + 1),
+          revision: Math.max(tombstone.revision, held.revision + 1),
           state: { kind: "empty" },
         });
         this.settleComposer();
       }
-      // A dropped destination note needs no forcing: a newer state already stands there — from a
-      // read that landed during the flight, or a local note — and `unsentFor` answers with it,
-      // which is the truth the tab already shows.
+      this.noteLineUnsent(entry.target, tombstone);
+      // A dropped destination note needs no forcing here. A newer state already stands there, from
+      // a read that landed during the flight or a local note, and `unsentFor` answers with it.
+      // #1401 decides whether the tab may show that state over the Store's confirmed landing.
       this.noteLineUnsent(destination, {
         revision: landed,
         state: { kind: "draft", body, not_sent: false },

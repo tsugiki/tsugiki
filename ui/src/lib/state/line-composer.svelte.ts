@@ -476,14 +476,16 @@ export class LineComposer {
       this.#placementProblem.delete(key);
       this.#dismissedStranded.delete(key);
       const tombstone: SavedUnsent = { revision: revision + 1, state: { kind: "empty" } };
-      if (!this.noteLineUnsent(entry.target, tombstone)) {
-        // An edit handed over during the flight outranked the tombstone, so the source would still
-        // show its text beside the moved copy (#1384). The Store's answer outranks that note: the
-        // move confirmed the source empty. Take the tombstone above the held revision, not at its
-        // own: the still-mounted composer's draft follows a newer incoming state and drops its
-        // pending save, while at the tombstone's revision its save would still write its text back
-        // over the cleared source.
-        const held = this.unsentFor(entry.target);
+      // An edit handed over during the flight either outranked the tombstone, so the guard drops the
+      // note, or sits at its revision, so the note lands but the draft never follows it and its
+      // pending save writes its text back over the cleared source (#1384). Judge the text held at
+      // the source before noting: any text there is the flight's own edit, and the Store's confirmed
+      // move outranks it. Take the tombstone above that held revision, not at its own, so the
+      // still-mounted composer's draft follows the newer state and drops its pending save.
+      const held = this.unsentFor(entry.target);
+      const heldText = held !== undefined && held.state.kind !== "empty";
+      this.noteLineUnsent(entry.target, tombstone);
+      if (heldText) {
         this.#places.set(key, {
           revision: Math.max(tombstone.revision, (held?.revision ?? 0) + 1),
           state: { kind: "empty" },

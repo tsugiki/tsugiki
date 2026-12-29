@@ -87,6 +87,8 @@ const core = vi.hoisted(() => {
     cancelHighlights: vi.fn<(ticket: number) => Promise<void>>(),
     pullRequestRow: vi.fn<(line: DiffLine) => Promise<unknown>>(),
     setFileViewed: vi.fn(),
+    // The settled answer a draft's save resolves with; no test drives the Store through it.
+    saveUnsentText: vi.fn(async () => ({ status: "ok", data: null })),
     moveUnsentText: vi.fn(),
     cloning: vi.fn(),
     mirrorStates: vi.fn(),
@@ -119,6 +121,7 @@ vi.mock("$lib/data/bindings", async () => {
       cancelHighlights: core.cancelHighlights,
       pullRequestRow: core.pullRequestRow,
       setFileViewed: core.setFileViewed,
+      saveUnsentText: core.saveUnsentText,
       moveUnsentText: core.moveUnsentText,
       acceptDiff: core.acceptDiff,
       cloning: core.cloning,
@@ -1015,7 +1018,7 @@ it("takes the move's tombstone over an edit handed over during the flight (#1384
   expect(files.stranded).toEqual([]);
 });
 
-it("settles the stranded composer's own draft when its text moves out from under it (#1384)", async () => {
+it("settles a stranded draft edited once during the flight, and saves nothing back (#1384)", async () => {
   const target = newsTarget;
   const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
   const files = await loaded(
@@ -1041,9 +1044,10 @@ it("settles the stranded composer's own draft when its text moves out from under
   const placing = files.placeStranded(files.stranded[0]!, elsewhere, 0);
   await vi.waitFor(() => expect(core.moveUnsentText).toHaveBeenCalledTimes(1));
 
+  // One edit during the flight: the draft stands at revision 2 — the tombstone's own revision, so
+  // the tombstone note lands yet the draft never follows it, and its pending save survives to write
+  // its text back over the cleared source unless the tombstone is taken above it (#1384).
   draft.edited();
-  draft.edited();
-  // The composer's own effect, as useUnsentDraft runs it: follow what the tab now answers.
   draft.follow(files.unsentFor(target));
 
   release(ok(2));
@@ -1051,11 +1055,12 @@ it("settles the stranded composer's own draft when its text moves out from under
   draft.follow(files.unsentFor(target));
   draft.destroy();
 
-  // The draft took the tombstone above its own edits: empty, its pending save dropped, so its
-  // flush on destroy writes nothing back over the cleared source.
+  // The draft took the tombstone above its own edit: empty, its pending save dropped, so neither
+  // its flush on destroy nor any later call saves the source's text back.
   expect(draft.body).toBe("");
   expect(files.unsentFor(target)?.state).toEqual({ kind: "empty" });
   expect(files.stranded).toEqual([]);
+  expect(core.saveUnsentText).not.toHaveBeenCalled();
 
   // And the source stays empty when the next read brings the move's own tombstone back.
   core.pullRequestFiles.mockResolvedValue(

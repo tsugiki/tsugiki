@@ -294,8 +294,9 @@
       <s>{struck}</s>
       <span>{"· " + struckHead}</span>
     </p>
-    {#if diff.placementProblem !== undefined}
-      <p class="why" role="alert">{diff.placementProblem}</p>
+    {@const refused = diff.placementProblem(home)}
+    {#if refused !== undefined}
+      <p class="why" role="alert">{refused}</p>
     {/if}
   {/if}
 </CommentForm>

@@ -4934,6 +4934,75 @@ describe("the new review thread composer", () => {
     expect(files.stranded[0]?.target).not.toEqual(placedTarget);
   });
 
+  it("shows a refused placement's reason only in the stranded composer that was being placed (#1334)", async () => {
+    const move = vi.mocked(moveUnsentText);
+    const number = nextNumber();
+    const first = {
+      kind: "line",
+      path: "news.txt",
+      side: "RIGHT",
+      line: 3,
+      start: null,
+      head: "def5678",
+    } as const;
+    const second = {
+      kind: "line",
+      path: "news.txt",
+      side: "RIGHT",
+      line: 4,
+      start: null,
+      head: "def5678",
+    } as const;
+    const savedFirst: SavedUnsent = {
+      revision: 1,
+      state: { kind: "stranded", body: "First words", not_sent: false },
+    };
+    const savedSecond: SavedUnsent = {
+      revision: 1,
+      state: { kind: "stranded", body: "Second words", not_sent: false },
+    };
+    const files = await tab(number).shown(
+      ready(rows.length, {
+        unsent: [
+          { target: first, saved: savedFirst },
+          { target: second, saved: savedSecond },
+        ],
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(files.stranded).toHaveLength(2);
+      expect(lines()[4]).toBe("2+new line");
+      expect(
+        screen.getAllByRole<HTMLTextAreaElement>("textbox", { name: "Comment" }).map((one) => one.value),
+      ).toContain("First words");
+      expect(
+        screen.getAllByRole<HTMLTextAreaElement>("textbox", { name: "Comment" }).map((one) => one.value),
+      ).toContain("Second words");
+    });
+    // The user edits the first stranded composer, then clicks a line: placing it is refused, so its
+    // reason shows at its composer alone, and the other stranded composer shows none (#1334).
+    move.mockResolvedValueOnce(refused("That line already holds a draft."));
+    const firstBox = screen
+      .getAllByRole<HTMLTextAreaElement>("textbox", { name: "Comment" })
+      .find((one) => one.value === "First words")!;
+    await fireEvent.input(firstBox, { target: { value: "First, edited" } });
+    await tick();
+
+    await fireEvent.click(commentButton("2+new line")!);
+    await vi.waitFor(() => expect(move).toHaveBeenCalledTimes(1));
+    expect(move).toHaveBeenCalledWith(keyFor(number, first), keyFor(number, addedTarget), 2);
+
+    const alerts = await vi.waitFor(() => screen.getAllByRole("alert"));
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]!.textContent).toBe("That line already holds a draft.");
+    const alertBox = alerts[0]!.closest("form");
+    expect((within(alertBox as HTMLElement).getByRole("textbox") as HTMLTextAreaElement).value).toBe(
+      "First, edited",
+    );
+    expect(files.placementProblem(first)).toBe("That line already holds a draft.");
+    expect(files.placementProblem(second)).toBeUndefined();
+  });
+
   it("places the stranded composer the user focused last, not the last mounted, on a line click", async () => {
     const move = vi.mocked(moveUnsentText);
     const number = nextNumber();

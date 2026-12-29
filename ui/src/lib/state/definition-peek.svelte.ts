@@ -39,6 +39,7 @@ import type { Column, Pick, PickedLine } from "./pick";
 import { pathOf } from "./diff-pick.svelte";
 import type { DiffFile_Serialize as DiffFile } from "$lib/data/bindings";
 import { fileOf } from "./line-composer.svelte";
+import type { JumpDestination } from "./file-pages";
 
 /** A diff the tab shows, from its merge base to its head. */
 type Ready = import("$lib/data/bindings").PrFiles_Serialize extends infer P
@@ -133,14 +134,7 @@ export interface DefinitionPeekHost {
   /** The diff's key, which names the diff a landing was on. */
   diffKeyOf(view: import("$lib/data/bindings").PrFiles_Serialize | null | undefined): string | undefined;
   /** Where the tab scrolls next. */
-  jump:
-    | { id: string }
-    | { row: number }
-    | { file: number; line: number }
-    | { page: { kind: string; file?: number } }
-    | { scrollTop: number }
-    | { reveal: number }
-    | undefined;
+  jump: JumpDestination | undefined;
   /** Whether the file view's code hands the diff its focus back. */
   diffWantsFocus: boolean;
   /** Whether the file view's code should take the focus. */
@@ -214,7 +208,8 @@ export class DefinitionPeek {
     return this.#restoring;
   }
 
-  /** Drops a new diff's peek, file view and marked line. */
+  /** Drops a new diff's peek and marked line. The file view survives a new diff, as it did before
+   * this extraction, showing its lines over the new rows. */
   resetOnNewDiff(): void {
     this.#diffScrollTop = 0;
     this.#dropPeek();
@@ -418,7 +413,7 @@ export class DefinitionPeek {
       this.#setFileView(goal.view);
       to = { kind: "file", view: goal.view, spot: this.#fileSpot(goal.view, goal.line, goal.column) };
     } else if (goal.kind === "line") {
-      this.#host.diffPick.clearPending();
+      this.#host.diffPick.clearPendingPick();
       goal.view.land(goal.line, goal.column);
       this.#host.viewWantsFocus = true;
       to = { kind: "file", view: goal.view, spot: this.#fileSpot(goal.view, goal.line, goal.column) };
@@ -525,7 +520,7 @@ export class DefinitionPeek {
   closeFileView() {
     this.#dropPeek();
     this.#host.historyMoved({ kind: "file", view: undefined });
-    this.#host.diffPick.clearPending();
+    this.#host.diffPick.clearPendingPick();
     this.#setFileView(undefined);
     this.#host.diffWantsFocus = this.#host.view?.state === "ready";
   }
@@ -537,7 +532,7 @@ export class DefinitionPeek {
   showFileView(view: FileView | undefined, spot?: FileSpot) {
     this.#restoring = undefined;
     this.#restoreSeq += 1;
-    this.#host.diffPick.clearPending();
+    this.#host.diffPick.clearPendingPick();
     view?.code.retry();
     if (view !== this.#fileView || spot !== undefined) this.#dropPeek();
     this.#setFileView(view);
@@ -552,7 +547,7 @@ export class DefinitionPeek {
   restoreDiff(spot: DiffSpot) {
     this.#dropPeek();
     this.#setFileView(undefined);
-    this.#host.diffPick.clearPending();
+    this.#host.diffPick.clearPendingPick();
     const seq = ++this.#restoreSeq;
     const view = this.#host.view;
     if (view?.state !== "ready") {
@@ -927,7 +922,7 @@ export class DefinitionPeek {
       this.#fileView?.code.clearHighlights();
       this.#fileView?.code.cancelPendingPick();
     }
-    if (next !== undefined) this.#host.diffPick.clearPending();
+    if (next !== undefined) this.#host.diffPick.clearPendingPick();
     this.#fileView = next;
   }
 

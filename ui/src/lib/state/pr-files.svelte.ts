@@ -62,7 +62,7 @@ import {
   withUnder,
 } from "./diff-layout";
 import { type DiffEnds, diffKey } from "./diff-ends";
-import { FilePages, samePage, type FilesMode, type Page } from "./file-pages";
+import { FilePages, pageOf, samePage, type FilesMode, type JumpDestination, type Page } from "./file-pages";
 import {
   FileView,
   type DiffSpot,
@@ -95,7 +95,7 @@ import {
   type SubmittedEditOwner,
 } from "./submitted-edit-composer.svelte";
 import { newThreadKey } from "./new-thread-key";
-import { DiffPick, rowMatchesSide, type DiffPickHost } from "./diff-pick.svelte";
+import { CHUNK, DiffPick, rowMatchesSide, type DiffPickHost } from "./diff-pick.svelte";
 import { DefinitionPeek, NOTICE_MS, type DefinitionPeekHost, type Landing } from "./definition-peek.svelte";
 import type { RepositoryState } from "./repository-state.svelte";
 
@@ -137,7 +137,7 @@ export type {
 };
 
 /** Rows asked for at a time: about 25 screens, as the diff prototype found best. */
-export const CHUNK = 512;
+export { CHUNK } from "./diff-pick.svelte";
 
 /** Lines a click shows above or below a gap, as on GitHub. */
 export const EXPAND = 20;
@@ -286,14 +286,7 @@ export class PrFilesState {
   /** The thread, the diff's row, a line at the head of a file that a gap or the file's end left out, the
    * top of the page, an exact scroll position, or a layout place to bring into view (#1240), until the diff
    * has scrolled there. Each move is a new one, so a move back to the same place scrolls again. */
-  jump = $state<
-    | { id: string }
-    | { row: number }
-    | { file: number; line: number }
-    | { page: Page }
-    | { scrollTop: number }
-    | { reveal: number }
-  >();
+  jump = $state<JumpDestination>();
   /** Whether a peek opened that the diff hasn't yet scrolled into view, until the diff takes it (#458). */
   get peekOpened(): boolean {
     return this.definitionPeek.peekOpened;
@@ -1667,7 +1660,7 @@ export class PrFilesState {
     if (this.#holdsEditFile(file)) return;
     const header = this.layout.headerOf({ kind: "file", file });
     const top = this.#top;
-    this.diffPick.clearPending();
+    this.diffPick.clearPendingMove();
     this.diffPick.clearPendingPickInFile(file, view.files);
     if (header !== undefined && top !== undefined && header < top) {
       this.jump = { page: { kind: "file", file } };
@@ -1715,7 +1708,7 @@ export class PrFilesState {
     if (view?.state !== "ready" || view.files[file] === undefined) return;
     if (this.#holdsEditFile(file)) return;
     const opening = this.collapsed(file);
-    this.diffPick.clearPending();
+    this.diffPick.clearPendingMove();
     this.#chosen.set(file, !opening);
     if (opening) this.#opened(view, [file]);
     else this.diffPick.clearPendingPickInFile(file, view.files);
@@ -2234,13 +2227,6 @@ function cycle(items: readonly number[], from: number, step: 1 | -1): number | u
 export { submittedEditAt, submittedEditHolds, type EditSubmitted } from "./submitted-edit-composer.svelte";
 export { newThreadKey } from "./new-thread-key";
 export type { SubmittedEditOwner } from "./submitted-edit-composer.svelte";
-
-/** The page `thread` shows on one file at a time: its file's, or the last for one on no file in the diff. */
-function pageOf(thread: DiffThread, files: readonly DiffFile[]): Page {
-  const at = thread.at;
-  if (at.kind === "gone") return { kind: "gone" };
-  return { kind: "file", file: at.kind === "row" ? fileOf(files, at.row) : at.file };
-}
 
 /** The place `page` takes among the pages, for a comparison: the NEWS entries first and the threads on no
  * file last. */

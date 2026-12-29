@@ -7,6 +7,7 @@ import type {
   SavedUnsent,
 } from "$lib/data/bindings";
 import { hasText, normalizedDraft } from "./unsent-text";
+import { pageOf, samePage, type Page } from "./file-pages";
 
 /** A diff the tab shows, from its merge base to its head. */
 type ReadyFiles = Extract<PrFiles, { state: "ready" }>;
@@ -72,7 +73,7 @@ export interface SubmittedEditComposerHost {
   /** Whether file `file` shows only its header, before the submitted edit's guard. */
   collapsedRaw(file: number): boolean;
   /** The page on show while the tab shows one file at a time. */
-  readonly shown: { kind: string; file?: number } | undefined;
+  readonly shown: Page | undefined;
   /** Moves to thread `id`, open, showing its file. */
   reveal(id: string): void;
   /** The thread a reveal still waiting for the diff would move to, when it is the edit's. */
@@ -82,9 +83,6 @@ export interface SubmittedEditComposerHost {
   /** Closes every other composer, keeping its Unsent text. */
   closeOthers(): void;
 }
-
-/** The placement `pageOf` names for a thread: its indent among the pages. */
-type ThreadPage = { kind: "file"; file: number } | { kind: "gone" } | { kind: "news" };
 
 /** The open submitted edit composer, delegating its Unsent text to the owner. */
 export class SubmittedEditComposer {
@@ -170,10 +168,10 @@ export class SubmittedEditComposer {
     if (view?.state !== "ready" || view.threads.kind === "held_back") return false;
     const thread = this.#host.threads.find((shown) => shown.id === id);
     if (thread === undefined) return false;
-    const page = pageOfThread(thread, view.files);
+    const page = pageOf(thread, view.files);
     if (page.kind === "file" && this.#host.collapsedRaw(page.file)) return false;
     const shown = this.#host.shown;
-    return shown === undefined || sameThreadPage(shown, page);
+    return shown === undefined || samePage(shown, page);
   }
 
   /** Whether `comment`, at `at` in the thread being drawn, shows the open submitted edit (#1327),
@@ -241,20 +239,6 @@ export class SubmittedEditComposer {
   anyText(): boolean {
     return this.#owner.submittedEditComments().some((comment) => hasText(this.unsentSubmitted(comment)));
   }
-}
-
-/** The page `thread` shows on one file at a time: its file's, or the last for one on no file in the diff. */
-function pageOfThread(thread: DiffThread, files: readonly { row: number }[]): ThreadPage {
-  const at = thread.at;
-  if (at.kind === "gone") return { kind: "gone" };
-  const file = at.kind === "row" ? files.findLastIndex((one) => one.row < at.row) : at.file;
-  return { kind: "file", file };
-}
-
-/** Whether a page on show is the page `page`. */
-function sameThreadPage(shown: { kind: string; file?: number }, page: ThreadPage): boolean {
-  if (shown.kind !== page.kind) return false;
-  return page.kind !== "file" || shown.file === page.file;
 }
 
 /** The ready view type, for a host that names the read `anyText` judges. */

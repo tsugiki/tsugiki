@@ -5,6 +5,7 @@ import { diffKey } from "./diff-ends";
 import type { DiffLayout } from "./diff-layout";
 import { HighlightState } from "./highlights.svelte";
 import { fileOf } from "./line-composer.svelte";
+import type { JumpDestination } from "./file-pages";
 import {
   columnOfOffset,
   offsetAtColumn,
@@ -53,8 +54,8 @@ type PendingMove =
     }
   | { kind: "vertical"; from: number; step: 1 | -1; column: Column; preferred: number; chunk: number };
 
-/** Rows asked for at a time, as the diff prototype found best. Mirrors `CHUNK` in `pr-files`. */
-const CHUNK = 512;
+/** Rows asked for at a time, as the diff prototype found best. */
+export const CHUNK = 512;
 
 /** Whether a stored side-by-side column matches the rendered column (null matches either side). */
 function columnMatches(stored: Column, rendered: Column): boolean {
@@ -104,14 +105,7 @@ export interface DiffPickHost {
   /** Asks for the rows at `places`, so a pending move can finish when they come. */
   need(first: number, last: number): void;
   /** Where the tab scrolls next: a reveal of a place, as the caret moves set it. */
-  jump:
-    | { id: string }
-    | { row: number }
-    | { file: number; line: number }
-    | { page: { kind: string; file?: number } }
-    | { scrollTop: number }
-    | { reveal: number }
-    | undefined;
+  jump: JumpDestination | undefined;
   /** The repository whose PR the diff is of. */
   readonly repository: string;
   /** Whether this tab has stopped listening, so a highlight reply no longer lands. */
@@ -173,6 +167,16 @@ export class DiffPick {
   /** Clears the pending destinations awaiting an unread chunk, as a move or a view change leaves them. */
   clearPending(): void {
     this.#pendingPick = undefined;
+    this.#pendingMove = undefined;
+  }
+
+  /** Clears only the pending pick awaiting an unread chunk, as a view change leaves it (#1238). */
+  clearPendingPick(): void {
+    this.#pendingPick = undefined;
+  }
+
+  /** Clears only the pending caret move awaiting an unread chunk, as a collapse leaves it. */
+  clearPendingMove(): void {
     this.#pendingMove = undefined;
   }
 

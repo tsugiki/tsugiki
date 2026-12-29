@@ -119,6 +119,8 @@ it("starts a seeded edit at revision 1 so an untouched save is positive, and an 
 
   const plain = new UnsentDraft("unseeded", conversationKey, undefined);
   expect(plain.revision).toBe(0);
+  plain.edited();
+  expect(plain.revision).toBe(1);
 
   // Saved text outranks the seed's starting revision.
   const saved = new UnsentDraft("seeded-saved", conversationKey, stranded, undefined, "Old text");

@@ -178,7 +178,7 @@ it("saves both fields untouched at revision 1", async () => {
   );
 });
 
-it("keeps the composer open on a refused save, and bumps an untouched title's revision from zero", async () => {
+it("keeps the composer open on a refused save, its untouched title seeded at revision 1 over a saved 0", async () => {
   updateItemMock.mockReset();
   updateItemMock.mockResolvedValue(refused("GitHub refused it"));
   saveUnsent.mockReset();

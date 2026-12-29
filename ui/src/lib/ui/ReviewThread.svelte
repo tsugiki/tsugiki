@@ -139,8 +139,8 @@
     );
     if (draftAt !== -1) return draftAt === at;
     if (comment.submission !== "pending") return false;
-    // After the draftAt lookup fails, the where fallback hosts only a pending comment carrying
-    // no draft ID. A submitted comment or another draft at that index stays visible instead.
+    // After the draftAt lookup fails, the where fallback hosts only a pending comment with an
+    // explicit null draft. A submitted comment or another draft at that index stays visible.
     if (comment.draft !== null) return false;
     return edit.where?.thread === thread.id && edit.where.at === at;
   }

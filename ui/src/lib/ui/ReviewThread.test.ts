@@ -569,17 +569,24 @@ it("keeps the edited draft's own submitted comment visible and refuses its draft
   const save = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
   expect(save.disabled).toBe(true);
   await fireEvent.click(save);
+  await fireEvent.keyDown(screen.getByRole("textbox", { name: "Comment" }), {
+    key: "Enter",
+    ctrlKey: true,
+  });
   expect(updateDraft).not.toHaveBeenCalled();
 });
 
-it("hosts the draft edit on a pending comment with no draft ID that shifted into its place", () => {
+it("hosts the draft edit on a pending comment with no draft ID that shifted into its place", async () => {
+  updateDraft.mockClear();
+  const gone =
+    "This draft is no longer in your Pending review. Your edit is kept; reopen the PR to see your drafts.";
   const diff = {
     editDraft: { draft: "PRRC_1", original: "Old draft", where: { thread: "T1", at: 0 } },
     editSubmitted: undefined,
     ...submittedPredicates(undefined),
     canOpenEdit: () => false,
     canOpenReply: () => false,
-    editProblem: () => undefined,
+    editProblem: () => gone,
     unsentEdit: () => undefined,
     noteEditUnsent: vi.fn(),
     repository: "owner/project",
@@ -604,10 +611,19 @@ it("hosts the draft edit on a pending comment with no draft ID that shifted into
     onperson: vi.fn(),
     diff,
   });
-  // The where fallback hosts this comment by design: it carries no draft ID, so the guard cannot
-  // tell it from the draft the edit opened on. Save stays safe through editProblem's refusal.
+  // The where fallback hosts this comment by design: it has an explicit null draft, so the guard
+  // cannot tell it from the draft the edit opened on. Save stays safe through editProblem's refusal.
   expect(screen.queryByText("Other pending")).toBeNull();
   expect(screen.getAllByRole("form", { name: "Edit draft comment" })).toHaveLength(1);
+  expect(screen.getByText(gone)).toBeTruthy();
+  const save = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
+  expect(save.disabled).toBe(true);
+  await fireEvent.click(save);
+  await fireEvent.keyDown(screen.getByRole("textbox", { name: "Comment" }), {
+    key: "Enter",
+    ctrlKey: true,
+  });
+  expect(updateDraft).not.toHaveBeenCalled();
 });
 
 it("keeps a shifted-in draft visible when its place names the submitted edit's comment", () => {

@@ -13,10 +13,17 @@ import { EVERY_JOB } from "./scope.ts";
 
 vi.mock("./run.ts", () => ({
   attempt: vi.fn(),
+  messageOf: (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause)),
 }));
+
+/** What the milestone fallbacks printed to stderr, where a test spies on `console.error`. */
+function notices(): string[] {
+  return vi.mocked(console.error).mock.calls.map(([line]) => String(line));
+}
 
 beforeEach(() => {
   vi.mocked(attempt).mockReset();
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
 
 describe("branchJobs", () => {
@@ -104,7 +111,7 @@ describe("branchJobs", () => {
     expect(seen).toContainEqual(["diff", "--no-renames", "--name-only", "--merge-base", "origin/main"]);
   });
 
-  it("runs every job when the milestone lookup fails", () => {
+  it("runs every job when the milestone lookup fails, and says so on stderr", () => {
     const deadFetch = (): { title: string; open: boolean; openIssues: number }[] => {
       throw new Error("gh is signed out");
     };
@@ -116,6 +123,9 @@ describe("branchJobs", () => {
         () => [],
       ),
     ).toEqual(EVERY_JOB);
+    expect(notices()).toEqual([
+      "Couldn't decide the milestone base (gh is signed out), so this has no diff base.",
+    ]);
     expect(
       branchJobsFrom(
         () => [{ title: "0.3.13", open: true, openIssues: 8 }],
@@ -126,6 +136,10 @@ describe("branchJobs", () => {
         () => [],
       ),
     ).toEqual(EVERY_JOB);
+    expect(notices()).toEqual([
+      "Couldn't decide the milestone base (gh is signed out), so this has no diff base.",
+      "Couldn't decide the milestone base (no network), so this has no diff base.",
+    ]);
   });
 
   it("runs every job on a milestone branch, whatever it changes", () => {

@@ -7,6 +7,7 @@ vi.mock("./run.ts", () => ({
   gh: vi.fn(),
   ghGraphqlPages: vi.fn(),
   git: vi.fn(),
+  messageOf: (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause)),
   run: vi.fn(),
   stop: (message: string): never => {
     throw new Error(message);

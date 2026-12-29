@@ -34,12 +34,19 @@ vi.mock("./run.ts", () => ({
   ghGraphqlPages: vi.fn(),
   attempt: vi.fn(),
   git: vi.fn(),
+  messageOf: (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause)),
 }));
+
+/** What the milestone fallbacks printed to stderr, where a test spies on `console.error`. */
+function notices(): string[] {
+  return vi.mocked(console.error).mock.calls.map(([line]) => String(line));
+}
 
 beforeEach(() => {
   vi.mocked(ghGraphqlPages).mockReset();
   vi.mocked(attempt).mockReset();
   vi.mocked(git).mockReset();
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
 
 const CARGO_TOML = `[workspace]
@@ -206,7 +213,21 @@ describe("milestoneBaseFor", () => {
       throw new Error("no network");
     };
     expect(milestoneBaseFor(deadFetch, exists, "1339-x", false)).toBe("main");
+    expect(notices()).toEqual([
+      "Couldn't decide the milestone base (gh is signed out), so this targets main.",
+    ]);
     expect(milestoneBaseFor(fetch, deadExists, "1339-x", false)).toBe("main");
+    expect(notices()).toEqual([
+      "Couldn't decide the milestone base (gh is signed out), so this targets main.",
+      "Couldn't decide the milestone base (no network), so this targets main.",
+    ]);
+  });
+
+  it("says nothing on stderr when the lookup succeeds, or asks for main without asking GitHub", () => {
+    expect(milestoneBaseFor(fetch, exists, "1339-x", false)).toBe("milestone/0.3.13");
+    expect(milestoneBaseFor(fetch, () => false, "1339-x", false)).toBe("main");
+    expect(milestoneBaseFor(fetch, exists, "1339-x", true)).toBe("main");
+    expect(notices()).toEqual([]);
   });
 });
 
@@ -265,7 +286,7 @@ describe("branchDiffBase", () => {
     expect(branchDiffBase("1339-x", fetch, () => false)).toBe("main");
   });
 
-  it("gives undefined when the milestone lookup fails", () => {
+  it("gives undefined when the milestone lookup fails, and says so on stderr", () => {
     const deadFetch = (): MilestoneSummary[] => {
       throw new Error("gh is signed out");
     };
@@ -273,7 +294,21 @@ describe("branchDiffBase", () => {
       throw new Error("no network");
     };
     expect(branchDiffBase("1339-x", deadFetch, exists)).toBeUndefined();
+    expect(notices()).toEqual([
+      "Couldn't decide the milestone base (gh is signed out), so this has no diff base.",
+    ]);
     expect(branchDiffBase("1339-x", fetch, deadExists)).toBeUndefined();
+    expect(notices()).toEqual([
+      "Couldn't decide the milestone base (gh is signed out), so this has no diff base.",
+      "Couldn't decide the milestone base (no network), so this has no diff base.",
+    ]);
+  });
+
+  it("says nothing on stderr when the lookup succeeds, or the recorded base answers", () => {
+    expect(branchDiffBase("1339-x", fetch, exists)).toBe("milestone/0.3.13");
+    vi.mocked(attempt).mockReturnValue("main");
+    expect(branchDiffBase("1342-hotfix", fetch, exists)).toBe("main");
+    expect(notices()).toEqual([]);
   });
 });
 

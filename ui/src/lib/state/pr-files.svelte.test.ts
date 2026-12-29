@@ -1010,9 +1010,64 @@ it("takes the move's tombstone over an edit handed over during the flight (#1384
 
   // The Store's confirmed move wins at the source: empty there, the moved text at the destination,
   // and no stranded entry left standing beside it.
-  expect(files.unsentFor(target)).toEqual({ revision: 2, state: { kind: "empty" } });
+  expect(files.unsentFor(target)).toEqual({ revision: 4, state: { kind: "empty" } });
   expect(files.unsentFor(elsewhere)?.state).toEqual({ kind: "draft", body: "Words", not_sent: false });
   expect(files.stranded).toEqual([]);
+});
+
+it("settles the stranded composer's own draft when its text moves out from under it (#1384)", async () => {
+  const target = newsTarget;
+  const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
+  const files = await loaded(
+    readyFiles(1, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        { target, saved: { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } },
+      ],
+    }),
+  );
+  // The still-mounted stranded composer, as ReviewComposer wires it: its edits hand over through
+  // noteLineUnsent, and it follows what unsentFor answers.
+  const { UnsentDraft } = await import("./unsent-draft.svelte");
+  const draft = new UnsentDraft(
+    "stranded-during-flight",
+    { repository: "python/cpython", kind: "new_thread", number: 11, target },
+    files.unsentFor(target),
+    (saved) => files.noteLineUnsent(target, saved),
+  );
+
+  let release!: (answer: { status: "ok"; data: number }) => void;
+  core.moveUnsentText.mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
+  const placing = files.placeStranded(files.stranded[0]!, elsewhere, 0);
+  await vi.waitFor(() => expect(core.moveUnsentText).toHaveBeenCalledTimes(1));
+
+  draft.edited();
+  draft.edited();
+  // The composer's own effect, as useUnsentDraft runs it: follow what the tab now answers.
+  draft.follow(files.unsentFor(target));
+
+  release(ok(2));
+  await placing;
+  draft.follow(files.unsentFor(target));
+  draft.destroy();
+
+  // The draft took the tombstone above its own edits: empty, its pending save dropped, so its
+  // flush on destroy writes nothing back over the cleared source.
+  expect(draft.body).toBe("");
+  expect(files.unsentFor(target)?.state).toEqual({ kind: "empty" });
+  expect(files.stranded).toEqual([]);
+
+  // And the source stays empty when the next read brings the move's own tombstone back.
+  core.pullRequestFiles.mockResolvedValue(
+    ok(
+      readyFiles(1, {
+        files: [diffFile("NEWS", 0)],
+        unsent: [{ target, saved: { revision: 2, state: { kind: "empty" } } }],
+      }),
+    ),
+  );
+  await files.ask();
+  expect(files.unsentFor(target)?.state).toEqual({ kind: "empty" });
 });
 
 it("keeps a stored placement refusal when a ready read still strands its place (#1334)", async () => {

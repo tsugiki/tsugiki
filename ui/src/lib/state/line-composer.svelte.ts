@@ -479,12 +479,20 @@ export class LineComposer {
       if (!this.noteLineUnsent(entry.target, tombstone)) {
         // An edit handed over during the flight outranked the tombstone, so the source would still
         // show its text beside the moved copy (#1384). The Store's answer outranks that note: the
-        // move confirmed the source empty, so the tab takes the tombstone explicitly.
-        this.#places.set(key, tombstone);
+        // move confirmed the source empty. Take the tombstone above the held revision, not at its
+        // own: the still-mounted composer's draft follows a newer incoming state and drops its
+        // pending save, while at the tombstone's revision its save would still write its text back
+        // over the cleared source.
+        const held = this.unsentFor(entry.target);
+        this.#places.set(key, {
+          revision: Math.max(tombstone.revision, (held?.revision ?? 0) + 1),
+          state: { kind: "empty" },
+        });
         this.settleComposer();
       }
-      // A dropped destination note needs no forcing: a newer state already stands there — a read
-      // landed during the flight — and `unsentFor` answers with it, which is the Store's truth.
+      // A dropped destination note needs no forcing: a newer state already stands there — from a
+      // read that landed during the flight, or a local note — and `unsentFor` answers with it,
+      // which is the truth the tab already shows.
       this.noteLineUnsent(destination, {
         revision: landed,
         state: { kind: "draft", body, not_sent: false },

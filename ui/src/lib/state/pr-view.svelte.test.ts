@@ -1,6 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { commands, events, type FailedRead, type SavedUnsent } from "$lib/data/bindings";
-import { diffFile, diffThread, done, ok, readyFiles, workbenchRow } from "$lib/testing/fixtures";
+import {
+  conversationThread,
+  diffFile,
+  diffThread,
+  done,
+  ok,
+  ownOpeningComment,
+  readyFiles,
+  reviewedThread,
+  workbenchRow,
+} from "$lib/testing/fixtures";
 import { hud } from "./hud.svelte";
 import { PanesState } from "./panes.svelte";
 import { PrViewState, type PrView } from "./pr-view.svelte";
@@ -384,18 +394,7 @@ describe("PrViewState", () => {
             submitted_at: "2026-11-04T10:00:00Z",
             body_html: "",
             hidden: null,
-            threads: [
-              {
-                id: "T1",
-                path: "Lib/ast.py",
-                subject: { kind: "line", side: "RIGHT", line: 12, original: 12, start: null },
-                opening: { kind: "words", words: "Why?" },
-                replies: 0,
-                resolution,
-                anchor: "current",
-                action,
-              },
-            ],
+            threads: [conversationThread({ opening: { kind: "words", words: "Why?" }, resolution, action })],
           },
         ],
         earlier_reviews: 0,
@@ -577,20 +576,9 @@ describe("PrViewState", () => {
     // The read so far holds no content: nothing to answer with yet.
     expect(state.submittedEditProblem("PRRC_9", "Old text")).toBeUndefined();
 
-    const opening = (body: string, submission: "submitted" | "pending" = "submitted") => ({
-      id: 91,
-      author: "octocat",
-      created_at: "2026-11-04T10:00:00Z",
-      body,
-      body_html: `<p>${body}</p>`,
-      hidden: null,
-      submission,
-      draft: null,
-      posted: "PRRC_9",
-    });
     type Content = NonNullable<Extract<PrView, { content: unknown }>["content"]>;
     const withReviews = (content: Content) => ({ ...state.view!, content });
-    const content = (reviews: ReturnType<typeof review>[]): Content => ({
+    const content = (reviews: Content["reviews"]): Content => ({
       body: "",
       can_edit: false,
       body_html: "",
@@ -602,38 +590,29 @@ describe("PrViewState", () => {
       reviews,
       earlier_reviews: 0,
     });
-    const review = (openingComment: ReturnType<typeof opening> | null) => ({
-      id: 2,
-      author: "octocat",
-      state: "COMMENTED" as const,
-      commit: "0123abcdef",
-      submitted_at: "2026-11-04T10:00:00Z",
-      body: "",
-      can_edit: false,
-      body_html: "",
-      hidden: null,
-      threads: [
-        {
-          id: "T1",
-          path: "Lib/ast.py",
-          subject: { kind: "line" as const, side: "RIGHT" as const, line: 12, original: 12, start: null },
-          opening: { kind: "words" as const, words: "Old text" },
-          ...(openingComment === null ? {} : { opening_comment: openingComment }),
-          replies: 0,
-          resolution: "open" as const,
-          anchor: "current" as const,
-          action: null,
-        },
-      ],
-    });
+    const review = (
+      body: string,
+      submission: "submitted" | "pending" = "submitted",
+    ): Content["reviews"][number] =>
+      reviewedThread(ownOpeningComment({ body, body_html: `<p>${body}</p>`, submission }));
 
     // The Conversation holds the comment with the captured text: safe on both surfaces.
-    state.view = withReviews(content([review(opening("Old text"))]));
+    state.view = withReviews(content([review("Old text")]));
     expect(state.submittedEditProblem("PRRC_9", "Old text")).toBeUndefined();
     expect(state.files.submittedEditProblem("PRRC_9", "Old text")).toBeUndefined();
 
-    // It holds another body now, so the edit is unsafe and keeps its text with the reason (#1327).
-    state.view = withReviews(content([review(opening("Changed on GitHub"))]));
+    // It holds another body now, so the edit is unsafe and keeps its text with the reason (#1327). The
+    // thread's words stay the captured text, so only its comment body can refuse the save.
+    state.view = withReviews(
+      content([
+        reviewedThread(
+          ownOpeningComment({ body: "Changed on GitHub", body_html: "<p>Changed on GitHub</p>" }),
+          {
+            words: "Old text",
+          },
+        ),
+      ]),
+    );
     expect(state.submittedEditProblem("PRRC_9", "Old text")).toBe(
       "This comment has changed on GitHub since you opened it. Your edit is kept; reopen the PR to see the change.",
     );
@@ -642,7 +621,7 @@ describe("PrViewState", () => {
     );
 
     // It no longer holds the comment as submitted at all.
-    state.view = withReviews(content([review(opening("Old text", "pending"))]));
+    state.view = withReviews(content([review("Old text", "pending")]));
     expect(state.submittedEditProblem("PRRC_9", "Old text")).toBe(
       "This comment is no longer in the PR. Your edit is kept; reopen the PR to see it.",
     );

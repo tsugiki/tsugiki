@@ -733,6 +733,9 @@ it("offers a place for stranded text on a row the layout has not laid out", asyn
   files.toggle(0);
   expect(files.layout.placeOfRow(2)).toBeUndefined();
   expect(files.canOpenLine(2, false)).toBe(true);
+  // In a Read-only Repository the `!readOnly` term is false, so only the stranded text waiting
+  // keeps the number a button there: this assertion is what breaks if that handling goes.
+  expect(files.canOpenLine(2, true)).toBe(true);
 });
 
 it("places nothing when the flush finds the stranded text cleared, and flushes only its own composer", async () => {

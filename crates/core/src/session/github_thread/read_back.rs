@@ -244,19 +244,23 @@ pub(super) enum CheckOutcome {
 }
 
 /// The verdict a read-back settles to, once `settle_read_back` has applied the `final_read_back` gate
-/// (#1355): what the kind saves, what it refuses, or that the write sends once more. `Accepted` is what
-/// `Confirmed` saves, which for a search read-back is the found value unwrapped from its `Option`.
+/// (#1355): what the kind saves, what it refuses, or a final refusal. `Accepted` is what `Confirmed`
+/// saves, which for a search read-back is the found value unwrapped from its `Option`. The retry-once
+/// checks are Thread's and Viewed's alone, judged in their own checkers before this helper runs, so
+/// no arm names one.
 enum Verdict<Accepted> {
     /// GitHub confirmed the write: save `Accepted` through the kind's `keep_*` and announce, done.
     Confirmed(Accepted),
-    /// GitHub didn't: finish the unmatched check, refresh where the kind does, announce, and done
-    /// `Err` with the message.
+    /// GitHub didn't: finish the unmatched check and settle done `Err` with the message, each kind
+    /// through its own `on_refused`, which also owns its refresh and announcement.
     Refused(&'static str),
-    /// GitHub didn't, and the refusal refreshes the item before it settles (Discard's submitted
-    /// review), without the refresh `Refused`'s unlock carries.
+    /// GitHub didn't, and the refusal refreshes the item before it settles in the kind's
+    /// `on_refused` (Discard's submitted review is the only producer). The helper mandates
+    /// refresh-before-settle for every producer of this arm, so no kind can settle out of
+    /// that order; the kind still owns the decision, by choosing this arm over `Refused`.
     RefusedAndRefresh(&'static str),
-    /// Done `Err` with this failure, finished and announced as a final read-back does (Viewed's head
-    /// change is the only producer, shown on the board like its final read failures).
+    /// Done `Err` with this failure, and shown on the board (Viewed's head change is the only
+    /// producer, shown like its final read failures).
     RefusedFinal(Error),
 }
 
@@ -285,11 +289,12 @@ enum FinalRead {
 ///   at all — the search-based kinds' reads propagated failures before this helper and still do, so a
 ///   final-kind failure there retries with the record locked, exactly as it did (#1355 review).
 /// - A read-back that answers (found or not) goes to `judge`, which names the verdict: `Confirmed`
-///   saves through the kind's `keep_*` inside `on_confirmed` (which announces), `Refused` finishes the
-///   unmatched check, refreshes and announces in `on_refused`, `RefusedAndRefresh` refreshes `item`
-///   first and then settles in `on_refused`, and `RefusedFinal` settles done `Err` with the failure
-///   and shows it on the board, as a final read-back the kind reports does. Thread and Viewed, the
-///   kinds that retry once, judge before calling this helper, so `RetryOnce` never reaches it.
+///   saves through the kind's `keep_*` inside `on_confirmed` (which announces), `Refused` settles in
+///   the kind's `on_refused`, `RefusedAndRefresh` refreshes `item` here first and then settles in
+///   `on_refused` (the helper mandates that order for every producer), and `RefusedFinal` settles
+///   done `Err` with the failure, shown on the board as a final read-back the kind reports is. Thread
+///   and Viewed, the kinds that retry once, match their retry case in their own checkers before
+///   calling this helper, so no verdict here names one.
 ///
 /// `read` is the kind's GitHub read (`read_back_*`, `find_*`, `read_back_review` and their kin), run
 /// under the kind's `Asking` by the caller. The unlock is `finish_unmatched_comment_check` on the kind's

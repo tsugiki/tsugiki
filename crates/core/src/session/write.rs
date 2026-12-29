@@ -101,7 +101,8 @@ impl SendFailure {
     pub(super) fn problem(self) -> Error {
         match self {
             Self::Unconfirmed(_) => Error::write_outcome_unknown(),
-            Self::BeforeSend(problem) | Self::Refused(problem) => problem,
+            Self::BeforeSend(problem) => SendRefusal::BeforeSend(problem).problem(),
+            Self::Refused(problem) => SendRefusal::Refused(problem).problem(),
         }
     }
 }

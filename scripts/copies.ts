@@ -147,6 +147,16 @@ export const ALLOWED: readonly Allowed[] = [
     why: "Each test file mocks the commands its subject calls, which #831 keeps in the file.",
   },
   {
+    files: ["ui/src/lib/state/definition-peek.svelte.ts", "ui/src/lib/state/pr-files.svelte.ts"],
+    tokens: [65],
+    why: "The Files tab and its peek each import the file view's types, and the tab's delegates forward the peek's scroll position and shown peek to the component that reads them (#1358).",
+  },
+  {
+    files: ["ui/src/lib/state/definition-peek.svelte.ts", "ui/src/lib/state/diff-pick.svelte.ts"],
+    tokens: [55],
+    why: "Both host shapes carry where the tab scrolls next, whose variants the tab owns and each delegate forwards (#1358).",
+  },
+  {
     files: ["ui/src/lib/ui/FilesTab.test.ts", "ui/src/lib/ui/PrDetail.test.ts"],
     tokens: [64],
     why: "Each test file mocks the commands its subject calls, which #831 keeps in the file.",

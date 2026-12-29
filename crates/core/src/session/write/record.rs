@@ -38,11 +38,13 @@ const FIXTURE_REPOSITORY: &str = "tsugiki/tsugiki";
 /// A recording's scratch store, quiet board and settings, with the reader and store the write
 /// environment reads and saves through. The scratch store is a file of the recording's own, so
 /// the fixture's reads land in it and its writes take their names from it, as the live session's
-/// would.
+/// would. The store and reader are `Option`s so dropping this value closes whatever it opened:
+/// a recording whose write panics before [`record`] reaches its close must not leave the file
+/// locked (#1389). `Store` has no `Drop` of its own, so this is the one place that owns closing.
 struct Scratch {
-    store: Store,
+    store: Option<Store>,
     reader: StoreReader,
-    opened: OpenReader,
+    opened: Option<OpenReader>,
     settings: LatestReader<SettingsView>,
     board: StatusBoard,
 }
@@ -52,36 +54,80 @@ impl Scratch {
     ///
     /// # Errors
     ///
-    /// Returns an error when the store or reader can't open at `path`.
+    /// Returns an error when the store or reader can't open at `path`. A reader that fails to
+    /// open closes the store it was opened beside, so the file is not left locked (#1389).
     fn open(path: &std::path::Path) -> Result<Self, Error> {
         let store = Store::open(path)?;
         let (to_open, reader) = crate::store::reader();
-        let opened = to_open.open(path)?;
+        let opened = match to_open.open(path) {
+            Ok(opened) => opened,
+            Err(cause) => {
+                store.close();
+                return Err(cause);
+            }
+        };
         Ok(Self {
-            store,
+            store: Some(store),
             reader,
-            opened,
+            opened: Some(opened),
             settings: crate::testing::listed(Vec::new()),
             board: StatusBoard::quiet(),
         })
     }
 
+    /// The store, for the recording's saves. Set only between `open` and `close`.
+    #[expect(
+        clippy::expect_used,
+        reason = "a recording that saves after closing its store has no answer worth an error"
+    )]
+    fn store(&self) -> &Store {
+        self.store.as_ref().expect("the scratch store is open")
+    }
+
     /// The write environment over this scratch store and `github`.
+    #[expect(
+        clippy::expect_used,
+        reason = "a recording that writes after closing its store has no answer worth an error"
+    )]
     fn env<'a>(&'a mut self, github: &'a GitHub) -> WriteEnv<'a> {
+        let Self {
+            store,
+            settings,
+            reader,
+            board,
+            ..
+        } = self;
         WriteEnv {
             github,
-            settings: &self.settings,
-            store: &self.store,
-            reader: &self.reader,
-            board: &mut self.board,
+            settings,
+            store: store.as_ref().expect("the scratch store is open"),
+            reader,
+            board,
         }
     }
 
     /// Closes the reader and then the store, so the last connection to close removes the
-    /// `-wal` and `-shm` files.
-    fn close(self) {
-        self.opened.close();
-        self.store.close();
+    /// `-wal` and `-shm` files. Dropping a `Scratch` that was never closed closes it the same
+    /// way, so a panic anywhere in the write still leaves the file unlocked (#1389).
+    fn close(mut self) {
+        self.close_inner();
+    }
+
+    /// Closes whatever is still open, reader first. Both `close` and `Drop` call it; whichever
+    /// runs second finds nothing left to close.
+    fn close_inner(&mut self) {
+        if let Some(opened) = self.opened.take() {
+            opened.close();
+        }
+        if let Some(store) = self.store.take() {
+            store.close();
+        }
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        self.close_inner();
     }
 }
 
@@ -131,7 +177,7 @@ fn record<Selection>(
     let result = (|| {
         let facts = (read.content.clone(), read.updated_at, read.merge.clone());
         let _ = scratch
-            .store
+            .store()
             .save_pull_request_read(&item.repository, item.number, facts)?;
         (recording.write)(&mut scratch, item, selection)
     })();
@@ -171,7 +217,7 @@ pub fn record_fixture_comment(github: &GitHub, path: &std::path::Path) -> Result
                 )
                 .map_err(SendFailure::problem)?;
                 save_comment(
-                    &scratch.store,
+                    scratch.store(),
                     item,
                     comment,
                     (None, OffsetDateTime::now_utc(), None),
@@ -224,7 +270,7 @@ pub fn record_fixture_thread_resolution(
                         change_thread(&mut env, item, &thread, action)
                             .map_err(SendFailure::problem)?
                     };
-                    save_thread(&scratch.store, item, &state, OffsetDateTime::now_utc())?;
+                    save_thread(scratch.store(), item, &state, OffsetDateTime::now_utc())?;
                 }
                 Ok(())
             }),
@@ -259,7 +305,7 @@ pub fn record_fixture_review_thread(
                     target,
                 };
                 save_review_write(
-                    &scratch.store,
+                    scratch.store(),
                     item,
                     accepted,
                     (&place, UnsentRevision::new(1), OffsetDateTime::now_utc()),
@@ -310,7 +356,7 @@ pub fn record_fixture_comment_now(
                     target,
                 };
                 save_review_write(
-                    &scratch.store,
+                    scratch.store(),
                     item,
                     accepted,
                     (&place, UnsentRevision::new(1), OffsetDateTime::now_utc()),
@@ -403,7 +449,7 @@ fn reply_write(
                 .map_err(SendFailure::problem)?
         };
         scratch
-            .store
+            .store()
             .save_pending_review_id((&item.repository, item.number), &review.id)?;
         review.id
     };
@@ -422,7 +468,7 @@ fn reply_write(
         thread: thread.clone(),
     };
     save_review_write(
-        &scratch.store,
+        scratch.store(),
         item,
         accepted,
         (&place, UnsentRevision::new(1), OffsetDateTime::now_utc()),
@@ -472,7 +518,7 @@ pub fn record_fixture_file_viewed(github: &GitHub, path: &std::path::Path) -> Re
                 Ok((file, snapshot.head.clone(), snapshot, [first, second]))
             }),
             write: Box::new(|scratch, item, (file, head, snapshot, actions)| {
-                scratch.store.save_pull_request_viewed(
+                scratch.store().save_pull_request_viewed(
                     &item.repository,
                     item.number,
                     snapshot.clone(),
@@ -483,7 +529,7 @@ pub fn record_fixture_file_viewed(github: &GitHub, path: &std::path::Path) -> Re
                         change_viewed(&mut env, item, (&file, &head, action))
                             .map_err(SendFailure::problem)?
                     };
-                    save_viewed(&scratch.store, item, (&file, &head, state))?;
+                    save_viewed(scratch.store(), item, (&file, &head, state))?;
                 }
                 Ok(())
             }),
@@ -526,7 +572,7 @@ pub fn record_fixture_submit(
                     number: item.number,
                 };
                 save_submitted(
-                    &scratch.store,
+                    scratch.store(),
                     item,
                     submitted,
                     (&place, None, OffsetDateTime::now_utc()),
@@ -585,7 +631,7 @@ pub fn record_fixture_direct_submit(
                     number: item.number,
                 };
                 save_submitted(
-                    &scratch.store,
+                    scratch.store(),
                     item,
                     submitted,
                     (&place, None, OffsetDateTime::now_utc()),
@@ -617,7 +663,7 @@ pub fn record_fixture_discard(github: &GitHub, path: &std::path::Path) -> Result
                     discard_review(&mut env, (item, &review), |_, _| {})
                         .map_err(SendFailure::problem)?;
                 }
-                save_discarded(&scratch.store, item, &review, OffsetDateTime::now_utc())
+                save_discarded(scratch.store(), item, &review, OffsetDateTime::now_utc())
             }),
         },
     )
@@ -677,7 +723,7 @@ pub fn record_fixture_edit_draft(github: &GitHub, path: &std::path::Path) -> Res
                     draft: draft.clone(),
                 };
                 save_review_write(
-                    &scratch.store,
+                    scratch.store(),
                     item,
                     accepted,
                     (&place, UnsentRevision::new(1), OffsetDateTime::now_utc()),
@@ -741,7 +787,7 @@ pub fn record_fixture_edit_posted(github: &GitHub, path: &std::path::Path) -> Re
                     comment: comment.clone(),
                 };
                 save_posted_edit(
-                    &scratch.store,
+                    scratch.store(),
                     item,
                     accepted,
                     (&place, UnsentRevision::new(1), OffsetDateTime::now_utc()),
@@ -808,7 +854,7 @@ pub fn record_fixture_edit_submitted(github: &GitHub, path: &std::path::Path) ->
                     comment: comment.clone(),
                 };
                 save_review_write(
-                    &scratch.store,
+                    scratch.store(),
                     item,
                     accepted,
                     (&place, UnsentRevision::new(1), OffsetDateTime::now_utc()),
@@ -880,7 +926,9 @@ fn edit_item_write(
         title: original_title.to_owned(),
         ..crate::testing::pr_facts(item.number)
     }];
-    scratch.store.save_pull_requests(&item.repository, facts)?;
+    scratch
+        .store()
+        .save_pull_requests(&item.repository, facts)?;
     let title_place = UnsentPlace::ItemTitle {
         number: item.number,
     };
@@ -897,7 +945,7 @@ fn edit_item_write(
     )
     .map_err(SendFailure::problem)?;
     let one = UnsentRevision::new(1);
-    let store = &scratch.store;
+    let store = scratch.store();
     let (title, body) = (&title_place, &body_place);
     let now = OffsetDateTime::now_utc();
     save_item_edit(store, item, accepted, title, one, body, one, now)?;
@@ -911,8 +959,11 @@ fn edit_item_write(
     )
     .map_err(SendFailure::problem)?;
     let two = UnsentRevision::new(2);
-    let store = &scratch.store;
+    let store = scratch.store();
     let (title, body) = (&title_place, &body_place);
     let now = OffsetDateTime::now_utc();
     save_item_edit(store, item, restored, title, two, body, two, now)
 }
+
+#[cfg(test)]
+mod tests;

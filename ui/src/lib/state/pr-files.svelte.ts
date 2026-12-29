@@ -67,7 +67,6 @@ import {
 } from "./diff-layout";
 import { type DiffEnds, diffKey } from "./diff-ends";
 import { FilePages, samePage, type FilesMode, type Page } from "./file-pages";
-import { hasText, needsPlacement, normalizedDraft } from "./unsent-text";
 import {
   diffShows,
   FileView,
@@ -84,7 +83,7 @@ import { HitCode, type CodePick } from "./hit-code.svelte";
 import { HighlightState } from "./highlights.svelte";
 import { type Answer as CommandAnswer, ask } from "./answer";
 import { hud, type Jump, type JumpTimer } from "./hud.svelte";
-import { moveUnsentText, setFileViewed } from "./item-write";
+import { setFileViewed } from "./item-write";
 import type { PanesState } from "./panes.svelte";
 import {
   noDefinitionMs,
@@ -112,18 +111,23 @@ import {
   type Side,
 } from "./pick";
 import { waitForSpans } from "./spans-wait";
+import {
+  COMPOSER_ID,
+  COMPOSER_ROWS,
+  LineComposer,
+  fileOf,
+  strandedId,
+  type LineComposerHost,
+} from "./line-composer.svelte";
+import { ReplyComposer, type ReplyComposerHost } from "./reply-composer.svelte";
+import { DraftEditComposer, type DraftEditComposerHost } from "./draft-edit-composer.svelte";
+import {
+  SubmittedEditComposer,
+  type SubmittedEditComposerHost,
+  type SubmittedEditOwner,
+} from "./submitted-edit-composer.svelte";
+import { newThreadKey } from "./new-thread-key";
 import type { RepositoryState } from "./repository-state.svelte";
-
-/** The PR view that owns submitted-edit Unsent text for a Files tab and answers reads of it
- * (#1327, #1347): the one owner. Required at construction, so no Files state can run ownerless and
- * silently drop a submitted edit's text. Production's owner is the PR view itself; tests that drive
- * the tab alone pass a real DetailState. */
-export type SubmittedEditOwner = {
-  noteSubmittedEditUnsent: (comment: string, saved: SavedUnsent) => void;
-  submittedEditUnsent: (comment: string) => SavedUnsent | undefined;
-  submittedEditComments: () => string[];
-  submittedEditProblem: (comment: string, original: string) => string | undefined;
-};
 
 export type PrFiles = PrFiles_Serialize;
 export type DiffFile = DiffFile_Serialize;
@@ -132,8 +136,6 @@ export type NewsEntry = NewsEntry_Serialize;
 export type DiffThread = DiffThread_Serialize;
 /** A diff the tab shows, from its merge base to its head. */
 type Ready = Extract<PrFiles, { state: "ready" }>;
-/** A new review thread's target on a line or range. */
-type LineTarget = Extract<NewThreadTarget, { kind: "line" }>;
 /** What takes places under a line of the diff, as the layout lays it: a review thread, with its place among
  * the threads, or the Definition peek. */
 export type LaidBlock = LaidThread & {
@@ -143,13 +145,7 @@ export type LaidBlock = LaidThread & {
     | { kind: "composer"; target: NewThreadTarget }
     | { kind: "stranded"; target: NewThreadTarget };
 };
-/** The new review thread composer's id among the blocks under the diff's rows, distinct from GitHub's thread
- * ids. */
-export const COMPOSER_ID = "new thread composer";
-/** The id of the stranded composer for target key `key` among the blocks under the diff's rows (#420). */
-export const strandedId = (key: string) => `stranded composer:${key}`;
-/** The places the new thread composer guesses it takes before the tab measures it. */
-export const COMPOSER_ROWS = 12;
+export { COMPOSER_ID, COMPOSER_ROWS, strandedId } from "./line-composer.svelte";
 export type { NewThreadStart, NewThreadTarget, ReviewSide, SavedUnsent };
 export type {
   Cloning,
@@ -363,11 +359,11 @@ export class PrFilesState {
       id: thread.id,
       block: { kind: "thread", thread, index },
     }));
-    const composer = this.composer;
+    const composer = this.lineComposer.composer;
     // An inline composer for a stranded target gives way to the stranded composer above its file
     // (#1333); `openLine`/`dragLines` do not open one, and `#settleComposer` closes one opened
     // before the stranding, so this guard only keeps a stale one from showing.
-    if (ready && composer !== undefined && !this.#strandedAt(composer.target)) {
+    if (ready && composer !== undefined && !this.lineComposer.strandedAt(composer.target)) {
       threads = withUnder(threads, {
         at: { kind: "row", row: composer.row },
         places: this.#measured.get(this.#key(COMPOSER_ID)) ?? COMPOSER_ROWS,
@@ -427,20 +423,42 @@ export class PrFilesState {
   searching = $state(false);
   /** The text the user searches the diff for. */
   query = $state("");
+  /** The new review thread composer under a line of the diff (#404), with its stranded text (#420). */
+  readonly lineComposer: LineComposer;
+  /** The reply composer under an expanded review thread (#409). */
+  readonly replyComposer: ReplyComposer;
+  /** The draft edit composer at a draft card's place (#417). */
+  readonly draftEditComposer: DraftEditComposer;
+  /** The submitted comment edit composer (#1327), whose Unsent text the PR view owns (#1347). */
+  readonly submittedEditComposer: SubmittedEditComposer;
   /** The new review thread composer open under a line of the diff, if any (#404). */
-  composer = $state<{ row: number; target: NewThreadTarget }>();
-  /** The last commentable gutter line clicked or dragged from, which Shift+click extends (#407). */
-  #anchor: { row: number; target: LineTarget } | undefined;
+  get composer() {
+    return this.lineComposer.composer;
+  }
+  set composer(next) {
+    this.lineComposer.composer = next;
+  }
   /** The review thread whose reply composer is open, if any (#409). */
-  replyThread = $state<string>();
+  get replyThread() {
+    return this.replyComposer.replyThread;
+  }
+  set replyThread(next) {
+    this.replyComposer.replyThread = next;
+  }
   /** The draft comment whose edit composer is open, with its text when editing began (#417). */
-  editDraft = $state<{
-    draft: string;
-    original: string;
-    where?: { thread: string; at: number };
-  }>();
+  get editDraft() {
+    return this.draftEditComposer.editDraft;
+  }
+  set editDraft(next) {
+    this.draftEditComposer.editDraft = next;
+  }
   /** The submitted comment whose edit composer is open, with its text when editing began (#1327). */
-  editSubmitted = $state<EditSubmitted>();
+  get editSubmitted() {
+    return this.submittedEditComposer.editSubmitted;
+  }
+  set editSubmitted(next) {
+    this.submittedEditComposer.editSubmitted = next;
+  }
   /** The signed-in user, whose own submitted comments carry Edit (#1327). Set from the PR view. */
   viewer = $state<string | null>(null);
   /** Whether Ctrl+F has asked the search box for focus, until the box takes it. */
@@ -510,16 +528,6 @@ export class PrFilesState {
   #lengths = new SvelteMap<number, number>();
   /** The threads the user folded or opened, against how each starts: open, or folded once resolved. */
   #flipped = new SvelteSet<string>();
-  /** Unsent text for new review threads as the composers last saved it, before a read of the PR brings it. */
-  #lineSaved = new SvelteMap<string, SavedUnsent>();
-  /** Unsent text for review thread replies as the composers last saved it, before a read brings it (#409). */
-  #replySaved = new SvelteMap<string, SavedUnsent>();
-  /** Unsent text for draft edits as the composers last saved it, before a read brings it (#417). */
-  #editSaved = new SvelteMap<string, SavedUnsent>();
-  /** Unsent text for submitted comment edits lives on the PR view that owns this Files state
-   * (#1327, #1347): no second map here. Each read of the diff hands its submitted edits to that
-   * owner, and notes and reads delegate there. Bare, as in tests that drive the tab alone, a stub
-   * owner stands in. */
   /** The places of each open thread the tab has measured, by its id and the view it was drawn in: a thread
    * side by side is as wide as its column, so it wraps and takes more places than in the unified view. */
   #measured = new SvelteMap<string, number>();
@@ -527,89 +535,33 @@ export class PrFilesState {
    * (#420): each saved target flagged as needing placement, with its text, and the file it sits in when
    * the current diff still has that file. */
   get stranded(): { target: NewThreadTarget; saved: SavedUnsent; file: number | undefined }[] {
-    if (this.view?.state !== "ready") return [];
-    const view = this.view;
-    const keys = new SvelteSet<string>();
-    for (const entry of view.unsent) keys.add(newThreadKey(entry.target));
-    for (const key of this.#lineSaved.keys()) keys.add(key);
-    const found: { target: NewThreadTarget; saved: SavedUnsent; file: number | undefined }[] = [];
-    for (const key of keys) {
-      if (this.#dismissedStranded.has(key)) continue;
-      const saved = this.#savedAt(key);
-      if (!needsPlacement(saved)) continue;
-      const target = this.targetOfStranded(key, view);
-      if (target === undefined) continue;
-      const index = view.files.findIndex((file) => file.path === target.path);
-      found.push({ target, saved: saved as SavedUnsent, file: index === -1 ? undefined : index });
-    }
-    return found;
+    return this.lineComposer.stranded;
   }
 
   /** The target key `key` names, from the read or from a local stranding (#420). */
-  targetOfStranded(key: string, view: Ready): NewThreadTarget | undefined {
-    return (
-      view.unsent.find((entry) => newThreadKey(entry.target) === key)?.target ?? this.#strandedLocal.get(key)
-    );
+  targetOfStranded(key: string, view: Extract<PrFiles, { state: "ready" }>): NewThreadTarget | undefined {
+    return this.lineComposer.targetOfStranded(key, view);
   }
-
-  /** New-thread targets a composer stranded locally, by their key (#420). */
-  #strandedLocal = new SvelteMap<string, NewThreadTarget>();
-  /** Refusals of stranded placements, by source target key (#420, #1334). An entry lives while its
-   * target stays stranded. Paths that stop stranding it are dismissal, a local stranding, a saved
-   * state that is no longer stranded, and a read that drops the mark. Each deletes the entry, so a
-   * later stranding under the same key starts with none. */
-  #placementProblem = new SvelteMap<string, string>();
 
   /** The refusal of `target`'s placement, when placing its stranded text was refused (#420, #1334).
    * `undefined` means the composer is no new-thread one and so holds no placement refusal. */
   placementProblem(target: NewThreadTarget | undefined): string | undefined {
-    return target === undefined ? undefined : this.#placementProblem.get(newThreadKey(target));
+    return this.lineComposer.placementProblem(target);
   }
-  /** The flush each open stranded composer's registered, by its target's key, so a click on a line
-   * number can save that composer's latest edit before the Store moves its text (#420). */
-  #flushStranded = new SvelteMap<string, () => Promise<void>>();
-  /** The stranded composer the user used last, by its target's key and a sequence stamp (#1331).
-   * All stranded composers stay mounted above their files, so a line click needs this to pick one.
-   * The stamp is a running count over claims, not a composer's Unsent revision: revisions count per
-   * place, so a stale high-revision composer would otherwise beat a fresh edit in a low-revision
-   * one, and a claim from long ago would beat the composer the user is in now. */
-  #editingStranded = $state<{ key: string; sequence: number }>();
-  /** The stamp counter for stranded claims in this tab (#1331). */
-  #strandedClaims = 0;
-  /** Each mounted stranded composer's own latest claim stamp, by its target's key (#1331), so its
-   * unregister clears the placement claim only while the claim is still its own. */
-  #ownClaim = new SvelteMap<string, number>();
 
   /** Registers `flush` as `target`'s stranded composer's way to save its latest edit, and returns its
    * unregister (#420). The unregister clears the placement claim when the claim is still this
    * composer's own, by key and sequence: a newer claim elsewhere keeps it (#1331). */
   registerStrandedFlush(target: NewThreadTarget, flush: () => Promise<void>): () => void {
-    const key = newThreadKey(target);
-    this.#flushStranded.set(key, flush);
-    return () => {
-      if (this.#flushStranded.get(key) === flush) this.#flushStranded.delete(key);
-      const own = this.#ownClaim.get(key);
-      this.#ownClaim.delete(key);
-      if (own !== undefined && this.#editingStranded?.key === key && this.#editingStranded.sequence === own) {
-        this.#editingStranded = undefined;
-      }
-    };
+    return this.lineComposer.registerStrandedFlush(target, flush);
   }
 
   /** Claims `target`'s stranded composer as the one a line click places (#1331): on its mount, on
    * focus, and on each edit, so the newest use wins whatever the composers' Unsent revisions are.
    * Returns the claim's sequence. */
   noteStrandedEdit(target: NewThreadTarget): number {
-    const key = newThreadKey(target);
-    this.#strandedClaims += 1;
-    const sequence = this.#strandedClaims;
-    this.#editingStranded = { key, sequence };
-    this.#ownClaim.set(key, sequence);
-    return sequence;
+    return this.lineComposer.noteStrandedEdit(target);
   }
-
-  /** Whether a placement of stranded text is already in flight (#420). */
-  #placing = false;
 
   /** The thread to move to once the diff comes, as one opened from the Conversation before it did. */
   #revealing: string | undefined;
@@ -715,6 +667,9 @@ export class PrFilesState {
     historyMoved: (move: HistoryMove) => void = () => {},
     peekLayout: () => PeekLayout = () => "inline",
   ) {
+    // The host getters below close over the tab they serve.
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const tabs = this;
     this.#repository = repository;
     this.#number = number;
     this.panes = panes;
@@ -724,6 +679,75 @@ export class PrFilesState {
     this.mode = mode;
     this.#historyMoved = historyMoved;
     this.#peekSetting = peekLayout;
+    const lineHost: LineComposerHost = {
+      get view() {
+        return tabs.view;
+      },
+      row: (row) => tabs.row(row),
+      get repository() {
+        return tabs.repository;
+      },
+      get number() {
+        return tabs.number;
+      },
+      get layout() {
+        return tabs.layout;
+      },
+      get shownAs() {
+        return tabs.shownAs;
+      },
+      closeOthers: () => tabs.#closeOtherComposers(),
+      forgetEditReveal: () => tabs.submittedEditComposer.forgetEditReveal(),
+      forgetMeasured: (id) => tabs.#measured.delete(tabs.#key(id)),
+    };
+    this.lineComposer = new LineComposer(lineHost);
+    const replyHost: ReplyComposerHost = {
+      get view() {
+        return tabs.view;
+      },
+    };
+    this.replyComposer = new ReplyComposer(replyHost);
+    const draftHost: DraftEditComposerHost = {
+      get view() {
+        return tabs.view;
+      },
+      get threads() {
+        return tabs.threads;
+      },
+      folded: (thread) => tabs.folded(thread),
+    };
+    this.draftEditComposer = new DraftEditComposer(draftHost);
+    const submittedHost: SubmittedEditComposerHost = {
+      get view() {
+        return tabs.view;
+      },
+      get threads() {
+        return tabs.threads;
+      },
+      get viewer() {
+        return tabs.viewer;
+      },
+      folded: (thread) => tabs.folded(thread),
+      collapsedRaw: (file) => tabs.#collapsedRaw(file),
+      get shown() {
+        return tabs.shown;
+      },
+      reveal: (id) => tabs.reveal(id),
+      revealingThread: () => tabs.#revealing,
+      forgetReveal: (id) => {
+        if (tabs.#revealing === id) tabs.#revealing = undefined;
+      },
+      closeOthers: () => tabs.#closeOtherComposers(),
+    };
+    this.submittedEditComposer = new SubmittedEditComposer(submittedHost, owner);
+  }
+
+  /** Closes every composer but the one opening, keeping each one's Unsent text. */
+  #closeOtherComposers() {
+    this.lineComposer.closeComposer();
+    this.replyComposer.closeReply();
+    this.draftEditComposer.closeEdit();
+    this.submittedEditComposer.closeSubmittedEdit();
   }
 
   /** Takes the user's Review of the PR as the PR view read it (#387). A new verdict can open files the
@@ -884,9 +908,8 @@ export class PrFilesState {
       this.#diffScrollTop = 0;
       this.#dropPeek();
       this.marked = undefined;
-      this.composer = undefined;
-      this.#anchor = undefined;
-      this.replyThread = undefined;
+      this.lineComposer.resetOnNewDiff();
+      this.replyComposer.closeReply();
       // The page a move went to has its place among the pages before.
       this.#tabAt = { kind: "scrolled" };
     }
@@ -902,14 +925,9 @@ export class PrFilesState {
     // Judge the landed answer itself, not the merged local-plus-view state (#1334): on a ready answer,
     // a place the answer holds absent, as a draft or empty is no longer waiting, so its stored refusal
     // goes. A non-ready answer says nothing about any place and deletes none.
-    if (answer?.state === "ready") {
-      for (const key of [...this.#placementProblem.keys()]) {
-        const saved = answer.unsent.find((one) => newThreadKey(one.target) === key)?.saved;
-        if (!needsPlacement(saved)) this.#placementProblem.delete(key);
-      }
-    }
+    this.lineComposer.judgeAnswer(answer);
     // A read can strand the open composer's target (#1333): settle it as the read lands.
-    this.#settleComposer();
+    this.lineComposer.settleComposer();
     await this.#accept(answer);
     this.#reconcileViewed(question, answer);
     // The newer diff shows the same file, wherever it lists it.
@@ -995,373 +1013,51 @@ export class PrFilesState {
   get hasUnsentText(): boolean {
     const view = this.view;
     const ready = view?.state === "ready" ? view : undefined;
-    const keys = [
-      ...(ready?.unsent.map((entry) => newThreadKey(entry.target)) ?? []),
-      ...this.#lineSaved.keys(),
-    ];
-    const replies = [
-      ...(ready?.unsent_replies.map((entry) => entry.thread) ?? []),
-      ...this.#replySaved.keys(),
-    ];
-    const edits = [...(ready?.unsent_edits.map((entry) => entry.draft) ?? []), ...this.#editSaved.keys()];
     return (
-      keys.some((key) => hasText(this.#savedAt(key))) ||
-      replies.some((thread) => hasText(this.#replySavedAt(thread))) ||
-      edits.some((draft) => hasText(this.#editSavedAt(draft))) ||
+      this.lineComposer.anyText(ready) ||
+      this.replyComposer.anyText(ready) ||
+      this.draftEditComposer.anyText(ready) ||
       // The owner's enumeration alone: each ready read feeds its submitted edits to the owner
       // as it lands, so the owner already names every comment this tab's read named (#1347).
-      this.onPrView.submittedEditComments().some((comment) => hasText(this.unsentSubmitted(comment)))
+      this.submittedEditComposer.anyText()
     );
   }
-
-  /** The target of a new review thread on line row `row`, or nothing when the row takes no comment. Expanded
-   * lines take none. Side by side, `picked` is the half the number was clicked in: a removed line's number
-   * sits on the left and an added line's on the right, and a context line counts as RIGHT from either side;
-   * unified, the row's kind decides, as a removed line is LEFT and the rest RIGHT. */
-  lineTarget(row: number, picked?: Column): LineTarget | undefined {
-    const view = this.view;
-    if (view?.state !== "ready") return undefined;
-    const diffRow = this.row(row);
-    let side: ReviewSide;
-    let line: number;
-    switch (diffRow?.kind) {
-      case "added":
-        side = "RIGHT";
-        line = diffRow.new;
-        break;
-      case "removed":
-        side = "LEFT";
-        line = diffRow.old;
-        break;
-      case "context":
-        side = "RIGHT";
-        line = diffRow.new;
-        break;
-      default:
-        return undefined;
-    }
-    if (picked === "left") side = "LEFT";
-    else if (picked === "right") side = "RIGHT";
-    if (diffRow?.kind === "context") side = "RIGHT";
-    const file = view.files[fileOf(view.files, row)];
-    if (file === undefined) return undefined;
-    return { kind: "line", path: file.path, side, line, start: null, head: view.head };
-  }
-
-  /** Whether rows `one` and `other` are code rows of one hunk of one file, with the rows between them in
-   * that hunk (#407). */
-  #sameHunk(one: number, other: number): boolean {
-    const [low, high] = one <= other ? [one, other] : [other, one];
-    for (let row = low + 1; row < high; row++) {
-      const kind = this.row(row)?.kind;
-      if (kind === undefined || kind === "file" || kind === "hunk") return false;
-    }
-    return true;
-  }
-
-  /** The range between two rows, whose clicked targets are `one` and `other`: its composer opens under the
-   * lower row, and its target starts at the upper one (#407). */
-  #range(
-    one: { row: number; target: LineTarget },
-    other: { row: number; target: LineTarget },
-  ): { row: number; target: LineTarget } {
-    const [first, last] = one.row < other.row ? [one, other] : [other, one];
-    return {
-      row: last.row,
-      target: {
-        kind: "line",
-        path: last.target.path,
-        side: last.target.side,
-        line: last.target.line,
-        start: { side: first.target.side, line: first.target.line },
-        head: last.target.head,
-      },
-    };
-  }
-
-  /** The line side by side shows at `place` on `side`, with its target; nothing when that half is empty
-   * or holds a note or a block that isn't a line (#407). */
-  #sideLine(place: number, side: ReviewSide): { row: number; target: LineTarget } | undefined {
-    const at = this.layout.at(place);
-    const index =
-      at.kind === "pair" ? (side === "LEFT" ? at.removed : at.added) : at.kind === "row" ? at.row : null;
-    if (index === null) return undefined;
-    const target = this.lineTarget(index);
-    return target === undefined ? undefined : { row: index, target };
-  }
-
-  /** The target for a range between `anchor` and `row`, whose clicked target is `target`, or nothing when
-   * they are not in one hunk of one file, or side by side not on one side (#407). */
-  #rangeFrom(
-    anchor: { row: number; target: LineTarget },
-    row: number,
-    target: LineTarget,
-  ): { row: number; target: LineTarget } | undefined {
-    if (anchor.target.path !== target.path || !this.#sameHunk(anchor.row, row)) return undefined;
-    if (anchor.row === row) return { row, target };
-    if (this.shownAs === "side-by-side") {
-      if (anchor.target.side !== target.side) return undefined;
-      const side = anchor.target.side;
-      const fromPlace = this.layout.placeOfRow(anchor.row) as number;
-      const toPlace = this.layout.placeOfRow(row) as number;
-      const step = fromPlace < toPlace ? 1 : -1;
-      for (let place = fromPlace + step; place !== toPlace; place += step) {
-        const found = this.#sideLine(place, side);
-        if (found !== undefined && found.target.side !== side) return undefined;
-      }
-    }
-    return this.#range(anchor, { row, target });
-  }
-
-  /** The range a drag from `from` to `to` makes (#407): it stops at the last eligible line of the starting
-   * hunk and file, and side by side before a line on another side. */
-  #dragged(
-    from: number,
-    start: LineTarget,
-    to: number,
-    toPicked: Column | undefined,
-  ): { row: number; target: LineTarget } {
-    if (to === from) return { row: from, target: start };
-    if (this.shownAs === "side-by-side") {
-      const fromPlace = this.layout.placeOfRow(from) as number;
-      const toPlace = this.layout.placeOfRow(to) as number;
-      if (fromPlace === toPlace) return { row: from, target: start };
-      const step = toPlace > fromPlace ? 1 : -1;
-      const stopBefore = this.lineTarget(to, toPicked)?.side !== start.side;
-      let last = { row: from, target: start };
-      for (let place = fromPlace + step; ; place += step) {
-        if (place === toPlace && stopBefore) break;
-        const found = this.#sideLine(place, start.side);
-        if (found !== undefined) {
-          if (!this.#sameHunk(from, found.row) || found.target.side !== start.side) break;
-          last = found;
-        }
-        if (place === toPlace) break;
-      }
-      if (last.row === from) return last;
-      return this.#range({ row: from, target: start }, last);
-    }
-    const step = to > from ? 1 : -1;
-    let last = { row: from, target: start };
-    for (let row = from + step; ; row += step) {
-      const kind = this.row(row)?.kind;
-      if (kind === undefined || kind === "file" || kind === "hunk") break;
-      if (kind !== "note") {
-        // A code row of a hunk is commentable, so lineTarget has a target for this row.
-        const at = this.lineTarget(row, row === to ? toPicked : undefined) as LineTarget;
-        last = { row, target: at };
-      }
-      if (row === to) break;
-    }
-    if (last.row === from) return last;
-    return this.#range({ row: from, target: start }, last);
+  /** The target of a new review thread on line row `row`, or nothing when the row takes no comment. */
+  lineTarget(row: number, picked?: Column) {
+    return this.lineComposer.lineTarget(row, picked);
   }
 
   /** Whether a click on row `row`'s line number offers anything: the composer, or placing stranded text
    * there (#420) while stranded text waits, or a writable Repository or Unsent text already saved there. */
   canOpenLine(row: number, readOnly: boolean): boolean {
-    const target = this.lineTarget(row);
-    return target !== undefined && (!readOnly || hasText(this.unsentFor(target)) || this.stranded.length > 0);
+    return this.lineComposer.canOpenLine(row, readOnly);
   }
 
-  /** Strands the Unsent text at `target` locally (#420): the core's changed-lines refusal marked it in the
-   * Store, and this keeps the tab showing it waiting for placement until a read brings the mark back. */
+  /** Strands the Unsent text at `target` locally (#420). */
   strandLocally(target: NewThreadTarget, saved: SavedUnsent) {
-    const key = newThreadKey(target);
-    this.#strandedLocal.set(key, target);
-    this.#placementProblem.delete(key);
-    this.noteLineUnsent(target, saved);
-    this.closeComposer();
+    this.lineComposer.strandLocally(target, saved);
   }
 
-  /** Hides the stranded composer for `target` in this tab, keeping its Unsent text (#420). A read that
-   * still carries the mark brings it back, as a restart does. Its placement refusal clears with it
-   * (#1334). */
+  /** Hides the stranded composer for `target` in this tab, keeping its Unsent text (#420). */
   dismissStranded(target: NewThreadTarget) {
-    const key = newThreadKey(target);
-    this.#dismissedStranded.add(key);
-    this.#placementProblem.delete(key);
+    this.lineComposer.dismissStranded(target);
   }
 
-  /** Stranded targets dismissed in this tab (#420). */
-  #dismissedStranded = new SvelteSet<string>();
-
-  /** Places the stranded Unsent text of `entry` on `destination` at row `row` (#420): flushes the active
-   * edit first, then asks the Store to move the text in one transaction, and opens the composer at the
-   * new place only once the Store confirms. A refusal keeps both places and says why at the stranded
-   * composer. Both waits can be overtaken, so the place is re-checked after the flush and judged again
-   * when the answer lands. An ok answer has moved the text in the Store, so the tab takes its notes;
-   * a refusal shows while the place waits for placement (#1334). */
+  /** Places the stranded Unsent text of `entry` on `destination` at row `row` (#420). */
   async placeStranded(
     entry: { target: NewThreadTarget; saved: SavedUnsent },
     destination: NewThreadTarget,
     row: number,
   ): Promise<void> {
-    if (this.#placing) return;
-    this.#placing = true;
-    try {
-      const key = newThreadKey(entry.target);
-      const before = this.unsentFor(entry.target)?.revision;
-      await this.#flushStranded.get(key)?.();
-      const current = this.unsentFor(entry.target) as SavedUnsent;
-      // Cleared (or started checking) text has nothing to place: the stranded composer gives way.
-      if (current.state.kind !== "draft" && current.state.kind !== "stranded") return;
-      // The flush was overtaken: dismissed, or edited past the saved state the flush started from.
-      // Send no move then; the next click places the text as it now stands. A flush that saved an
-      // edit lands at the composer's current revision, the pass case here.
-      if (this.#dismissedStranded.has(key) || current.revision !== before) return;
-      const { revision } = current;
-      const { body } = current.state;
-      const answer = await moveUnsentText(
-        { repository: this.repository, kind: "new_thread", number: this.number, target: entry.target },
-        { repository: this.repository, kind: "new_thread", number: this.number, target: destination },
-        revision,
-      );
-      if (answer.status === "error") {
-        // The move kept both places. Say why only while this place still waits for placement and its
-        // composer is still on show: a read that ended the stranding during the flight leaves no
-        // refusal for a later stranding to inherit, and a dismissed composer shows none either, while
-        // an edit during the move still earns its answer at the stranded composer.
-        if (needsPlacement(this.unsentFor(entry.target)) && !this.#dismissedStranded.has(key)) {
-          this.#placementProblem.set(key, answer.error.message);
-        }
-        return;
-      }
-      const landed = answer.data;
-      // The Store moved the text, whatever happened during the flight: take the notes that say so, or
-      // the tab disagrees with the Store until a later read. The dismissal mark clears with them, and
-      // opening the destination composer is the one part that belongs to the moment: skip it when the
-      // source composer was dismissed during the move, and `#showComposer` itself stays shut for a
-      // stranded destination.
-      const dismissed = this.#dismissedStranded.has(key);
-      this.#placementProblem.delete(key);
-      this.#dismissedStranded.delete(key);
-      this.noteLineUnsent(entry.target, { revision: revision + 1, state: { kind: "empty" } });
-      this.noteLineUnsent(destination, {
-        revision: landed,
-        state: { kind: "draft", body, not_sent: false },
-      });
-      if (!dismissed) {
-        this.#anchor = undefined;
-        this.#showComposer(row, destination);
-      }
-    } finally {
-      this.#placing = false;
-    }
+    await this.lineComposer.placeStranded(entry, destination, row);
   }
 
-  /** Shows the composer under row `row` for `target`, unless it is already open there, or the target is
-   * stranded (#1333). The stranded composer above the file is the one place for that text. */
-  #showComposer(row: number, target: NewThreadTarget) {
-    if (this.#strandedAt(target)) return;
-    if (this.composer?.row === row && sameTarget(this.composer.target, target)) return;
-    this.#measured.delete(this.#key(COMPOSER_ID));
-    this.replyThread = undefined;
-    this.editDraft = undefined;
-    this.#forgetEditReveal();
-    this.editSubmitted = undefined;
-    this.composer = { row, target };
-  }
-
-  /** Whether `target` is stranded, waiting for placement (#1333). Its composer above the file is the
-   * only one for that text, so no inline composer opens for the same target. */
-  #strandedAt(target: NewThreadTarget): boolean {
-    return this.stranded.some((entry) => sameTarget(entry.target, target));
-  }
-
-  /** Whether either end line of `target` is a stranded single-line target (#1333). The test runs
-   * against the stranded entries' own targets, so a range that starts or ends on a stranded draft's
-   * line is refused, as a click on that line is. */
-  #touchesStranded(target: NewThreadTarget): boolean {
-    if (this.#strandedAt(target)) return true;
-    if (target.kind !== "line" || target.start === null) return false;
-    const startsHere: NewThreadTarget = {
-      kind: "line",
-      path: target.path,
-      side: target.start.side,
-      line: target.start.line,
-      start: null,
-      head: target.head,
-    };
-    const endsHere: NewThreadTarget = {
-      kind: "line",
-      path: target.path,
-      side: target.side,
-      line: target.line,
-      start: null,
-      head: target.head,
-    };
-    return this.#strandedAt(startsHere) || this.#strandedAt(endsHere);
-  }
-
-  /** The stranded entry a line click places (#1331): the composer from `#editingStranded`, the one
-   * the user used last, when one waits; otherwise the single waiting entry, which is also the only
-   * choice in a Read-only Repository, whose composers take no edit and claim only on mount.
-   * Clicking the claimed entry's own line places nothing, as it did before #1331: the text already
-   * sits at that anchor, and the stranded composer above the file is the one place for that text
-   * (#1333). With several waiting and none claimed, the click places nothing. */
-  #toPlace(target: NewThreadTarget, readOnly = false) {
-    const entries = this.stranded;
-    const editingKey = this.#editingStranded?.key;
-    const editing =
-      editingKey === undefined
-        ? undefined
-        : entries.find((entry) => newThreadKey(entry.target) === editingKey);
-    if (editing !== undefined) {
-      return sameTarget(editing.target, target) ? undefined : editing;
-    }
-    if (readOnly) {
-      return entries.find((entry) => !sameTarget(entry.target, target));
-    }
-    if (entries.length !== 1) return undefined;
-    // Length one gives the entry; the assertion answers the type checker, which indexes unchecked.
-    const only = entries[0]!;
-    return sameTarget(only.target, target) ? undefined : only;
-  }
-
-  /** Opens the composer under row `row`, unless it is already open there. `picked` is the half a
-   * side-by-side number was clicked in, which says the target's side. With `shift`, it extends a range
-   * from the last commentable line clicked, or starts a single-line anchor where they are not in one hunk
-   * of one file or side by side not on one side (#407). */
+  /** Opens the composer under row `row`, unless it is already open there. */
   openLine(row: number, readOnly = false, picked?: Column, shift = false) {
-    const target = this.lineTarget(row, picked);
-    if (target === undefined) return;
-    // A plain click on a commentable line places stranded text there, on that single line (#420); a
-    // range gesture (Shift, drag) opens a fresh composer as usual. It places the stranded text whose
-    // composer the user is using, or the only waiting one (#1331).
-    if (!shift) {
-      const entry = this.#toPlace(target, readOnly);
-      if (entry !== undefined) {
-        void this.placeStranded(entry, target, row);
-        return;
-      }
-    }
-    let chosen: NewThreadTarget = target;
-    let at = row;
-    let nextAnchor: { row: number; target: LineTarget } | undefined = { row, target };
-    if (shift && this.#anchor !== undefined) {
-      const extended = this.#rangeFrom(this.#anchor, row, target);
-      if (extended !== undefined) {
-        chosen = extended.target;
-        at = extended.row;
-        nextAnchor = undefined;
-      }
-    }
-    if (readOnly && !hasText(this.unsentFor(chosen))) return;
-    // A stranded line has its composer above the file (#1333): a click on it, or a Shift-range that
-    // starts or ends on it, opens no inline composer, which would share the stranded draft's Unsent
-    // place. The click still moves the anchor, as a plain click does, so a later Shift-click ranges
-    // from this line.
-    if (this.#touchesStranded(chosen)) {
-      this.#anchor = { row, target };
-      return;
-    }
-    if (nextAnchor !== undefined) this.#anchor = nextAnchor;
-    this.#showComposer(at, chosen);
+    this.lineComposer.openLine(row, readOnly, picked, shift);
   }
 
-  /** Opens the composer for a drag from the line number row `from` to row `to` (#407). The range stops at
-   * the last eligible line in the starting hunk and file, and side by side on one side. */
+  /** Opens the composer for a drag from the line number row `from` to row `to` (#407). */
   dragLines(
     from: number,
     fromPicked: Column | undefined,
@@ -1369,336 +1065,162 @@ export class PrFilesState {
     toPicked: Column | undefined,
     readOnly = false,
   ) {
-    const start = this.lineTarget(from, fromPicked);
-    if (start === undefined) return;
-    // While stranded text waits, a drag's press on a line number places it on that single line (#420),
-    // as a click does, placing the same stranded text a click would (#1331). A drag to other lines
-    // still opens a range composer.
-    if (from !== to) {
-      const entry = this.#toPlace(start, readOnly);
-      if (entry !== undefined) {
-        void this.placeStranded(entry, start, from);
-        return;
-      }
-    }
-    const dragged = this.#dragged(from, start, to, toPicked);
-    if (readOnly && !hasText(this.unsentFor(dragged.target))) return;
-    // A drag on a stranded line, or whose range starts or ends on one, opens no inline composer
-    // (#1333), as a click on that line does not. The drag still moves the anchor to its start, as a
-    // drag that opened a composer does.
-    if (this.#touchesStranded(dragged.target)) {
-      this.#anchor = { row: from, target: start };
-      return;
-    }
-    this.#anchor = { row: from, target: start };
-    this.#showComposer(dragged.row, dragged.target);
+    this.lineComposer.dragLines(from, fromPicked, to, toPicked, readOnly);
   }
 
   /** Closes the composer under the diff's rows, keeping its Unsent text. */
   closeComposer() {
-    this.#measured.delete(this.#key(COMPOSER_ID));
-    this.composer = undefined;
+    this.lineComposer.closeComposer();
   }
 
   /** The saved state of new review thread `target`, as the view last read or a composer last saved it. */
   unsentFor(target: NewThreadTarget): SavedUnsent | undefined {
-    return this.#savedAt(newThreadKey(target));
+    return this.lineComposer.unsentFor(target);
   }
 
-  /** The saved state of the new review thread whose key is `key`, as the view last read or a composer last
-   * saved it. A newer read wins over what a composer saved before it. */
-  #savedAt(key: string): SavedUnsent | undefined {
-    const local = this.#lineSaved.get(key);
-    const view = this.view;
-    const remote =
-      view?.state === "ready"
-        ? view.unsent.find((entry) => newThreadKey(entry.target) === key)?.saved
-        : undefined;
-    if (local === undefined) return remote;
-    if (remote === undefined || local.revision >= remote.revision) return local;
-    return remote;
-  }
-
-  /** Keeps the saved state a composer handed over before a read brings it back in the view. A note
-   * that is itself no longer stranded text ends that place's wait, so its stored refusal goes with
-   * it (#1334). No answer reaches this site, so it judges the note it wrote; `ask` judges the landed
-   * answer. */
+  /** Keeps the saved state a composer handed over before a read brings it back in the view. */
   noteLineUnsent(target: NewThreadTarget, saved: SavedUnsent) {
-    const key = newThreadKey(target);
-    this.#lineSaved.set(key, saved);
-    if (!needsPlacement(saved)) this.#placementProblem.delete(key);
-    // A note can strand the open composer's own target (#1333): settle it here, where the saved
-    // state changes, so no hidden composer later resurrects beside the stranded one.
-    this.#settleComposer();
-  }
-
-  /** Closes the inline composer when its target is stranded (#1333). The stranded composer above
-   * the file is the one place for that text; a composer left set would disagree with the tab and
-   * could reappear when the stranded entry leaves. */
-  #settleComposer() {
-    if (this.composer !== undefined && this.#strandedAt(this.composer.target)) this.closeComposer();
+    this.lineComposer.noteLineUnsent(target, saved);
   }
 
   /** Stranded drafts on files the current diff no longer has, which the tab shows above the diff (#420). */
   get orphanStranded(): { target: NewThreadTarget; saved: SavedUnsent }[] {
-    return this.stranded.filter((entry) => entry.file === undefined);
+    return this.lineComposer.orphanStranded;
   }
 
   /** Whether the thread offers Reply: a writable Repository or saved Unsent text for its reply. */
   canOpenReply(thread: string, readOnly: boolean): boolean {
-    return !readOnly || hasText(this.unsentReply(thread));
+    return this.replyComposer.canOpenReply(thread, readOnly);
   }
 
   /** Opens the reply composer under review thread `thread`, unless it is already open there. */
   openReply(thread: string, readOnly = false) {
-    if (!this.canOpenReply(thread, readOnly)) return;
-    if (this.replyThread !== thread) {
-      this.closeComposer();
-      this.editDraft = undefined;
-      this.#forgetEditReveal();
-      this.editSubmitted = undefined;
-      this.replyThread = thread;
+    if (!this.replyComposer.canOpenReply(thread, readOnly)) return;
+    if (this.replyComposer.replyThread !== thread) {
+      this.lineComposer.closeComposer();
+      this.draftEditComposer.closeEdit();
+      this.submittedEditComposer.forgetEditReveal();
+      this.submittedEditComposer.closeSubmittedEdit();
+      this.replyComposer.replyThread = thread;
     }
   }
 
   /** Closes the reply composer under the diff's threads, keeping its Unsent text. */
   closeReply() {
-    this.replyThread = undefined;
+    this.replyComposer.closeReply();
   }
 
-  /** The saved state of the reply in review thread `thread`, as the view last read or a composer last saved
-   * it. */
+  /** The saved state of the reply in review thread `thread`. */
   unsentReply(thread: string): SavedUnsent | undefined {
-    return this.#replySavedAt(thread);
-  }
-
-  /** The saved state of the reply in review thread `thread`, with a newer read winning over what a composer
-   * saved before it. */
-  #replySavedAt(thread: string): SavedUnsent | undefined {
-    const local = this.#replySaved.get(thread);
-    const view = this.view;
-    const remote =
-      view?.state === "ready"
-        ? view.unsent_replies.find((entry) => entry.thread === thread)?.saved
-        : undefined;
-    if (local === undefined) return remote;
-    if (remote === undefined || local.revision >= remote.revision) return local;
-    return remote;
+    return this.replyComposer.unsentReply(thread);
   }
 
   /** Keeps the saved state a reply composer handed over before a read brings it back in the view. */
   noteReplyUnsent(thread: string, saved: SavedUnsent) {
-    this.#replySaved.set(thread, saved);
+    this.replyComposer.noteReplyUnsent(thread, saved);
   }
 
   /** Whether draft `draft` offers Edit: a writable Repository or saved Unsent text for its edit (#417). */
   canOpenEdit(draft: string, readOnly: boolean): boolean {
-    return !readOnly || hasText(this.unsentEdit(draft));
+    return this.draftEditComposer.canOpenEdit(draft, readOnly);
   }
 
-  /** Opens the edit composer at draft `draft`'s place, with the text `original` captured as the edit began
-   * (#417). `where` is the thread and comment index the draft showed at, which keeps the composer in place
-   * when a refresh drops the draft from Pending. */
+  /** Opens the edit composer at draft `draft`'s place (#417). */
   openEdit(draft: string, original: string, readOnly = false, where?: { thread: string; at: number }) {
-    if (!this.canOpenEdit(draft, readOnly)) return;
-    if (this.editDraft?.draft === draft) return;
-    this.closeComposer();
-    this.replyThread = undefined;
-    this.#forgetEditReveal();
-    this.editSubmitted = undefined;
-    this.editDraft = { draft, original, ...(where === undefined ? {} : { where }) };
+    if (!this.draftEditComposer.canOpenEdit(draft, readOnly)) return;
+    if (this.draftEditComposer.editDraft?.draft === draft) return;
+    this.lineComposer.closeComposer();
+    this.replyComposer.closeReply();
+    this.submittedEditComposer.forgetEditReveal();
+    this.submittedEditComposer.closeSubmittedEdit();
+    this.draftEditComposer.openEdit(draft, original, readOnly, where);
   }
 
   /** Closes the edit composer, keeping its Unsent text. */
   closeEdit() {
-    this.editDraft = undefined;
+    this.draftEditComposer.closeEdit();
   }
 
   /** The open draft edit when no shown thread holds its place, so the tab renders it itself (#417). */
   get orphanEdit(): { draft: string; original: string } | undefined {
-    const edit = this.editDraft;
-    if (edit === undefined) return undefined;
-    const shown = this.threads.some(
-      (thread, at) =>
-        !this.folded(at) &&
-        (thread.id === edit.where?.thread ||
-          thread.comments.some(
-            (comment) => comment.submission === "pending" && comment.draft === edit.draft,
-          )),
-    );
-    return shown ? undefined : edit;
+    return this.draftEditComposer.orphanEdit;
   }
 
-  /** Saving draft `draft`'s edit from `original` is unsafe once GitHub's draft is gone, is no longer
-   * Pending, or holds another body; undefined while it is still Pending with that text (#417). */
+  /** Saving draft `draft`'s edit from `original` is unsafe once GitHub's draft is gone (#417). */
   editProblem(draft: string, original: string): string | undefined {
-    const view = this.view;
-    if (view?.state !== "ready" || view.threads.kind === "held_back") return undefined;
-    const comment = this.threads.flatMap((thread) => thread.comments).find((one) => one.draft === draft);
-    if (comment === undefined || comment.submission !== "pending") {
-      return "This draft is no longer in your Pending review. Your edit is kept; reopen the PR to see your drafts.";
-    }
-    if (normalizedDraft(comment.body) !== normalizedDraft(original)) {
-      return "This draft has changed on GitHub since you opened it. Your edit is kept; reopen the PR to see the change.";
-    }
-    return undefined;
+    return this.draftEditComposer.editProblem(draft, original);
   }
 
-  /** The saved state of the edit of draft `draft`, as the view last read or a composer last saved it. */
+  /** The saved state of the edit of draft `draft`. */
   unsentEdit(draft: string): SavedUnsent | undefined {
-    return this.#editSavedAt(draft);
-  }
-
-  /** The saved state of the edit of draft `draft`, with a newer read winning over what a composer saved
-   * before it. */
-  #editSavedAt(draft: string): SavedUnsent | undefined {
-    const local = this.#editSaved.get(draft);
-    const view = this.view;
-    const remote =
-      view?.state === "ready" ? view.unsent_edits.find((entry) => entry.draft === draft)?.saved : undefined;
-    if (local === undefined) return remote;
-    if (remote === undefined || local.revision >= remote.revision) return local;
-    return remote;
+    return this.draftEditComposer.unsentEdit(draft);
   }
 
   /** Keeps the saved state an edit composer handed over before a read brings it back in the view. */
   noteEditUnsent(draft: string, saved: SavedUnsent) {
-    this.#editSaved.set(draft, saved);
+    this.draftEditComposer.noteEditUnsent(draft, saved);
   }
 
   /** Whether submitted `comment` offers Edit: a writable Repository or saved Unsent text for its edit
    * (#1327). */
   canOpenSubmittedEdit(comment: string, readOnly: boolean): boolean {
-    return !readOnly || hasText(this.unsentSubmitted(comment));
+    return this.submittedEditComposer.canOpenSubmittedEdit(comment, readOnly);
   }
 
   /** Whether `comment` is the viewer's own submitted comment, which carries Edit (#1327). */
   isOwnSubmitted(comment: { author: string | null; submission: string }): boolean {
-    return (
-      comment.submission === "submitted" &&
-      this.viewer !== null &&
-      comment.author !== null &&
-      comment.author.toLowerCase() === this.viewer.toLowerCase()
-    );
+    return this.submittedEditComposer.isOwnSubmitted(comment);
   }
 
-  /** Opens the edit composer at submitted comment `comment`'s place, with the text `original` captured
-   * as the edit began (#1327). `where` is the thread and comment index the comment showed at, which
-   * keeps the composer in place when a refresh drops the comment from the thread. */
+  /** Opens the edit composer at submitted comment `comment`'s place (#1327). */
   openSubmittedEdit(
     comment: string,
     original: string,
     readOnly = false,
     where?: { thread: string; at?: number },
   ) {
-    if (!this.canOpenSubmittedEdit(comment, readOnly)) return;
-    if (this.editSubmitted?.comment === comment) return;
-    this.#forgetEditReveal();
-    this.closeComposer();
-    this.replyThread = undefined;
-    this.editDraft = undefined;
-    this.editSubmitted = { comment, original, ...(where === undefined ? {} : { where }) };
-    // The composer renders inside its thread, so the thread must be on show. Reveal it only when
-    // it is not already there — a folded thread, a collapsed file or another page — as a move from
-    // the Conversation does; an edit opened where it shows leaves the reading place alone (#1348).
-    // Before the diff comes, the reveal waits and moves once it does, unless the edit closes first.
-    const holding = this.#holdingThread();
-    if (holding !== undefined && !this.#editThreadShown(holding)) this.reveal(holding);
+    if (!this.submittedEditComposer.canOpenSubmittedEdit(comment, readOnly)) return;
+    if (this.submittedEditComposer.editSubmitted?.comment === comment) return;
+    this.submittedEditComposer.forgetEditReveal();
+    this.lineComposer.closeComposer();
+    this.replyComposer.closeReply();
+    this.draftEditComposer.closeEdit();
+    this.submittedEditComposer.openSubmittedEdit(comment, original, readOnly, where);
   }
 
   /** Closes the submitted edit composer, keeping its Unsent text. */
   closeSubmittedEdit() {
-    this.#forgetEditReveal();
-    this.editSubmitted = undefined;
+    this.submittedEditComposer.closeSubmittedEdit();
   }
 
-  /** The thread holding the open submitted edit, when one is known: the thread it opened in, or
-   * the one holding its comment among the loaded threads. */
-  #holdingThread(): string | undefined {
-    return (
-      this.editSubmitted?.where?.thread ?? this.threads.find((thread) => this.submittedEditThread(thread))?.id
-    );
-  }
-
-  /** Drops a reveal still waiting for the diff when it was for the edit now closing or giving way
-   * to another composer, so the tab does not jump after the edit is gone (#1348). */
-  #forgetEditReveal() {
-    const holding = this.#holdingThread();
-    if (holding !== undefined && this.#revealing === holding) this.#revealing = undefined;
-  }
-
-  /** Whether thread `id` is on show to render in: its file open and, one file at a time, its page
-   * the one shown. The file test reads past the edit's collapse guard (#1348): a file the guard
-   * merely holds open is not durably open, so opening the edit still reveals it to record the
-   * open. Before the diff comes, or for a thread the tab doesn't show, it is not on show. */
-  #editThreadShown(id: string): boolean {
-    const view = this.view;
-    if (view?.state !== "ready" || view.threads.kind === "held_back") return false;
-    const thread = this.threads.find((shown) => shown.id === id);
-    if (thread === undefined) return false;
-    const page = pageOf(thread, view.files);
-    if (page.kind === "file" && this.#collapsedRaw(page.file)) return false;
-    const shown = this.shown;
-    return shown === undefined || samePage(shown, page);
-  }
-
-  /** Whether `comment`, at `at` in the thread being drawn, shows the open submitted edit (#1327),
-   * as `submittedEditAt` decides it, so the fold rule and the rendering in ReviewThread agree
-   * about the same edit. */
+  /** Whether `comment`, at `at` in the thread being drawn, shows the open submitted edit (#1327). */
   editingSubmitted(comment: DiffThread["comments"][number], thread: string, at: number): boolean {
-    return submittedEditAt(this.editSubmitted, comment, thread, at);
+    return this.submittedEditComposer.editingSubmitted(comment, thread, at);
   }
 
-  /** Whether `thread` holds the open submitted edit, as `submittedEditHolds` decides it (#1327). */
+  /** Whether `thread` holds the open submitted edit (#1327). */
   submittedEditThread(thread: DiffThread): boolean {
-    return submittedEditHolds(this.editSubmitted, thread);
+    return this.submittedEditComposer.submittedEditThread(thread);
   }
 
-  /** The open submitted edit when no shown thread holds its place, so the tab renders it itself
-   * (#1327): the holding thread folded away is impossible while the edit holds it open, but its
-   * file collapsed under it is refused and its page may not be the one on show (#1348). */
+  /** The open submitted edit when no shown thread holds its place (#1327). */
   get orphanSubmittedEdit(): { comment: string; original: string } | undefined {
-    const edit = this.editSubmitted;
-    if (edit === undefined) return undefined;
-    const shown = this.threads.some(
-      (thread, at) =>
-        !this.folded(at) && this.submittedEditThread(thread) && this.#editThreadShown(thread.id),
-    );
-    return shown ? undefined : edit;
+    return this.submittedEditComposer.orphanSubmittedEdit;
   }
 
-  /** Saving submitted `comment`'s edit from `original` is unsafe once GitHub's comment is gone, is no
-   * longer submitted, or holds another body; undefined while it is still submitted with that text
-   * (#1327). Before the Files view loads, the PR view's Conversation content says the same, so an edit
-   * opened there checks against it too. */
+  /** Saving submitted `comment`'s edit from `original` is unsafe once GitHub's comment is gone (#1327). */
   submittedEditProblem(comment: string, original: string): string | undefined {
-    const fromPr = this.onPrView.submittedEditProblem(comment, original);
-    if (fromPr !== undefined) return fromPr;
-    const view = this.view;
-    if (view?.state !== "ready" || view.threads.kind === "held_back") return undefined;
-    const held = this.threads
-      .flatMap((thread) => thread.comments)
-      .find((one) => one.submission === "submitted" && one.posted === comment);
-    if (held === undefined) {
-      return "This comment is no longer in the PR. Your edit is kept; reopen the PR to see it.";
-    }
-    if (normalizedDraft(held.body) !== normalizedDraft(original)) {
-      return "This comment has changed on GitHub since you opened it. Your edit is kept; reopen the PR to see the change.";
-    }
-    return undefined;
+    return this.submittedEditComposer.submittedEditProblem(comment, original);
   }
 
-  /** The saved state of the edit of submitted comment `comment`, as the PR view that owns this
-   * Files state holds it (#1327, #1347). The one reader: the Files helpers, the composer seed and
-   * the Conversation badge all answer from the owner, whose state each Files read feeds. */
+  /** The saved state of the edit of submitted comment `comment`, as the PR view owns it (#1347). */
   unsentSubmitted(comment: string): SavedUnsent | undefined {
-    return this.onPrView.submittedEditUnsent(comment);
+    return this.submittedEditComposer.unsentSubmitted(comment);
   }
 
-  /** Hands the saved state a submitted-edit composer handed over to the PR view that owns it
-   * (#1327, #1347). The owner guards it against the merged state it answers with. */
+  /** Hands the saved state a submitted-edit composer handed over to the PR view that owns it (#1347). */
   noteSubmittedUnsent(comment: string, saved: SavedUnsent) {
-    this.onPrView.noteSubmittedEditUnsent(comment, saved);
+    this.submittedEditComposer.noteSubmittedUnsent(comment, saved);
   }
 
   /** The PR's newer head the mirror is fetching, and how many threads wait for its diff, while the tab
@@ -2129,7 +1651,7 @@ export class PrFilesState {
    * comes, or when the thread is on no file of the diff. */
   #editFile = $derived.by((): number | undefined => {
     const view = this.view;
-    if (view?.state !== "ready" || this.editSubmitted === undefined) return undefined;
+    if (view?.state !== "ready" || this.submittedEditComposer.editSubmitted === undefined) return undefined;
     const thread = this.threads.find((one) => this.submittedEditThread(one));
     if (thread === undefined) return undefined;
     const page = pageOf(thread, view.files);
@@ -3791,66 +3313,9 @@ function pathOf(file: DiffFile, side: DiffEnd): string {
   return side === "base" ? (file.old_path ?? file.path) : file.path;
 }
 
-/** The place among `files` of the file a code row `row` of the diff is in. */
-function fileOf(files: readonly DiffFile[], row: number): number {
-  return files.findLastIndex((file) => file.row < row);
-}
-
-/** The submitted comment whose edit composer is open, with its text when editing began, and the
- * place it opened at when the Files tab opened it (#1327). */
-export type EditSubmitted = {
-  comment: string;
-  original: string;
-  where?: { thread: string; at?: number };
-};
-
-/** Whether `comment`, at `at` in thread `id`, is where the open submitted edit `edit` shows (#1327):
- * the comment whose node ID the edit names, or the place it opened at once a refresh drops it,
- * unless another submitted comment shifted into that place. */
-export function submittedEditAt(
-  edit: EditSubmitted | undefined,
-  comment: DiffThread["comments"][number],
-  id: string,
-  at: number,
-): boolean {
-  if (edit === undefined) return false;
-  if (comment.posted !== undefined && comment.posted !== null) return comment.posted === edit.comment;
-  if (comment.submission !== "submitted") return false;
-  // The place fallback only claims the comment the Files tab itself opened the edit at: an edit
-  // opened elsewhere names its thread without an index, and that thread match carries it (#1348).
-  return edit.where?.thread === id && edit.where.at !== undefined && edit.where.at === at;
-}
-
-/** Whether `thread` holds the open submitted edit `edit`: at the thread the edit opened in, or at
- * a comment `submittedEditAt` names. The one thread match, so the fold and file rules, the orphan
- * check and the rendering in ReviewThread agree about the same edit. */
-export function submittedEditHolds(edit: EditSubmitted | undefined, thread: DiffThread): boolean {
-  return (
-    edit !== undefined &&
-    (thread.id === edit.where?.thread ||
-      thread.comments.some((comment, at) => submittedEditAt(edit, comment, thread.id, at)))
-  );
-}
-
-/** A key for new review thread `target`, the same whichever fields its shape leaves out. */
-export function newThreadKey(target: NewThreadTarget): string {
-  return target.kind === "file"
-    ? JSON.stringify(["file", target.path])
-    : JSON.stringify([
-        "line",
-        target.path,
-        target.side,
-        target.line,
-        target.start?.side ?? null,
-        target.start?.line ?? null,
-        target.head,
-      ]);
-}
-
-/** Whether two new review thread targets name the same place. */
-function sameTarget(one: NewThreadTarget, other: NewThreadTarget): boolean {
-  return newThreadKey(one) === newThreadKey(other);
-}
+export { submittedEditAt, submittedEditHolds, type EditSubmitted } from "./submitted-edit-composer.svelte";
+export { newThreadKey } from "./new-thread-key";
+export type { SubmittedEditOwner } from "./submitted-edit-composer.svelte";
 
 /** The page `thread` shows on one file at a time: its file's, or the last for one on no file in the diff. */
 function pageOf(thread: DiffThread, files: readonly DiffFile[]): Page {

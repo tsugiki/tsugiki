@@ -121,8 +121,17 @@ export class LineComposer {
 
   /** Unsent new-thread text whose lines changed in a newer push, waiting for the user to place it again
    * (#420): each saved target flagged as needing placement, with its text, and the file it sits in when
-   * the current diff still has that file. */
+   * the current diff still has that file. A target this tab dismissed keeps its place here out of the
+   * composers' list (`stranded`) but stays in the line guard's set (`#waiting`), so dismissal hides
+   * the composer without freeing the line (#1385). */
   get stranded(): { target: NewThreadTarget; saved: SavedUnsent; file: number | undefined }[] {
+    return this.#waiting.filter((entry) => !this.#dismissedStranded.has(newThreadKey(entry.target)));
+  }
+
+  /** Every place still waiting for placement, dismissed or not: the set the line guard judges
+   * against. Dismissal hides a place's composer for this tab (#420); the text stays stranded in the
+   * Store, so its line stays plain text (#1385). */
+  get #waiting(): { target: NewThreadTarget; saved: SavedUnsent; file: number | undefined }[] {
     const view = this.#host.view;
     if (view?.state !== "ready") return [];
     const keys = new SvelteSet<string>();
@@ -130,7 +139,6 @@ export class LineComposer {
     for (const key of this.#places.keys()) keys.add(key);
     const found: { target: NewThreadTarget; saved: SavedUnsent; file: number | undefined }[] = [];
     for (const key of keys) {
-      if (this.#dismissedStranded.has(key)) continue;
       const saved = this.savedAt(key, view);
       if (!needsPlacement(saved)) continue;
       const target = this.targetOfStranded(key, view);
@@ -366,14 +374,15 @@ export class LineComposer {
 
   /** Whether a click on row `row`'s line number offers anything: the composer, or placing stranded text
    * there (#420) while stranded text waits, or a writable Repository or Unsent text already saved there.
-   * A line a stranded entry touches offers nothing (#1366): a click there places nothing and opens no
-   * second composer (#1333), so it renders as plain text. */
+   * A line a waiting entry touches offers nothing (#1366): a click there places nothing and opens no
+   * second composer (#1333), so it renders as plain text. A dismissed entry still touches its line
+   * (#1385): dismissal hides its composer, not its hold on the line. */
   canOpenLine(row: number, readOnly: boolean, picked?: Column): boolean {
     const target = this.lineTarget(row, picked);
     if (target === undefined) return false;
-    const stranded = this.stranded;
-    if (stranded.length === 0) return !readOnly || hasText(this.unsentFor(target));
-    // A side-by-side pair shares one place, its two halves two rows: a stranded entry on either half's
+    const waiting = this.#waiting;
+    if (waiting.length === 0) return !readOnly || hasText(this.unsentFor(target));
+    // A side-by-side pair shares one place, its two halves two rows: a waiting entry on either half's
     // line touches the whole place, so neither number is a button (#1366).
     const place = this.#host.layout.placeOfRow(row);
     const shown =
@@ -385,12 +394,12 @@ export class LineComposer {
         ? [shown.removed, shown.added].filter((half): half is number => half !== null && half !== undefined)
         : [];
     const touched =
-      touchesEntry(stranded, target) ||
+      touchesEntry(waiting, target) ||
       halves.some((half) => {
         const at = this.lineTarget(half);
-        return at !== undefined && touchesEntry(stranded, at);
+        return at !== undefined && touchesEntry(waiting, at);
       });
-    return !touched && (!readOnly || hasText(this.unsentFor(target)) || stranded.length > 0);
+    return !touched && (!readOnly || hasText(this.unsentFor(target)) || waiting.length > 0);
   }
 
   /** Strands the Unsent text at `target` locally (#420): the core's changed-lines refusal marked it in the
@@ -500,10 +509,11 @@ export class LineComposer {
     this.composer = { row, target };
   }
 
-  /** Whether `target` is stranded, waiting for placement (#1333). Its composer above the file is the
-   * only one for that text, so no inline composer opens for the same target. */
+  /** Whether `target` is stranded, waiting for placement (#1333): dismissed just as much, since the
+   * text stays stranded in the Store (#1385). Its composer above the file is the only one for that
+   * text, so no inline composer opens for the same target. */
   strandedAt(target: NewThreadTarget): boolean {
-    return this.stranded.some((entry) => sameTarget(entry.target, target));
+    return this.#waiting.some((entry) => sameTarget(entry.target, target));
   }
 
   /** Whether either end line of `target` is a stranded single-line target (#1333). The test runs
@@ -512,7 +522,7 @@ export class LineComposer {
    * head while a row's target is built at the view's, so exact-target equality would miss the own line
    * after a push (#1366). */
   touchesStranded(target: LineTarget): boolean {
-    return touchesEntry(this.stranded, target);
+    return touchesEntry(this.#waiting, target);
   }
 
   /** The stranded entry a line click places (#1331): the composer from `#editingStranded`, the one

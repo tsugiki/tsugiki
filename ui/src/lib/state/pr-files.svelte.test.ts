@@ -738,6 +738,83 @@ it("offers a place for stranded text on a row the layout has not laid out", asyn
   expect(files.canOpenLine(2, true)).toBe(true);
 });
 
+it("keeps a dismissed stranded draft's own line plain text, and opens no composer there (#1385)", async () => {
+  const target = newsTarget;
+  const saved = { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } as const;
+  const files = await loaded(
+    readyFiles(CHUNK, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [{ target, saved }],
+    }),
+  );
+  core.pullRequestRows.mockResolvedValue(
+    ok([
+      { kind: "file", path: "NEWS", old_path: null, change: { kind: "lines", added: 1, removed: 0 } },
+      { kind: "added", new: 1, text: "row 0" },
+    ]),
+  );
+  files.need(0, 1);
+  await vi.waitFor(() => expect(files.row(1)).toBeDefined());
+  files.dismissStranded(target);
+  // Dismissal hides the stranded composer for this tab; the text stays stranded in the Store.
+  expect(files.stranded).toEqual([]);
+  expect(files.orphanStranded).toEqual([]);
+
+  // Its own line still offers nothing: the number renders plain text, and a click there opens no
+  // second composer on the stranded Unsent place (#1385).
+  expect(files.canOpenLine(1, false)).toBe(false);
+  files.openLine(1);
+  expect(files.composer).toBeUndefined();
+});
+
+it("places the only waiting draft on a neutral line while another stands dismissed (#1385)", async () => {
+  const first = newsTarget;
+  const second = { kind: "line", path: "NEWS", side: "RIGHT", line: 3, start: null, head: "abc" } as const;
+  const files = await loaded(
+    readyFiles(CHUNK, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        {
+          target: first,
+          saved: { revision: 1, state: { kind: "stranded", body: "First", not_sent: false } },
+        },
+        {
+          target: second,
+          saved: { revision: 1, state: { kind: "stranded", body: "Second", not_sent: false } },
+        },
+      ],
+    }),
+  );
+  core.pullRequestRows.mockResolvedValue(
+    ok([
+      { kind: "file", path: "NEWS", old_path: null, change: { kind: "lines", added: 2, removed: 0 } },
+      { kind: "added", new: 1, text: "row 0" },
+      { kind: "added", new: 2, text: "row 1" },
+      { kind: "added", new: 3, text: "row 2" },
+    ]),
+  );
+  files.need(0, 2);
+  await vi.waitFor(() => expect(files.row(2)).toBeDefined());
+  files.dismissStranded(first);
+  expect(files.stranded.map((entry) => entry.target)).toEqual([second]);
+
+  // A click on a neutral line places the one waiting draft there, as before: dismissal removed the
+  // first from the placing list without freeing the second's own line or the dismissed one's (#1385).
+  core.moveUnsentText.mockResolvedValue(ok(2));
+  files.openLine(2);
+  await vi.waitFor(() => expect(core.moveUnsentText).toHaveBeenCalledTimes(1));
+  expect(core.moveUnsentText).toHaveBeenCalledWith(
+    { repository: "python/cpython", kind: "new_thread", number: 11, target: second },
+    {
+      repository: "python/cpython",
+      kind: "new_thread",
+      number: 11,
+      target: { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" },
+    },
+    1,
+  );
+});
+
 it("places nothing when the flush finds the stranded text cleared, and flushes only its own composer", async () => {
   const target = newsTarget;
   const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;

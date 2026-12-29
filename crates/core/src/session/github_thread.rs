@@ -1056,7 +1056,7 @@ fn run_write<Accepted>(
     on_unconfirmed: impl FnOnce(write::Unconfirmed) -> ReadBack,
     on_refused: impl FnOnce(
         &mut write::WriteEnv<'_>,
-        write::SendFailure,
+        write::SendRefusal,
     ) -> Result<Option<ReadBack>, Error>,
 ) -> Result<Option<ReadBack>, Error> {
     match send(env) {
@@ -1065,7 +1065,12 @@ fn run_write<Accepted>(
             announce.apply(env.board, item);
             Ok(Some(on_unconfirmed(unconfirmed)))
         }
-        Err(failure) => on_refused(env, failure),
+        Err(write::SendFailure::BeforeSend(problem)) => {
+            on_refused(env, write::SendRefusal::BeforeSend(problem))
+        }
+        Err(write::SendFailure::Refused(problem)) => {
+            on_refused(env, write::SendRefusal::Refused(problem))
+        }
     }
 }
 
@@ -1720,13 +1725,13 @@ fn send_review_reply(
             review: Some(review.clone()),
         },
         |env, failure| match failure {
-            write::SendFailure::BeforeSend(problem) => {
+            write::SendRefusal::BeforeSend(problem) => {
                 if saved_review.as_bool() {
                     env.board.changed(&written_item(item));
                 }
                 Err(problem)
             }
-            write::SendFailure::Refused(problem) => {
+            write::SendRefusal::Refused(problem) => {
                 // GitHub may refuse because the review stopped being Pending between its write and this
                 // reply, or because the thread is gone. Reconcile the stored ID with GitHub's Pending
                 // review, keeping any newer ID a read saved meanwhile, and leave the reply unsent (#409).
@@ -1751,7 +1756,6 @@ fn send_review_reply(
                 }
                 Err(problem)
             }
-            failure @ write::SendFailure::Unconfirmed(_) => Err(failure.problem()),
         },
     )
 }
@@ -2044,7 +2048,7 @@ fn send_submit(
             )
         },
         |_, failure| match failure {
-            write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem)
+            write::SendRefusal::BeforeSend(problem) | write::SendRefusal::Refused(problem)
                 if problem.kind == ErrorKind::NotFound
                     && matches!(target, SubmitTarget::Pending { .. }) =>
             {
@@ -2059,10 +2063,9 @@ fn send_submit(
                     "Your Pending review was submitted or discarded on GitHub.",
                 ))
             }
-            write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem) => {
+            write::SendRefusal::BeforeSend(problem) | write::SendRefusal::Refused(problem) => {
                 Err(problem)
             }
-            failure @ write::SendFailure::Unconfirmed(_) => Err(failure.problem()),
         },
     )
 }
@@ -2233,16 +2236,15 @@ fn send_discard(
             review: review.clone(),
         },
         |_, failure| match failure {
-            write::SendFailure::Refused(problem) if problem.kind == ErrorKind::NotFound => {
+            write::SendRefusal::Refused(problem) if problem.kind == ErrorKind::NotFound => {
                 // `NOT_FOUND` deletes nothing to confirm, so it reads the exact review back too (#416).
                 Ok(Some(ReadBack::Discard {
                     review: review.clone(),
                 }))
             }
-            write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem) => {
+            write::SendRefusal::BeforeSend(problem) | write::SendRefusal::Refused(problem) => {
                 Err(problem)
             }
-            failure @ write::SendFailure::Unconfirmed(_) => Err(failure.problem()),
         },
     )
 }
@@ -2399,7 +2401,7 @@ fn send_edit_draft(
             body: body.clone(),
         },
         |_, failure| match failure {
-            write::SendFailure::Refused(problem) if problem.kind == ErrorKind::NotFound => {
+            write::SendRefusal::Refused(problem) if problem.kind == ErrorKind::NotFound => {
                 context
                     .refreshes
                     .fetching
@@ -2409,10 +2411,9 @@ fn send_edit_draft(
                     "This draft is no longer in your Pending review. Your edit was not saved.",
                 ))
             }
-            write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem) => {
+            write::SendRefusal::BeforeSend(problem) | write::SendRefusal::Refused(problem) => {
                 Err(problem)
             }
-            failure @ write::SendFailure::Unconfirmed(_) => Err(failure.problem()),
         },
     )
 }
@@ -2498,17 +2499,16 @@ fn send_edit_posted(
             body: body.clone(),
         },
         |_, failure| match failure {
-            write::SendFailure::Refused(problem) if problem.kind == ErrorKind::NotFound => {
+            write::SendRefusal::Refused(problem) if problem.kind == ErrorKind::NotFound => {
                 refresh_item(&context.refreshes.fetching, reader, item);
                 Err(Error::new(
                     ErrorKind::NotFound,
                     "This comment is no longer in the Conversation. Your edit was not saved.",
                 ))
             }
-            write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem) => {
+            write::SendRefusal::BeforeSend(problem) | write::SendRefusal::Refused(problem) => {
                 Err(problem)
             }
-            failure @ write::SendFailure::Unconfirmed(_) => Err(failure.problem()),
         },
     )
 }
@@ -2608,7 +2608,7 @@ fn send_edit_submitted(
             body: body.clone(),
         },
         |_, failure| match failure {
-            write::SendFailure::Refused(problem) if problem.kind == ErrorKind::NotFound => {
+            write::SendRefusal::Refused(problem) if problem.kind == ErrorKind::NotFound => {
                 context
                     .refreshes
                     .fetching
@@ -2618,10 +2618,9 @@ fn send_edit_submitted(
                     "This comment is no longer in the PR. Your edit was not saved.",
                 ))
             }
-            write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem) => {
+            write::SendRefusal::BeforeSend(problem) | write::SendRefusal::Refused(problem) => {
                 Err(problem)
             }
-            failure @ write::SendFailure::Unconfirmed(_) => Err(failure.problem()),
         },
     )
 }
@@ -2739,17 +2738,16 @@ fn send_edit_item(
             body: body.clone(),
         },
         |_, failure| match failure {
-            write::SendFailure::Refused(problem) if problem.kind == ErrorKind::NotFound => {
+            write::SendRefusal::Refused(problem) if problem.kind == ErrorKind::NotFound => {
                 refresh_item(&context.refreshes.fetching, reader, item);
                 Err(Error::new(
                     ErrorKind::NotFound,
                     "This item is no longer on GitHub. Your edit was not saved.",
                 ))
             }
-            write::SendFailure::BeforeSend(problem) | write::SendFailure::Refused(problem) => {
+            write::SendRefusal::BeforeSend(problem) | write::SendRefusal::Refused(problem) => {
                 Err(problem)
             }
-            failure @ write::SendFailure::Unconfirmed(_) => Err(failure.problem()),
         },
     )
 }
@@ -2980,14 +2978,13 @@ fn send_close_action_inner(
             comment_close: tracked_comment_close.comment_close(action),
         },
         |env, failure| match failure {
-            write::SendFailure::BeforeSend(problem) => {
+            write::SendRefusal::BeforeSend(problem) => {
                 if !store_commit_failed.get() {
                     record_failure(env.board, &problem);
                 }
                 Err(problem)
             }
-            write::SendFailure::Refused(problem) => Err(problem),
-            failure @ write::SendFailure::Unconfirmed(_) => Err(failure.problem()),
+            write::SendRefusal::Refused(problem) => Err(problem),
         },
     )
 }

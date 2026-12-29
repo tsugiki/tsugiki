@@ -60,6 +60,8 @@ export const sameTarget = (one: NewThreadTarget, other: NewThreadTarget): boolea
  * keeps the head it was stranded at while a row's target is built at the view's (#1366). The one test
  * the render guard and the composer refusal share, so they cannot drift. */
 function touchesEntry(stranded: readonly { target: NewThreadTarget }[], target: NewThreadTarget): boolean {
+  // coverage: callers pass only lineTarget() results, so a whole-file target can't reach this (#1379)
+  /* v8 ignore next */
   if (target.kind !== "line") return stranded.some((entry) => sameTarget(entry.target, target));
   const ends: { side: ReviewSide; line: number }[] = [{ side: target.side, line: target.line }];
   if (target.start !== null) ends.push(target.start);

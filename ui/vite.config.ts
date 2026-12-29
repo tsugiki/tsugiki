@@ -29,6 +29,8 @@ export default defineConfig({
         "../scripts/release-check.ts",
         // coverage: scans the real checkout and exits, with its logic in copies.ts.
         "../scripts/dupes.ts",
+        // coverage: scans the real checkout and exits, with its logic in file-size.ts.
+        "../scripts/filesize.ts",
         // coverage: reads the real manifest and exits, with its logic in token-crate.ts.
         "../scripts/token-deps.ts",
         // coverage: command lines around git, with their logic in the files they call.

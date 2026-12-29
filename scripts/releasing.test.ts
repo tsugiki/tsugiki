@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { notesFor } from "./release-notes.ts";
 import {
@@ -28,18 +28,38 @@ import {
   withReleasedWip,
   withVersion,
 } from "./releasing.ts";
-import { attempt, ghGraphqlPages, git } from "./run.ts";
+import { attempt, gh, ghGraphqlPages, git, run, stop, tryRun, untracked } from "./run.ts";
+import { notices, silenceConsoleError } from "./testing/notices.ts";
 
-vi.mock("./run.ts", () => ({
-  ghGraphqlPages: vi.fn(),
-  attempt: vi.fn(),
-  git: vi.fn(),
-}));
+vi.mock("./run.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./run.ts")>();
+  return {
+    ...actual,
+    gh: vi.fn(),
+    ghGraphqlPages: vi.fn(),
+    attempt: vi.fn(),
+    git: vi.fn(),
+    run: vi.fn(),
+    stop: vi.fn(),
+    tryRun: vi.fn(),
+    untracked: vi.fn(),
+  };
+});
 
 beforeEach(() => {
-  vi.mocked(ghGraphqlPages).mockReset();
   vi.mocked(attempt).mockReset();
+  vi.mocked(gh).mockReset();
+  vi.mocked(ghGraphqlPages).mockReset();
   vi.mocked(git).mockReset();
+  vi.mocked(run).mockReset();
+  vi.mocked(stop).mockReset();
+  vi.mocked(tryRun).mockReset();
+  vi.mocked(untracked).mockReset();
+  silenceConsoleError();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 const CARGO_TOML = `[workspace]
@@ -206,7 +226,101 @@ describe("milestoneBaseFor", () => {
       throw new Error("no network");
     };
     expect(milestoneBaseFor(deadFetch, exists, "1339-x", false)).toBe("main");
+    expect(notices()).toEqual([
+      "Couldn't decide the milestone base (gh is signed out), so this targets main.",
+    ]);
     expect(milestoneBaseFor(fetch, deadExists, "1339-x", false)).toBe("main");
+    expect(notices()).toEqual([
+      "Couldn't decide the milestone base (gh is signed out), so this targets main.",
+      "Couldn't decide the milestone base (no network), so this targets main.",
+    ]);
+  });
+
+  it("says nothing on stderr when the lookup succeeds, or asks for main without asking GitHub", () => {
+    expect(milestoneBaseFor(fetch, exists, "1339-x", false)).toBe("milestone/0.3.13");
+    expect(milestoneBaseFor(fetch, () => false, "1339-x", false)).toBe("main");
+    expect(milestoneBaseFor(fetch, exists, "1339-x", true)).toBe("main");
+    expect(notices()).toEqual([]);
+  });
+
+  it("caps a long multiline gh failure to one readable line on stderr", () => {
+    const longFetch = (): MilestoneSummary[] => {
+      throw new Error(
+        `Command failed: gh api graphql --paginate --slurp -F owner={owner} -F name={repo} -f query=query($owner:String!,$name:String!,$endCursor:String){repository(owner:$owner,name:$name){milestones(first:100,states:OPEN,after:$endCursor){nodes{number,title}}}} HTTP 403 API rate limit exceeded\nsecond line with the request id`,
+      );
+    };
+    expect(milestoneBaseFor(longFetch, exists, "1339-x", false)).toBe("main");
+    expect(notices()).toEqual([
+      "Couldn't decide the milestone base (Command failed: gh api graphql --paginate --slurp -F owner={owner} -F name={repo} -f query=query($owner:String!,$name:String!,$endCursor:String){repository(own…), so this targets main.",
+    ]);
+    expect(notices()[0]).not.toContain("\n");
+    expect(notices()[0]).not.toContain("second line");
+  });
+
+  it("reads the reason past a leading blank line, and drops a CRLF ending", () => {
+    const blankThen = (): MilestoneSummary[] => {
+      throw new Error("\r\ngh is signed out\r\nsecond line");
+    };
+    expect(milestoneBaseFor(blankThen, exists, "1339-x", false)).toBe("main");
+    expect(notices()).toEqual([
+      "Couldn't decide the milestone base (gh is signed out), so this targets main.",
+    ]);
+    expect(notices()[0]).not.toContain("\r");
+  });
+
+  it("says unknown error for an empty or whitespace-only cause, never empty parentheses", () => {
+    for (const message of ["", "   ", "\n\r\n  \n"]) {
+      vi.mocked(console.error).mockClear();
+      expect(
+        milestoneBaseFor(
+          () => {
+            throw new Error(message);
+          },
+          exists,
+          "1339-x",
+          false,
+        ),
+      ).toBe("main");
+      expect(notices()).toEqual([
+        "Couldn't decide the milestone base (unknown error), so this targets main.",
+      ]);
+    }
+  });
+
+  it("caps by grapheme clusters, so a cluster straddling the cap is kept whole or dropped whole", () => {
+    const flag = "🇺🇸";
+    const straddling = (): MilestoneSummary[] => {
+      throw new Error(`${"x".repeat(158)}${flag}${"y".repeat(10)}`);
+    };
+    expect(milestoneBaseFor(straddling, exists, "1339-x", false)).toBe("main");
+    expect(notices()).toEqual([
+      `Couldn't decide the milestone base (${"x".repeat(158)}${flag}…), so this targets main.`,
+    ]);
+    expect(notices()[0]).toContain(flag);
+    expect(notices()[0]).not.toMatch(
+      /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/,
+    );
+    expect(notices()[0]).not.toContain("\uFFFD");
+  });
+
+  it("trims an indented reason past a leading blank line", () => {
+    const indented = (): MilestoneSummary[] => {
+      throw new Error("\n   gh is signed out   \nsecond line");
+    };
+    expect(milestoneBaseFor(indented, exists, "1339-x", false)).toBe("main");
+    expect(notices()).toEqual([
+      "Couldn't decide the milestone base (gh is signed out), so this targets main.",
+    ]);
+  });
+
+  it("still targets main when printing the notice throws", () => {
+    vi.mocked(console.error).mockImplementation(() => {
+      throw new Error("stderr is closed");
+    });
+    const deadFetch = (): MilestoneSummary[] => {
+      throw new Error("gh is signed out");
+    };
+    expect(milestoneBaseFor(deadFetch, exists, "1339-x", false)).toBe("main");
   });
 });
 
@@ -234,6 +348,16 @@ describe("branchBase", () => {
 
   it("targets main when asked for it, ahead of the recorded base", () => {
     expect(branchBase("milestone/0.3.13", neverFetch, exists, "1339-x", true)).toBe("main");
+  });
+
+  it("targets main and says so on stderr when nothing is recorded and the lookup fails", () => {
+    expect(branchBase(undefined, neverFetch, exists, "1339-x", false)).toBe("main");
+    expect(notices()).toEqual(["Couldn't decide the milestone base (asked GitHub), so this targets main."]);
+    expect(branchBase("", neverFetch, exists, "1339-x", false)).toBe("main");
+    expect(notices()).toEqual([
+      "Couldn't decide the milestone base (asked GitHub), so this targets main.",
+      "Couldn't decide the milestone base (asked GitHub), so this targets main.",
+    ]);
   });
 });
 
@@ -265,7 +389,7 @@ describe("branchDiffBase", () => {
     expect(branchDiffBase("1339-x", fetch, () => false)).toBe("main");
   });
 
-  it("gives undefined when the milestone lookup fails", () => {
+  it("gives undefined when the milestone lookup fails, and says so on stderr", () => {
     const deadFetch = (): MilestoneSummary[] => {
       throw new Error("gh is signed out");
     };
@@ -273,7 +397,21 @@ describe("branchDiffBase", () => {
       throw new Error("no network");
     };
     expect(branchDiffBase("1339-x", deadFetch, exists)).toBeUndefined();
+    expect(notices()).toEqual([
+      "Couldn't decide the milestone base (gh is signed out), so this has no diff base.",
+    ]);
     expect(branchDiffBase("1339-x", fetch, deadExists)).toBeUndefined();
+    expect(notices()).toEqual([
+      "Couldn't decide the milestone base (gh is signed out), so this has no diff base.",
+      "Couldn't decide the milestone base (no network), so this has no diff base.",
+    ]);
+  });
+
+  it("says nothing on stderr when the lookup succeeds, or the recorded base answers", () => {
+    expect(branchDiffBase("1339-x", fetch, exists)).toBe("milestone/0.3.13");
+    vi.mocked(attempt).mockReturnValue("main");
+    expect(branchDiffBase("1342-hotfix", fetch, exists)).toBe("main");
+    expect(notices()).toEqual([]);
   });
 });
 

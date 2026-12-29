@@ -56,5 +56,5 @@ export async function playwrightSummary(lines: TestOutput, failed: boolean) {
   const excerpt = [`First failure: ${firstFailed}`];
   if (details?.diagnostic) excerpt.push(details.diagnostic);
   if (details?.trace) excerpt.push(`Trace: ${details.trace}`);
-  return { summary, excerpt: excerpt.map(previewLine) };
+  return { summary, excerpt: excerpt.map((line) => previewLine(line)) };
 }

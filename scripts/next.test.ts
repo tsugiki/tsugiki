@@ -1,17 +1,23 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import { gh, ghGraphqlPages } from "./run.ts";
+import { attempt, gh, ghGraphqlPages, git, run, tryRun, untracked } from "./run.ts";
 
-vi.mock("./run.ts", () => ({
-  attempt: vi.fn(),
-  gh: vi.fn(),
-  ghGraphqlPages: vi.fn(),
-  git: vi.fn(),
-  run: vi.fn(),
-  stop: (message: string): never => {
-    throw new Error(message);
-  },
-}));
+vi.mock("./run.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./run.ts")>();
+  return {
+    ...actual,
+    attempt: vi.fn(),
+    gh: vi.fn(),
+    ghGraphqlPages: vi.fn(),
+    git: vi.fn(),
+    run: vi.fn(),
+    stop: (message: string): never => {
+      throw new Error(message);
+    },
+    tryRun: vi.fn(),
+    untracked: vi.fn(),
+  };
+});
 
 /** What `process.exit` throws in these tests, so a listing ends the import the way the real exit does. */
 class Exit extends Error {}
@@ -20,8 +26,13 @@ const argv = process.argv;
 
 beforeEach(() => {
   vi.resetModules();
+  vi.mocked(attempt).mockReset();
   vi.mocked(gh).mockReset();
   vi.mocked(ghGraphqlPages).mockReset();
+  vi.mocked(git).mockReset();
+  vi.mocked(run).mockReset();
+  vi.mocked(tryRun).mockReset();
+  vi.mocked(untracked).mockReset();
   vi.spyOn(console, "log").mockImplementation(() => undefined);
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   vi.spyOn(process, "exit").mockImplementation(() => {

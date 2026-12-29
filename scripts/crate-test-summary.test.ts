@@ -21,11 +21,18 @@ test("reports a failing test and its summary", async () => {
   expect(await crateTestSummary([fail, summary], true)).toEqual({ summary, excerpt: [fail, summary] });
 });
 
+test("keeps a line whole when its grapheme count fits, even past the UTF-16 limit", async () => {
+  // 61 flags are 244 UTF-16 units but 61 grapheme clusters: past the fast path, under the 240 cap.
+  const flags = "🇺🇸".repeat(61);
+  expect(flags.length).toBeGreaterThan(240);
+  expect(await crateTestSummary([flags], true)).toEqual({ summary: "", excerpt: [flags] });
+});
+
 test("bounds the fallback tail by line count and length", async () => {
-  const long = "x".repeat(240);
+  const long = "x".repeat(300);
   const lines = ["old", ...Array<string>(11).fill("noise"), long + "more"];
   expect(await crateTestSummary(lines, true)).toEqual({
     summary: "",
-    excerpt: [...Array<string>(11).fill("noise"), long + "…"],
+    excerpt: [...Array<string>(11).fill("noise"), `${long.slice(0, 239)}…`],
   });
 });

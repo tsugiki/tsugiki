@@ -54,10 +54,10 @@ test("a recovered retry leaves the run successful", async () => {
 });
 
 test("bounds the failure tail for an unrecognized reporter", async () => {
-  const long = "x".repeat(240);
+  const long = "x".repeat(300);
   expect(
     await playwrightSummary(["older output", ...Array<string>(11).fill("noise"), long + "more"], true),
-  ).toEqual({ summary: "", excerpt: [...Array<string>(11).fill("noise"), long + "…"] });
+  ).toEqual({ summary: "", excerpt: [...Array<string>(11).fill("noise"), `${long.slice(0, 239)}…`] });
 });
 
 test("keeps the log tail when the failure count has no identifiable test", async () => {

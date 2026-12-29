@@ -10,7 +10,8 @@ import {
   workspaceVersion,
   workspaceVersionLine,
 } from "./release-notes.ts";
-import { attempt, ghGraphqlPages, git } from "./run.ts";
+import { previewLine } from "./log-preview.ts";
+import { attempt, ghGraphqlPages, git, messageOf } from "./run.ts";
 
 /** The clone's branch, whether it has changes, and the commits of HEAD and `origin/main`. */
 export interface Tree {
@@ -158,11 +159,31 @@ export function milestoneBase(
 }
 
 /**
+ * Says on stderr that the milestone lookup failed, with its error, so a fallback built on it is never silent:
+ * the caller names the base it fell back to, or that a failed `branchDiffBase` leaves it with none. `#1381`.
+ * The error is its first non-empty line, capped by `previewLine` to one readable line, since a `gh` failure
+ * can carry the whole query and command behind it; an empty cause reads as `unknown error` rather than empty
+ * parentheses. Printing never defeats the fallback: a throw here is swallowed so the caller still returns
+ * its base.
+ */
+function milestoneFallbackNotice(cause: unknown, fallback: string): void {
+  try {
+    const lines = messageOf(cause)
+      .split("\n")
+      .map((line) => line.replace(/\r$/, ""));
+    const first = lines.find((line) => line.trim() !== "")?.trim() ?? "unknown error";
+    console.error(`Couldn't decide the milestone base (${previewLine(first, 160)}), so ${fallback}.`);
+  } catch {
+    // The notice is best-effort: the fallback it announces matters more than the line itself.
+  }
+}
+
+/**
  * The branch a ticket branch starts from and ships to, for the branch it runs on: the milestone branch for
  * the release being built when it exists on GitHub, else `main`. From a milestone branch it is `main`, from
  * a release branch `main`, and `--main` asks for `main`; none of those ask GitHub. `fetch` and `exists`
  * ask GitHub and git; tests pass their own. A lookup that fails — no network, no `gh` credentials —
- * targets `main`, as it did before the milestone branch existed.
+ * targets `main`, as it did before the milestone branch existed, and says so on stderr.
  */
 export function milestoneBaseFor(
   fetch: () => readonly MilestoneSummary[],
@@ -176,7 +197,8 @@ export function milestoneBaseFor(
   try {
     const version = currentMilestoneVersion(fetch());
     return milestoneBase(version, version !== undefined && exists(version), askMain, branch);
-  } catch {
+  } catch (cause) {
+    milestoneFallbackNotice(cause, "this targets main");
     return "main";
   }
 }
@@ -196,8 +218,8 @@ export function baseConfigKey(branch: string): string {
  * `main` on `main`, a milestone branch, a release branch or a detached HEAD; else the base recorded on the
  * branch when `just worktree` made it; else the milestone branch for the release being built when it
  * exists; else `main`. `undefined` when the milestone lookup fails, so the reader doesn't diff against
- * `main` and read the milestone's commits as the branch's own. `fetch` and `exists` ask GitHub and git;
- * tests pass their own.
+ * `main` and read the milestone's commits as the branch's own, and says so on stderr. `fetch` and `exists`
+ * ask GitHub and git; tests pass their own.
  */
 export function branchDiffBase(
   branch: string,
@@ -214,7 +236,8 @@ export function branchDiffBase(
     }
     const version = currentMilestoneVersion(fetch());
     return milestoneBase(version, version !== undefined && exists(version), false, branch);
-  } catch {
+  } catch (cause) {
+    milestoneFallbackNotice(cause, "this has no diff base");
     return undefined;
   }
 }

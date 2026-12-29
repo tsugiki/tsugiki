@@ -419,6 +419,19 @@ describe("IssueViewState", () => {
     state.notePostedEditUnsent("IC_1", { revision: 5, state: { kind: "empty" } });
     expect(state.postedEditUnsent("IC_1")).toEqual({ revision: 5, state: { kind: "empty" } });
     expect(state.hasPostedEditText).toBe(false);
+
+    // A note older than the read's entry, for a comment with no local note held, is never
+    // stored either, so it cannot resurface when a later read drops that entry (#1383).
+    state.view = {
+      ...state.view!,
+      unsent_posted_edits: [{ comment: "IC_2", saved: draft(6, "From the read") }],
+    };
+    state.notePostedEditUnsent("IC_2", draft(4, "Stale note"));
+    expect(state.postedEditUnsent("IC_2")).toEqual(draft(6, "From the read"));
+    state.view = { ...state.view!, unsent_posted_edits: [] };
+    expect(state.postedEditUnsent("IC_2")).toBeUndefined();
+    expect(state.postedEditUnsent("IC_1")).toEqual({ revision: 5, state: { kind: "empty" } });
+    expect(state.hasPostedEditText).toBe(false);
     state.stop();
   });
 
@@ -457,6 +470,18 @@ describe("IssueViewState", () => {
     expect(state.itemTitleUnsent()).toEqual(draft(5, "From the read"));
     state.view = { ...state.view!, unsent_title: null };
     expect(state.itemTitleUnsent()).toEqual(draft(4, "Newer local"));
+    expect(state.itemBodyUnsent()).toEqual({ revision: 3, state: { kind: "empty" } });
+
+    // A note newer than the local note but older than the read's place is never stored, so
+    // it cannot resurface when a later read drops that place (#1383).
+    state.view = { ...state.view!, unsent_title: draft(7, "From the read") };
+    state.noteItemTitleUnsent(draft(5, "Stale note"));
+    state.view = { ...state.view!, unsent_title: null };
+    expect(state.itemTitleUnsent()).toEqual(draft(4, "Newer local"));
+
+    state.view = { ...state.view!, unsent_body: draft(5, "From the read") };
+    state.noteItemBodyUnsent(draft(4, "Stale note"));
+    state.view = { ...state.view!, unsent_body: null };
     expect(state.itemBodyUnsent()).toEqual({ revision: 3, state: { kind: "empty" } });
     state.stop();
   });

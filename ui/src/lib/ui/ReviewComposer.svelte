@@ -294,7 +294,7 @@
       <s>{struck}</s>
       <span>{"· " + struckHead}</span>
     </p>
-    {@const refused = diff.placementProblem(home as NewThreadTarget)}
+    {@const refused = diff.placementProblem(home)}
     {#if refused !== undefined}
       <p class="why" role="alert">{refused}</p>
     {/if}

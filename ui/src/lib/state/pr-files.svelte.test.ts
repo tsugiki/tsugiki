@@ -632,9 +632,9 @@ it("keys a refused placement's reason to the stranded composer it refused, and c
   files.dismissStranded(first);
   expect(files.placementProblem(first)).toBeUndefined();
 
-  // A fresh stranding clears that stored problem (#1334).
+  // A fresh stranding clears that stored problem (#1334). The second entry stays on show, so its
+  // placement runs.
   core.moveUnsentText.mockResolvedValue(refused("That line already holds a draft."));
-  files.dismissStranded(second);
   await files.placeStranded(
     { target: second, saved: { revision: 1, state: { kind: "stranded", body: "Second", not_sent: false } } },
     elsewhere,
@@ -668,6 +668,71 @@ it("clears a refused placement's reason on a successful placement, and opens the
 
   expect(files.placementProblem(target)).toBeUndefined();
   expect(files.composer?.target).toEqual(elsewhere);
+});
+
+it("drops a placement's answer when its composer is dismissed while the move is in flight (#1334)", async () => {
+  const target = { kind: "line", path: "NEWS", side: "RIGHT", line: 1, start: null, head: "abc" } as const;
+  const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
+  const files = await loaded(
+    readyFiles(1, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        { target, saved: { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } },
+      ],
+    }),
+  );
+  let release!: (answer: { status: "error"; error: { kind: "internal"; message: string } }) => void;
+  core.moveUnsentText.mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
+  const placing = files.placeStranded(files.stranded[0]!, elsewhere, 0);
+  await vi.waitFor(() => expect(core.moveUnsentText).toHaveBeenCalledTimes(1));
+
+  // The user dismisses the stranded composer while the Store's answer is still out.
+  files.dismissStranded(target);
+  release(refused("That line already holds a draft."));
+  await placing;
+
+  // The late refusal resurrects nothing, and no destination composer opens.
+  expect(files.placementProblem(target)).toBeUndefined();
+  expect(files.composer).toBeUndefined();
+  expect(files.stranded).toEqual([]);
+});
+
+it("inherits no placement refusal once a read or a cleared note ends the stranding (#1334)", async () => {
+  const target = { kind: "line", path: "NEWS", side: "RIGHT", line: 1, start: null, head: "abc" } as const;
+  const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
+  const saved = { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } as const;
+  const files = await loaded(readyFiles(1, { files: [diffFile("NEWS", 0)], unsent: [{ target, saved }] }));
+  core.moveUnsentText.mockResolvedValue(refused("That line already holds a draft."));
+
+  // A refused placement stores its reason, then a read brings the same target back as an ordinary
+  // draft: the stranding ended, so no stale entry survives for a later stranding to inherit.
+  await files.placeStranded(files.stranded[0]!, elsewhere, 0);
+  expect(files.placementProblem(target)).toBe("That line already holds a draft.");
+  core.pullRequestFiles.mockResolvedValue(
+    ok(
+      readyFiles(1, {
+        files: [diffFile("NEWS", 0)],
+        unsent: [
+          {
+            target,
+            saved: { revision: 2, state: { kind: "draft", body: "Words", not_sent: false } },
+          },
+        ],
+      }),
+    ),
+  );
+  await files.ask();
+  expect(files.placementProblem(target)).toBeUndefined();
+
+  // Refuse again, fresh-strand the target by hand, and clear it with a note: same story.
+  await files.placeStranded(
+    { target, saved: { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } },
+    elsewhere,
+    0,
+  );
+  expect(files.placementProblem(target)).toBe("That line already holds a draft.");
+  files.noteLineUnsent(target, { revision: 3, state: { kind: "empty" } });
+  expect(files.placementProblem(target)).toBeUndefined();
 });
 
 it("places nothing for a claim its composer left with, once the claimed composer unmounts", async () => {

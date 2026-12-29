@@ -83,7 +83,7 @@ impl Scratch {
     }
 }
 
-/// The fixture PR proof: `tsugiki/tsugiki` #1173. Eleven recorders read it; the direct
+/// The fixture PR proof: `tsugiki/tsugiki` #1173. Twelve recorders read it; the direct
 /// submit records against another Repository, and `record` takes its item from its caller.
 fn fixture_item() -> Result<Item, Error> {
     Ok(Item {
@@ -92,9 +92,6 @@ fn fixture_item() -> Result<Item, Error> {
     })
 }
 
-/// The read one recording takes of its item.
-type ItemRead = fn(&GitHub, &Item) -> Result<PullRequestRead, Error>;
-
 /// A recording's pick: the part of its read its write needs.
 type Pick<'a, Selection> = Box<dyn FnOnce(&PullRequestRead) -> Result<Selection, Error> + 'a>;
 
@@ -102,48 +99,46 @@ type Pick<'a, Selection> = Box<dyn FnOnce(&PullRequestRead) -> Result<Selection,
 type Write<'a, Selection> =
     Box<dyn FnOnce(&mut Scratch, &Item, Selection) -> Result<(), Error> + 'a>;
 
-/// One recording's parts: the item it reads, the read that takes, and the pick and write that
-/// carry the read through the live path and save the answers.
+/// One recording's parts: the item it reads, and the pick and write that carry its read
+/// through the live path and save the answers.
 struct Recording<'a, Selection> {
     item: Item,
-    read: ItemRead,
     pick: Pick<'a, Selection>,
     write: Write<'a, Selection>,
 }
 
-/// Runs one recording end to end: open the scratch store at `path`, read the recording's item
-/// at `github` through its `read`, save that read into the scratch store, let its `pick` take
-/// from the read what it needs, and let its `recording` run its live writes through the write
-/// environment over the scratch store and save the answers. The reader and store close when the
-/// recording ends, whatever it returned.
+/// Runs one recording end to end: read the recording's item at `github`, let its `pick` take
+/// from the read what it needs, then open the scratch store at `path`, save the read into it,
+/// and run its `write` through the write environment over the scratch store, which saves the
+/// answers. A read or pick that fails leaves no database at `path`. The reader and store
+/// close when the write returns.
 ///
 /// # Errors
 ///
-/// Returns an error when the store can't open, when GitHub or the store fails while reading
-/// or saving, or when the recording's own work fails.
+/// Returns an error when GitHub or the store fails while reading or saving, or when the
+/// recording's own work fails.
 fn record<Selection>(
     github: &GitHub,
     path: &std::path::Path,
     recording: Recording<'_, Selection>,
 ) -> Result<(), Error> {
     let item = &recording.item;
+    let read = pr_read(github, item)?;
+    let selection = (recording.pick)(&read)?;
     let mut scratch = Scratch::open(path)?;
     let result = (|| {
-        let read = (recording.read)(github, item)?;
         let _ = scratch.store.save_pull_request_read(
             &item.repository,
             item.number,
             (read.content.clone(), read.updated_at, read.merge.clone()),
         )?;
-        let selection = (recording.pick)(&read)?;
         (recording.write)(&mut scratch, item, selection)
     })();
     scratch.close();
     result
 }
 
-/// Reads the recording's item's Conversation at `github`, as its read does unless the comment
-/// recorder, which saves only the issued Conversation.
+/// Reads the recording's item's Conversation at `github`, as every recorder does.
 ///
 /// # Errors
 ///
@@ -164,14 +159,8 @@ pub fn record_fixture_comment(github: &GitHub, path: &std::path::Path) -> Result
         path,
         Recording {
             item: fixture_item()?,
-            read: pr_read,
-            pick: Box::new(|read| Ok(read.content.conversation.clone())),
-            write: Box::new(|scratch, item, conversation| {
-                scratch.store.save_issue_content(
-                    &item.repository,
-                    item.number,
-                    conversation.clone(),
-                )?;
+            pick: Box::new(|_read| Ok(())),
+            write: Box::new(|scratch, item, ()| {
                 let mut env = scratch.env(github);
                 let comment = post_comment(
                     &mut env,
@@ -207,7 +196,6 @@ pub fn record_fixture_thread_resolution(
         path,
         Recording {
             item: fixture_item()?,
-            read: pr_read,
             pick: Box::new(|read| {
                 let (thread, first) = read
                     .content
@@ -259,7 +247,6 @@ pub fn record_fixture_review_thread(
         path,
         Recording {
             item: fixture_item()?,
-            read: pr_read,
             pick: Box::new(|_read| Ok(())),
             write: Box::new(|scratch, item, ()| {
                 let mut env = scratch.env(github);
@@ -300,7 +287,6 @@ pub fn record_fixture_comment_now(
         path,
         Recording {
             item: fixture_item()?,
-            read: pr_read,
             pick: Box::new(|read| {
                 read.content.head.clone().ok_or_else(|| {
                     Error::new(
@@ -350,7 +336,6 @@ pub fn record_fixture_review_reply(
         path,
         Recording {
             item: fixture_item()?,
-            read: pr_read,
             pick: Box::new(reply_pick),
             write: Box::new(move |scratch, item, selection| {
                 reply_write(scratch, github, item, body, selection)
@@ -457,7 +442,6 @@ pub fn record_fixture_file_viewed(github: &GitHub, path: &std::path::Path) -> Re
         path,
         Recording {
             item: fixture_item()?,
-            read: pr_read,
             pick: Box::new(|read| {
                 let snapshot = match &read.viewed {
                     ViewedRead::Complete(snapshot) => snapshot.clone(),
@@ -526,7 +510,6 @@ pub fn record_fixture_submit(
         path,
         Recording {
             item: fixture_item()?,
-            read: pr_read,
             pick: Box::new(|_read| Ok(())),
             write: Box::new(|scratch, item, ()| {
                 let review = pending_review_id(&scratch.reader, item)?;
@@ -579,7 +562,6 @@ pub fn record_fixture_direct_submit(
                 repository: RepositoryName::parse("sergey-miryanov/gcmon")?,
                 number: RECORDING_PR,
             },
-            read: pr_read,
             pick: Box::new(|read| {
                 if read.content.pending_review_id.is_some() {
                     return Err(Error::new(
@@ -626,7 +608,6 @@ pub fn record_fixture_discard(github: &GitHub, path: &std::path::Path) -> Result
         path,
         Recording {
             item: fixture_item()?,
-            read: pr_read,
             pick: Box::new(|_read| Ok(())),
             write: Box::new(|scratch, item, ()| {
                 let review = pending_review_id(&scratch.reader, item)?;
@@ -656,7 +637,6 @@ pub fn record_fixture_edit_draft(github: &GitHub, path: &std::path::Path) -> Res
         path,
         Recording {
             item: fixture_item()?,
-            read: pr_read,
             pick: Box::new(|read| {
                 read.content
                     .pending
@@ -722,7 +702,6 @@ pub fn record_fixture_edit_posted(github: &GitHub, path: &std::path::Path) -> Re
         path,
         Recording {
             item: fixture_item()?,
-            read: pr_read,
             pick: Box::new(|read| {
                 let viewer = github.viewer()?;
                 read.content
@@ -782,7 +761,6 @@ pub fn record_fixture_edit_submitted(github: &GitHub, path: &std::path::Path) ->
         path,
         Recording {
             item: fixture_item()?,
-            read: pr_read,
             pick: Box::new(|read| {
                 let viewer = github.viewer()?;
                 read.content
@@ -849,7 +827,6 @@ pub fn record_fixture_edit_item(
         path,
         Recording {
             item: fixture_item()?,
-            read: pr_read,
             pick: Box::new(|read| Ok(read.content.conversation.body.clone())),
             write: Box::new(move |scratch, item, original_body| {
                 edit_item_write(
@@ -865,9 +842,9 @@ pub fn record_fixture_edit_item(
     )
 }
 
-/// Edits `item`'s title and body to `edited`'s pair through `github`, saves the accepted edit
-/// at revision `revision`, then edits them back to `original`'s pair through `restore` and
-/// saves that too. One edit with its save, so the recording's two halves share the shape.
+/// Edits `item`'s title and body to `edited`'s pair through `github` and saves the accepted
+/// edit at revision 1, then edits them back to `edited`'s original pair through `restore` and
+/// saves that at revision 2. Both halves are inlined here, one scenario kept together.
 ///
 /// # Errors
 ///

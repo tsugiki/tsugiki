@@ -10,10 +10,17 @@ import {
 import type { PrFilesState } from "$lib/state/pr-files.svelte";
 import type { RepositoryState } from "$lib/state/repository-state.svelte";
 import type { SavedUnsent } from "$lib/state/item-write";
-import type { PullRequestContent, Review, ThreadLine } from "$lib/state/pr-view.svelte";
-type ThreadComment = NonNullable<ThreadLine["opening_comment"]>;
+import type { PullRequestContent, Review } from "$lib/state/pr-view.svelte";
 import { openOnGitHub } from "$lib/state/browser";
-import { done, ok, refused } from "$lib/testing/fixtures";
+import {
+  conversationThread,
+  done,
+  ok,
+  ownOpeningComment,
+  refused,
+  reviewOf,
+  reviewedThread,
+} from "$lib/testing/fixtures";
 import { openOnGitHubFrom } from "$lib/testing/helpers";
 import Conversation from "./Conversation.svelte";
 import { stampOf } from "./time";
@@ -45,29 +52,17 @@ afterEach(() => cleanup());
 
 const NOW = new Date("2026-11-04T12:00:00Z");
 
-const thread = (changes: Partial<ThreadLine>): ThreadLine => ({
-  id: "T1",
-  path: "Lib/ast.py",
-  subject: { kind: "line", side: "RIGHT", line: 12, original: 12, start: null },
-  opening: { kind: "words", words: "Why not a set?" },
-  replies: 0,
-  resolution: "open",
-  anchor: "current",
-  action: null,
-  ...changes,
-});
+/** A thread line of this file's Reviews: the shared place, with the words this file reads. */
+const thread = (changes: Parameters<typeof conversationThread>[0] = {}) =>
+  conversationThread({
+    ...(changes.opening === undefined
+      ? { opening: { kind: "words", words: "Why not a set?" } as const }
+      : {}),
+    ...changes,
+  });
 
-const review = (changes: Partial<Review>): Review => ({
-  id: null,
-  author: "some-reviewer",
-  state: "COMMENTED",
-  commit: "0123abcdef",
-  submitted_at: "2026-11-04T10:00:00Z",
-  body_html: "",
-  hidden: null,
-  threads: [],
-  ...changes,
-});
+/** A Review of this file: the shared one, with no threads unless `changes` says otherwise. */
+const review = (changes: Partial<Review> = {}) => reviewOf(changes);
 
 const reviewed = (reviews: Review[], changes: Partial<PullRequestContent> = {}): PullRequestContent => ({
   body: "The description",
@@ -864,14 +859,8 @@ it("opens a saved posted edit in a Read-only Repository, and links a comment wit
 
 it("opens a saved submitted edit in a Read-only Repository, and links a comment with none to GitHub", async () => {
   const readOnly: RepositoryState = { read_only: ["token"], connection: "online" };
-  const shown = () =>
-    reviewed([
-      review({
-        author: "octocat",
-        threads: [thread({ opening_comment: openingComment() })],
-      }),
-    ]);
-  const files = fakeFiles(openingComment());
+  const shown = () => reviewed([reviewedThread(ownOpeningComment(), { words: "Why not a set?" })]);
+  const files = fakeFiles(ownOpeningComment());
   const { unmount } = render(Conversation, {
     content: shown(),
     now: NOW,
@@ -989,19 +978,7 @@ it("keeps a posted edit editable offline, saving its Unsent text with Save disab
   expect(screen.getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
 });
 
-const openingComment = (changes: Partial<ThreadComment> = {}): ThreadComment =>
-  ({
-    id: 91,
-    author: "octocat",
-    created_at: "2026-11-04T10:00:00Z",
-    body: "Old text",
-    body_html: "<p>Old text</p>",
-    hidden: null,
-    submission: "submitted",
-    draft: null,
-    posted: "PRRC_9",
-    ...changes,
-  }) as ThreadComment;
+type ThreadComment = ReturnType<typeof ownOpeningComment>;
 
 const fakeFiles = (opening: ThreadComment) => {
   const files = {
@@ -1032,12 +1009,7 @@ it("offers Edit on the viewer's own submitted comment in the Conversation and sa
   updateSubmitted.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
   saveUnsent.mockReset();
   saveUnsent.mockResolvedValue(done);
-  const content = reviewed([
-    review({
-      author: "octocat",
-      threads: [thread({ opening_comment: openingComment() })],
-    }),
-  ]);
+  const content = reviewed([reviewedThread(ownOpeningComment(), { words: "Why not a set?" })]);
   render(Conversation, {
     content,
     now: NOW,
@@ -1046,7 +1018,7 @@ it("offers Edit on the viewer's own submitted comment in the Conversation and sa
     number: 11,
     kind: "pull_request",
     viewer: "octocat",
-    diff: fakeFiles(openingComment()),
+    diff: fakeFiles(ownOpeningComment()),
   });
 
   await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
@@ -1076,14 +1048,9 @@ it("closes the Files tab's submitted edit when the Conversation's save succeeds"
   updateSubmitted.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
   saveUnsent.mockReset();
   saveUnsent.mockResolvedValue(done);
-  const files = fakeFiles(openingComment());
+  const files = fakeFiles(ownOpeningComment());
   files.editSubmitted = { comment: "PRRC_9", original: "Old text" };
-  const content = reviewed([
-    review({
-      author: "octocat",
-      threads: [thread({ opening_comment: openingComment() })],
-    }),
-  ]);
+  const content = reviewed([reviewedThread(ownOpeningComment(), { words: "Why not a set?" })]);
   render(Conversation, {
     content,
     now: NOW,
@@ -1106,14 +1073,9 @@ it("closes the Files tab's submitted edit when the Conversation's save succeeds"
 });
 
 it("offers no Edit or GitHub link while that submitted comment's edit is open", async () => {
-  const files = fakeFiles(openingComment());
+  const files = fakeFiles(ownOpeningComment());
   files.editSubmitted = { comment: "PRRC_9", original: "Old text" };
-  const content = reviewed([
-    review({
-      author: "octocat",
-      threads: [thread({ opening_comment: openingComment() })],
-    }),
-  ]);
+  const content = reviewed([reviewedThread(ownOpeningComment(), { words: "Why not a set?" })]);
   render(Conversation, {
     content,
     now: NOW,
@@ -1134,10 +1096,7 @@ it("offers no Edit or GitHub link while that submitted comment's edit is open", 
 
 it("shows no Edit on a submitted comment by another author in the Conversation", () => {
   const content = reviewed([
-    review({
-      author: "some-reviewer",
-      threads: [thread({ opening_comment: openingComment({ author: "some-reviewer" }) })],
-    }),
+    reviewedThread(ownOpeningComment({ author: "some-reviewer" }), { words: "Why not a set?" }),
   ]);
   render(Conversation, {
     content,
@@ -1147,7 +1106,7 @@ it("shows no Edit on a submitted comment by another author in the Conversation",
     number: 11,
     kind: "pull_request",
     viewer: "octocat",
-    diff: fakeFiles(openingComment({ author: "some-reviewer" })),
+    diff: fakeFiles(ownOpeningComment({ author: "some-reviewer" })),
   });
   expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
 });
@@ -1155,16 +1114,10 @@ it("shows no Edit on a submitted comment by another author in the Conversation",
 it("keeps one edit composer open at a time between posted and submitted edits", async () => {
   saveUnsent.mockReset();
   saveUnsent.mockResolvedValue(done);
-  const files = fakeFiles(openingComment());
-  const content = reviewed(
-    [
-      review({
-        author: "octocat",
-        threads: [thread({ opening_comment: openingComment() })],
-      }),
-    ],
-    { comments: [ownComment] },
-  );
+  const files = fakeFiles(ownOpeningComment());
+  const content = reviewed([reviewedThread(ownOpeningComment(), { words: "Why not a set?" })], {
+    comments: [ownComment],
+  });
   render(Conversation, {
     content,
     now: NOW,
@@ -1193,14 +1146,9 @@ it("keeps one edit composer open at a time between posted and submitted edits", 
 });
 
 it("picks up the Files tab's open submitted edit when the Conversation mounts", async () => {
-  const files = fakeFiles(openingComment());
+  const files = fakeFiles(ownOpeningComment());
   files.editSubmitted = { comment: "PRRC_9", original: "Old text" };
-  const content = reviewed([
-    review({
-      author: "octocat",
-      threads: [thread({ opening_comment: openingComment() })],
-    }),
-  ]);
+  const content = reviewed([reviewedThread(ownOpeningComment(), { words: "Why not a set?" })]);
   render(Conversation, {
     content,
     now: NOW,
@@ -1219,14 +1167,8 @@ it("picks up the Files tab's open submitted edit when the Conversation mounts", 
 it("keeps a submitted edit open above the Conversation when its thread goes away", async () => {
   saveUnsent.mockReset();
   saveUnsent.mockResolvedValue(done);
-  const shown = () =>
-    reviewed([
-      review({
-        author: "octocat",
-        threads: [thread({ opening_comment: openingComment() })],
-      }),
-    ]);
-  const files = fakeFiles(openingComment());
+  const shown = () => reviewed([reviewedThread(ownOpeningComment(), { words: "Why not a set?" })]);
+  const files = fakeFiles(ownOpeningComment());
   const { rerender } = render(Conversation, {
     content: shown(),
     now: NOW,

@@ -429,27 +429,40 @@ export const conversationThread = (
   ...more,
 });
 
-/** A Review by octocat holding one thread on `Lib/ast.py` line 12, opened by its own comment, with what
- * `more` says instead. The thread's opening comment is what `opening` says. */
-export const reviewedThread = (
-  opening: ThreadLine["opening_comment"],
-  more: Partial<Review> = {},
-): Review => ({
-  id: 2,
-  author: "octocat",
+/** A Review by some-reviewer at `0123abc`, with no threads, with what `more` says instead. */
+export const reviewOf = (more: Partial<Review> = {}): Review => ({
+  id: null,
+  author: "some-reviewer",
   state: "COMMENTED",
   commit: "0123abcdef",
   submitted_at: "2026-11-04T10:00:00Z",
   body_html: "",
   hidden: null,
-  threads: [
-    conversationThread({
-      opening: { kind: "words", words: opening?.body ?? "" },
-      ...(opening === undefined ? {} : { opening_comment: opening }),
-    }),
-  ],
+  threads: [],
   ...more,
 });
+
+/** A Review by octocat holding one thread on `Lib/ast.py` line 12, opened by `opening`, with what `more`
+ * says instead of the Review beside its thread. The thread's opening words are `more.words`, or its first
+ * comment's body: pass `words` to say a snippet the core cut short. `more` names no threads, so the built
+ * thread always stands. */
+export const reviewedThread = (
+  opening: ThreadLine["opening_comment"],
+  more: { words?: string } & Omit<Partial<Review>, "threads"> = {},
+): Review => {
+  const { words, ...review } = more;
+  return reviewOf({
+    id: 2,
+    author: "octocat",
+    threads: [
+      conversationThread({
+        opening: { kind: "words", words: words ?? opening?.body ?? "" },
+        ...(opening === undefined ? {} : { opening_comment: opening }),
+      }),
+    ],
+    ...review,
+  });
+};
 
 /** The core's answer to a search of the diff, which found `matches`, each a row and where in it the text
  * starts and ends. */

@@ -413,6 +413,7 @@ it("refuses a submitted edit a refresh changed before the Files tab loaded", asy
   await tick();
   const refreshed = screen.getByRole("form", { name: "Edit comment" });
   expect(within(refreshed).getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
+  expect(within(refreshed).getByRole("button", { name: "Discard" })).toBeTruthy();
   expect(refreshed.textContent).toContain("has changed on GitHub");
 });
 
@@ -437,11 +438,14 @@ it("refuses a submitted edit a refresh deleted before the Files tab loaded", asy
   await tick();
   const orphan = await screen.findByRole("form", { name: "Edit comment" });
   expect(within(orphan).getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
+  expect(within(orphan).getByRole("button", { name: "Discard" })).toBeTruthy();
   expect(orphan.textContent).toContain("no longer in the PR");
 });
 
 it("keeps a read-only saved submitted edit open on the Files tab before its diff loads", async () => {
   const readOnly: RepositoryState = { read_only: ["token"], connection: "online" };
+  // The diff the Files tab loads has no thread holding the comment, so the tab's orphan composer renders it.
+  core.pullRequestFiles.mockResolvedValue(ok(readyFiles(0)));
   await shown(
     prViewOf(workbenchRow(11), {
       viewer: "octocat",
@@ -479,6 +483,12 @@ it("keeps a read-only saved submitted edit open on the Files tab before its diff
   await vi.waitFor(() => {
     expect(onShow!.files.editSubmitted).toEqual({ comment: "PRRC_9", original: "Old text" });
   });
+
+  // The Files tab mounts its orphan composer with the saved text, read-only.
+  const filesForm = await screen.findByRole("form", { name: "Edit comment" });
+  const filesBox = within(filesForm).getByRole("textbox") as HTMLTextAreaElement;
+  expect(filesBox.value).toBe("Saved edit");
+  expect(filesBox.readOnly).toBe(true);
 });
 
 it("says the time since with a clock a day on", async () => {

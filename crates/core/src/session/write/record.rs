@@ -12,11 +12,13 @@ use crate::facts::pull_request_content::{
     NewThreadTarget, Submission, ThreadAction, Viewed, ViewedAction,
 };
 use crate::facts::pull_requests::{PullRequestFacts, SubmitEvent, SubmitTarget};
+use crate::facts::unsent::PostedId;
 use crate::facts::unsent::{UnsentPlace, UnsentRevision};
 use crate::fetching::Item;
 use crate::github::GitHub;
 use crate::github::pull_request_content::{PullRequestRead, ViewedRead};
 use crate::latest::LatestReader;
+use crate::login::Login;
 use crate::repository::RepositoryName;
 use crate::settings::SettingsView;
 use crate::status::StatusBoard;
@@ -110,13 +112,13 @@ struct Recording<'a, Selection> {
 /// Runs one recording end to end: read the recording's item at `github`, let its `pick` take
 /// from the read what it needs, then open the scratch store at `path`, save the read into it,
 /// and run its `write` through the write environment over the scratch store, which saves the
-/// answers. A read or pick that fails leaves no database at `path`. The reader and store
-/// close when the write returns.
+/// answers. A read or pick that fails leaves no new database at `path` — a database the
+/// caller left there stands, untouched. The reader and store close when the write returns.
 ///
 /// # Errors
 ///
-/// Returns an error when GitHub or the store fails while reading or saving, or when the
-/// recording's own work fails.
+/// Returns an error when the store can't open, when GitHub or the store fails while reading
+/// or saving, or when the recording's own work fails.
 fn record<Selection>(
     github: &GitHub,
     path: &std::path::Path,
@@ -703,25 +705,31 @@ pub fn record_fixture_edit_posted(github: &GitHub, path: &std::path::Path) -> Re
         Recording {
             item: fixture_item()?,
             pick: Box::new(|read| {
-                let viewer = github.viewer()?;
-                read.content
+                Ok(read
+                    .content
                     .conversation
                     .comments
                     .iter()
-                    .find_map(|comment| {
-                        (comment.comment.author.as_ref() == Some(&viewer.login))
-                            .then(|| comment.node.clone())
-                            .flatten()
+                    .filter_map(|comment| {
+                        comment
+                            .node
+                            .clone()
+                            .map(|node| (comment.comment.author.clone(), node))
                     })
+                    .collect::<Vec<(Option<Login>, PostedId)>>())
+            }),
+            write: Box::new(|scratch, item, candidates| {
+                let viewer = github.viewer()?;
+                let comment = candidates
+                    .into_iter()
+                    .find_map(|(author, node)| (author.as_ref() == Some(&viewer.login)).then_some(node))
                     .ok_or_else(|| {
                         Error::new(
                             ErrorKind::NotFound,
                             "No Conversation comment by the viewer is among the fixture PR's last 30 comments. \
                              Post one on the fixture PR first.",
                         )
-                    })
-            }),
-            write: Box::new(|scratch, item, comment| {
+                    })?;
                 let mut env = scratch.env(github);
                 let accepted = update_issue_comment(
                     &mut env,
@@ -762,27 +770,33 @@ pub fn record_fixture_edit_submitted(github: &GitHub, path: &std::path::Path) ->
         Recording {
             item: fixture_item()?,
             pick: Box::new(|read| {
-                let viewer = github.viewer()?;
-                read.content
+                Ok(read
+                    .content
                     .reviews
                     .iter()
                     .flat_map(|review| review.threads.iter())
                     .flat_map(|thread| thread.comments.iter())
-                    .find_map(|comment| {
-                        (comment.submission == Submission::Submitted
-                            && comment.comment.author.as_ref() == Some(&viewer.login))
-                        .then(|| comment.posted.clone())
-                        .flatten()
+                    .filter(|comment| comment.submission == Submission::Submitted)
+                    .filter_map(|comment| {
+                        comment
+                            .posted
+                            .clone()
+                            .map(|posted| (comment.comment.author.clone(), posted))
                     })
+                    .collect::<Vec<(Option<Login>, PostedId)>>())
+            }),
+            write: Box::new(|scratch, item, candidates| {
+                let viewer = github.viewer()?;
+                let comment = candidates
+                    .into_iter()
+                    .find_map(|(author, posted)| (author.as_ref() == Some(&viewer.login)).then_some(posted))
                     .ok_or_else(|| {
                         Error::new(
                             ErrorKind::NotFound,
                             "No submitted review comment by the viewer is among the fixture PR's last 100 \
                              Reviews and last 100 threads. Submit one on the fixture PR first.",
                         )
-                    })
-            }),
-            write: Box::new(|scratch, item, comment| {
+                    })?;
                 let mut env = scratch.env(github);
                 let accepted = update_submitted_review_comment(
                     &mut env,
@@ -843,8 +857,9 @@ pub fn record_fixture_edit_item(
 }
 
 /// Edits `item`'s title and body to `edited`'s pair through `github` and saves the accepted
-/// edit at revision 1, then edits them back to `edited`'s original pair through `restore` and
-/// saves that at revision 2. Both halves are inlined here, one scenario kept together.
+/// edit at revision 1, then edits them back to the original title and body (the title from
+/// `edited`'s third element, the body `original_body`) through `restore` and saves that at
+/// revision 2. Both halves are inlined here, one scenario kept together.
 ///
 /// # Errors
 ///

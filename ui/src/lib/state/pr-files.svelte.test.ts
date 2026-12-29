@@ -763,6 +763,36 @@ it("keys a refused placement's reason to the stranded composer it refused, and c
   expect(files.placementProblem(second)).toBeUndefined();
 });
 
+it("leaves the held state, the stranded list and the open composer alone when a stale stranding is dropped (#1372)", async () => {
+  const fresh = {
+    kind: "line",
+    path: "NEWS",
+    side: "RIGHT",
+    line: 3,
+    start: null,
+    head: "abc",
+  } as const;
+  const held = {
+    revision: 3,
+    state: { kind: "draft", body: "Fresh, held", not_sent: false },
+  } as const;
+  const files = await loaded(
+    readyFiles(1, { files: [diffFile("NEWS", 0)], unsent: [{ target: fresh, saved: held }] }),
+  );
+  files.composer = { row: 0, target: fresh };
+  expect(files.composer?.target).toEqual(fresh);
+  expect(files.stranded).toEqual([]);
+
+  files.strandLocally(fresh, {
+    revision: 2,
+    state: { kind: "stranded", body: "Fresh, stale", not_sent: false },
+  });
+
+  expect(files.unsentFor(fresh)).toEqual(held);
+  expect(files.stranded).toEqual([]);
+  expect(files.composer?.target).toEqual(fresh);
+});
+
 it("holds no placement refusal for no new-thread composer at all", async () => {
   const files = await loaded(readyFiles(1, { files: [diffFile("NEWS", 0)] }));
   expect(files.placementProblem(undefined)).toBeUndefined();
@@ -1066,6 +1096,23 @@ it("inherits no placement refusal once a read or a cleared note ends the strandi
   expect(files.placementProblem(target)).toBe("That line already holds a draft.");
   files.noteLineUnsent(target, { revision: 3, state: { kind: "empty" } });
   expect(files.placementProblem(target)).toBeUndefined();
+
+  // A stale non-stranded note the guard drops does not clear the refusal either (#1372).
+  const strandedAgain = {
+    revision: 4,
+    state: { kind: "stranded", body: "Words again", not_sent: false },
+  } as const;
+  core.pullRequestFiles.mockResolvedValue(
+    ok(readyFiles(1, { files: [diffFile("NEWS", 0)], unsent: [{ target, saved: strandedAgain }] })),
+  );
+  await files.ask();
+  await files.placeStranded(files.stranded[0]!, elsewhere, 0);
+  expect(files.placementProblem(target)).toBe("That line already holds a draft.");
+  files.noteLineUnsent(target, {
+    revision: 1,
+    state: { kind: "draft", body: "Stale words", not_sent: false },
+  });
+  expect(files.placementProblem(target)).toBe("That line already holds a draft.");
 });
 
 it("places nothing for a claim its composer left with, once the claimed composer unmounts", async () => {
@@ -2165,6 +2212,16 @@ it("knows whether its new review thread composers hold Unsent text", async () =>
     staleLocal,
     newerLocal,
   ]).toEqual([false, false, [false, true, true], false, true, true, false, true]);
+
+  // With no remote entry to outrank it, a stale note still loses to the newer local one (#1372).
+  const offline = await loaded(readyFiles(0));
+  offline.noteLineUnsent(target, checking);
+  offline.noteLineUnsent(target, draft);
+  expect(offline.unsentFor(target)).toEqual(checking);
+  expect(offline.hasUnsentText).toBe(true);
+  offline.view = { state: "fetching" };
+  offline.noteLineUnsent(target, empty);
+  expect(offline.unsentFor(target)).toEqual(checking);
 });
 
 it("keeps reply Unsent text keyed by thread and counts it among the tab's Unsent text", async () => {
@@ -2201,6 +2258,16 @@ it("keeps reply Unsent text keyed by thread and counts it among the tab's Unsent
   expect(offline.unsentReply("T1")).toBeUndefined();
   offline.noteReplyUnsent("T1", draft);
   expect(offline.unsentReply("T1")).toEqual(draft);
+
+  // With no remote entry to outrank it, a stale note still loses to the newer local one (#1372).
+  const bare = await loaded(readyFiles(0));
+  bare.noteReplyUnsent("T1", empty);
+  bare.noteReplyUnsent("T1", draft);
+  expect(bare.unsentReply("T1")).toEqual(empty);
+  expect(bare.hasUnsentText).toBe(false);
+  bare.view = { state: "fetching" };
+  bare.noteReplyUnsent("T1", { ...draft, revision: 1 });
+  expect(bare.unsentReply("T1")).toEqual(empty);
 });
 
 it("offers Reply in a Read-only Repository only for a thread with saved reply Unsent text", async () => {
@@ -2286,6 +2353,16 @@ it("keeps draft-edit Unsent text keyed by draft and counts it among the tab's Un
   expect(offline.unsentEdit("PRRC_1")).toBeUndefined();
   offline.noteEditUnsent("PRRC_1", draft);
   expect(offline.unsentEdit("PRRC_1")).toEqual(draft);
+
+  // With no remote entry to outrank it, a stale note still loses to the newer local one (#1372).
+  const bare = await loaded(readyFiles(0));
+  bare.noteEditUnsent("PRRC_1", empty);
+  bare.noteEditUnsent("PRRC_1", draft);
+  expect(bare.unsentEdit("PRRC_1")).toEqual(empty);
+  expect(bare.hasUnsentText).toBe(false);
+  bare.view = { state: "fetching" };
+  bare.noteEditUnsent("PRRC_1", { ...draft, revision: 1 });
+  expect(bare.unsentEdit("PRRC_1")).toEqual(empty);
 });
 
 it("keeps submitted-edit Unsent text keyed by comment and counts it among the tab's Unsent text", async () => {

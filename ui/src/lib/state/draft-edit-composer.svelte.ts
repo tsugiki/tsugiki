@@ -109,8 +109,9 @@ export class DraftEditComposer {
     return undefined;
   }
 
-  /** Keeps the saved state an edit composer handed over before a read brings it back in the view. */
+  /** Keeps the saved state an edit composer handed over before a read brings it back in the view.
+   * A note older than the merged state this reader answers with is dropped (#1372). */
   noteEditUnsent(draft: string, saved: SavedUnsent) {
-    this.#places.note(draft, saved);
+    this.#places.note(draft, saved, this.unsentEdit(draft));
   }
 }

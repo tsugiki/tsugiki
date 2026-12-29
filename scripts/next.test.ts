@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import { gh } from "./run.ts";
+import { gh, ghGraphqlPages } from "./run.ts";
 
 vi.mock("./run.ts", () => ({
   attempt: vi.fn(),
   gh: vi.fn(),
+  ghGraphqlPages: vi.fn(),
   git: vi.fn(),
   run: vi.fn(),
   stop: (message: string): never => {
@@ -20,6 +21,7 @@ const argv = process.argv;
 beforeEach(() => {
   vi.resetModules();
   vi.mocked(gh).mockReset();
+  vi.mocked(ghGraphqlPages).mockReset();
   vi.spyOn(console, "log").mockImplementation(() => undefined);
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   vi.spyOn(process, "exit").mockImplementation(() => {
@@ -54,19 +56,13 @@ interface Node {
  * milestone in the REST list, and the issues of whichever milestone the issues query names.
  */
 function github(open: { number: number; title: string; openIssues: number }[], listed: Node[] = []): void {
-  vi.mocked(gh).mockImplementation((...args) => {
-    // Routed by the endpoint of a REST call, or the field a GraphQL query selects. A call that matches
-    // neither fails the test, rather than getting another call's answer.
-    const endpoint = args.find((arg) => arg.startsWith("repos/"));
-    if (endpoint !== undefined) {
-      if (endpoint !== "repos/{owner}/{repo}/milestones?state=all&per_page=100") {
-        throw new Error(`unexpected REST call to ${endpoint}`);
-      }
-      return JSON.stringify([listed]);
+  // The open summaries, paged: one page holding every open milestone the test names.
+  vi.mocked(ghGraphqlPages).mockImplementation((query: string) => {
+    if (!query.includes("milestones(first: 100, states: OPEN") || !query.includes("$endCursor: String")) {
+      throw new Error(`unexpected paged GraphQL query ${query}`);
     }
-    const query = args.find((arg) => arg.startsWith("query=")) ?? "";
-    if (query.includes("milestones(first: 100, states: OPEN)")) {
-      return JSON.stringify({
+    return [
+      {
         data: {
           repository: {
             milestones: {
@@ -78,7 +74,23 @@ function github(open: { number: number; title: string; openIssues: number }[], l
             },
           },
         },
-      });
+      },
+    ];
+  });
+  vi.mocked(gh).mockImplementation((...args) => {
+    // Routed by the endpoint of a REST call, or the field a GraphQL query selects. A call that matches
+    // neither fails the test, rather than getting another call's answer.
+    const endpoint = args.find((arg) => arg.startsWith("repos/"));
+    if (endpoint !== undefined) {
+      if (endpoint !== "repos/{owner}/{repo}/milestones?state=all&per_page=100") {
+        throw new Error(`unexpected REST call to ${endpoint}`);
+      }
+      return JSON.stringify([listed]);
+    }
+    const query = args.find((arg) => arg.startsWith("query=")) ?? "";
+    if (query.includes("milestones(first: 100, states: OPEN") && query.includes("$endCursor: String")) {
+      // The paged summaries go through `ghGraphqlPages`, not `gh`, so this branch should not be reached.
+      throw new Error("the open summaries were asked through gh, not ghGraphqlPages");
     }
     if (!query.includes("milestone(number: $number)")) {
       throw new Error(`unexpected GraphQL query ${query}`);
@@ -123,8 +135,9 @@ test("with no argument, lists the open milestone with open tickets, asking GitHu
     "0.3.13: 1 open, each under its blockers, ready for an agent first",
   );
   expect(console.log).toHaveBeenCalledWith(expect.stringContaining("#1342 Add `just next`"));
-  // One call for the open summaries, one for the milestone's issues, and no REST list.
-  expect(vi.mocked(gh)).toHaveBeenCalledTimes(2);
+  // One paged call for the open summaries, one call for the milestone's issues, and no REST list.
+  expect(vi.mocked(ghGraphqlPages)).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(gh)).toHaveBeenCalledTimes(1);
   expect(issueQueries()).toEqual(["number=9"]);
 });
 
@@ -186,6 +199,7 @@ test("stops, naming the requested milestone and the extra one, when more than on
 
   await expect(next("0.3.12", "oops")).rejects.toThrow('just next takes one milestone, not "0.3.12" "oops"');
   expect(gh).not.toHaveBeenCalled();
+  expect(vi.mocked(ghGraphqlPages)).not.toHaveBeenCalled();
 });
 
 test("treats a present but empty milestone as usage, not as no argument", async () => {
@@ -193,4 +207,5 @@ test("treats a present but empty milestone as usage, not as no argument", async 
 
   await expect(next("")).rejects.toThrow("Usage: `just next` or `just next <milestone>`");
   expect(gh).not.toHaveBeenCalled();
+  expect(vi.mocked(ghGraphqlPages)).not.toHaveBeenCalled();
 });

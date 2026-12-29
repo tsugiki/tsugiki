@@ -219,6 +219,21 @@ export const ALLOWED: readonly Allowed[] = [
     tokens: [90],
     why: "Each test opens Edit on the viewer's own posted comment and types a new body; each checks its own number and mock (#1327).",
   },
+  {
+    files: ["scripts/block.test.ts", "scripts/print-tree.test.ts"],
+    tokens: [54],
+    why: "Each entry-script test mocks run.ts the same way in its own file, which #831 keeps in the file; each then drives its own script.",
+  },
+  {
+    files: ["scripts/next.test.ts", "scripts/print-waves.test.ts"],
+    tokens: [75],
+    why: "Each entry-script test mocks run.ts the same way in its own file, which #831 keeps in the file; each then drives its own script.",
+  },
+  {
+    files: ["scripts/print-tree.test.ts", "scripts/print-waves.test.ts"],
+    tokens: [74],
+    why: "Each entry-script test resets its modules and silences the console the same way in its own file; each then drives its own script.",
+  },
 ];
 
 const jscpd = createRequire(import.meta.url).resolve("jscpd/run-jscpd.js");

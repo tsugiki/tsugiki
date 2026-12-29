@@ -1598,6 +1598,11 @@ export class PrFilesState {
     this.replyThread = undefined;
     this.editDraft = undefined;
     this.editSubmitted = { comment, original, ...(where === undefined ? {} : { where }) };
+    // The composer renders inside its thread, so the thread must be on show: reveal it, opening
+    // its file and turning to its page, as a move from the Conversation does (#1348). Before the
+    // diff comes, reveal waits and moves once it does.
+    const holding = where?.thread ?? this.threads.find((thread) => this.submittedEditThread(thread))?.id;
+    if (holding !== undefined) this.reveal(holding);
   }
 
   /** Closes the submitted edit composer, keeping its Unsent text. */
@@ -1605,22 +1610,26 @@ export class PrFilesState {
     this.editSubmitted = undefined;
   }
 
-  /** Whether `thread` holds the open submitted edit: at the comment it names, or at the place it
-   * opened once a refresh drops that comment (#1327). */
-  #holdsSubmittedEdit(thread: DiffThread): boolean {
-    const edit = this.editSubmitted;
-    return (
-      edit !== undefined &&
-      (thread.id === edit.where?.thread ||
-        thread.comments.some((one) => one.submission === "submitted" && one.posted === edit.comment))
-    );
+  /** Whether `comment`, at `at` in the thread being drawn, shows the open submitted edit (#1327),
+   * as `submittedEditAt` decides it, so the fold rule and the rendering in ReviewThread agree
+   * about the same edit. */
+  editingSubmitted(comment: DiffThread["comments"][number], thread: string, at: number): boolean {
+    return submittedEditAt(this.editSubmitted, comment, thread, at);
+  }
+
+  /** Whether `thread` holds the open submitted edit, at a comment it shows or at the place the
+   * edit opened (#1327). */
+  submittedEditThread(thread: DiffThread): boolean {
+    if (this.editSubmitted === undefined) return false;
+    if (thread.id === this.editSubmitted.where?.thread) return true;
+    return thread.comments.some((comment, at) => this.editingSubmitted(comment, thread.id, at));
   }
 
   /** The open submitted edit when no shown thread holds its place, so the tab renders it itself (#1327). */
   get orphanSubmittedEdit(): { comment: string; original: string } | undefined {
     const edit = this.editSubmitted;
     if (edit === undefined) return undefined;
-    const shown = this.threads.some((thread, at) => !this.folded(at) && this.#holdsSubmittedEdit(thread));
+    const shown = this.threads.some((thread, at) => !this.folded(at) && this.submittedEditThread(thread));
     return shown ? undefined : edit;
   }
 
@@ -1679,14 +1688,17 @@ export class PrFilesState {
    * would hide the edit the user is making. */
   folded(thread: number): boolean {
     const shown = this.threads[thread];
-    if (shown === undefined || this.#holdsSubmittedEdit(shown)) return false;
+    if (shown === undefined || this.submittedEditThread(shown)) return false;
     return (shown.resolution === "resolved") !== this.#flipped.has(shown.id);
   }
 
-  /** Folds thread `thread`, by its place among the threads, or opens it. */
+  /** Folds thread `thread`, by its place among the threads, or opens it. A thread holding the open
+   * submitted edit does not toggle (#1348): its chevron stays put while the edit is open, and no
+   * flip is recorded to take effect when it closes. */
   toggleThread(thread: number) {
-    const id = this.threads[thread]?.id;
-    if (id !== undefined && !this.#flipped.delete(id)) this.#flipped.add(id);
+    const shown = this.threads[thread];
+    if (shown === undefined || this.submittedEditThread(shown)) return;
+    if (!this.#flipped.delete(shown.id)) this.#flipped.add(shown.id);
   }
 
   /** Notes that open thread `id`, as the view on show draws it, takes `places` places. */
@@ -3711,6 +3723,21 @@ function pathOf(file: DiffFile, side: DiffEnd): string {
 /** The place among `files` of the file a code row `row` of the diff is in. */
 function fileOf(files: readonly DiffFile[], row: number): number {
   return files.findLastIndex((file) => file.row < row);
+}
+
+/** Whether `comment`, at `at` in thread `id`, is where the open submitted edit `edit` shows (#1327):
+ * the comment whose node ID the edit names, or the place it opened at once a refresh drops it,
+ * unless another submitted comment shifted into that place. */
+export function submittedEditAt(
+  edit: { comment: string; where?: { thread: string; at: number } } | undefined,
+  comment: DiffThread["comments"][number],
+  id: string,
+  at: number,
+): boolean {
+  if (edit === undefined) return false;
+  if (comment.posted !== undefined && comment.posted !== null) return comment.posted === edit.comment;
+  if (comment.submission !== "submitted") return false;
+  return edit.where?.thread === id && edit.where.at === at;
 }
 
 /** A key for new review thread `target`, the same whichever fields its shape leaves out. */

@@ -2501,12 +2501,34 @@ it("offers Edit on the viewer's own submitted comment, in a writable Repository 
   resolved.openSubmittedEdit("PRRC_9", "Old text");
   expect(resolved.folded(0)).toBe(false);
   expect(resolved.orphanSubmittedEdit).toBeUndefined();
+  // The chevron does not toggle a thread the edit holds, and no flip is recorded for later.
   resolved.toggleThread(0);
   expect(resolved.folded(0)).toBe(false);
   resolved.closeSubmittedEdit();
-  expect(resolved.folded(0)).toBe(false);
-  resolved.toggleThread(0);
   expect(resolved.folded(0)).toBe(true);
+  resolved.toggleThread(0);
+  expect(resolved.folded(0)).toBe(false);
+
+  // An edit past the thread's loaded comments (GitHub sends the first 100) still holds the thread
+  // unfolded when Conversation carried its thread id into the open (#1348).
+  const long = await loaded({
+    ...readyFiles(0),
+    threads: {
+      kind: "shown",
+      threads: [
+        {
+          ...diffThread("T1", 4),
+          resolution: "resolved",
+          comments: [],
+          later_comments: 101,
+        },
+      ],
+    },
+  });
+  long.openSubmittedEdit("PRRC_9", "Old text", false, { thread: "T1", at: 0 });
+  expect(long.submittedEditThread(long.threads[0]!)).toBe(true);
+  expect(long.folded(0)).toBe(false);
+  expect(long.orphanSubmittedEdit).toBeUndefined();
 });
 
 it("reports a submitted comment gone or changed elsewhere before its edit saves", async () => {

@@ -156,16 +156,24 @@
    * Kept in step with `diff`'s open submitted edit, which is the same edit on the Files tab. */
   let editingSubmitted = $state<{ comment: string; original: string }>();
   /** Opens submitted `comment`'s edit here and on the Files tab, so the two panes share one open edit
-   * (#1327). Opening it closes a posted edit open here, as the Files tab keeps one composer at a time. */
+   * (#1327). Opening it closes a posted edit open here, as the Files tab keeps one composer at a time.
+   * `thread` is the thread the comment opens, carried so the Files tab finds its place even when the
+   * comment is past the threads' loaded comments (#1348). */
   function openSubmittedEdit(
     files: import("$lib/state/pr-files.svelte").PrFilesState,
     comment: string,
     original: string,
     readOnly: boolean,
+    thread?: string,
   ) {
     editingPosted = undefined;
     editingSubmitted = { comment, original };
-    files.openSubmittedEdit(comment, original, readOnly);
+    files.openSubmittedEdit(
+      comment,
+      original,
+      readOnly,
+      thread === undefined ? undefined : { thread, at: 0 },
+    );
   }
   /** Closes the submitted edit opened here, and the Files tab's, which is the same edit (#1327). */
   function closeSubmittedEdit(files: import("$lib/state/pr-files.svelte").PrFilesState) {
@@ -552,7 +560,8 @@
                     <button
                       type="button"
                       class="link edit-open"
-                      onclick={() => openSubmittedEdit(diff, opening.posted as string, opening.body, true)}
+                      onclick={() =>
+                        openSubmittedEdit(diff, opening.posted as string, opening.body, true, thread.id)}
                       >Edit</button
                     >
                   {/if}
@@ -565,7 +574,8 @@
                   <button
                     type="button"
                     class="link edit-open"
-                    onclick={() => openSubmittedEdit(diff, opening.posted as string, opening.body, false)}
+                    onclick={() =>
+                      openSubmittedEdit(diff, opening.posted as string, opening.body, false, thread.id)}
                     >Edit</button
                   >
                 {/if}

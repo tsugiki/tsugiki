@@ -28,16 +28,18 @@ import {
   withReleasedWip,
   withVersion,
 } from "./releasing.ts";
-import { attempt, gh, git } from "./run.ts";
+import { attempt, gh, ghGraphqlPages, git } from "./run.ts";
 
 vi.mock("./run.ts", () => ({
   gh: vi.fn(),
+  ghGraphqlPages: vi.fn(),
   attempt: vi.fn(),
   git: vi.fn(),
 }));
 
 beforeEach(() => {
   vi.mocked(gh).mockReset();
+  vi.mocked(ghGraphqlPages).mockReset();
   vi.mocked(attempt).mockReset();
   vi.mocked(git).mockReset();
 });
@@ -433,43 +435,48 @@ describe("mainCi", () => {
 
 describe("openMilestones", () => {
   it("asks GraphQL for open milestones and their open-issue counts, paging through every page", () => {
-    vi.mocked(gh).mockReturnValue(
-      JSON.stringify([
-        {
-          data: {
-            repository: {
-              milestones: {
-                nodes: [
-                  { number: 9, title: "0.3.13", issues: { totalCount: 8 } },
-                  { number: 4, title: "security", issues: { totalCount: 0 } },
-                ],
-              },
+    vi.mocked(ghGraphqlPages).mockReturnValue([
+      {
+        data: {
+          repository: {
+            milestones: {
+              nodes: [
+                { number: 9, title: "0.3.13", issues: { totalCount: 8 } },
+                { number: 4, title: "security", issues: { totalCount: 0 } },
+              ],
             },
           },
         },
-        {
-          data: {
-            repository: {
-              milestones: {
-                // Past the first 100: a single-page read would miss this one.
-                nodes: [{ number: 12, title: "0.3.14", issues: { totalCount: 3 } }],
-              },
+      },
+      {
+        data: {
+          repository: {
+            milestones: {
+              // Past the first 100: a single-page read would miss this one.
+              nodes: [{ number: 12, title: "0.3.14", issues: { totalCount: 3 } }],
             },
           },
         },
-      ]),
-    );
+      },
+    ]);
     expect(openMilestones()).toEqual([
       { number: 9, title: "0.3.13", open: true, openIssues: 8 },
       { number: 4, title: "security", open: true, openIssues: 0 },
       { number: 12, title: "0.3.14", open: true, openIssues: 3 },
     ]);
-    const call = vi.mocked(gh).mock.calls[0];
-    expect(call?.slice(0, 4)).toEqual(["api", "graphql", "--paginate", "--slurp"]);
+    const query = vi.mocked(ghGraphqlPages).mock.calls[0]?.[0];
     // Issues only, as `just next` reads them: REST's open_issues would count open PRs too.
-    expect(call?.at(-1)).toContain("issues(states: OPEN) { totalCount }");
-    expect(call?.at(-1)).toContain("milestones(first: 100, states: OPEN, after: $endCursor)");
-    expect(call?.at(-1)).toContain("pageInfo { hasNextPage endCursor }");
+    expect(query).toContain("issues(states: OPEN) { totalCount }");
+    expect(query).toContain("milestones(first: 100, states: OPEN, after: $endCursor)");
+    expect(query).toContain("pageInfo { hasNextPage endCursor }");
+    // `gh --paginate` fills only a variable named `$endCursor`: under any other name it asks for the
+    // first page again, forever, so the declaration must keep that exact name.
+    expect(query).toContain("$endCursor: String");
+  });
+
+  it("returns no milestones when GitHub's page holds none", () => {
+    vi.mocked(ghGraphqlPages).mockReturnValue([{ data: { repository: { milestones: { nodes: [] } } } }]);
+    expect(openMilestones()).toEqual([]);
   });
 });
 

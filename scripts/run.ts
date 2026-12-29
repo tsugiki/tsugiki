@@ -21,6 +21,29 @@ export function gh(...args: string[]): string {
   return execFileSync("gh", args, { encoding: "utf8", maxBuffer: 2 ** 28 });
 }
 
+/**
+ * The pages `gh api graphql --paginate --slurp` prints for `query`, parsed: one page per entry, each of
+ * the caller's type. `gh` fills only a variable named `$endCursor`, so a paged query declares
+ * `$endCursor: String` and selects `pageInfo { hasNextPage endCursor }`; under any other name it asks
+ * for the first page again, forever.
+ */
+export function ghGraphqlPages<T>(query: string): T[] {
+  return JSON.parse(
+    gh(
+      "api",
+      "graphql",
+      "--paginate",
+      "--slurp",
+      "-F",
+      "owner={owner}",
+      "-F",
+      "name={repo}",
+      "-f",
+      `query=${query}`,
+    ),
+  ) as T[];
+}
+
 /** Runs a command and returns its output, or `undefined` when it fails, without printing its message. */
 export function attempt(command: string, ...args: string[]): string | undefined {
   try {

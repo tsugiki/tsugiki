@@ -3,7 +3,7 @@
 // waves 2` that wave, and `just waves 2 0.3.7` that wave of the milestone named. `--bodies` adds each
 // ticket's title, state, labels and body, and `--json` prints the same for an agent. `waves.ts` holds the
 // parsing, the arguments and the output.
-import { gh, messageOf, stop } from "./run.ts";
+import { gh, ghGraphqlPages, messageOf, stop } from "./run.ts";
 import {
   type Milestone,
   type Ticket,
@@ -48,20 +48,9 @@ if (args === undefined) {
   stop("just waves takes a wave number, a milestone version, --bodies and --json.");
 }
 
-const pages = JSON.parse(
-  gh(
-    "api",
-    "graphql",
-    "--paginate",
-    "--slurp",
-    "-F",
-    "owner={owner}",
-    "-F",
-    "name={repo}",
-    "-f",
-    `query=${MILESTONES}`,
-  ),
-) as { data: { repository: { milestones: { nodes: MilestoneNode[] } } } }[];
+const pages = ghGraphqlPages<{ data: { repository: { milestones: { nodes: MilestoneNode[] } } } }>(
+  MILESTONES,
+);
 const milestones: Milestone[] = pages.flatMap((page) =>
   page.data.repository.milestones.nodes.map((node) => ({
     title: node.title,

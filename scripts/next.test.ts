@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import { gh } from "./run.ts";
+import { gh, ghGraphqlPages } from "./run.ts";
 
 vi.mock("./run.ts", () => ({
   attempt: vi.fn(),
   gh: vi.fn(),
+  ghGraphqlPages: vi.fn(),
   git: vi.fn(),
   run: vi.fn(),
   stop: (message: string): never => {
@@ -20,6 +21,7 @@ const argv = process.argv;
 beforeEach(() => {
   vi.resetModules();
   vi.mocked(gh).mockReset();
+  vi.mocked(ghGraphqlPages).mockReset();
   vi.spyOn(console, "log").mockImplementation(() => undefined);
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   vi.spyOn(process, "exit").mockImplementation(() => {
@@ -54,6 +56,27 @@ interface Node {
  * milestone in the REST list, and the issues of whichever milestone the issues query names.
  */
 function github(open: { number: number; title: string; openIssues: number }[], listed: Node[] = []): void {
+  // The open summaries, paged: one page holding every open milestone the test names.
+  vi.mocked(ghGraphqlPages).mockImplementation((query: string) => {
+    if (!query.includes("milestones(first: 100, states: OPEN") || !query.includes("$endCursor")) {
+      throw new Error(`unexpected paged GraphQL query ${query}`);
+    }
+    return [
+      {
+        data: {
+          repository: {
+            milestones: {
+              nodes: open.map((entry) => ({
+                number: entry.number,
+                title: entry.title,
+                issues: { totalCount: entry.openIssues },
+              })),
+            },
+          },
+        },
+      },
+    ];
+  });
   vi.mocked(gh).mockImplementation((...args) => {
     // Routed by the endpoint of a REST call, or the field a GraphQL query selects. A call that matches
     // neither fails the test, rather than getting another call's answer.
@@ -65,23 +88,9 @@ function github(open: { number: number; title: string; openIssues: number }[], l
       return JSON.stringify([listed]);
     }
     const query = args.find((arg) => arg.startsWith("query=")) ?? "";
-    if (query.includes("milestones(first: 100, states: OPEN,")) {
-      // `--paginate --slurp`, as `gh` answers it: one page per entry of the array.
-      return JSON.stringify([
-        {
-          data: {
-            repository: {
-              milestones: {
-                nodes: open.map((entry) => ({
-                  number: entry.number,
-                  title: entry.title,
-                  issues: { totalCount: entry.openIssues },
-                })),
-              },
-            },
-          },
-        },
-      ]);
+    if (query.includes("milestones(first: 100, states: OPEN") && query.includes("$endCursor")) {
+      // The paged summaries go through `ghGraphqlPages`, not `gh`, so this branch should not be reached.
+      throw new Error("the open summaries were asked through gh, not ghGraphqlPages");
     }
     if (!query.includes("milestone(number: $number)")) {
       throw new Error(`unexpected GraphQL query ${query}`);
@@ -126,8 +135,9 @@ test("with no argument, lists the open milestone with open tickets, asking GitHu
     "0.3.13: 1 open, each under its blockers, ready for an agent first",
   );
   expect(console.log).toHaveBeenCalledWith(expect.stringContaining("#1342 Add `just next`"));
-  // One call for the open summaries, one for the milestone's issues, and no REST list.
-  expect(vi.mocked(gh)).toHaveBeenCalledTimes(2);
+  // One paged call for the open summaries, one call for the milestone's issues, and no REST list.
+  expect(vi.mocked(ghGraphqlPages)).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(gh)).toHaveBeenCalledTimes(1);
   expect(issueQueries()).toEqual(["number=9"]);
 });
 

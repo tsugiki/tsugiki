@@ -10,7 +10,7 @@ import {
   workspaceVersion,
   workspaceVersionLine,
 } from "./release-notes.ts";
-import { attempt, gh, git } from "./run.ts";
+import { attempt, ghGraphqlPages, git } from "./run.ts";
 
 /** The clone's branch, whether it has changes, and the commits of HEAD and `origin/main`. */
 export interface Tree {
@@ -265,26 +265,13 @@ export function openMilestones(): OpenMilestone[] {
     }
   }
 }`;
-  const pages = JSON.parse(
-    gh(
-      "api",
-      "graphql",
-      "--paginate",
-      "--slurp",
-      "-F",
-      "owner={owner}",
-      "-F",
-      "name={repo}",
-      "-f",
-      `query=${query}`,
-    ),
-  ) as {
+  const pages = ghGraphqlPages<{
     data: {
       repository: {
         milestones: { nodes: { number: number; title: string; issues: { totalCount: number } }[] };
       };
     };
-  }[];
+  }>(query);
   return pages.flatMap((page) =>
     page.data.repository.milestones.nodes.map((milestone) => ({
       number: milestone.number,

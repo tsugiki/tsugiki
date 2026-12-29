@@ -109,8 +109,12 @@ export class DraftEditComposer {
     return undefined;
   }
 
-  /** Keeps the saved state an edit composer handed over before a read brings it back in the view. */
+  /** Keeps the saved state an edit composer handed over before a read brings it back in the view.
+   * A note older than the read's state for this draft is dropped (#1372). */
   noteEditUnsent(draft: string, saved: SavedUnsent) {
-    this.#places.note(draft, saved);
+    const view = this.#host.view;
+    const remote =
+      view?.state === "ready" ? view.unsent_edits.find((entry) => entry.draft === draft)?.saved : undefined;
+    this.#places.note(draft, saved, remote);
   }
 }

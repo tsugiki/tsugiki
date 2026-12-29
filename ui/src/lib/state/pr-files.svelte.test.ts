@@ -2107,6 +2107,16 @@ it("knows whether its new review thread composers hold Unsent text", async () =>
     staleLocal,
     newerLocal,
   ]).toEqual([false, false, [false, true, true], false, true, true, false, true]);
+
+  // With no remote entry to outrank it, a stale note still loses to the newer local one (#1372).
+  const offline = await loaded(readyFiles(0));
+  offline.noteLineUnsent(target, checking);
+  offline.noteLineUnsent(target, draft);
+  expect(offline.unsentFor(target)).toEqual(checking);
+  expect(offline.hasUnsentText).toBe(true);
+  offline.view = { state: "fetching" };
+  offline.noteLineUnsent(target, empty);
+  expect(offline.unsentFor(target)).toEqual(checking);
 });
 
 it("keeps reply Unsent text keyed by thread and counts it among the tab's Unsent text", async () => {
@@ -2143,6 +2153,13 @@ it("keeps reply Unsent text keyed by thread and counts it among the tab's Unsent
   expect(offline.unsentReply("T1")).toBeUndefined();
   offline.noteReplyUnsent("T1", draft);
   expect(offline.unsentReply("T1")).toEqual(draft);
+
+  // With no remote entry to outrank it, a stale note still loses to the newer local one (#1372).
+  const bare = await loaded(readyFiles(0));
+  bare.noteReplyUnsent("T1", empty);
+  bare.noteReplyUnsent("T1", draft);
+  expect(bare.unsentReply("T1")).toEqual(empty);
+  expect(bare.hasUnsentText).toBe(false);
 });
 
 it("offers Reply in a Read-only Repository only for a thread with saved reply Unsent text", async () => {
@@ -2228,6 +2245,16 @@ it("keeps draft-edit Unsent text keyed by draft and counts it among the tab's Un
   expect(offline.unsentEdit("PRRC_1")).toBeUndefined();
   offline.noteEditUnsent("PRRC_1", draft);
   expect(offline.unsentEdit("PRRC_1")).toEqual(draft);
+
+  // With no remote entry to outrank it, a stale note still loses to the newer local one (#1372).
+  const bare = await loaded(readyFiles(0));
+  bare.noteEditUnsent("PRRC_1", empty);
+  bare.noteEditUnsent("PRRC_1", draft);
+  expect(bare.unsentEdit("PRRC_1")).toEqual(empty);
+  expect(bare.hasUnsentText).toBe(false);
+  bare.view = { state: "fetching" };
+  bare.noteEditUnsent("PRRC_1", { ...draft, revision: 1 });
+  expect(bare.unsentEdit("PRRC_1")).toEqual(empty);
 });
 
 it("keeps submitted-edit Unsent text keyed by comment and counts it among the tab's Unsent text", async () => {

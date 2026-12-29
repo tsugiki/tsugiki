@@ -17,8 +17,12 @@ export class UnsentPlaces {
     return remote;
   }
 
-  /** Keeps the saved state a composer handed over before a read brings it back in the view. */
-  note(key: string, saved: SavedUnsent): void {
+  /** Keeps the saved state a composer handed over before a read brings it back in the view. A note
+   * older than the state `remote` the read last gave this place is dropped, so a stale composer
+   * cannot overwrite newer text where no remote entry outranks it in `at` (#1372). */
+  note(key: string, saved: SavedUnsent, remote?: SavedUnsent): void {
+    const held = this.at(key, remote);
+    if (held !== undefined && saved.revision < held.revision) return;
     this.#saved.set(key, saved);
   }
 

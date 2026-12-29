@@ -66,8 +66,14 @@ export class ReplyComposer {
     this.replyThread = undefined;
   }
 
-  /** Keeps the saved state a reply composer handed over before a read brings it back in the view. */
+  /** Keeps the saved state a reply composer handed over before a read brings it back in the view.
+   * A note older than the read's state for this thread is dropped (#1372). */
   noteReplyUnsent(thread: string, saved: SavedUnsent) {
-    this.#places.note(thread, saved);
+    const view = this.#host.view;
+    const remote =
+      view?.state === "ready"
+        ? view.unsent_replies.find((entry) => entry.thread === thread)?.saved
+        : undefined;
+    this.#places.note(thread, saved, remote);
   }
 }

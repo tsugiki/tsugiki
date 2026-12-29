@@ -600,12 +600,17 @@ export class LineComposer {
   }
 
   /** Keeps the saved state a composer handed over before a read brings it back in the view. A note
-   * that is itself no longer stranded text ends that place's wait, so its stored refusal goes with
-   * it (#1334). No answer reaches this site, so it judges the note it wrote; `ask` judges the landed
-   * answer. */
+   * older than the read's state for this place is dropped (#1372). A note that is itself no longer
+   * stranded text ends that place's wait, so its stored refusal goes with it (#1334). No answer
+   * reaches this site, so it judges the note it wrote; `ask` judges the landed answer. */
   noteLineUnsent(target: NewThreadTarget, saved: SavedUnsent) {
     const key = newThreadKey(target);
-    this.#places.note(key, saved);
+    const view = this.#host.view;
+    const remote =
+      view?.state === "ready"
+        ? view.unsent.find((entry) => newThreadKey(entry.target) === key)?.saved
+        : undefined;
+    this.#places.note(key, saved, remote);
     if (!needsPlacement(saved)) this.#placementProblem.delete(key);
     // A note can strand the open composer's own target (#1333): settle it here, where the saved
     // state changes, so no hidden composer later resurrects beside the stranded one.

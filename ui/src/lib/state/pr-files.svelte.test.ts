@@ -2487,6 +2487,165 @@ it("offers Edit on the viewer's own submitted comment, in a writable Repository 
   shown.openSubmittedEdit("PRRC_9", "Old text");
   shown.openEdit("PRRC_1", "Old draft");
   expect(shown.editSubmitted).toBeUndefined();
+
+  // A resolved thread holding the open submitted edit does not fold, so its composer stays at the
+  // comment's place instead of dropping to the tab's own orphan slot (#1348).
+  const resolved = await loaded({
+    ...readyFiles(0),
+    threads: {
+      kind: "shown",
+      threads: [{ ...diffThread("T1", 4), resolution: "resolved", comments: [own] }],
+    },
+  });
+  expect(resolved.folded(0)).toBe(true);
+  resolved.openSubmittedEdit("PRRC_9", "Old text");
+  expect(resolved.folded(0)).toBe(false);
+  expect(resolved.orphanSubmittedEdit).toBeUndefined();
+  // The chevron does not toggle a thread the edit holds, and no flip is recorded for later.
+  resolved.toggleThread(0);
+  expect(resolved.folded(0)).toBe(false);
+  resolved.closeSubmittedEdit();
+  expect(resolved.folded(0)).toBe(true);
+  resolved.toggleThread(0);
+  expect(resolved.folded(0)).toBe(false);
+
+  // An edit past the thread's loaded comments (GitHub sends the first 100) still holds the thread
+  // unfolded when Conversation carried its thread id into the open (#1348).
+  const long = await loaded({
+    ...readyFiles(0),
+    threads: {
+      kind: "shown",
+      threads: [
+        {
+          ...diffThread("T1", 4),
+          resolution: "resolved",
+          comments: [],
+          later_comments: 101,
+        },
+      ],
+    },
+  });
+  long.openSubmittedEdit("PRRC_9", "Old text", false, { thread: "T1" });
+  expect(long.submittedEditThread(long.threads[0]!)).toBe(true);
+  expect(long.folded(0)).toBe(false);
+  expect(long.orphanSubmittedEdit).toBeUndefined();
+
+  // Opening the edit where its thread already shows moves nothing: no jump, and its file stays
+  // as it was (#1348).
+  const here = await loaded({
+    ...readyFiles(3, { files: [diffFile("a.py", 0)] }),
+    threads: { kind: "shown", threads: [{ ...diffThread("T1", 2), comments: [own] }] },
+  });
+  expect(here.collapsed(0)).toBe(false);
+  here.jump = undefined;
+  here.openSubmittedEdit("PRRC_9", "Old text");
+  expect(here.jump).toBeUndefined();
+  expect(here.collapsed(0)).toBe(false);
+
+  // The file holding the open edit does not collapse, by its chevron or a recorded choice (#1348).
+  here.toggle(0);
+  expect(here.collapsed(0)).toBe(false);
+  here.closeSubmittedEdit();
+  here.toggle(0);
+  expect(here.collapsed(0)).toBe(true);
+
+  // An edit closed before the diff comes settles its waiting reveal: the read landing later opens
+  // nothing and jumps nowhere (#1348).
+  const waiting = await loaded({ state: "fetching" });
+  waiting.openSubmittedEdit("PRRC_9", "Old text", false, { thread: "T1" });
+  waiting.closeSubmittedEdit();
+  core.pullRequestFiles.mockResolvedValue(
+    ok({
+      ...readyFiles(3, { files: [diffFile("a.py", 0, { generated: true })] }),
+      threads: {
+        kind: "shown",
+        threads: [{ ...diffThread("T1", 2), resolution: "resolved", comments: [own] }],
+      },
+    }),
+  );
+  await waiting.ask();
+  expect(waiting.jump).toBeUndefined();
+  expect(waiting.collapsed(0)).toBe(true);
+  expect(waiting.folded(0)).toBe(true);
+
+  // Opening the edit on a collapsed file records the open durably (#1348): the file stays open
+  // after the edit closes, instead of folding again under the user.
+  const durable = await loaded({
+    ...readyFiles(3, { files: [diffFile("a.py", 0, { generated: true })] }),
+    threads: {
+      kind: "shown",
+      threads: [{ ...diffThread("T1", 2), resolution: "resolved", comments: [own] }],
+    },
+  });
+  expect(durable.collapsed(0)).toBe(true);
+  durable.openSubmittedEdit("PRRC_9", "Old text");
+  expect(durable.collapsed(0)).toBe(false);
+  durable.closeSubmittedEdit();
+  expect(durable.collapsed(0)).toBe(false);
+
+  // One file at a time, the edit is the tab's orphan while another page shows (#1348), and the
+  // thread's own thread again once its page returns.
+  const paged = await loaded({
+    ...readyFiles(6, { files: [diffFile("a.py", 0), diffFile("b.py", 3)] }),
+    threads: { kind: "shown", threads: [{ ...diffThread("T1", 2), comments: [own] }] },
+  });
+  paged.openSubmittedEdit("PRRC_9", "Old text");
+  expect(paged.orphanSubmittedEdit).toBeUndefined();
+  paged.showMode("one");
+  expect(paged.shown).toEqual({ kind: "file", file: 0 });
+  expect(paged.orphanSubmittedEdit).toBeUndefined();
+  paged.nextFile(1);
+  expect(paged.shown).toEqual({ kind: "file", file: 1 });
+  expect(paged.orphanSubmittedEdit).toEqual({ comment: "PRRC_9", original: "Old text" });
+  paged.nextFile(-1);
+  expect(paged.orphanSubmittedEdit).toBeUndefined();
+
+  // Marking the edit's file Viewed records its collapse (#1348): the file stays open while the
+  // edit is open, then folds on the recorded choice when it closes.
+  const viewedFiles = [diffFile("a.py", 0), diffFile("b.py", 3)];
+  const viewed = await loaded({
+    ...readyFiles(6, { files: viewedFiles, viewed: ["unviewed", "unviewed"] }),
+    threads: { kind: "shown", threads: [{ ...diffThread("T1", 2), comments: [own] }] },
+  });
+  core.setFileViewed.mockResolvedValue(ok(null));
+  viewed.openSubmittedEdit("PRRC_9", "Old text");
+  viewed.toggleViewed(0);
+  expect(viewed.viewedOf(0)).toBe("viewed");
+  expect(viewed.collapsed(0)).toBe(false);
+  viewed.closeSubmittedEdit();
+  expect(viewed.collapsed(0)).toBe(true);
+
+  // The thread Conversation named is gone from the loaded view (#1348): opening the edit there
+  // reveals nothing and leaves the edit as the tab's orphan, still open.
+  const missing = await loaded({
+    ...readyFiles(3, { files: [diffFile("a.py", 0)] }),
+    threads: { kind: "shown", threads: [diffThread("T2", 2)] },
+  });
+  missing.openSubmittedEdit("PRRC_9", "Old text", false, { thread: "T1" });
+  expect(missing.editSubmitted?.comment).toBe("PRRC_9");
+  expect(missing.orphanSubmittedEdit).toEqual({
+    comment: "PRRC_9",
+    original: "Old text",
+    where: { thread: "T1" },
+  });
+
+  // The holding thread is on a file no longer in the diff (#1348): no file is held open for the
+  // edit, and with all files shown the thread's own place is the orphan-free one.
+  const gone = await loaded({
+    ...readyFiles(3, { files: [diffFile("a.py", 0)] }),
+    threads: {
+      kind: "shown",
+      threads: [
+        {
+          ...diffThread("T1", { kind: "gone", path: "Lib/old.py", code: null }),
+          comments: [own],
+        },
+      ],
+    },
+  });
+  gone.openSubmittedEdit("PRRC_9", "Old text");
+  expect(gone.collapsed(0)).toBe(false);
+  expect(gone.orphanSubmittedEdit).toBeUndefined();
 });
 
 it("reports a submitted comment gone or changed elsewhere before its edit saves", async () => {

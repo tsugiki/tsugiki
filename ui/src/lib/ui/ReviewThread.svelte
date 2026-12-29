@@ -143,22 +143,17 @@
     return edit.where?.thread === thread.id && edit.where.at === at;
   }
 
-  /** Whether the comment at `at` shows the submitted edit composer (#1327): the comment whose node ID
-   * the edit names, or the place it opened at once a refresh drops it, unless another submitted
-   * comment shifted into that place. */
+  /** Whether the comment at `at` shows the submitted edit composer (#1327), as the Files state
+   * decides it, so the fold rule and this rendering agree about the same edit. */
   function editingSubmitted(comment: DiffThread["comments"][number], at: number) {
-    const edit = diff?.editSubmitted;
-    if (edit === undefined) return false;
-    if (comment.posted !== undefined && comment.posted !== null) return comment.posted === edit.comment;
-    if (comment.submission !== "submitted") return false;
-    return edit.where?.thread === thread.id && edit.where.at === at;
+    return diff?.editingSubmitted(comment, thread.id, at) ?? false;
   }
 
   const editHere = $derived(diff?.editDraft?.where?.thread === thread.id);
   const editShown = $derived(
     diff?.editDraft !== undefined && thread.comments.some((comment, at) => editingComment(comment, at)),
   );
-  const submittedHere = $derived(diff?.editSubmitted?.where?.thread === thread.id);
+  const submittedHere = $derived(diff?.submittedEditThread(thread) ?? false);
   const submittedShown = $derived(
     diff?.editSubmitted !== undefined && thread.comments.some((comment, at) => editingSubmitted(comment, at)),
   );

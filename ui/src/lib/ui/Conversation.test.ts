@@ -1026,10 +1026,14 @@ const fakeFiles = (opening: ThreadComment) => {
     submittedEditProblem: () => undefined,
     unsentSubmitted: () => undefined,
     noteSubmittedUnsent: vi.fn(),
-    editSubmitted: undefined as { comment: string; original: string } | undefined,
-    openSubmittedEdit: vi.fn((comment: string, original: string) => {
-      files.editSubmitted = { comment, original };
-    }),
+    editSubmitted: undefined as
+      { comment: string; original: string; where?: { thread: string; at?: number } } | undefined,
+    openSubmittedEdit: vi.fn(
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars -- The fake takes the open's whole shape.
+      (comment: string, original: string, readOnly = false, where?: { thread: string; at?: number }) => {
+        files.editSubmitted = { comment, original, ...(where === undefined ? {} : { where }) };
+      },
+    ),
     closeSubmittedEdit: vi.fn(() => {
       files.editSubmitted = undefined;
     }),
@@ -1047,6 +1051,7 @@ it("offers Edit on the viewer's own submitted comment in the Conversation and sa
   saveUnsent.mockReset();
   saveUnsent.mockResolvedValue(done);
   const content = reviewed([reviewedThread(ownOpeningComment(), { words: "Why not a set?" })]);
+  const files = fakeFiles(ownOpeningComment());
   render(Conversation, {
     content,
     now: NOW,
@@ -1055,10 +1060,16 @@ it("offers Edit on the viewer's own submitted comment in the Conversation and sa
     number: 11,
     kind: "pull_request",
     viewer: "octocat",
-    diff: fakeFiles(ownOpeningComment()),
+    diff: files,
   });
 
   await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  // The open carries the comment's thread, so the Files tab finds its place (#1348).
+  expect(files.editSubmitted).toEqual({
+    comment: "PRRC_9",
+    original: "Old text",
+    where: { thread: "T1" },
+  });
   const form = await screen.findByRole("form", { name: "Edit comment" });
   const box = within(form).getByRole("textbox") as HTMLTextAreaElement;
   expect(box.value).toBe("Old text");

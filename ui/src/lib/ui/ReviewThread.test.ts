@@ -1,6 +1,12 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { expect, it, vi } from "vitest";
-import type { DiffThread, PrFilesState } from "$lib/state/pr-files.svelte";
+import {
+  submittedEditAt,
+  submittedEditHolds,
+  type DiffThread,
+  type EditSubmitted,
+  type PrFilesState,
+} from "$lib/state/pr-files.svelte";
 import { ActionNotice } from "$lib/state/action-notice.svelte";
 import { restoreDraft } from "$lib/state/draft-deletion";
 import { deleteReviewComment, setThreadResolution } from "$lib/state/item-write";
@@ -26,6 +32,13 @@ const thread = (changes: Partial<DiffThread> = {}): DiffThread => ({
   ...diffThread("T1", 2),
   comments: [comment()],
   ...changes,
+});
+
+/** The submitted-edit predicates for a stub diff, from the helpers the state itself uses. */
+const submittedPredicates = (edit: EditSubmitted | undefined) => ({
+  editingSubmitted: (comment: DiffThread["comments"][number], id: string, at: number) =>
+    submittedEditAt(edit, comment, id, at),
+  submittedEditThread: (one: DiffThread) => submittedEditHolds(edit, one),
 });
 
 const shown = (shown: DiffThread, folded = false, now = NOW) => {
@@ -84,9 +97,11 @@ it("fills the Inbox's search box from a thread's first comment, each comment aft
 });
 
 it("shows no edit composer in a folded thread", () => {
+  const editSubmitted = { comment: "PRRC_9", original: "Old text", where: { thread: "T1", at: 0 } };
   const diff = {
     editDraft: { draft: "PRRC_1", original: "Old draft", where: { thread: "T1", at: 0 } },
-    editSubmitted: { comment: "PRRC_9", original: "Old text", where: { thread: "T1", at: 0 } },
+    editSubmitted,
+    ...submittedPredicates(editSubmitted),
     canOpenEdit: () => false,
     canOpenReply: () => false,
     isOwnSubmitted: () => false,
@@ -318,6 +333,7 @@ it("offers a Read-only submitted comment no Edit or GitHub link without the PR's
   const diff = {
     editDraft: undefined,
     editSubmitted: undefined,
+    ...submittedPredicates(undefined),
     canOpenEdit: () => false,
     canOpenReply: () => false,
     canOpenSubmittedEdit: () => false,
@@ -349,13 +365,15 @@ it("offers a Read-only submitted comment no Edit or GitHub link without the PR's
 });
 
 it("keeps a shifted-in reply visible when the submitted edit's comment is gone", () => {
+  const editSubmitted = {
+    comment: "PRRC_9",
+    original: "Old text",
+    where: { thread: "T1", at: 0 },
+  };
   const diff = {
     editDraft: undefined,
-    editSubmitted: {
-      comment: "PRRC_9",
-      original: "Old text",
-      where: { thread: "T1", at: 0 },
-    },
+    editSubmitted,
+    ...submittedPredicates(editSubmitted),
     canOpenEdit: () => false,
     canOpenReply: () => false,
     isOwnSubmitted: () => false,
@@ -393,6 +411,7 @@ it("keeps a shifted-in draft visible when the edited draft is gone", () => {
   const diff = {
     editDraft: { draft: "PRRC_1", original: "Old draft", where: { thread: "T1", at: 0 } },
     editSubmitted: undefined,
+    ...submittedPredicates(undefined),
     canOpenEdit: () => false,
     canOpenReply: () => false,
     editProblem: () =>
@@ -429,6 +448,7 @@ it("hosts the draft edit at its place on a pending comment with no draft left", 
   const diff = {
     editDraft: { draft: "PRRC_1", original: "Old draft", where: { thread: "T1", at: 0 } },
     editSubmitted: undefined,
+    ...submittedPredicates(undefined),
     canOpenEdit: () => false,
     canOpenReply: () => false,
     submittedEditProblem: () => undefined,
@@ -464,6 +484,7 @@ it("keeps a shifted-in submitted comment visible when the edited draft is gone",
   const diff = {
     editDraft: { draft: "PRRC_1", original: "Old draft", where: { thread: "T1", at: 0 } },
     editSubmitted: undefined,
+    ...submittedPredicates(undefined),
     canOpenEdit: () => false,
     canOpenReply: () => false,
     isOwnSubmitted: () => false,
@@ -499,13 +520,15 @@ it("keeps a shifted-in submitted comment visible when the edited draft is gone",
 });
 
 it("keeps a shifted-in draft visible when its place names the submitted edit's comment", () => {
+  const editSubmitted = {
+    comment: "PRRC_9",
+    original: "Old text",
+    where: { thread: "T1", at: 0 },
+  };
   const diff = {
     editDraft: undefined,
-    editSubmitted: {
-      comment: "PRRC_9",
-      original: "Old text",
-      where: { thread: "T1", at: 0 },
-    },
+    editSubmitted,
+    ...submittedPredicates(editSubmitted),
     canOpenEdit: () => false,
     canOpenReply: () => false,
     submittedEditProblem: () =>
@@ -543,6 +566,7 @@ it("offers a Read-only draft no Edit or GitHub link without the PR's address", (
     editDraft: undefined,
     canOpenEdit: () => false,
     canOpenReply: () => false,
+    ...submittedPredicates(undefined),
   } as unknown as PrFilesState;
   const props = {
     thread: thread({
@@ -570,6 +594,7 @@ const deletion = (getNotice?: () => ActionNotice | undefined) => {
     repository: "owner/project",
     number: 12,
     canOpenReply: () => false,
+    ...submittedPredicates(undefined),
   } as unknown as PrFilesState;
   const props = {
     thread: thread({

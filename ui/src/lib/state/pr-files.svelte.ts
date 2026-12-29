@@ -440,11 +440,7 @@ export class PrFilesState {
     where?: { thread: string; at: number };
   }>();
   /** The submitted comment whose edit composer is open, with its text when editing began (#1327). */
-  editSubmitted = $state<{
-    comment: string;
-    original: string;
-    where?: { thread: string; at: number };
-  }>();
+  editSubmitted = $state<EditSubmitted>();
   /** The signed-in user, whose own submitted comments carry Edit (#1327). Set from the PR view. */
   viewer = $state<string | null>(null);
   /** Whether Ctrl+F has asked the search box for focus, until the box takes it. */
@@ -1262,6 +1258,7 @@ export class PrFilesState {
     this.#measured.delete(this.#key(COMPOSER_ID));
     this.replyThread = undefined;
     this.editDraft = undefined;
+    this.#forgetEditReveal();
     this.editSubmitted = undefined;
     this.composer = { row, target };
   }
@@ -1458,6 +1455,7 @@ export class PrFilesState {
     if (this.replyThread !== thread) {
       this.closeComposer();
       this.editDraft = undefined;
+      this.#forgetEditReveal();
       this.editSubmitted = undefined;
       this.replyThread = thread;
     }
@@ -1506,6 +1504,7 @@ export class PrFilesState {
     if (this.editDraft?.draft === draft) return;
     this.closeComposer();
     this.replyThread = undefined;
+    this.#forgetEditReveal();
     this.editSubmitted = undefined;
     this.editDraft = { draft, original, ...(where === undefined ? {} : { where }) };
   }
@@ -1590,30 +1589,80 @@ export class PrFilesState {
     comment: string,
     original: string,
     readOnly = false,
-    where?: { thread: string; at: number },
+    where?: { thread: string; at?: number },
   ) {
     if (!this.canOpenSubmittedEdit(comment, readOnly)) return;
     if (this.editSubmitted?.comment === comment) return;
+    this.#forgetEditReveal();
     this.closeComposer();
     this.replyThread = undefined;
     this.editDraft = undefined;
     this.editSubmitted = { comment, original, ...(where === undefined ? {} : { where }) };
+    // The composer renders inside its thread, so the thread must be on show. Reveal it only when
+    // it is not already there — a folded thread, a collapsed file or another page — as a move from
+    // the Conversation does; an edit opened where it shows leaves the reading place alone (#1348).
+    // Before the diff comes, the reveal waits and moves once it does, unless the edit closes first.
+    const holding = this.#holdingThread();
+    if (holding !== undefined && !this.#editThreadShown(holding)) this.reveal(holding);
   }
 
   /** Closes the submitted edit composer, keeping its Unsent text. */
   closeSubmittedEdit() {
+    this.#forgetEditReveal();
     this.editSubmitted = undefined;
   }
 
-  /** The open submitted edit when no shown thread holds its place, so the tab renders it itself (#1327). */
+  /** The thread holding the open submitted edit, when one is known: the thread it opened in, or
+   * the one holding its comment among the loaded threads. */
+  #holdingThread(): string | undefined {
+    return (
+      this.editSubmitted?.where?.thread ?? this.threads.find((thread) => this.submittedEditThread(thread))?.id
+    );
+  }
+
+  /** Drops a reveal still waiting for the diff when it was for the edit now closing or giving way
+   * to another composer, so the tab does not jump after the edit is gone (#1348). */
+  #forgetEditReveal() {
+    const holding = this.#holdingThread();
+    if (holding !== undefined && this.#revealing === holding) this.#revealing = undefined;
+  }
+
+  /** Whether thread `id` is on show to render in: its file open and, one file at a time, its page
+   * the one shown. The file test reads past the edit's collapse guard (#1348): a file the guard
+   * merely holds open is not durably open, so opening the edit still reveals it to record the
+   * open. Before the diff comes, or for a thread the tab doesn't show, it is not on show. */
+  #editThreadShown(id: string): boolean {
+    const view = this.view;
+    if (view?.state !== "ready" || view.threads.kind === "held_back") return false;
+    const thread = this.threads.find((shown) => shown.id === id);
+    if (thread === undefined) return false;
+    const page = pageOf(thread, view.files);
+    if (page.kind === "file" && this.#collapsedRaw(page.file)) return false;
+    const shown = this.shown;
+    return shown === undefined || samePage(shown, page);
+  }
+
+  /** Whether `comment`, at `at` in the thread being drawn, shows the open submitted edit (#1327),
+   * as `submittedEditAt` decides it, so the fold rule and the rendering in ReviewThread agree
+   * about the same edit. */
+  editingSubmitted(comment: DiffThread["comments"][number], thread: string, at: number): boolean {
+    return submittedEditAt(this.editSubmitted, comment, thread, at);
+  }
+
+  /** Whether `thread` holds the open submitted edit, as `submittedEditHolds` decides it (#1327). */
+  submittedEditThread(thread: DiffThread): boolean {
+    return submittedEditHolds(this.editSubmitted, thread);
+  }
+
+  /** The open submitted edit when no shown thread holds its place, so the tab renders it itself
+   * (#1327): the holding thread folded away is impossible while the edit holds it open, but its
+   * file collapsed under it is refused and its page may not be the one on show (#1348). */
   get orphanSubmittedEdit(): { comment: string; original: string } | undefined {
     const edit = this.editSubmitted;
     if (edit === undefined) return undefined;
     const shown = this.threads.some(
       (thread, at) =>
-        !this.folded(at) &&
-        (thread.id === edit.where?.thread ||
-          thread.comments.some((one) => one.submission === "submitted" && one.posted === edit.comment)),
+        !this.folded(at) && this.submittedEditThread(thread) && this.#editThreadShown(thread.id),
     );
     return shown ? undefined : edit;
   }
@@ -1668,16 +1717,22 @@ export class PrFilesState {
     return this.held && (this.unfetched === undefined || this.unfetched.kind === "git");
   }
 
-  /** Whether thread `thread`, by its place among the threads, shows only its first line. */
+  /** Whether thread `thread`, by its place among the threads, shows only its first line. A thread
+   * holding the open submitted edit never folds (#1348): the composer renders inside it, so folding
+   * would hide the edit the user is making. */
   folded(thread: number): boolean {
     const shown = this.threads[thread];
-    return shown !== undefined && (shown.resolution === "resolved") !== this.#flipped.has(shown.id);
+    if (shown === undefined || this.submittedEditThread(shown)) return false;
+    return (shown.resolution === "resolved") !== this.#flipped.has(shown.id);
   }
 
-  /** Folds thread `thread`, by its place among the threads, or opens it. */
+  /** Folds thread `thread`, by its place among the threads, or opens it. A thread holding the open
+   * submitted edit does not toggle (#1348): its chevron stays put while the edit is open, and no
+   * flip is recorded to take effect when it closes. */
   toggleThread(thread: number) {
-    const id = this.threads[thread]?.id;
-    if (id !== undefined && !this.#flipped.delete(id)) this.#flipped.add(id);
+    const shown = this.threads[thread];
+    if (shown === undefined || this.submittedEditThread(shown)) return;
+    if (!this.#flipped.delete(shown.id)) this.#flipped.add(shown.id);
   }
 
   /** Notes that open thread `id`, as the view on show draws it, takes `places` places. */
@@ -1714,7 +1769,13 @@ export class PrFilesState {
     if (shown === undefined) return;
     if (this.folded(thread)) this.toggleThread(thread);
     const page = pageOf(shown, view.files);
-    if (page.kind === "file" && this.collapsed(page.file)) this.toggle(page.file);
+    // Open the file durably, past the submitted edit's collapse guard (#1348): recording the open
+    // choice and refetching its spans here, rather than through toggle(), keeps the file open —
+    // highlighted — after the edit closes.
+    if (page.kind === "file" && this.#collapsedRaw(page.file)) {
+      this.#chosen.set(page.file, false);
+      this.#opened(view, [page.file]);
+    }
     this.#turnTo(page);
     this.#current = id;
     this.#threadFrom = undefined;
@@ -2031,6 +2092,14 @@ export class PrFilesState {
    * Changed since viewed starts open unless Generated. The rest start open, and the user's toggle sets either
    * until the PR opens again. */
   collapsed(file: number): boolean {
+    // A file holding the open submitted edit never collapses (#1348): the composer renders inside
+    // its thread there, so collapsing would take the thread out of the layout and hide the edit.
+    return !this.#holdsEditFile(file) && this.#collapsedRaw(file);
+  }
+
+  /** Whether file `file` shows only its header, before the submitted edit's guard above: what a
+   * move to the file reads to open it durably (#1348). */
+  #collapsedRaw(file: number): boolean {
     const view = this.view;
     const shown = view?.state === "ready" ? view.files[file] : undefined;
     if (shown === undefined) return false;
@@ -2052,6 +2121,24 @@ export class PrFilesState {
     const shown = view.files[file];
     if (shown === undefined) return undefined;
     return this.#viewedMarks.get(shown.path) ?? view.viewed?.[file] ?? undefined;
+  }
+
+  /** The file holding the open submitted edit's thread, derived once from the edit and the threads
+   * (#1348): `collapsed()` reads it on every file, so it compares against this instead of
+   * rescanning the threads and their comments. Nothing while no edit is open, before the diff
+   * comes, or when the thread is on no file of the diff. */
+  #editFile = $derived.by((): number | undefined => {
+    const view = this.view;
+    if (view?.state !== "ready" || this.editSubmitted === undefined) return undefined;
+    const thread = this.threads.find((one) => this.submittedEditThread(one));
+    if (thread === undefined) return undefined;
+    const page = pageOf(thread, view.files);
+    return page.kind === "file" ? page.file : undefined;
+  });
+
+  /** Whether file `file` holds the thread the open submitted edit renders in (#1348). */
+  #holdsEditFile(file: number): boolean {
+    return this.#editFile === file;
   }
 
   /** Whether a Viewed change for file `file` is being sent. */
@@ -2115,10 +2202,13 @@ export class PrFilesState {
   /** Collapses the file at `file` at once for its new Viewed mark, scrolling it to the top when its header
    * sat above the viewport, so the next file comes into view. */
   #collapseViewed(view: Ready, file: number) {
+    // The collapse is recorded either way (#1348): a file holding the open submitted edit stays
+    // open while the edit is open, then folds on its recorded choice when the edit closes.
+    this.#chosen.set(file, true);
+    if (this.#holdsEditFile(file)) return;
     const header = this.layout.headerOf({ kind: "file", file });
     const top = this.#top;
     this.#pendingMove = undefined;
-    this.#chosen.set(file, true);
     if (this.#pendingPick !== undefined && fileOf(view.files, this.#pendingPick.at.row) === file) {
       this.#pendingPick = undefined;
     }
@@ -2161,10 +2251,12 @@ export class PrFilesState {
     return { viewed, total: view.files.length };
   }
 
-  /** Collapses the file at `file` to its header, or opens it. */
+  /** Collapses the file at `file` to its header, or opens it. A file holding the open submitted
+   * edit does not collapse (#1348), and no collapse is recorded to take effect when it closes. */
   toggle(file: number) {
     const view = this.view;
     if (view?.state !== "ready" || view.files[file] === undefined) return;
+    if (this.#holdsEditFile(file)) return;
     const opening = this.collapsed(file);
     this.#pendingMove = undefined;
     this.#chosen.set(file, !opening);
@@ -3702,6 +3794,42 @@ function pathOf(file: DiffFile, side: DiffEnd): string {
 /** The place among `files` of the file a code row `row` of the diff is in. */
 function fileOf(files: readonly DiffFile[], row: number): number {
   return files.findLastIndex((file) => file.row < row);
+}
+
+/** The submitted comment whose edit composer is open, with its text when editing began, and the
+ * place it opened at when the Files tab opened it (#1327). */
+export type EditSubmitted = {
+  comment: string;
+  original: string;
+  where?: { thread: string; at?: number };
+};
+
+/** Whether `comment`, at `at` in thread `id`, is where the open submitted edit `edit` shows (#1327):
+ * the comment whose node ID the edit names, or the place it opened at once a refresh drops it,
+ * unless another submitted comment shifted into that place. */
+export function submittedEditAt(
+  edit: EditSubmitted | undefined,
+  comment: DiffThread["comments"][number],
+  id: string,
+  at: number,
+): boolean {
+  if (edit === undefined) return false;
+  if (comment.posted !== undefined && comment.posted !== null) return comment.posted === edit.comment;
+  if (comment.submission !== "submitted") return false;
+  // The place fallback only claims the comment the Files tab itself opened the edit at: an edit
+  // opened elsewhere names its thread without an index, and that thread match carries it (#1348).
+  return edit.where?.thread === id && edit.where.at !== undefined && edit.where.at === at;
+}
+
+/** Whether `thread` holds the open submitted edit `edit`: at the thread the edit opened in, or at
+ * a comment `submittedEditAt` names. The one thread match, so the fold and file rules, the orphan
+ * check and the rendering in ReviewThread agree about the same edit. */
+export function submittedEditHolds(edit: EditSubmitted | undefined, thread: DiffThread): boolean {
+  return (
+    edit !== undefined &&
+    (thread.id === edit.where?.thread ||
+      thread.comments.some((comment, at) => submittedEditAt(edit, comment, thread.id, at)))
+  );
 }
 
 /** A key for new review thread `target`, the same whichever fields its shape leaves out. */

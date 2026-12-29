@@ -13,6 +13,7 @@ import {
 import type { DiffRow, FilesMode } from "$lib/state/pr-files.svelte";
 import type { RepositoryState } from "$lib/state/repository-state.svelte";
 import {
+  conversationThread,
   diffFile,
   diffThread,
   done,
@@ -21,6 +22,8 @@ import {
   prViewOf,
   readyFiles,
   refused,
+  reviewComment,
+  reviewOf,
   reviewedThread,
   treedFiles,
   workbenchRow,
@@ -486,12 +489,20 @@ it("keeps a read-only saved submitted edit open when the Files diff loads with n
   const form = await screen.findByRole("form", { name: "Edit comment" });
   const box = within(form).getByRole("textbox") as HTMLTextAreaElement;
   expect(box.value).toBe("Saved edit");
-  expect(onShow!.files.editSubmitted).toEqual({ comment: "PRRC_9", original: "Old text" });
+  expect(onShow!.files.editSubmitted).toEqual({
+    comment: "PRRC_9",
+    original: "Old text",
+    where: { thread: "T1" },
+  });
 
   onShow!.tab = "files";
   await tick();
   await vi.waitFor(() => {
-    expect(onShow!.files.editSubmitted).toEqual({ comment: "PRRC_9", original: "Old text" });
+    expect(onShow!.files.editSubmitted).toEqual({
+      comment: "PRRC_9",
+      original: "Old text",
+      where: { thread: "T1" },
+    });
   });
 
   // The Files tab mounts its orphan composer with the saved text, read-only.
@@ -499,6 +510,89 @@ it("keeps a read-only saved submitted edit open when the Files diff loads with n
   const filesBox = within(filesForm).getByRole("textbox") as HTMLTextAreaElement;
   expect(filesBox.value).toBe("Saved edit");
   expect(filesBox.readOnly).toBe(true);
+});
+
+it("keeps a submitted edit opened in the Conversation visible in its resolved thread on a collapsed file", async () => {
+  const rows: DiffRow[] = [
+    { kind: "file", path: "a.py", old_path: null, change: { kind: "lines", added: 1, removed: 0 } },
+    { kind: "hunk", text: "@@ -1,2 +1,2 @@" },
+    { kind: "added", new: 1, text: "new line" },
+  ];
+  core.pullRequestFiles.mockResolvedValue(
+    ok(
+      readyFiles(rows.length, {
+        files: [diffFile("a.py", 0, { generated: true, pairs: [{ row: 2, removed: 0, added: 1 }] })],
+        threads: {
+          kind: "shown",
+          threads: [
+            {
+              ...diffThread("T1", 2),
+              resolution: "resolved",
+              comments: [
+                reviewComment({
+                  author: "octocat",
+                  body: "Old text",
+                  body_html: "<p>Old text</p>",
+                  submission: "submitted",
+                  posted: "PRRC_9",
+                }),
+              ],
+            },
+          ],
+        },
+      }),
+    ),
+  );
+  core.pullRequestRows.mockResolvedValue(ok(rows));
+  await shown(
+    prViewOf(workbenchRow(11), {
+      viewer: "octocat",
+      content: {
+        ...view.content!,
+        comments: [],
+        reviews: [
+          reviewOf({
+            id: 2,
+            author: "octocat",
+            threads: [
+              conversationThread({
+                resolution: "resolved",
+                opening_comment: ownOpeningComment(),
+              }),
+            ],
+          }),
+        ],
+      },
+    }),
+    undefined,
+  );
+  onShow!.files.viewer = "octocat";
+  expect(onShow!.files.view).toBeUndefined();
+  core.saveUnsentText.mockResolvedValue(done);
+
+  // Opened in the Conversation, before the Files diff has loaded, the edit carries its thread.
+  await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  expect(onShow!.files.editSubmitted).toEqual({
+    comment: "PRRC_9",
+    original: "Old text",
+    where: { thread: "T1" },
+  });
+
+  onShow!.tab = "files";
+  await tick();
+  const form = await screen.findByRole("form", { name: "Edit comment" });
+  // The tab turned to the thread's file and opened it, though a Generated file starts collapsed.
+  expect(onShow!.files.collapsed(0)).toBe(false);
+  expect(onShow!.files.folded(0)).toBe(false);
+  const threadBox = screen.getByRole("group", { name: "Review thread" });
+  expect(threadBox.contains(form)).toBe(true);
+  expect(within(form).getByRole("textbox")).toHaveProperty("value", "Old text");
+
+  // The open is durable (#1348): closing the edit leaves the file open, highlighted, as the
+  // reveal recorded it, instead of folding it back to its collapsed start.
+  onShow!.files.closeSubmittedEdit();
+  await tick();
+  expect(onShow!.files.collapsed(0)).toBe(false);
 });
 
 it("says the time since with a clock a day on", async () => {

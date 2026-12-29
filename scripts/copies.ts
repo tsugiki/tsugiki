@@ -206,7 +206,7 @@ export const ALLOWED: readonly Allowed[] = [
   },
   {
     files: ["ui/src/lib/ui/Conversation.test.ts", "ui/src/lib/ui/PrDetail.test.ts"],
-    tokens: [62, 64, 65, 67, 70, 77],
+    tokens: [55, 59, 62, 64, 67, 77],
     why: "Each test opens Edit on the viewer's own submitted comment and types a new body; each checks its own mock (#1327). Each adds the steps the refresh cases name: typing, refreshing past a changed or deleted comment, and finding Save refused with its reason and Discard (#1345).",
   },
   {

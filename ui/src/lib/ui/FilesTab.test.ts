@@ -6932,7 +6932,7 @@ describe("editing a submitted comment", () => {
     await vi.waitFor(() => expect(screen.queryByRole("form", { name: "Edit comment" })).toBeNull());
   });
 
-  it("keeps the edit as the tab's own composer while its resolved thread stays folded", async () => {
+  it("opens the resolved thread to keep its submitted edit at the comment's place", async () => {
     const number = nextNumber();
     const { files } = await shownView(
       ready(rows.length, {
@@ -6951,14 +6951,15 @@ describe("editing a submitted comment", () => {
       // A resolved thread starts folded, so its comment isn't in the DOM yet.
       expect(screen.queryByText("Old text")).toBeNull();
     });
-    files.openSubmittedEdit("PRRC_9", "Old text", false, { thread: "T1", at: 0 });
+    // Opened from Conversation, with no place of its own (#1348).
+    files.openSubmittedEdit("PRRC_9", "Old text");
     await tick();
     expect(screen.getAllByRole("form", { name: "Edit comment" })).toHaveLength(1);
     expect(box().value).toBe("Old text");
-    expect(files.orphanSubmittedEdit).toEqual({
-      comment: "PRRC_9",
-      original: "Old text",
-      where: { thread: "T1", at: 0 },
-    });
+    expect(files.folded(0)).toBe(false);
+    expect(files.orphanSubmittedEdit).toBeUndefined();
+    // The composer sits in the thread, under the comment it edits.
+    const threadBox = screen.getByRole("group", { name: "Review thread" });
+    expect(threadBox.contains(box())).toBe(true);
   });
 });

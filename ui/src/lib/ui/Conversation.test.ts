@@ -1199,12 +1199,13 @@ it("offers no Edit or GitHub link while that submitted comment's edit is open", 
   await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   await screen.findByRole("form", { name: "Edit comment" });
   expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Open on GitHub to edit" })).toBeNull();
   expect(document.querySelector(".post-actions-row")).toBeNull();
 });
 
-it("offers no Edit or GitHub link while that posted comment's edit is open", async () => {
-  render(Conversation, {
+it("offers no Edit or GitHub link while that posted comment's edit is open, on an Issue or a PR", async () => {
+  // One case stands for both kinds: the posted branch renders the same in a mounted Issue pane
+  // and a mounted PR pane, differences only in the update call it would send.
+  const { unmount } = render(Conversation, {
     content: reviewed([], { comments: [ownComment] }),
     now: NOW,
     onlink: vi.fn(),
@@ -1218,6 +1219,27 @@ it("offers no Edit or GitHub link while that posted comment's edit is open", asy
   });
   // The closed comment carries its action row, as the positive control.
   expect(document.querySelector(".post-actions")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Open on GitHub to edit" })).toBeTruthy();
+  await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  await screen.findByRole("textbox", { name: "Edit comment" });
+  expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Open on GitHub to edit" })).toBeNull();
+  expect(document.querySelector(".post-actions")).toBeNull();
+  unmount();
+
+  render(Conversation, {
+    content: reviewed([], { comments: [ownComment] }),
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "pull_request",
+    viewer: "octocat",
+    repositoryState: { read_only: ["token"], connection: "online" },
+    postedEditUnsent: () => savedDraft("Saved edit"),
+    notePostedEditUnsent: vi.fn(),
+  });
+  expect(screen.getByRole("button", { name: "Open on GitHub to edit" })).toBeTruthy();
   await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   await screen.findByRole("textbox", { name: "Edit comment" });
   expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();

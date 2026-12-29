@@ -251,8 +251,10 @@ pub(super) enum CheckOutcome {
 enum Verdict<Accepted> {
     /// GitHub confirmed the write: save `Accepted` through the kind's `keep_*` and announce, done.
     Confirmed(Accepted),
-    /// GitHub didn't: finish the unmatched check and settle done `Err` with the message, each kind
-    /// through its own `on_refused`, which also owns its refresh and announcement.
+    /// GitHub didn't: settle done `Err` with the message through the kind's `on_refused`, which
+    /// decides any finish, refresh and announcement: `refuse_unmatched` does all three for a
+    /// locked composer, and the kinds with no Sending record (Thread, Viewed, Discard) do none
+    /// or only report on the board, settling in place.
     Refused(&'static str),
     /// GitHub didn't, and the refusal refreshes the item before it settles in the kind's
     /// `on_refused` (Discard's submitted review is the only producer). The helper mandates

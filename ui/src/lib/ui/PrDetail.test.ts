@@ -587,6 +587,12 @@ it("keeps a submitted edit opened in the Conversation visible in its resolved th
   const threadBox = screen.getByRole("group", { name: "Review thread" });
   expect(threadBox.contains(form)).toBe(true);
   expect(within(form).getByRole("textbox")).toHaveProperty("value", "Old text");
+
+  // The open is durable (#1348): closing the edit leaves the file open, highlighted, as the
+  // reveal recorded it, instead of folding it back to its collapsed start.
+  onShow!.files.closeSubmittedEdit();
+  await tick();
+  expect(onShow!.files.collapsed(0)).toBe(false);
 });
 
 it("says the time since with a clock a day on", async () => {

@@ -1628,14 +1628,16 @@ export class PrFilesState {
   }
 
   /** Whether thread `id` is on show to render in: its file open and, one file at a time, its page
-   * the one shown. Before the diff comes, or for a thread the tab doesn't show, it is not. */
+   * the one shown. The file test reads past the edit's collapse guard (#1348): a file the guard
+   * merely holds open is not durably open, so opening the edit still reveals it to record the
+   * open. Before the diff comes, or for a thread the tab doesn't show, it is not on show. */
   #editThreadShown(id: string): boolean {
     const view = this.view;
     if (view?.state !== "ready" || view.threads.kind === "held_back") return false;
     const thread = this.threads.find((shown) => shown.id === id);
     if (thread === undefined) return false;
     const page = pageOf(thread, view.files);
-    if (page.kind === "file" && this.collapsed(page.file)) return false;
+    if (page.kind === "file" && this.#collapsedRaw(page.file)) return false;
     const shown = this.shown;
     return shown === undefined || samePage(shown, page);
   }
@@ -1652,11 +1654,16 @@ export class PrFilesState {
     return submittedEditHolds(this.editSubmitted, thread);
   }
 
-  /** The open submitted edit when no shown thread holds its place, so the tab renders it itself (#1327). */
+  /** The open submitted edit when no shown thread holds its place, so the tab renders it itself
+   * (#1327): the holding thread folded away is impossible while the edit holds it open, but its
+   * file collapsed under it is refused and its page may not be the one on show (#1348). */
   get orphanSubmittedEdit(): { comment: string; original: string } | undefined {
     const edit = this.editSubmitted;
     if (edit === undefined) return undefined;
-    const shown = this.threads.some((thread, at) => !this.folded(at) && this.submittedEditThread(thread));
+    const shown = this.threads.some(
+      (thread, at) =>
+        !this.folded(at) && this.submittedEditThread(thread) && this.#editThreadShown(thread.id),
+    );
     return shown ? undefined : edit;
   }
 
@@ -1762,7 +1769,13 @@ export class PrFilesState {
     if (shown === undefined) return;
     if (this.folded(thread)) this.toggleThread(thread);
     const page = pageOf(shown, view.files);
-    if (page.kind === "file" && this.collapsed(page.file)) this.toggle(page.file);
+    // Open the file durably, past the submitted edit's collapse guard (#1348): recording the open
+    // choice and refetching its spans here, rather than through toggle(), keeps the file open —
+    // highlighted — after the edit closes.
+    if (page.kind === "file" && this.#collapsedRaw(page.file)) {
+      this.#chosen.set(page.file, false);
+      this.#opened(view, [page.file]);
+    }
     this.#turnTo(page);
     this.#current = id;
     this.#threadFrom = undefined;
@@ -2079,12 +2092,17 @@ export class PrFilesState {
    * Changed since viewed starts open unless Generated. The rest start open, and the user's toggle sets either
    * until the PR opens again. */
   collapsed(file: number): boolean {
+    // A file holding the open submitted edit never collapses (#1348): the composer renders inside
+    // its thread there, so collapsing would take the thread out of the layout and hide the edit.
+    return !this.#holdsEditFile(file) && this.#collapsedRaw(file);
+  }
+
+  /** Whether file `file` shows only its header, before the submitted edit's guard above: what a
+   * move to the file reads to open it durably (#1348). */
+  #collapsedRaw(file: number): boolean {
     const view = this.view;
     const shown = view?.state === "ready" ? view.files[file] : undefined;
     if (shown === undefined) return false;
-    // A file holding the open submitted edit never collapses (#1348): the composer renders inside
-    // its thread there, so collapsing would take the thread out of the layout and hide the edit.
-    if (this.#holdsEditFile(file)) return false;
     const chosen = this.#chosen.get(file);
     if (chosen !== undefined) return chosen;
     if (shown.generated) return true;
@@ -2105,15 +2123,22 @@ export class PrFilesState {
     return this.#viewedMarks.get(shown.path) ?? view.viewed?.[file] ?? undefined;
   }
 
+  /** The file holding the open submitted edit's thread, derived once from the edit and the threads
+   * (#1348): `collapsed()` reads it on every file, so it compares against this instead of
+   * rescanning the threads and their comments. Nothing while no edit is open, before the diff
+   * comes, or when the thread is on no file of the diff. */
+  #editFile = $derived.by((): number | undefined => {
+    const view = this.view;
+    if (view?.state !== "ready" || this.editSubmitted === undefined) return undefined;
+    const thread = this.threads.find((one) => this.submittedEditThread(one));
+    if (thread === undefined) return undefined;
+    const page = pageOf(thread, view.files);
+    return page.kind === "file" ? page.file : undefined;
+  });
+
   /** Whether file `file` holds the thread the open submitted edit renders in (#1348). */
   #holdsEditFile(file: number): boolean {
-    const view = this.view;
-    if (view?.state !== "ready") return false;
-    return this.threads.some((one) => {
-      if (!this.submittedEditThread(one)) return false;
-      const page = pageOf(one, view.files);
-      return page.kind === "file" && page.file === file;
-    });
+    return this.#editFile === file;
   }
 
   /** Whether a Viewed change for file `file` is being sent. */
@@ -2177,13 +2202,13 @@ export class PrFilesState {
   /** Collapses the file at `file` at once for its new Viewed mark, scrolling it to the top when its header
    * sat above the viewport, so the next file comes into view. */
   #collapseViewed(view: Ready, file: number) {
-    // A file holding the open submitted edit stays open (#1348); the Viewed mark still folds it
-    // once the edit closes, as its state then says.
+    // The collapse is recorded either way (#1348): a file holding the open submitted edit stays
+    // open while the edit is open, then folds on its recorded choice when the edit closes.
+    this.#chosen.set(file, true);
     if (this.#holdsEditFile(file)) return;
     const header = this.layout.headerOf({ kind: "file", file });
     const top = this.#top;
     this.#pendingMove = undefined;
-    this.#chosen.set(file, true);
     if (this.#pendingPick !== undefined && fileOf(view.files, this.#pendingPick.at.row) === file) {
       this.#pendingPick = undefined;
     }

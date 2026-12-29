@@ -215,8 +215,9 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   Markdown, and captures that text as the edit began: a Conversation comment on an Issue or a PR, and a
   submitted review comment in a thread. A thread holding the open submitted edit does not fold, nor
   does its file collapse under it. Opening the edit shows its thread — turning to its file and
-  opening it when they are not on show — and closing the edit before the diff comes calls that off,
-  so the composer stays at its place on a resolved thread opened from the Conversation. Save sends
+  opening it when they are not on show, the open standing after the edit closes — and closing the
+  edit before the diff comes calls that off. While another page shows one file at a time, the tab
+  renders the edit itself above the diff. Save sends
   `updateIssueComment` for a Conversation comment and
   `updatePullRequestReviewComment` for a submitted review comment, each named by the comment's GitHub node
   ID, and `Ctrl+Enter` sends too. Another author's comment shows no Edit. Unsent text for the edit is keyed

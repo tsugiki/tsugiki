@@ -2567,6 +2567,53 @@ it("offers Edit on the viewer's own submitted comment, in a writable Repository 
   expect(waiting.jump).toBeUndefined();
   expect(waiting.collapsed(0)).toBe(true);
   expect(waiting.folded(0)).toBe(true);
+
+  // Opening the edit on a collapsed file records the open durably (#1348): the file stays open
+  // after the edit closes, instead of folding again under the user.
+  const durable = await loaded({
+    ...readyFiles(3, { files: [diffFile("a.py", 0, { generated: true })] }),
+    threads: {
+      kind: "shown",
+      threads: [{ ...diffThread("T1", 2), resolution: "resolved", comments: [own] }],
+    },
+  });
+  expect(durable.collapsed(0)).toBe(true);
+  durable.openSubmittedEdit("PRRC_9", "Old text");
+  expect(durable.collapsed(0)).toBe(false);
+  durable.closeSubmittedEdit();
+  expect(durable.collapsed(0)).toBe(false);
+
+  // One file at a time, the edit is the tab's orphan while another page shows (#1348), and the
+  // thread's own thread again once its page returns.
+  const paged = await loaded({
+    ...readyFiles(6, { files: [diffFile("a.py", 0), diffFile("b.py", 3)] }),
+    threads: { kind: "shown", threads: [{ ...diffThread("T1", 2), comments: [own] }] },
+  });
+  paged.openSubmittedEdit("PRRC_9", "Old text");
+  expect(paged.orphanSubmittedEdit).toBeUndefined();
+  paged.showMode("one");
+  expect(paged.shown).toEqual({ kind: "file", file: 0 });
+  expect(paged.orphanSubmittedEdit).toBeUndefined();
+  paged.nextFile(1);
+  expect(paged.shown).toEqual({ kind: "file", file: 1 });
+  expect(paged.orphanSubmittedEdit).toEqual({ comment: "PRRC_9", original: "Old text" });
+  paged.nextFile(-1);
+  expect(paged.orphanSubmittedEdit).toBeUndefined();
+
+  // Marking the edit's file Viewed records its collapse (#1348): the file stays open while the
+  // edit is open, then folds on the recorded choice when it closes.
+  const viewedFiles = [diffFile("a.py", 0), diffFile("b.py", 3)];
+  const viewed = await loaded({
+    ...readyFiles(6, { files: viewedFiles, viewed: ["unviewed", "unviewed"] }),
+    threads: { kind: "shown", threads: [{ ...diffThread("T1", 2), comments: [own] }] },
+  });
+  core.setFileViewed.mockResolvedValue(ok(null));
+  viewed.openSubmittedEdit("PRRC_9", "Old text");
+  viewed.toggleViewed(0);
+  expect(viewed.viewedOf(0)).toBe("viewed");
+  expect(viewed.collapsed(0)).toBe(false);
+  viewed.closeSubmittedEdit();
+  expect(viewed.collapsed(0)).toBe(true);
 });
 
 it("reports a submitted comment gone or changed elsewhere before its edit saves", async () => {

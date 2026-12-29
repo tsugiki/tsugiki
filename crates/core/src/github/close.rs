@@ -13,6 +13,7 @@ use crate::facts::pull_requests::{NodeId, PrState, PullRequestFacts};
 use crate::facts::unsent::ResolvedClose;
 use crate::repository::RepositoryName;
 
+#[derive(Clone)]
 pub(crate) enum Close {
     Issue(IssueCloseReason),
     PullRequest,

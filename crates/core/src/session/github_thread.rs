@@ -1202,7 +1202,6 @@ fn send_new_thread(
                     sent_at,
                 ),
             )
-            .map(|_| ())
         },
         |write::Unconfirmed { subject, began }| ReadBack::NewThread {
             revision,
@@ -1307,7 +1306,7 @@ fn accept_new_thread(
         UnsentRevision,
         OffsetDateTime,
     ),
-) -> Result<Option<ReadBack>, Error> {
+) -> Result<(), Error> {
     let place = UnsentPlace::NewThread {
         number: item.number,
         target: anchor,
@@ -1318,7 +1317,6 @@ fn accept_new_thread(
         item,
         (accepted, target, target_branch, &place, revision, sent_at),
     )
-    .map(|()| None)
 }
 
 /// The baseline a Comment now thread records for its read-back (#419): the sending account's latest
@@ -1472,7 +1470,6 @@ fn send_comment_now_thread(
                     sent_at,
                 ),
             )
-            .map(|_| ())
         },
         |write::Unconfirmed { subject, began }| ReadBack::CommentNowThread {
             revision,
@@ -1503,7 +1500,7 @@ fn accept_comment_now_thread(
         UnsentRevision,
         OffsetDateTime,
     ),
-) -> Result<Option<ReadBack>, Error> {
+) -> Result<(), Error> {
     let ThreadParts {
         board,
         store,
@@ -1543,7 +1540,7 @@ fn accept_comment_now_thread(
             placement.start_pending_check();
         }
     }
-    saved.map(|()| None)
+    saved
 }
 
 /// Sends a Comment now reply (#419): the thread check, the sending record, the reply with no review
@@ -1876,7 +1873,7 @@ fn start_pending_review(
         attempts += 1;
         match write::start_pending_review(env, item, head, |_, _| {}) {
             Ok(review) => break Ok(review.id),
-            Err(write::SendFailure::Unconfirmed { .. }) => {
+            Err(write::SendFailure::Unconfirmed(_)) => {
                 // Creation may have reached GitHub. Check for the viewer's Pending review
                 // before trying again, and never send the reply without its ID (#409).
                 if let Some(review) = find_pending()? {
@@ -2979,8 +2976,7 @@ fn send_close_action_inner(
         },
         |write::Unconfirmed { subject, .. }| ReadBack::Close {
             subject,
-            // `Close` is not `Clone`, and only its resolved target reaches the read-back.
-            close: Close::from_resolved(&close.to_resolved()),
+            close: close.clone(),
             comment_close: tracked_comment_close.comment_close(action),
         },
         |env, failure| match failure {

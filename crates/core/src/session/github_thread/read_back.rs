@@ -265,31 +265,26 @@ enum Verdict<Accepted> {
 enum Refusal {
     /// Unlock the Sending record, refresh where the kind does, announce, and done `WriteRefused`.
     Unmatched(&'static str),
-    /// As `Unmatched`, and refresh the item before settling (Discard's submitted review).
+    /// As `Unmatched`, and refresh the item before settling (Discard's submitted review). Discard is
+    /// the only kind that yields it, and it settles its own refusal: `Refresh` never reaches
+    /// `unmatched_done`, whose arm for it asserts exactly that.
     Refresh(&'static str),
     /// Done `Err` with this failure, finished and announced as a final read-back does.
     Final(Error),
 }
 
-impl Refusal {
-    /// The message a kind that never yields `Final` settles unmatched with, and the final error a kind
-    /// that does: `Err` stands for the final failure itself. A `Refresh` settles as unmatched for such
-    /// a kind, which never yields one.
-    fn unmatched(self) -> Result<&'static str, Error> {
-        match self {
-            Self::Unmatched(message) | Self::Refresh(message) => Ok(message),
-            Self::Final(problem) => Err(problem),
-        }
-    }
-}
-
-/// How a final read-back failure settles: whether it shows on the board, or only settles the check (#1355).
+/// How a read-back failure the `final_read_back` gate calls final is handled (#1355).
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ReportFinal {
+enum FinalRead {
+    /// Settle the check done `Err` with the failure, without showing it.
+    Settle,
     /// Settle the check done `Err` with the failure, and show it on the board too.
     Report,
-    /// Settle the check done `Err` with the failure, without showing it.
-    Quiet,
+    /// Return the failure like a transient one, leaving the Sending record locked for the next try:
+    /// the gate does not apply. The search-based kinds (`Comment`, `NewThread`, `Reply`,
+    /// `CommentNowThread`, `CommentNowReply`) take this, as their reads propagated every failure
+    /// before this helper.
+    Propagate,
 }
 
 /// Settles one read-back, once for every kind (#1355): perform the read, apply the `final_read_back`
@@ -299,7 +294,9 @@ enum ReportFinal {
 ///   keeps it locked for the next try.
 /// - A failure the gate calls final settles the check as unreadable, done `Err` with that failure, its
 ///   displayed state left as it was. Shown on the board only where the kind did before: `report_final`
-///   is the kind's, stated beside its `Verdict`.
+///   is the kind's, stated beside its `Verdict`. Under `FinalRead::Propagate` the gate does not apply
+///   at all — the search-based kinds' reads propagated failures before this helper and still do, so a
+///   final-kind failure there retries with the record locked, exactly as it did (#1355 review).
 /// - A read-back that answers (found or not) goes to `judge`, which names the verdict: `Confirmed`
 ///   saves through the kind's `keep_*` inside `on_confirmed` (which announces), `Refused` finishes the
 ///   unmatched check, refreshes and announces in `on_refused`, and `RetryOnce` sends the write once
@@ -318,7 +315,7 @@ enum ReportFinal {
 fn settle_read_back<Found, Accepted>(
     active: ActiveWrite<'_>,
     read: Result<Found, Error>,
-    report_final: ReportFinal,
+    report_final: FinalRead,
     judge: impl FnOnce(Found) -> Verdict<Accepted>,
     on_confirmed: impl FnOnce(ActiveWrite<'_>, Accepted) -> Result<CheckOutcome, Error>,
     on_refused: impl FnOnce(ActiveWrite<'_>, Refusal) -> Result<CheckOutcome, Error>,
@@ -326,8 +323,8 @@ fn settle_read_back<Found, Accepted>(
 ) -> Result<CheckOutcome, Error> {
     let found = match read {
         Ok(found) => found,
-        Err(problem) if final_read_back(&problem) => {
-            if report_final == ReportFinal::Report {
+        Err(problem) if final_read_back(&problem) && report_final != FinalRead::Propagate => {
+            if report_final == FinalRead::Report {
                 active.parts.board.problem(problem.clone());
             }
             return Ok(CheckOutcome::Done {
@@ -346,13 +343,15 @@ fn settle_read_back<Found, Accepted>(
 }
 
 /// The settlement a kind that never retries hands `settle_read_back` (#1355): its judge never yields
-/// `RetryOnce`, so this is never called; if one somehow does, the check settles done `Err` with what
-/// the read-back found, leaving nothing locked that a later check can still settle.
+/// `RetryOnce` — only Thread and Viewed retry — so this is never called. If one somehow does, the
+/// check settles done `Err` with the unknown outcome and the Sending record stays locked; a restart
+/// restores the check from it, so the write is unsettled until then, not lost.
 #[expect(
     clippy::unnecessary_wraps,
     reason = "its callers are the settlements `settle_read_back` calls, which return a Result"
 )]
 fn no_retry(active: ActiveWrite<'_>) -> Result<CheckOutcome, Error> {
+    debug_assert!(false, "only Thread and Viewed yield RetryOnce");
     let _ = active;
     Ok(CheckOutcome::Done {
         result: Err(Error::new(ErrorKind::WriteOutcomeUnknown, "Not sent")),
@@ -371,12 +370,19 @@ fn unmatched_done(
     refusal: Refusal,
     settle: impl FnOnce(&'static str) -> CheckOutcome,
 ) -> Result<CheckOutcome, Error> {
-    match refusal.unmatched() {
-        Ok(message) => Ok(settle(message)),
-        Err(problem) => Ok(CheckOutcome::Done {
+    match refusal {
+        Refusal::Unmatched(message) => Ok(settle(message)),
+        Refusal::Final(problem) => Ok(CheckOutcome::Done {
             result: Err(problem),
             follow_up: None,
         }),
+        Refusal::Refresh(message) => {
+            debug_assert!(
+                false,
+                "Refresh is Discard's alone and never reaches unmatched_done"
+            );
+            Ok(settle(message))
+        }
     }
 }
 
@@ -613,7 +619,7 @@ impl PendingWrite {
         settle_read_back(
             active,
             Ok(verdict),
-            ReportFinal::Quiet,
+            FinalRead::Settle,
             |verdict| match verdict {
                 Some(verdict) => Verdict::Confirmed(verdict),
                 None => Verdict::Refused(Refusal::Unmatched("Not sent")),
@@ -722,7 +728,7 @@ impl PendingWrite {
         settle_read_back(
             active,
             read,
-            ReportFinal::Quiet,
+            FinalRead::Propagate,
             |found| match found {
                 Some(comment) => Verdict::Confirmed(comment),
                 None => Verdict::Refused(Refusal::Unmatched("Not sent")),
@@ -791,7 +797,7 @@ impl PendingWrite {
         settle_read_back(
             active,
             read,
-            ReportFinal::Quiet,
+            FinalRead::Propagate,
             |found| match found {
                 Some(accepted) => Verdict::Confirmed(accepted),
                 None => Verdict::Refused(Refusal::Unmatched("Not sent")),
@@ -860,7 +866,7 @@ impl PendingWrite {
         settle_read_back(
             active,
             read,
-            ReportFinal::Quiet,
+            FinalRead::Propagate,
             |found| match found {
                 Some(accepted) => Verdict::Confirmed(accepted),
                 None => Verdict::Refused(Refusal::Unmatched("Not sent")),
@@ -936,7 +942,7 @@ impl PendingWrite {
         settle_read_back(
             active,
             read,
-            ReportFinal::Quiet,
+            FinalRead::Propagate,
             |found| match found {
                 Some(found) => Verdict::Confirmed(found),
                 None => Verdict::Refused(Refusal::Unmatched("Not sent")),
@@ -1076,7 +1082,7 @@ impl PendingWrite {
         settle_read_back(
             active,
             read,
-            ReportFinal::Quiet,
+            FinalRead::Propagate,
             |found| match found {
                 Some(accepted) => Verdict::Confirmed(accepted),
                 None => Verdict::Refused(Refusal::Unmatched("Not sent")),
@@ -1176,7 +1182,7 @@ impl PendingWrite {
         settle_read_back(
             active,
             read,
-            ReportFinal::Quiet,
+            FinalRead::Settle,
             |state| {
                 let desired = action.resolution();
                 if state.resolution == desired {
@@ -1295,7 +1301,7 @@ impl PendingWrite {
         settle_read_back(
             active,
             read,
-            ReportFinal::Report,
+            FinalRead::Report,
             |(head, state)| {
                 if head != *snapshot_head {
                     Verdict::Refused(Refusal::Final(Error::new(
@@ -1409,7 +1415,7 @@ impl PendingWrite {
         settle_read_back(
             active,
             read,
-            ReportFinal::Quiet,
+            FinalRead::Settle,
             |verdict| match verdict {
                 Some(ReadBackReviewComment {
                     comment,
@@ -1509,7 +1515,7 @@ impl PendingWrite {
         settle_read_back(
             active,
             read,
-            ReportFinal::Quiet,
+            FinalRead::Settle,
             |verdict| match verdict {
                 Some(comment)
                     if normalized_markdown(&comment.body) == normalized_markdown(body) =>
@@ -1574,7 +1580,7 @@ impl PendingWrite {
         settle_read_back(
             active,
             read,
-            ReportFinal::Quiet,
+            FinalRead::Settle,
             |verdict| match verdict {
                 Some(comment)
                     if comment.submission == Submission::Submitted
@@ -1720,7 +1726,7 @@ impl PendingWrite {
         settle_read_back(
             active,
             read,
-            ReportFinal::Quiet,
+            FinalRead::Settle,
             |verdict| Self::item_edit_verdict(verdict, (title, body)),
             |active, edited| {
                 Ok(Self::save_item_read_back(
@@ -1952,7 +1958,7 @@ impl PendingWrite {
         settle_read_back(
             active,
             read,
-            ReportFinal::Quiet,
+            FinalRead::Settle,
             |verdict| match verdict {
                 // Absent on a complete read counts as discarded.
                 None => Verdict::Confirmed(()),

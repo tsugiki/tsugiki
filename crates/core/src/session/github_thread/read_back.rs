@@ -244,33 +244,26 @@ pub(super) enum CheckOutcome {
 }
 
 /// The verdict a read-back settles to, once `settle_read_back` has applied the `final_read_back` gate
-/// (#1355): what the kind saves, what it refuses, or that the write sends once more. `Accepted` is what
-/// `Confirmed` saves, which for a search read-back is the found value unwrapped from its `Option`.
+/// (#1355): what the kind saves, what it refuses, or a final refusal. `Accepted` is what `Confirmed`
+/// saves, which for a search read-back is the found value unwrapped from its `Option`. The retry-once
+/// checks are Thread's and Viewed's alone, judged in their own checkers before this helper runs, so
+/// no arm names one.
 enum Verdict<Accepted> {
     /// GitHub confirmed the write: save `Accepted` through the kind's `keep_*` and announce, done.
     Confirmed(Accepted),
-    /// GitHub didn't: finish the unmatched check, refresh where the kind does, announce, and done `Err`.
-    Refused(Refusal),
-    /// GitHub didn't, and the refusal refreshes the item before it settles (Discard's submitted review):
-    /// the kind's own settlement, without the refresh `Refused`'s unlock carries.
+    /// GitHub didn't: settle done `Err` with the message through the kind's `on_refused`, which
+    /// decides any finish, refresh and announcement: `refuse_unmatched` does all three for a
+    /// locked composer, and the kinds with no Sending record (Thread, Viewed, Discard) do none
+    /// or only report on the board, settling in place.
+    Refused(&'static str),
+    /// GitHub didn't, and the refusal refreshes the item before it settles in the kind's
+    /// `on_refused` (Discard's submitted review is the only producer). The helper mandates
+    /// refresh-before-settle for every producer of this arm, so no kind can settle out of
+    /// that order; the kind still owns the decision, by choosing this arm over `Refused`.
     RefusedAndRefresh(&'static str),
-    /// This kind retries once after a read-back finds the original state (Thread, Viewed). The retry's
-    /// outcome decides.
-    RetryOnce,
-}
-
-/// Why a read-back refused, and how the refusal settles (#1355): most kinds finish their unmatched
-/// check and announce; a few settle as the error the read-back itself is (Viewed's head change, final
-/// like `final_read_back`), still shown on the board where the kind did before.
-enum Refusal {
-    /// Unlock the Sending record, refresh where the kind does, announce, and done `WriteRefused`.
-    Unmatched(&'static str),
-    /// As `Unmatched`, and refresh the item before settling (Discard's submitted review). Discard is
-    /// the only kind that yields it, and it settles its own refusal: `Refresh` never reaches
-    /// `unmatched_done`, whose arm for it asserts exactly that.
-    Refresh(&'static str),
-    /// Done `Err` with this failure, finished and announced as a final read-back does.
-    Final(Error),
+    /// Done `Err` with this failure, and shown on the board (Viewed's head change is the only
+    /// producer, shown like its final read failures).
+    RefusedFinal(Error),
 }
 
 /// How a read-back failure the `final_read_back` gate calls final is handled (#1355).
@@ -298,9 +291,12 @@ enum FinalRead {
 ///   at all — the search-based kinds' reads propagated failures before this helper and still do, so a
 ///   final-kind failure there retries with the record locked, exactly as it did (#1355 review).
 /// - A read-back that answers (found or not) goes to `judge`, which names the verdict: `Confirmed`
-///   saves through the kind's `keep_*` inside `on_confirmed` (which announces), `Refused` finishes the
-///   unmatched check, refreshes and announces in `on_refused`, and `RetryOnce` sends the write once
-///   more in `on_retry`.
+///   saves through the kind's `keep_*` inside `on_confirmed` (which announces), `Refused` settles in
+///   the kind's `on_refused`, `RefusedAndRefresh` refreshes `item` here first and then settles in
+///   `on_refused` (the helper mandates that order for every producer), and `RefusedFinal` settles
+///   done `Err` with the failure, shown on the board as a final read-back the kind reports is. Thread
+///   and Viewed, the kinds that retry once, match their retry case in their own checkers before
+///   calling this helper, so no verdict here names one.
 ///
 /// `read` is the kind's GitHub read (`read_back_*`, `find_*`, `read_back_review` and their kin), run
 /// under the kind's `Asking` by the caller. The unlock is `finish_unmatched_comment_check` on the kind's
@@ -314,12 +310,12 @@ enum FinalRead {
 )]
 fn settle_read_back<Found, Accepted>(
     active: ActiveWrite<'_>,
+    item: &Item,
     read: Result<Found, Error>,
     report_final: FinalRead,
     judge: impl FnOnce(Found) -> Verdict<Accepted>,
     on_confirmed: impl FnOnce(ActiveWrite<'_>, Accepted) -> Result<CheckOutcome, Error>,
-    on_refused: impl FnOnce(ActiveWrite<'_>, Refusal) -> Result<CheckOutcome, Error>,
-    on_retry: impl FnOnce(ActiveWrite<'_>) -> Result<CheckOutcome, Error>,
+    on_refused: impl FnOnce(ActiveWrite<'_>, &'static str) -> Result<CheckOutcome, Error>,
 ) -> Result<CheckOutcome, Error> {
     let found = match read {
         Ok(found) => found,
@@ -336,53 +332,21 @@ fn settle_read_back<Found, Accepted>(
     };
     match judge(found) {
         Verdict::Confirmed(accepted) => on_confirmed(active, accepted),
-        Verdict::Refused(refusal) => on_refused(active, refusal),
-        Verdict::RefusedAndRefresh(message) => on_refused(active, Refusal::Refresh(message)),
-        Verdict::RetryOnce => on_retry(active),
-    }
-}
-
-/// The settlement a kind that never retries hands `settle_read_back` (#1355): its judge never yields
-/// `RetryOnce` — only Thread and Viewed retry — so this is never called. If one somehow does, the
-/// check settles done `Err` with the unknown outcome and the Sending record stays locked; a restart
-/// restores the check from it, so the write is unsettled until then, not lost.
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "its callers are the settlements `settle_read_back` calls, which return a Result"
-)]
-fn no_retry(active: ActiveWrite<'_>) -> Result<CheckOutcome, Error> {
-    let _ = active;
-    Ok(CheckOutcome::Done {
-        result: Err(Error::write_outcome_unknown()),
-        follow_up: None,
-    })
-}
-
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "its callers are the refusal closures `settle_read_back` calls, which return a Result"
-)]
-#[expect(
-    clippy::unreachable,
-    reason = "Refresh is constructed only by Discard's judge, which settles it in its own refusal closure; this is our judges' invariant, not GitHub data reaching a case that looked impossible"
-)]
-/// Settles a refusal through the checker's own settlement (#1355): an unmatched refusal finishes the
-/// check through `settle`, a `Final` one settles done `Err` with the failure itself. The nine lines
-/// of that match, repeated at every checker, live here once. `Refresh` never reaches here — Discard
-/// is the only kind that yields it and settles it itself — so the arm asserts that instead of
-/// silently dropping the refresh (#1355 review).
-fn unmatched_done(
-    refusal: Refusal,
-    settle: impl FnOnce(&'static str) -> CheckOutcome,
-) -> Result<CheckOutcome, Error> {
-    match refusal {
-        Refusal::Unmatched(message) => Ok(settle(message)),
-        Refusal::Final(problem) => Ok(CheckOutcome::Done {
-            result: Err(problem),
-            follow_up: None,
-        }),
-        Refusal::Refresh(_) => {
-            unreachable!("Refresh is Discard's alone and settles in its own closure")
+        Verdict::Refused(message) => on_refused(active, message),
+        Verdict::RefusedAndRefresh(message) => {
+            let context = active.context;
+            context
+                .refreshes
+                .fetching
+                .fetch_pull_request(item.repository.clone(), item.number);
+            on_refused(active, message)
+        }
+        Verdict::RefusedFinal(problem) => {
+            active.parts.board.problem(problem.clone());
+            Ok(CheckOutcome::Done {
+                result: Err(problem),
+                follow_up: None,
+            })
         }
     }
 }
@@ -619,13 +583,14 @@ impl PendingWrite {
         let sent_at = self.sent_at;
         settle_read_back(
             active,
+            item,
             Ok(verdict),
             // No read happens here — the verdict arrived already read, and the PR read inside
             // `save_submitted` gates its own final failures (#1355 review).
             FinalRead::Propagate,
             |verdict| match verdict {
                 Some(verdict) => Verdict::Confirmed(verdict),
-                None => Verdict::Refused(Refusal::Unmatched("Not sent")),
+                None => Verdict::Refused("Not sent"),
             },
             |active, verdict| {
                 Self::save_submitted(
@@ -633,18 +598,15 @@ impl PendingWrite {
                     (verdict, account, revision, sent_at, item_owned.clone()),
                 )
             },
-            |active, refusal| {
+            |active, message| {
                 let ThreadParts { board, store, .. } = active.parts;
-                unmatched_done(refusal, |message| {
-                    settle_unmatched_submit(board, store, &item_owned, revision);
-                    board.changed(&written_item(&item_owned));
-                    CheckOutcome::Done {
-                        result: Err(Error::new(ErrorKind::WriteRefused, message)),
-                        follow_up: None,
-                    }
+                settle_unmatched_submit(board, store, &item_owned, revision);
+                board.changed(&written_item(&item_owned));
+                Ok(CheckOutcome::Done {
+                    result: Err(Error::new(ErrorKind::WriteRefused, message)),
+                    follow_up: None,
                 })
             },
-            no_retry,
         )
     }
 
@@ -730,11 +692,12 @@ impl PendingWrite {
         let recovered = self.wait.is_none();
         settle_read_back(
             active,
+            &item,
             read,
             FinalRead::Propagate,
             |found| match found {
                 Some(comment) => Verdict::Confirmed(comment),
-                None => Verdict::Refused(Refusal::Unmatched("Not sent")),
+                None => Verdict::Refused("Not sent"),
             },
             |active, comment| {
                 let ThreadParts { board, store, .. } = active.parts;
@@ -755,12 +718,16 @@ impl PendingWrite {
                 };
                 Ok(CheckOutcome::Done { result, follow_up })
             },
-            |mut active, refusal| {
-                unmatched_done(refusal, |message| {
-                    refuse_unmatched(&mut active, &item, &key, *revision, None, message)
-                })
+            |mut active, message| {
+                Ok(refuse_unmatched(
+                    &mut active,
+                    &item,
+                    &key,
+                    *revision,
+                    None,
+                    message,
+                ))
             },
-            no_retry,
         )
     }
 
@@ -799,11 +766,12 @@ impl PendingWrite {
         let sent_at = self.sent_at;
         settle_read_back(
             active,
+            &item,
             read,
             FinalRead::Propagate,
             |found| match found {
                 Some(accepted) => Verdict::Confirmed(accepted),
-                None => Verdict::Refused(Refusal::Unmatched("Not sent")),
+                None => Verdict::Refused("Not sent"),
             },
             |active, accepted| {
                 let ThreadParts {
@@ -826,12 +794,16 @@ impl PendingWrite {
                     follow_up: None,
                 })
             },
-            |mut active, refusal| {
-                unmatched_done(refusal, |message| {
-                    refuse_unmatched(&mut active, &item, &key, *revision, None, message)
-                })
+            |mut active, message| {
+                Ok(refuse_unmatched(
+                    &mut active,
+                    &item,
+                    &key,
+                    *revision,
+                    None,
+                    message,
+                ))
             },
-            no_retry,
         )
     }
 
@@ -868,11 +840,12 @@ impl PendingWrite {
         let sent_at = self.sent_at;
         settle_read_back(
             active,
+            &item,
             read,
             FinalRead::Propagate,
             |found| match found {
                 Some(accepted) => Verdict::Confirmed(accepted),
-                None => Verdict::Refused(Refusal::Unmatched("Not sent")),
+                None => Verdict::Refused("Not sent"),
             },
             |active, accepted| {
                 let ThreadParts {
@@ -895,12 +868,16 @@ impl PendingWrite {
                     follow_up: None,
                 })
             },
-            |mut active, refusal| {
-                unmatched_done(refusal, |message| {
-                    refuse_unmatched(&mut active, &item, &key, *revision, None, message)
-                })
+            |mut active, message| {
+                Ok(refuse_unmatched(
+                    &mut active,
+                    &item,
+                    &key,
+                    *revision,
+                    None,
+                    message,
+                ))
             },
-            no_retry,
         )
     }
 
@@ -944,11 +921,12 @@ impl PendingWrite {
         let sent_at = self.sent_at;
         settle_read_back(
             active,
+            &item,
             read,
             FinalRead::Propagate,
             |found| match found {
                 Some(found) => Verdict::Confirmed(found),
-                None => Verdict::Refused(Refusal::Unmatched("Not sent")),
+                None => Verdict::Refused("Not sent"),
             },
             |active, (mut thread, review, head)| {
                 let context = active.context;
@@ -1045,12 +1023,16 @@ impl PendingWrite {
                     follow_up: None,
                 })
             },
-            |mut active, refusal| {
-                unmatched_done(refusal, |message| {
-                    refuse_unmatched(&mut active, &item, &key, *revision, None, message)
-                })
+            |mut active, message| {
+                Ok(refuse_unmatched(
+                    &mut active,
+                    &item,
+                    &key,
+                    *revision,
+                    None,
+                    message,
+                ))
             },
-            no_retry,
         )
     }
 
@@ -1084,11 +1066,12 @@ impl PendingWrite {
         let sent_at = self.sent_at;
         settle_read_back(
             active,
+            &item,
             read,
             FinalRead::Propagate,
             |found| match found {
                 Some(accepted) => Verdict::Confirmed(accepted),
-                None => Verdict::Refused(Refusal::Unmatched("Not sent")),
+                None => Verdict::Refused("Not sent"),
             },
             |active, accepted| {
                 let ThreadParts {
@@ -1111,12 +1094,16 @@ impl PendingWrite {
                     follow_up: None,
                 })
             },
-            |mut active, refusal| {
-                unmatched_done(refusal, |message| {
-                    refuse_unmatched(&mut active, &item, &key, *revision, None, message)
-                })
+            |mut active, message| {
+                Ok(refuse_unmatched(
+                    &mut active,
+                    &item,
+                    &key,
+                    *revision,
+                    None,
+                    message,
+                ))
             },
-            no_retry,
         )
     }
 
@@ -1182,25 +1169,31 @@ impl PendingWrite {
             active.parts.github.read_back_thread(thread)
         });
         let sent_at = self.sent_at;
+        // A read-back that finds the original state sends once more, here, before the shared
+        // settlement: only Thread and Viewed retry, so the judge below never yields a retry (#1379).
+        if !retried
+            && let Ok(state) = &read
+            && state.resolution != action.resolution()
+        {
+            return Ok(self.retry_thread(active, (thread, action)));
+        }
         settle_read_back(
             active,
+            &item,
             read,
             FinalRead::Settle,
             |state| {
-                let desired = action.resolution();
-                if state.resolution == desired {
+                if state.resolution == action.resolution() {
                     Verdict::Confirmed(state)
-                } else if retried {
-                    Verdict::Refused(Refusal::Unmatched(match action {
+                } else {
+                    Verdict::Refused(match action {
                         ThreadAction::Resolve => {
                             "GitHub reports that this review thread is still unresolved."
                         }
                         ThreadAction::Unresolve => {
                             "GitHub reports that this review thread is still resolved."
                         }
-                    }))
-                } else {
-                    Verdict::RetryOnce
+                    })
                 }
             },
             |active, state| {
@@ -1211,19 +1204,12 @@ impl PendingWrite {
                     follow_up: None,
                 })
             },
-            |_, refusal| {
-                let result = match refusal {
-                    Refusal::Unmatched(message) | Refusal::Refresh(message) => {
-                        Err(Error::new(ErrorKind::WriteRefused, message))
-                    }
-                    Refusal::Final(problem) => Err(problem),
-                };
+            |_, message| {
                 Ok(CheckOutcome::Done {
-                    result,
+                    result: Err(Error::new(ErrorKind::WriteRefused, message)),
                     follow_up: None,
                 })
             },
-            |active| Ok(self.retry_thread(active, (thread, action))),
         )
     }
 
@@ -1272,23 +1258,11 @@ impl PendingWrite {
         }
     }
 
-    /// Settles a refused `Viewed` read-back (#1355): no Sending record to unlock, and the problem
-    /// goes to the status board as well as settling the check, final refusals included.
-    fn viewed_refusal(active: &mut ActiveWrite<'_>, refusal: Refusal) -> CheckOutcome {
-        let problem = match refusal {
-            Refusal::Final(problem) => problem,
-            Refusal::Unmatched(message) | Refusal::Refresh(message) => {
-                Error::new(ErrorKind::WriteRefused, message)
-            }
-        };
-        active.parts.board.problem(problem.clone());
-        CheckOutcome::Done {
-            result: Err(problem),
-            follow_up: None,
-        }
-    }
-
     /// Settles a recovered `Viewed` write's read-back.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the Viewed settlement judges head and marked state in one pass, so factoring a half out would split one read-back across two checkers"
+    )]
     fn check_viewed(
         &self,
         active: ActiveWrite<'_>,
@@ -1301,30 +1275,40 @@ impl PendingWrite {
                 .github
                 .read_back_file_viewed(&item.repository, item.number, path)
         });
+        // A read-back at the snapshot head that finds the original state sends once more, here,
+        // before the shared settlement: only Thread and Viewed retry, so the judge below never
+        // yields a retry (#1379). A head that moved refuses final below, as it did through the
+        // judge (#1355), and a final read failure settles through the gate.
+        if !retried
+            && let Ok((head, state)) = &read
+            && head == snapshot_head
+            && *state != action.state()
+        {
+            return Ok(self.retry_viewed(active, (path, action, snapshot_head)));
+        }
         settle_read_back(
             active,
+            &item,
             read,
             FinalRead::Report,
             |(head, state)| {
                 if head != *snapshot_head {
-                    Verdict::Refused(Refusal::Final(Error::new(
+                    Verdict::RefusedFinal(Error::new(
                         ErrorKind::Conflict,
                         "GitHub's PR head changed before Tsugiki saved the Viewed mark. Refresh the PR \
                          and check the file again.",
-                    )))
+                    ))
                 } else if state == action.state() {
                     Verdict::Confirmed((head, state))
-                } else if retried {
-                    Verdict::Refused(Refusal::Unmatched(match action {
+                } else {
+                    Verdict::Refused(match action {
                         ViewedAction::Mark => {
                             "GitHub reports that this file is still not marked Viewed."
                         }
                         ViewedAction::Unmark => {
                             "GitHub reports that this file is still marked Viewed."
                         }
-                    }))
-                } else {
-                    Verdict::RetryOnce
+                    })
                 }
             },
             |active, (_, state)| {
@@ -1340,8 +1324,16 @@ impl PendingWrite {
                     follow_up: None,
                 })
             },
-            |mut active, refusal| Ok(Self::viewed_refusal(&mut active, refusal)),
-            |active| Ok(self.retry_viewed(active, (path, action, snapshot_head))),
+            // No Sending record to unlock, and the problem goes to the status board as well as
+            // settling the check (#1355).
+            |active, message| {
+                let problem = Error::new(ErrorKind::WriteRefused, message);
+                active.parts.board.problem(problem.clone());
+                Ok(CheckOutcome::Done {
+                    result: Err(problem),
+                    follow_up: None,
+                })
+            },
         )
     }
 
@@ -1417,6 +1409,7 @@ impl PendingWrite {
         let sent_at = self.sent_at;
         settle_read_back(
             active,
+            &item,
             read,
             FinalRead::Settle,
             |verdict| match verdict {
@@ -1434,14 +1427,14 @@ impl PendingWrite {
                             review: review_ref,
                         })
                     } else {
-                        Verdict::Refused(Refusal::Unmatched(
+                        Verdict::Refused(
                             "GitHub has a different text for this draft. Your edit was not saved.",
-                        ))
+                        )
                     }
                 }
-                _ => Verdict::Refused(Refusal::Unmatched(
+                _ => Verdict::Refused(
                     "This draft is no longer in your Pending review. Your edit was not saved.",
-                )),
+                ),
             },
             |active, accepted| {
                 Ok(Self::save_review_read_back(
@@ -1449,19 +1442,16 @@ impl PendingWrite {
                     (&item, accepted, &place, *revision, sent_at),
                 ))
             },
-            |mut active, refusal| {
-                unmatched_done(refusal, |message| {
-                    refuse_unmatched(
-                        &mut active,
-                        &item,
-                        &key,
-                        *revision,
-                        Some(refresh_pr),
-                        message,
-                    )
-                })
+            |mut active, message| {
+                Ok(refuse_unmatched(
+                    &mut active,
+                    &item,
+                    &key,
+                    *revision,
+                    Some(refresh_pr),
+                    message,
+                ))
             },
-            no_retry,
         )
     }
 
@@ -1517,6 +1507,7 @@ impl PendingWrite {
         let sent_at = self.sent_at;
         settle_read_back(
             active,
+            &item,
             read,
             FinalRead::Settle,
             |verdict| match verdict {
@@ -1525,12 +1516,12 @@ impl PendingWrite {
                 {
                     Verdict::Confirmed(comment)
                 }
-                Some(_) => Verdict::Refused(Refusal::Unmatched(
+                Some(_) => Verdict::Refused(
                     "GitHub has a different text for this comment. Your edit was not saved.",
-                )),
-                None => Verdict::Refused(Refusal::Unmatched(
+                ),
+                None => Verdict::Refused(
                     "This comment is no longer in the Conversation. Your edit was not saved.",
-                )),
+                ),
             },
             |active, comment| {
                 let ThreadParts { board, store, .. } = active.parts;
@@ -1546,19 +1537,16 @@ impl PendingWrite {
                     follow_up: None,
                 })
             },
-            |mut active, refusal| {
-                unmatched_done(refusal, |message| {
-                    refuse_unmatched(
-                        &mut active,
-                        &item,
-                        &key,
-                        *revision,
-                        Some(refresh_item_of),
-                        message,
-                    )
-                })
+            |mut active, message| {
+                Ok(refuse_unmatched(
+                    &mut active,
+                    &item,
+                    &key,
+                    *revision,
+                    Some(refresh_item_of),
+                    message,
+                ))
             },
-            no_retry,
         )
     }
 
@@ -1582,6 +1570,7 @@ impl PendingWrite {
         let sent_at = self.sent_at;
         settle_read_back(
             active,
+            &item,
             read,
             FinalRead::Settle,
             |verdict| match verdict {
@@ -1592,12 +1581,12 @@ impl PendingWrite {
                 {
                     Verdict::Confirmed(AcceptedReviewWrite::SubmittedEdit { comment })
                 }
-                Some(_) => Verdict::Refused(Refusal::Unmatched(
+                Some(_) => Verdict::Refused(
                     "GitHub has a different text for this comment. Your edit was not saved.",
-                )),
-                None => Verdict::Refused(Refusal::Unmatched(
+                ),
+                None => Verdict::Refused(
                     "This comment is no longer in the PR. Your edit was not saved.",
-                )),
+                ),
             },
             |active, accepted| {
                 Ok(Self::save_review_read_back(
@@ -1605,19 +1594,16 @@ impl PendingWrite {
                     (&item, accepted, &place, *revision, sent_at),
                 ))
             },
-            |mut active, refusal| {
-                unmatched_done(refusal, |message| {
-                    refuse_unmatched(
-                        &mut active,
-                        &item,
-                        &key,
-                        *revision,
-                        Some(refresh_pr),
-                        message,
-                    )
-                })
+            |mut active, message| {
+                Ok(refuse_unmatched(
+                    &mut active,
+                    &item,
+                    &key,
+                    *revision,
+                    Some(refresh_pr),
+                    message,
+                ))
             },
-            no_retry,
         )
     }
 
@@ -1663,33 +1649,10 @@ impl PendingWrite {
             {
                 Verdict::Confirmed(edited)
             }
-            Some(_) => Verdict::Refused(Refusal::Unmatched(
+            Some(_) => Verdict::Refused(
                 "GitHub has a different title or description for this item. Your edit was not saved.",
-            )),
-            None => Verdict::Refused(Refusal::Unmatched(
-                "This item is no longer on GitHub. Your edit was not saved.",
-            )),
-        }
-    }
-
-    /// Reads an `ItemEdit` read-back's subject from the store (#1355): its node ID, or the gone
-    /// settlement when the item no longer resolves, which `check_item_edit` returns at once.
-    fn item_edit_subject(
-        active: &mut ActiveWrite<'_>,
-        item: &Item,
-        places: (
-            (&UnsentPlace, UnsentRevision),
-            (&UnsentPlace, UnsentRevision),
-        ),
-    ) -> Result<Result<NodeId, CheckOutcome>, Error> {
-        let number = item.number;
-        let read_subject = move |snapshot: &Snapshot<'_>| snapshot.issue_content(number);
-        let subject = active
-            .reader
-            .read_snapshot(&item.repository, read_subject)?;
-        match subject.and_then(|content| content.id) {
-            Some(subject) => Ok(Ok(subject)),
-            None => Ok(Err(Self::item_edit_gone(active, item, places))),
+            ),
+            None => Verdict::Refused("This item is no longer on GitHub. Your edit was not saved."),
         }
     }
 
@@ -1711,16 +1674,20 @@ impl PendingWrite {
         let body_place = UnsentPlace::ItemBody {
             number: item.number,
         };
-        let subject = match Self::item_edit_subject(
-            &mut active,
-            &item,
-            (
-                (&title_place, *title_revision),
-                (&body_place, *body_revision),
-            ),
-        )? {
-            Ok(subject) => subject,
-            Err(outcome) => return Ok(outcome),
+        let number = item.number;
+        let read_subject = move |snapshot: &Snapshot<'_>| snapshot.issue_content(number);
+        let held = active
+            .reader
+            .read_snapshot(&item.repository, read_subject)?;
+        let Some(subject) = held.and_then(|content| content.id) else {
+            return Ok(Self::item_edit_gone(
+                &mut active,
+                &item,
+                (
+                    (&title_place, *title_revision),
+                    (&body_place, *body_revision),
+                ),
+            ));
         };
         let read = active.parts.github.asking(comment_request(&item), || {
             active.parts.github.read_back_item(&subject)
@@ -1728,6 +1695,7 @@ impl PendingWrite {
         let sent_at = self.sent_at;
         settle_read_back(
             active,
+            &item,
             read,
             FinalRead::Settle,
             |verdict| Self::item_edit_verdict(verdict, (title, body)),
@@ -1743,18 +1711,17 @@ impl PendingWrite {
                     ),
                 ))
             },
-            |mut active, refusal| {
-                Self::item_edit_refusal(
+            |mut active, message| {
+                Ok(Self::item_edit_refusal(
                     &mut active,
                     (
                         &item,
-                        refusal,
+                        message,
                         (&title_place, *title_revision),
                         (&body_place, *body_revision),
                     ),
-                )
+                ))
             },
-            no_retry,
         )
     }
 
@@ -1762,31 +1729,29 @@ impl PendingWrite {
     /// `finish_unmatched_item_edit`, not the shared single-key unlock, so it names its refusal here.
     fn item_edit_refusal(
         active: &mut ActiveWrite<'_>,
-        (item, refusal, (title_place, title_revision), (body_place, body_revision)): (
+        (item, message, (title_place, title_revision), (body_place, body_revision)): (
             &Item,
-            Refusal,
+            &'static str,
             (&UnsentPlace, UnsentRevision),
             (&UnsentPlace, UnsentRevision),
         ),
-    ) -> Result<CheckOutcome, Error> {
-        unmatched_done(refusal, |message| {
-            report_store_error(
-                active.parts.board,
-                active.parts.store.finish_unmatched_item_edit(
-                    &item.repository,
-                    title_place,
-                    title_revision,
-                    body_place,
-                    body_revision,
-                ),
-            );
-            refresh_item_of(active, item);
-            active.parts.board.changed(&written_item(item));
-            CheckOutcome::Done {
-                result: Err(Error::new(ErrorKind::WriteRefused, message)),
-                follow_up: None,
-            }
-        })
+    ) -> CheckOutcome {
+        report_store_error(
+            active.parts.board,
+            active.parts.store.finish_unmatched_item_edit(
+                &item.repository,
+                title_place,
+                title_revision,
+                body_place,
+                body_revision,
+            ),
+        );
+        refresh_item_of(active, item);
+        active.parts.board.changed(&written_item(item));
+        CheckOutcome::Done {
+            result: Err(Error::new(ErrorKind::WriteRefused, message)),
+            follow_up: None,
+        }
     }
 
     /// Saves a confirmed `ItemEdit` read-back (#1355).
@@ -1960,16 +1925,15 @@ impl PendingWrite {
         let sent_at = self.sent_at;
         settle_read_back(
             active,
+            &item,
             read,
             FinalRead::Settle,
             |verdict| match verdict {
                 // Absent on a complete read counts as discarded.
                 None => Verdict::Confirmed(()),
-                Some(back) if back.state == ReviewState::Pending => {
-                    Verdict::Refused(Refusal::Unmatched(
-                        "GitHub still has your Pending review. Discard was not confirmed.",
-                    ))
-                }
+                Some(back) if back.state == ReviewState::Pending => Verdict::Refused(
+                    "GitHub still has your Pending review. Discard was not confirmed.",
+                ),
                 Some(_) => {
                     Verdict::RefusedAndRefresh("Your Pending review was submitted on GitHub.")
                 }
@@ -1985,32 +1949,15 @@ impl PendingWrite {
                     follow_up: None,
                 })
             },
-            |active, refusal| {
-                // Discard names no Sending record to unlock, so its refusals settle in place: a
-                // still-Pending review stays visible, a submitted one refreshes the PR (#1355).
-                let (message, refresh) = match refusal {
-                    Refusal::Unmatched(message) => (message, false),
-                    Refusal::Refresh(message) => (message, true),
-                    Refusal::Final(problem) => {
-                        return Ok(CheckOutcome::Done {
-                            result: Err(problem),
-                            follow_up: None,
-                        });
-                    }
-                };
-                if refresh {
-                    active
-                        .context
-                        .refreshes
-                        .fetching
-                        .fetch_pull_request(item.repository.clone(), item.number);
-                }
+            // Discard names no Sending record to unlock, so its refusals settle in place: a
+            // still-Pending review stays visible, and a submitted one was refreshed by the
+            // RefusedAndRefresh verdict before this settlement (#1355, #1379).
+            |_, message| {
                 Ok(CheckOutcome::Done {
                     result: Err(Error::new(ErrorKind::WriteRefused, message)),
                     follow_up: None,
                 })
             },
-            no_retry,
         )
     }
 

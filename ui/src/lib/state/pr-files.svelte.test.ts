@@ -683,6 +683,61 @@ it("names a stranded draft on a file that left the diff as an orphan, with its l
   expect(files.orphanStranded).toEqual([{ target, saved: edited }]);
 });
 
+// canOpenLine on a row that takes no comment offers nothing (#1379): the line target is undefined
+// before the diff's rows come, and on a row past the loaded ones.
+it("offers no composer on a row with no line target", async () => {
+  const files = await loaded(ready("abc", 3 * CHUNK));
+
+  expect(files.canOpenLine(1, false)).toBe(false);
+  files.need(0, 9);
+  await vi.waitFor(() => {
+    expect(files.row(0)).toBeDefined();
+  });
+  // Row 0 is the file header here, so it still takes no comment; a row past the loaded chunk has
+  // no target either, while a loaded added row below the header is commentable.
+  expect(files.canOpenLine(0, false)).toBe(false);
+  expect(files.canOpenLine(3 * CHUNK + 1, false)).toBe(false);
+});
+
+// With stranded text waiting, canOpenLine asks the layout for the row's place (#1366). A row the
+// layout hasn't laid out has no place, so neither half can be a touched pair, and the number stays
+// a button while stranded text waits (#1379).
+it("offers a place for stranded text on a row the layout has not laid out", async () => {
+  const target = newsTarget;
+  const saved = { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } as const;
+  const files = await loaded(
+    readyFiles(2 * CHUNK, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [{ target, saved }],
+    }),
+  );
+  core.pullRequestRows.mockResolvedValue(
+    ok([
+      { kind: "file", path: "NEWS", old_path: null, change: { kind: "lines", added: 1, removed: 0 } },
+      { kind: "added", new: 1, text: "row 0" },
+      { kind: "added", new: 2, text: "row 1" },
+    ]),
+  );
+  files.need(0, 2);
+  await vi.waitFor(() => {
+    expect(files.row(2)).toBeDefined();
+  });
+  expect(files.stranded).toEqual([{ target, saved, file: 0 }]);
+
+  // The stranded draft's own line offers nothing.
+  expect(files.canOpenLine(1, false)).toBe(false);
+
+  // Collapsing the file drops its rows from the layout but keeps the loaded rows, so the next
+  // line keeps its target with no place to show it in: no pair can be touched there, and the
+  // number stays a button while stranded text waits (#1379).
+  files.toggle(0);
+  expect(files.layout.placeOfRow(2)).toBeUndefined();
+  expect(files.canOpenLine(2, false)).toBe(true);
+  // In a Read-only Repository the `!readOnly` term is false, so only the stranded text waiting
+  // keeps the number a button there: this assertion is what breaks if that handling goes.
+  expect(files.canOpenLine(2, true)).toBe(true);
+});
+
 it("places nothing when the flush finds the stranded text cleared, and flushes only its own composer", async () => {
   const target = newsTarget;
   const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;

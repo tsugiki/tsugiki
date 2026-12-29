@@ -59,8 +59,7 @@ export const sameTarget = (one: NewThreadTarget, other: NewThreadTarget): boolea
  * the entry, or the entry itself. Path, side and line decide; head plays no part, as a stranded entry
  * keeps the head it was stranded at while a row's target is built at the view's (#1366). The one test
  * the render guard and the composer refusal share, so they cannot drift. */
-function touchesEntry(stranded: readonly { target: NewThreadTarget }[], target: NewThreadTarget): boolean {
-  if (target.kind !== "line") return stranded.some((entry) => sameTarget(entry.target, target));
+function touchesEntry(stranded: readonly { target: NewThreadTarget }[], target: LineTarget): boolean {
   const ends: { side: ReviewSide; line: number }[] = [{ side: target.side, line: target.line }];
   if (target.start !== null) ends.push(target.start);
   return stranded.some((entry) => {
@@ -512,7 +511,7 @@ export class LineComposer {
    * line is refused, as a click on that line is. Head plays no part: a stranded entry keeps its former
    * head while a row's target is built at the view's, so exact-target equality would miss the own line
    * after a push (#1366). */
-  touchesStranded(target: NewThreadTarget): boolean {
+  touchesStranded(target: LineTarget): boolean {
     return touchesEntry(this.stranded, target);
   }
 
@@ -522,7 +521,7 @@ export class LineComposer {
    * Clicking the claimed entry's own line places nothing, as it did before #1331: the text already
    * sits at that anchor, and the stranded composer above the file is the one place for that text
    * (#1333). With several waiting and none claimed, the click places nothing. */
-  toPlace(target: NewThreadTarget, readOnly = false) {
+  toPlace(target: LineTarget, readOnly = false) {
     const entries = this.stranded;
     const editingKey = this.#editingStranded?.key;
     const editing =
@@ -561,7 +560,7 @@ export class LineComposer {
         return;
       }
     }
-    let chosen: NewThreadTarget = target;
+    let chosen: LineTarget = target;
     let at = row;
     let nextAnchor: { row: number; target: LineTarget } | undefined = { row, target };
     if (shift && this.#anchor !== undefined) {

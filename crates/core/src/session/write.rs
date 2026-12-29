@@ -101,6 +101,27 @@ impl SendFailure {
     pub(super) fn problem(self) -> Error {
         match self {
             Self::Unconfirmed(_) => Error::write_outcome_unknown(),
+            Self::BeforeSend(problem) => SendRefusal::BeforeSend(problem).problem(),
+            Self::Refused(problem) => SendRefusal::Refused(problem).problem(),
+        }
+    }
+}
+
+/// A send failure that settles as a refusal, naming only the paths `run_write` hands a refusal
+/// settlement (#1379): an unconfirmed send settles as a read-back there, so it is not a refusal
+/// `run_write` can supply, and a caller with no read-back reports it through `SendFailure::problem`.
+#[derive(Debug)]
+pub(super) enum SendRefusal {
+    /// Failed during local checks or while committing Sending, before transport was called.
+    BeforeSend(Error),
+    /// Transport returned a known refusal after Sending had been committed.
+    Refused(Error),
+}
+
+impl SendRefusal {
+    /// The error a refused write reports: its own.
+    pub(super) fn problem(self) -> Error {
+        match self {
             Self::BeforeSend(problem) | Self::Refused(problem) => problem,
         }
     }

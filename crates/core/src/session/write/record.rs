@@ -129,11 +129,10 @@ fn record<Selection>(
     let selection = (recording.pick)(&read)?;
     let mut scratch = Scratch::open(path)?;
     let result = (|| {
-        let _ = scratch.store.save_pull_request_read(
-            &item.repository,
-            item.number,
-            (read.content.clone(), read.updated_at, read.merge.clone()),
-        )?;
+        let facts = (read.content.clone(), read.updated_at, read.merge.clone());
+        let _ = scratch
+            .store
+            .save_pull_request_read(&item.repository, item.number, facts)?;
         (recording.write)(&mut scratch, item, selection)
     })();
     scratch.close();
@@ -877,13 +876,11 @@ fn edit_item_write(
     original_body: String,
 ) -> Result<(), Error> {
     let (edited_title, edited_body, original_title) = edited;
-    scratch.store.save_pull_requests(
-        &item.repository,
-        vec![PullRequestFacts {
-            title: original_title.to_owned(),
-            ..crate::testing::pr_facts(item.number)
-        }],
-    )?;
+    let facts = vec![PullRequestFacts {
+        title: original_title.to_owned(),
+        ..crate::testing::pr_facts(item.number)
+    }];
+    scratch.store.save_pull_requests(&item.repository, facts)?;
     let title_place = UnsentPlace::ItemTitle {
         number: item.number,
     };
@@ -899,16 +896,11 @@ fn edit_item_write(
         |_, _| {},
     )
     .map_err(SendFailure::problem)?;
-    save_item_edit(
-        &scratch.store,
-        item,
-        accepted,
-        &title_place,
-        UnsentRevision::new(1),
-        &body_place,
-        UnsentRevision::new(1),
-        OffsetDateTime::now_utc(),
-    )?;
+    let one = UnsentRevision::new(1);
+    let store = &scratch.store;
+    let (title, body) = (&title_place, &body_place);
+    let now = OffsetDateTime::now_utc();
+    save_item_edit(store, item, accepted, title, one, body, one, now)?;
     let mut env = scratch.env(restore);
     let restored = update_item_with(
         &mut env,
@@ -918,14 +910,9 @@ fn edit_item_write(
         |_, _| {},
     )
     .map_err(SendFailure::problem)?;
-    save_item_edit(
-        &scratch.store,
-        item,
-        restored,
-        &title_place,
-        UnsentRevision::new(2),
-        &body_place,
-        UnsentRevision::new(2),
-        OffsetDateTime::now_utc(),
-    )
+    let two = UnsentRevision::new(2);
+    let store = &scratch.store;
+    let (title, body) = (&title_place, &body_place);
+    let now = OffsetDateTime::now_utc();
+    save_item_edit(store, item, restored, title, two, body, two, now)
 }

@@ -164,11 +164,11 @@
     comment: string,
     original: string,
     readOnly: boolean,
-    thread?: string,
+    thread: string,
   ) {
     editingPosted = undefined;
     editingSubmitted = { comment, original };
-    files.openSubmittedEdit(comment, original, readOnly, thread === undefined ? undefined : { thread });
+    files.openSubmittedEdit(comment, original, readOnly, { thread });
   }
   /** Closes the submitted edit opened here, and the Files tab's, which is the same edit (#1327). */
   function closeSubmittedEdit(files: import("$lib/state/pr-files.svelte").PrFilesState) {

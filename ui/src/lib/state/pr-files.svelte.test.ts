@@ -2614,6 +2614,38 @@ it("offers Edit on the viewer's own submitted comment, in a writable Repository 
   expect(viewed.collapsed(0)).toBe(false);
   viewed.closeSubmittedEdit();
   expect(viewed.collapsed(0)).toBe(true);
+
+  // The thread Conversation named is gone from the loaded view (#1348): opening the edit there
+  // reveals nothing and leaves the edit as the tab's orphan, still open.
+  const missing = await loaded({
+    ...readyFiles(3, { files: [diffFile("a.py", 0)] }),
+    threads: { kind: "shown", threads: [diffThread("T2", 2)] },
+  });
+  missing.openSubmittedEdit("PRRC_9", "Old text", false, { thread: "T1" });
+  expect(missing.editSubmitted?.comment).toBe("PRRC_9");
+  expect(missing.orphanSubmittedEdit).toEqual({
+    comment: "PRRC_9",
+    original: "Old text",
+    where: { thread: "T1" },
+  });
+
+  // The holding thread is on a file no longer in the diff (#1348): no file is held open for the
+  // edit, and with all files shown the thread's own place is the orphan-free one.
+  const gone = await loaded({
+    ...readyFiles(3, { files: [diffFile("a.py", 0)] }),
+    threads: {
+      kind: "shown",
+      threads: [
+        {
+          ...diffThread("T1", { kind: "gone", path: "Lib/old.py", code: null }),
+          comments: [own],
+        },
+      ],
+    },
+  });
+  gone.openSubmittedEdit("PRRC_9", "Old text");
+  expect(gone.collapsed(0)).toBe(false);
+  expect(gone.orphanSubmittedEdit).toBeUndefined();
 });
 
 it("reports a submitted comment gone or changed elsewhere before its edit saves", async () => {

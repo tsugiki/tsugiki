@@ -353,12 +353,14 @@ export class LineComposer {
   }
 
   /** Strands the Unsent text at `target` locally (#420): the core's changed-lines refusal marked it in the
-   * Store, and this keeps the tab showing it waiting for placement until a read brings the mark back. */
+   * Store, and this keeps the tab showing it waiting for placement until a read brings the mark back. A
+   * stored stranding clears any stored placement refusal (#1334); a stale note the guard drops leaves
+   * the held state and its refusal alone (#1372). */
   strandLocally(target: NewThreadTarget, saved: SavedUnsent) {
     const key = newThreadKey(target);
+    const stored = this.#places.note(key, saved, this.unsentFor(target));
     this.#strandedLocal.set(key, target);
-    this.#placementProblem.delete(key);
-    this.noteLineUnsent(target, saved);
+    if (stored) this.#placementProblem.delete(key);
     this.closeComposer();
   }
 
@@ -600,18 +602,14 @@ export class LineComposer {
   }
 
   /** Keeps the saved state a composer handed over before a read brings it back in the view. A note
-   * older than the read's state for this place is dropped (#1372). A note that is itself no longer
-   * stranded text ends that place's wait, so its stored refusal goes with it (#1334). No answer
-   * reaches this site, so it judges the note it wrote; `ask` judges the landed answer. */
+   * older than the merged state this reader answers with is dropped (#1372). A stored note that is
+   * itself no longer stranded text ends that place's wait, so its stored refusal goes with it
+   * (#1334); a dropped note changes nothing, so its refusal stays. No answer reaches this site, so
+   * it judges the note it stored; `ask` judges the landed answer. */
   noteLineUnsent(target: NewThreadTarget, saved: SavedUnsent) {
     const key = newThreadKey(target);
-    const view = this.#host.view;
-    const remote =
-      view?.state === "ready"
-        ? view.unsent.find((entry) => newThreadKey(entry.target) === key)?.saved
-        : undefined;
-    this.#places.note(key, saved, remote);
-    if (!needsPlacement(saved)) this.#placementProblem.delete(key);
+    const stored = this.#places.note(key, saved, this.unsentFor(target));
+    if (stored && !needsPlacement(saved)) this.#placementProblem.delete(key);
     // A note can strand the open composer's own target (#1333): settle it here, where the saved
     // state changes, so no hidden composer later resurrects beside the stranded one.
     this.settleComposer();

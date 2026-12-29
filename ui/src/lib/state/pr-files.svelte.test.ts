@@ -761,6 +761,25 @@ it("keys a refused placement's reason to the stranded composer it refused, and c
     state: { kind: "stranded", body: "Second, stranded again", not_sent: false },
   });
   expect(files.placementProblem(second)).toBeUndefined();
+
+  // A stale stranding the guard drops leaves the held state and its refusal alone (#1372).
+  files.noteLineUnsent(second, {
+    revision: 3,
+    state: { kind: "stranded", body: "Second, newer", not_sent: false },
+  });
+  core.moveUnsentText.mockResolvedValue(refused("That line already holds a draft."));
+  await files.placeStranded({ target: second, saved: files.unsentFor(second)! }, elsewhere, 0);
+  expect(files.placementProblem(second)).toBe("That line already holds a draft.");
+  files.strandLocally(second, {
+    revision: 2,
+    state: { kind: "stranded", body: "Second, stale", not_sent: false },
+  });
+  expect(files.placementProblem(second)).toBe("That line already holds a draft.");
+  expect(files.unsentFor(second)?.state).toEqual({
+    kind: "stranded",
+    body: "Second, newer",
+    not_sent: false,
+  });
 });
 
 it("holds no placement refusal for no new-thread composer at all", async () => {
@@ -1066,6 +1085,23 @@ it("inherits no placement refusal once a read or a cleared note ends the strandi
   expect(files.placementProblem(target)).toBe("That line already holds a draft.");
   files.noteLineUnsent(target, { revision: 3, state: { kind: "empty" } });
   expect(files.placementProblem(target)).toBeUndefined();
+
+  // A stale non-stranded note the guard drops does not clear the refusal either (#1372).
+  const strandedAgain = {
+    revision: 4,
+    state: { kind: "stranded", body: "Words again", not_sent: false },
+  } as const;
+  core.pullRequestFiles.mockResolvedValue(
+    ok(readyFiles(1, { files: [diffFile("NEWS", 0)], unsent: [{ target, saved: strandedAgain }] })),
+  );
+  await files.ask();
+  await files.placeStranded(files.stranded[0]!, elsewhere, 0);
+  expect(files.placementProblem(target)).toBe("That line already holds a draft.");
+  files.noteLineUnsent(target, {
+    revision: 1,
+    state: { kind: "draft", body: "Stale words", not_sent: false },
+  });
+  expect(files.placementProblem(target)).toBe("That line already holds a draft.");
 });
 
 it("places nothing for a claim its composer left with, once the claimed composer unmounts", async () => {
@@ -2160,6 +2196,9 @@ it("keeps reply Unsent text keyed by thread and counts it among the tab's Unsent
   bare.noteReplyUnsent("T1", draft);
   expect(bare.unsentReply("T1")).toEqual(empty);
   expect(bare.hasUnsentText).toBe(false);
+  bare.view = { state: "fetching" };
+  bare.noteReplyUnsent("T1", { ...draft, revision: 1 });
+  expect(bare.unsentReply("T1")).toEqual(empty);
 });
 
 it("offers Reply in a Read-only Repository only for a thread with saved reply Unsent text", async () => {

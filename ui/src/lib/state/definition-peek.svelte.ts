@@ -137,6 +137,8 @@ export interface DefinitionPeekHost {
   setJump(next: JumpDestination | undefined): void;
   /** Hands the diff its focus back when the file view gives it up. */
   wantDiffFocus(): void;
+  /** Clears a focus hand-back a diff still on its way must not take when it comes. */
+  clearDiffFocus(): void;
   /** Lets the file view's code take the focus. */
   wantViewFocus(): void;
   /** Tells the Detail pane's history when a file view opens or closes, or Go to definition jumps. */
@@ -519,6 +521,7 @@ export class DefinitionPeek {
     this.#host.diffPick.clearPendingPick();
     this.#setFileView(undefined);
     if (this.#host.view?.state === "ready") this.#host.wantDiffFocus();
+    else this.#host.clearDiffFocus();
   }
 
   /** Shows `view` over the tab, or the diff with none, as `Alt+←` and `Alt+→` go through the Detail

@@ -95,4 +95,12 @@ describe("SubmittedEditComposer", () => {
     expect(shown.state.editThreadShown("T1")).toBe(true);
     expect(shown.state.submittedEditThread(diffThread("T2", 8))).toBe(false);
   });
+
+  it("forgets a waiting reveal for its holding thread when the edit closes", () => {
+    const waiting = submitted([diffThread("T1", 4, "open", 1)], { revealingThread: () => "T1" });
+    waiting.state.editSubmitted = { comment: "PRRC_9", original: "Old text", where: { thread: "T1" } };
+    waiting.state.closeSubmittedEdit();
+    expect(waiting.forgotten).toEqual(["T1"]);
+    expect(waiting.state.editSubmitted).toBeUndefined();
+  });
 });

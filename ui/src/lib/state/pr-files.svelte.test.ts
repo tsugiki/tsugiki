@@ -7471,12 +7471,13 @@ it("says over the diff and takes the words away through the tab", async () => {
   expect(files.going).toBe(false);
 });
 
-// A pending destination's jump lands on the tab's jump through its host.
+// A pending caret move asks for the jump that reveals its waiting place, through its host.
 it("takes the jump a pending caret move asks for", async () => {
   const files = await pickable();
-  files.pickWord({ kind: "row", row: 4 }, null, 16, false);
+  files.pickWord({ kind: "row", row: 2 }, null, 6, false);
+  // Evict chunk 0 by asking for a far chunk, so Down waits for an unread row.
+  files.need(3 * CHUNK, 3 * CHUNK + 9);
   expect(files.moveCaret("down", { first: 0, last: picking.length - 1 })).toBe("moved");
-  expect(files.jump).toMatchObject({ reveal: expect.any(Number) });
   expect(files.jump).toMatchObject({ reveal: expect.any(Number) });
 });
 
@@ -7498,8 +7499,9 @@ it("names a stranded draft's target through the tab", async () => {
 it("gives a hit's code the ends of the diff on show", async () => {
   const files = await loaded(ready("abc", 3));
   const hit: Hit = {
-    place: { kind: "outside", path: "Include/spam.h", side: "head", commit: "abc" },
+    place: { kind: "outside", path: "Include/spam.h" },
     line: 3,
+    column: 0,
     text: "",
   };
   expect(files.ends()).toEqual({ base: "base", head: "abc" });

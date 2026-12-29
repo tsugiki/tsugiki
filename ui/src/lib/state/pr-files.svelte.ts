@@ -363,6 +363,11 @@ export class PrFilesState {
     this.diffWantsFocus = true;
   }
 
+  /** Clears a handed-back diff focus a diff still on its way must not take when it comes. */
+  clearDiffFocus() {
+    this.diffWantsFocus = false;
+  }
+
   /** Asks the file view's code to take the focus the next time it shows. */
   wantViewFocus() {
     this.viewWantsFocus = true;
@@ -665,6 +670,7 @@ export class PrFilesState {
       diffKeyOf: (view) => tabs.#diff(view),
       setJump: (next) => tabs.setJump(next),
       wantDiffFocus: () => tabs.wantDiffFocus(),
+      clearDiffFocus: () => tabs.clearDiffFocus(),
       wantViewFocus: () => tabs.wantViewFocus(),
       historyMoved: (move) => tabs.#historyMoved(move),
       peekSetting: () => tabs.#peekSetting(),

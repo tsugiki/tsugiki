@@ -52,5 +52,16 @@ describe("ReplyComposer", () => {
     composer.noteReplyUnsent("T1", filled);
     expect(composer.unsentReply("T1")).toEqual(filled);
     expect(composer.anyText(readyFiles(0, { unsent_replies: [{ thread: "T1", saved: empty }] }))).toBe(true);
+
+    const newer: SavedUnsent = {
+      revision: 2,
+      state: { kind: "draft", body: "", not_sent: false },
+    };
+    const reread = replies({
+      view: readyFiles(0, { unsent_replies: [{ thread: "T1", saved: newer }] }),
+    });
+    reread.noteReplyUnsent("T1", filled);
+    expect(reread.unsentReply("T1")).toEqual(newer);
+    expect(reread.anyText(readyFiles(0, { unsent_replies: [{ thread: "T1", saved: newer }] }))).toBe(false);
   });
 });

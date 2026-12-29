@@ -761,25 +761,36 @@ it("keys a refused placement's reason to the stranded composer it refused, and c
     state: { kind: "stranded", body: "Second, stranded again", not_sent: false },
   });
   expect(files.placementProblem(second)).toBeUndefined();
+});
 
-  // A stale stranding the guard drops leaves the held state and its refusal alone (#1372).
-  files.noteLineUnsent(second, {
+it("leaves the held state, the stranded list and the open composer alone when a stale stranding is dropped (#1372)", async () => {
+  const fresh = {
+    kind: "line",
+    path: "NEWS",
+    side: "RIGHT",
+    line: 3,
+    start: null,
+    head: "abc",
+  } as const;
+  const held = {
     revision: 3,
-    state: { kind: "stranded", body: "Second, newer", not_sent: false },
-  });
-  core.moveUnsentText.mockResolvedValue(refused("That line already holds a draft."));
-  await files.placeStranded({ target: second, saved: files.unsentFor(second)! }, elsewhere, 0);
-  expect(files.placementProblem(second)).toBe("That line already holds a draft.");
-  files.strandLocally(second, {
+    state: { kind: "draft", body: "Fresh, held", not_sent: false },
+  } as const;
+  const files = await loaded(
+    readyFiles(1, { files: [diffFile("NEWS", 0)], unsent: [{ target: fresh, saved: held }] }),
+  );
+  files.composer = { row: 0, target: fresh };
+  expect(files.composer?.target).toEqual(fresh);
+  expect(files.stranded).toEqual([]);
+
+  files.strandLocally(fresh, {
     revision: 2,
-    state: { kind: "stranded", body: "Second, stale", not_sent: false },
+    state: { kind: "stranded", body: "Fresh, stale", not_sent: false },
   });
-  expect(files.placementProblem(second)).toBe("That line already holds a draft.");
-  expect(files.unsentFor(second)?.state).toEqual({
-    kind: "stranded",
-    body: "Second, newer",
-    not_sent: false,
-  });
+
+  expect(files.unsentFor(fresh)).toEqual(held);
+  expect(files.stranded).toEqual([]);
+  expect(files.composer?.target).toEqual(fresh);
 });
 
 it("holds no placement refusal for no new-thread composer at all", async () => {

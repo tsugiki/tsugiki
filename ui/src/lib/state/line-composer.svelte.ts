@@ -354,13 +354,14 @@ export class LineComposer {
 
   /** Strands the Unsent text at `target` locally (#420): the core's changed-lines refusal marked it in the
    * Store, and this keeps the tab showing it waiting for placement until a read brings the mark back. A
-   * stored stranding clears any stored placement refusal (#1334); a stale note the guard drops leaves
-   * the held state and its refusal alone (#1372). */
+   * stored stranding clears any stored placement refusal (#1334) and gives the inline composer up for
+   * the stranded one; a stale note the guard drops leaves the held state, its refusal and any open
+   * composer alone (#1372). */
   strandLocally(target: NewThreadTarget, saved: SavedUnsent) {
+    if (!this.noteLineUnsent(target, saved)) return;
     const key = newThreadKey(target);
-    const stored = this.#places.note(key, saved, this.unsentFor(target));
     this.#strandedLocal.set(key, target);
-    if (stored) this.#placementProblem.delete(key);
+    this.#placementProblem.delete(key);
     this.closeComposer();
   }
 
@@ -606,13 +607,14 @@ export class LineComposer {
    * itself no longer stranded text ends that place's wait, so its stored refusal goes with it
    * (#1334); a dropped note changes nothing, so its refusal stays. No answer reaches this site, so
    * it judges the note it stored; `ask` judges the landed answer. */
-  noteLineUnsent(target: NewThreadTarget, saved: SavedUnsent) {
+  noteLineUnsent(target: NewThreadTarget, saved: SavedUnsent): boolean {
     const key = newThreadKey(target);
     const stored = this.#places.note(key, saved, this.unsentFor(target));
     if (stored && !needsPlacement(saved)) this.#placementProblem.delete(key);
     // A note can strand the open composer's own target (#1333): settle it here, where the saved
     // state changes, so no hidden composer later resurrects beside the stranded one.
     this.settleComposer();
+    return stored;
   }
 
   /** Closes the inline composer when its target is stranded (#1333). The stranded composer above

@@ -15,7 +15,14 @@ import { cpSync, existsSync, realpathSync, rmSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 import { type Pr, PR_FIELDS, unmergedReason } from "./pr.ts";
-import { baseConfigKey, milestoneBaseFor, milestoneBranchExists, openMilestones } from "./releasing.ts";
+import {
+  type MilestoneBase,
+  baseConfigKey,
+  baseToRecord,
+  milestoneBaseFor,
+  milestoneBranchExists,
+  openMilestones,
+} from "./releasing.ts";
 import { attempt, messageOf, run, stop } from "./run.ts";
 import {
   addRefusal,
@@ -70,9 +77,9 @@ function deleteFolder(path: string, ticket: number): void {
 }
 
 /** The branch a new ticket worktree starts from: the milestone branch that exists, else `main`. A failed
- * milestone lookup starts it from `main` for this worktree only; `record` says so, so `add` leaves the
- * guess off the branch and a later run decides again (#1392). */
-function milestoneBase(askMain: boolean): { base: string; record: boolean } {
+ * milestone lookup starts it from `main` for this worktree only, and `baseToRecord` then leaves the guess
+ * off the branch, so a later run decides again (#1392). */
+function milestoneBase(askMain: boolean): MilestoneBase {
   return milestoneBaseFor(openMilestones, milestoneBranchExists, "", askMain);
 }
 
@@ -102,7 +109,8 @@ function add(ticket: number, slug: string, askMain: boolean): void {
     stop(`The branch ${branch} is there already. Delete it, or name another slug.`);
   }
 
-  const { base, record } = milestoneBase(askMain);
+  const decision = milestoneBase(askMain);
+  const { base } = decision;
   run("git fetch failed.", "git", "-C", main, "fetch", "-q", "origin", base);
   run(
     `git couldn't make the worktree ${folder}.`,
@@ -118,12 +126,21 @@ function add(ticket: number, slug: string, askMain: boolean): void {
     path,
     `origin/${base}`,
   );
-  // Record the base on the branch itself, so ship, gate-summary and prose-check read the same answer
-  // later without asking GitHub again, and a `--main` hotfix branch stays one. A base a failed milestone
-  // lookup fell back to is left unrecorded (#1392). The worktree starts from `main` this once, and the
-  // first later run with working credentials records what it decides then.
-  if (record) {
-    run("git couldn't record the branch's base.", "git", "-C", main, "config", baseConfigKey(branch), base);
+  // Record the base on the branch itself, so later readers — `just ship`, `just check`'s branch scope and
+  // `just prose-check` — read the same answer without asking GitHub again, and a `--main` hotfix branch
+  // stays one. `baseToRecord` leaves a failed lookup's fallback to `main` off the branch (#1392): the
+  // worktree starts from `main` this once, and `just ship` records what it decides when credentials work.
+  const toRecord = baseToRecord(decision, undefined, false);
+  if (toRecord !== undefined) {
+    run(
+      "git couldn't record the branch's base.",
+      "git",
+      "-C",
+      main,
+      "config",
+      baseConfigKey(branch),
+      toRecord,
+    );
   }
   const tools = join(main, "target", "tools");
   if (existsSync(tools)) {

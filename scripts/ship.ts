@@ -15,6 +15,7 @@ import { loggedCommand } from "./logged-command.ts";
 import { baseFromPr, branchRefusal, failureLogPath, failureSummary, shipArgs, shipTarget } from "./pr.ts";
 import {
   baseConfigKey,
+  baseToRecord,
   branchBase,
   milestoneBranchExists,
   openMilestones,
@@ -46,19 +47,25 @@ const openPrBase = baseFromPr(
   attempt("gh", "pr", "view", branch, "--json", "state,baseRefName", "--jq", "tojson") ?? "",
 );
 const recorded = attempt("git", "config", "--get", baseConfigKey(branch));
-const decision = branchBase(recorded, openMilestones, milestoneBranchExists, branch, main || release);
+// Decided only when there is no open PR to take the base from: asking GitHub for a base the PR already
+// holds would decide again for nothing, and on a lookup failure print a fallback notice for a base this
+// run never ships to.
+const decision =
+  openPrBase === undefined
+    ? branchBase(recorded, openMilestones, milestoneBranchExists, branch, main || release)
+    : { base: openPrBase, record: false };
 const { base, gates } = shipTarget({
   branch,
-  base: openPrBase ?? decision.base,
+  base: decision.base,
   release,
   check: asked === "check",
 });
-// Same rule for a branch made before the base was recorded: after this ship it is on the branch. An open
-// PR's base is skipped, so an inferred base is never written over the one GitHub already holds. A failed
-// milestone lookup's fallback to `main` is skipped too (#1392). This run ships to it; the next run decides
-// again, now that credentials may work.
-if (openPrBase === undefined && decision.record && recorded !== base) {
-  run("git couldn't record the branch's base.", "git", "config", baseConfigKey(branch), base);
+// Same rule for a branch made before the base was recorded: after this ship it is on the branch, unless
+// `baseToRecord` leaves it off — for a failed lookup's fallback to `main` it does (#1392), so this run
+// ships to it and the next run decides again, now that credentials may work.
+const toRecord = baseToRecord(decision, recorded, openPrBase !== undefined);
+if (toRecord !== undefined) {
+  run("git couldn't record the branch's base.", "git", "config", baseConfigKey(branch), toRecord);
 }
 const result = loggedCommand(`ship-${gates}`, "just", [gates], { stdin: "ignore" });
 const logPath = result.log;

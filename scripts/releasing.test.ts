@@ -5,6 +5,7 @@ import {
   type MilestoneSummary,
   type Tree,
   baseConfigKey,
+  baseToRecord,
   branchBase,
   branchDiffBase,
   byVersion,
@@ -391,6 +392,36 @@ describe("branchBase", () => {
       "Couldn't decide the milestone base (asked GitHub), so this targets main.",
       "Couldn't decide the milestone base (asked GitHub), so this targets main.",
     ]);
+  });
+});
+
+describe("baseToRecord", () => {
+  it("records a decided base the branch doesn't hold yet", () => {
+    expect(baseToRecord({ base: "milestone/0.3.13", record: true }, undefined, false)).toBe(
+      "milestone/0.3.13",
+    );
+    expect(baseToRecord({ base: "main", record: true }, undefined, false)).toBe("main");
+  });
+
+  it("records nothing for a failed lookup's fallback to main", () => {
+    expect(baseToRecord({ base: "main", record: false }, undefined, false)).toBeUndefined();
+  });
+
+  it("records nothing over an open PR's base, or when the branch already holds this base", () => {
+    expect(baseToRecord({ base: "main", record: true }, undefined, true)).toBeUndefined();
+    expect(baseToRecord({ base: "main", record: true }, "main", false)).toBeUndefined();
+  });
+
+  it("settles a branch a failed lookup left unrecorded once the lookup works again", () => {
+    const deadFetch = (): MilestoneSummary[] => {
+      throw new Error("gh is signed out");
+    };
+    const fetch = (): MilestoneSummary[] => [{ title: "0.3.13", open: true, openIssues: 8 }];
+    const exists = (version: string): boolean => version === "0.3.13";
+    const fallback = branchBase(undefined, deadFetch, exists, "1339-x", false);
+    expect(baseToRecord(fallback, undefined, false)).toBeUndefined();
+    const settled = branchBase(undefined, fetch, exists, "1339-x", false);
+    expect(baseToRecord(settled, undefined, false)).toBe("milestone/0.3.13");
   });
 });
 

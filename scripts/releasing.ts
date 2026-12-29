@@ -276,6 +276,24 @@ export function branchBase(
   return milestoneBaseFor(fetch, exists, branch, askMain);
 }
 
+/**
+ * The base to write under `baseConfigKey(branch)` after a decision, or `undefined` to write nothing. Both
+ * recording sites — `just worktree` making the branch and `just ship` settling a branch made before the
+ * record existed — ask here, so the failed-lookup fallback stays unrecorded at both (#1392). It is also
+ * left off when the branch already holds this base, or when the branch already has an open PR:
+ * `just ship` must never write over the base GitHub holds.
+ */
+export function baseToRecord(
+  decision: MilestoneBase,
+  alreadyRecorded: string | undefined,
+  hasOpenPr: boolean,
+): string | undefined {
+  if (!decision.record || hasOpenPr) {
+    return undefined;
+  }
+  return alreadyRecorded === decision.base ? undefined : decision.base;
+}
+
 /** An open milestone with its number, for the calls that name a milestone by number. */
 export interface OpenMilestone extends MilestoneSummary {
   number: number;

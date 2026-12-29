@@ -468,12 +468,6 @@ export class PrFilesState {
     return this.lineComposer.placementProblem(target);
   }
 
-  /** Whether `target` is stranded, waiting for placement (#1333): its own line shows no comment button
-   * (#1366), as a click there opens no second composer for the stranded one above its file. */
-  strandedAt(target: NewThreadTarget): boolean {
-    return this.lineComposer.strandedAt(target);
-  }
-
   /** Registers `flush` as `target`'s stranded composer's way to save its latest edit, and returns its
    * unregister (#420). The unregister clears the placement claim when the claim is still this
    * composer's own, by key and sequence: a newer claim elsewhere keeps it (#1331). */
@@ -969,10 +963,9 @@ export class PrFilesState {
     return this.lineComposer.lineTarget(row, picked);
   }
 
-  /** Whether a click on row `row`'s line number offers anything: the composer, or placing stranded text
-   * there (#420) while stranded text waits, or a writable Repository or Unsent text already saved there. */
-  canOpenLine(row: number, readOnly: boolean): boolean {
-    return this.lineComposer.canOpenLine(row, readOnly);
+  /** Whether a click on row `row`'s line number offers anything (see `LineComposer.canOpenLine`). */
+  canOpenLine(row: number, readOnly: boolean, picked?: Column): boolean {
+    return this.lineComposer.canOpenLine(row, readOnly, picked);
   }
 
   /** Strands the Unsent text at `target` locally (#420). */

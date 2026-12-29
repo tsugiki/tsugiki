@@ -55,6 +55,26 @@ export const COMPOSER_ROWS = 12;
 export const sameTarget = (one: NewThreadTarget, other: NewThreadTarget): boolean =>
   newThreadKey(one) === newThreadKey(other);
 
+/** Whether `target` sits on a line a stranded entry names: either end of `target` against either end of
+ * the entry, or the entry itself. Path, side and line decide; head plays no part, as a stranded entry
+ * keeps the head it was stranded at while a row's target is built at the view's (#1366). The one test
+ * the render guard and the composer refusal share, so they cannot drift. */
+function touchesEntry(stranded: readonly { target: NewThreadTarget }[], target: NewThreadTarget): boolean {
+  if (target.kind !== "line") return stranded.some((entry) => sameTarget(entry.target, target));
+  const ends: { side: ReviewSide; line: number }[] = [{ side: target.side, line: target.line }];
+  if (target.start !== null) ends.push(target.start);
+  return stranded.some((entry) => {
+    if (entry.target.kind !== "line" || entry.target.path !== target.path) return false;
+    const entryEnds: { side: ReviewSide; line: number }[] = [
+      { side: entry.target.side, line: entry.target.line },
+    ];
+    if (entry.target.start !== null) entryEnds.push(entry.target.start);
+    return ends.some((end) =>
+      entryEnds.some((entryEnd) => entryEnd.side === end.side && entryEnd.line === end.line),
+    );
+  });
+}
+
 /** The row `row` sits under among `files`, or -1 when it is above every file. */
 export function fileOf(files: readonly DiffFile[], row: number): number {
   return files.findLastIndex((file) => file.row < row);
@@ -347,15 +367,30 @@ export class LineComposer {
 
   /** Whether a click on row `row`'s line number offers anything: the composer, or placing stranded text
    * there (#420) while stranded text waits, or a writable Repository or Unsent text already saved there.
-   * The stranded draft's own line offers nothing (#1366): a click there places nothing and opens no second
-   * composer (#1333), so it renders as plain text. */
-  canOpenLine(row: number, readOnly: boolean): boolean {
-    const target = this.lineTarget(row);
-    return (
-      target !== undefined &&
-      !this.strandedAt(target) &&
-      (!readOnly || hasText(this.unsentFor(target)) || this.stranded.length > 0)
-    );
+   * A line a stranded entry touches offers nothing (#1366): a click there places nothing and opens no
+   * second composer (#1333), so it renders as plain text. */
+  canOpenLine(row: number, readOnly: boolean, picked?: Column): boolean {
+    const target = this.lineTarget(row, picked);
+    if (target === undefined) return false;
+    const stranded = this.stranded;
+    // A side-by-side pair shares one place, its two halves two rows: a stranded entry on either half's
+    // line touches the whole place, so neither number is a button (#1366).
+    const place = this.#host.layout.placeOfRow(row);
+    const shown =
+      place === undefined
+        ? undefined
+        : (this.#host.layout.at(place) as { kind: string; removed?: number | null; added?: number | null });
+    const halves =
+      shown?.kind === "pair"
+        ? [shown.removed, shown.added].filter((half): half is number => half !== null && half !== undefined)
+        : [];
+    const touched =
+      touchesEntry(stranded, target) ||
+      halves.some((half) => {
+        const at = this.lineTarget(half);
+        return at !== undefined && touchesEntry(stranded, at);
+      });
+    return !touched && (!readOnly || hasText(this.unsentFor(target)) || stranded.length > 0);
   }
 
   /** Strands the Unsent text at `target` locally (#420): the core's changed-lines refusal marked it in the
@@ -470,27 +505,11 @@ export class LineComposer {
 
   /** Whether either end line of `target` is a stranded single-line target (#1333). The test runs
    * against the stranded entries' own targets, so a range that starts or ends on a stranded draft's
-   * line is refused, as a click on that line is. */
+   * line is refused, as a click on that line is. Head plays no part: a stranded entry keeps its former
+   * head while a row's target is built at the view's, so exact-target equality would miss the own line
+   * after a push (#1366). */
   touchesStranded(target: NewThreadTarget): boolean {
-    if (this.strandedAt(target)) return true;
-    if (target.kind !== "line" || target.start === null) return false;
-    const startsHere: NewThreadTarget = {
-      kind: "line",
-      path: target.path,
-      side: target.start.side,
-      line: target.start.line,
-      start: null,
-      head: target.head,
-    };
-    const endsHere: NewThreadTarget = {
-      kind: "line",
-      path: target.path,
-      side: target.side,
-      line: target.line,
-      start: null,
-      head: target.head,
-    };
-    return this.strandedAt(startsHere) || this.strandedAt(endsHere);
+    return touchesEntry(this.stranded, target);
   }
 
   /** The stranded entry a line click places (#1331): the composer from `#editingStranded`, the one

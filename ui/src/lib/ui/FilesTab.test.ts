@@ -5479,6 +5479,80 @@ describe("the new review thread composer", () => {
     expect(files.stranded).toHaveLength(0);
   });
 
+  it("shows a stranded draft's own line as plain text after a push moved the head (#1366)", async () => {
+    const move = vi.mocked(moveUnsentText);
+    const number = nextNumber();
+    // The stranded entry keeps the head it was stranded at; the row's target is built at the view's
+    // head, "abc". Head plays no part in whether the line is the draft's own.
+    const atOldHead = { ...addedTarget, head: "def5678" } as const;
+    const saved: SavedUnsent = {
+      revision: 1,
+      state: { kind: "stranded", body: "Pushed words", not_sent: false },
+    };
+    const files = await tab(number).shown(ready(rows.length, { unsent: [{ target: atOldHead, saved }] }));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+      expect(box()!.value).toBe("Pushed words");
+    });
+    expect(files.stranded).toHaveLength(1);
+
+    expect(commentButton("2+new line")).toBeUndefined();
+    expect(plainNumber("2+new line", "2")?.textContent).toBe("2");
+    await fireEvent.click(plainNumber("2+new line", "2")!);
+    await tick();
+    expect(move).not.toHaveBeenCalled();
+    expect(files.composer).toBeUndefined();
+
+    // Another line still places the text there, in one move to the current head.
+    await fireEvent.click(commentButton("11 Notes", 1)!);
+    await vi.waitFor(() => expect(move).toHaveBeenCalledTimes(1));
+    expect(move).toHaveBeenCalledWith(keyFor(number, atOldHead), keyFor(number, contextTarget), 1);
+    await vi.waitFor(() => expect(files.composer?.target).toEqual(contextTarget));
+    expect(files.stranded).toHaveLength(0);
+  });
+
+  it("shows both endpoint lines of a stranded range draft as plain text (#1366)", async () => {
+    const move = vi.mocked(moveUnsentText);
+    const number = nextNumber();
+    const rangeTarget = {
+      kind: "line",
+      path: "news.txt",
+      side: "RIGHT",
+      line: 2,
+      start: { side: "LEFT", line: 2 },
+      head: "def5678",
+    } as const;
+    const saved: SavedUnsent = {
+      revision: 1,
+      state: { kind: "stranded", body: "Range words", not_sent: false },
+    };
+    const files = await tab(number).shown(ready(rows.length, { unsent: [{ target: rangeTarget, saved }] }));
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+      expect(box()!.value).toBe("Range words");
+    });
+    expect(files.stranded).toHaveLength(1);
+
+    // Each end of the stranded range is the draft's own line: plain number, no button, at either head.
+    // The hunk's two rows are its ends, so neither row's number is a button.
+    expect(commentButton("2+new line")).toBeUndefined();
+    expect(plainNumber("2+new line", "2")?.textContent).toBe("2");
+    expect(commentButton("2-old line")).toBeUndefined();
+    expect(plainNumber("2-old line", "2")?.textContent).toBe("2");
+    await fireEvent.click(plainNumber("2+new line", "2")!);
+    await fireEvent.click(plainNumber("2-old line", "2")!);
+    await tick();
+    expect(move).not.toHaveBeenCalled();
+    expect(files.composer).toBeUndefined();
+
+    // Another line still places the text there, in one move to the current head.
+    await fireEvent.click(commentButton("11 Notes", 1)!);
+    await vi.waitFor(() => expect(move).toHaveBeenCalledTimes(1));
+    expect(move).toHaveBeenCalledWith(keyFor(number, rangeTarget), keyFor(number, contextTarget), 1);
+    await vi.waitFor(() => expect(files.composer?.target).toEqual(contextTarget));
+    expect(files.stranded).toHaveLength(0);
+  });
+
   it("gives way without asking the Store when the stranded text was cleared", async () => {
     const move = vi.mocked(moveUnsentText);
     const number = nextNumber();
@@ -5587,13 +5661,23 @@ describe("the new review thread composer", () => {
     const block = document.querySelector<HTMLElement>(".composer-block");
     expect(block?.classList.contains("right")).toBe(true);
 
-    // The added line's number sits on the right half side by side; clicking it places the text there.
-    await fireEvent.click(commentButton("2-b2+B", 1)!);
+    // The stranded entry is on the right at line 2, head aside (#1366): neither number of its paired
+    // row is a comment button, so no click there places the text or opens a second composer.
+    expect(commentButton("2-b2+B")).toBeUndefined();
+    expect(plainNumber("2-b2+B", "2")?.textContent).toBe("2");
+    await fireEvent.click(plainNumber("2-b2+B", "2")!);
+    await tick();
+    expect(move).not.toHaveBeenCalled();
+    expect(files.composer).toBeUndefined();
+
+    // Clicking another row's number places the text there, at that side's line and the current head:
+    // the context line below counts as RIGHT on its new line.
+    await fireEvent.click(commentButton("4 d3 d", 1)!);
     const placed = {
       kind: "line",
       path: "a.py",
       side: "RIGHT",
-      line: 2,
+      line: 3,
       start: null,
       head: "abc",
     } as const;

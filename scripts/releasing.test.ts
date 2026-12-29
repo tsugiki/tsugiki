@@ -28,7 +28,7 @@ import {
   withReleasedWip,
   withVersion,
 } from "./releasing.ts";
-import { attempt, ghGraphqlPages, git } from "./run.ts";
+import { attempt, gh, ghGraphqlPages, git, run, stop, tryRun, untracked } from "./run.ts";
 import { notices, silenceConsoleError } from "./testing/notices.ts";
 
 vi.mock("./run.ts", async (importOriginal) => {
@@ -47,9 +47,14 @@ vi.mock("./run.ts", async (importOriginal) => {
 });
 
 beforeEach(() => {
-  vi.mocked(ghGraphqlPages).mockReset();
   vi.mocked(attempt).mockReset();
+  vi.mocked(gh).mockReset();
+  vi.mocked(ghGraphqlPages).mockReset();
   vi.mocked(git).mockReset();
+  vi.mocked(run).mockReset();
+  vi.mocked(stop).mockReset();
+  vi.mocked(tryRun).mockReset();
+  vi.mocked(untracked).mockReset();
   silenceConsoleError();
 });
 
@@ -282,19 +287,30 @@ describe("milestoneBaseFor", () => {
     }
   });
 
-  it("caps by code points, so a character straddling the cap is never split", () => {
-    const emoji = "😀";
+  it("caps by grapheme clusters, so a cluster straddling the cap is kept whole or dropped whole", () => {
+    const flag = "🇺🇸";
     const straddling = (): MilestoneSummary[] => {
-      throw new Error(`${"x".repeat(158)}${emoji}${"y".repeat(10)}`);
+      throw new Error(`${"x".repeat(158)}${flag}${"y".repeat(10)}`);
     };
     expect(milestoneBaseFor(straddling, exists, "1339-x", false)).toBe("main");
     expect(notices()).toEqual([
-      `Couldn't decide the milestone base (${"x".repeat(158)}${emoji}…), so this targets main.`,
+      `Couldn't decide the milestone base (${"x".repeat(158)}${flag}…), so this targets main.`,
     ]);
+    expect(notices()[0]).toContain(flag);
     expect(notices()[0]).not.toMatch(
       /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/,
     );
     expect(notices()[0]).not.toContain("\uFFFD");
+  });
+
+  it("trims an indented reason past a leading blank line", () => {
+    const indented = (): MilestoneSummary[] => {
+      throw new Error("\n   gh is signed out   \nsecond line");
+    };
+    expect(milestoneBaseFor(indented, exists, "1339-x", false)).toBe("main");
+    expect(notices()).toEqual([
+      "Couldn't decide the milestone base (gh is signed out), so this targets main.",
+    ]);
   });
 
   it("still targets main when printing the notice throws", () => {

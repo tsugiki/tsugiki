@@ -171,7 +171,7 @@ function milestoneFallbackNotice(cause: unknown, fallback: string): void {
     const lines = messageOf(cause)
       .split("\n")
       .map((line) => line.replace(/\r$/, ""));
-    const first = lines.find((line) => line.trim() !== "") ?? "unknown error";
+    const first = lines.find((line) => line.trim() !== "")?.trim() ?? "unknown error";
     console.error(`Couldn't decide the milestone base (${previewLine(first, 160)}), so ${fallback}.`);
   } catch {
     // The notice is best-effort: the fallback it announces matters more than the line itself.

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import { gh, ghGraphqlPages } from "./run.ts";
+import { attempt, gh, ghGraphqlPages, git, run, tryRun, untracked } from "./run.ts";
 
 vi.mock("./run.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./run.ts")>();
@@ -26,8 +26,13 @@ const argv = process.argv;
 
 beforeEach(() => {
   vi.resetModules();
+  vi.mocked(attempt).mockReset();
   vi.mocked(gh).mockReset();
   vi.mocked(ghGraphqlPages).mockReset();
+  vi.mocked(git).mockReset();
+  vi.mocked(run).mockReset();
+  vi.mocked(tryRun).mockReset();
+  vi.mocked(untracked).mockReset();
   vi.spyOn(console, "log").mockImplementation(() => undefined);
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   vi.spyOn(process, "exit").mockImplementation(() => {

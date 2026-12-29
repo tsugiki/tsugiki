@@ -8,7 +8,7 @@ import {
   gateFailureExcerpt,
   partitionGates,
 } from "./gate-summary.ts";
-import { attempt } from "./run.ts";
+import { attempt, gh, ghGraphqlPages, git, run, stop, tryRun, untracked } from "./run.ts";
 import { EVERY_JOB } from "./scope.ts";
 import { notices, silenceConsoleError } from "./testing/notices.ts";
 
@@ -29,6 +29,13 @@ vi.mock("./run.ts", async (importOriginal) => {
 
 beforeEach(() => {
   vi.mocked(attempt).mockReset();
+  vi.mocked(gh).mockReset();
+  vi.mocked(ghGraphqlPages).mockReset();
+  vi.mocked(git).mockReset();
+  vi.mocked(run).mockReset();
+  vi.mocked(stop).mockReset();
+  vi.mocked(tryRun).mockReset();
+  vi.mocked(untracked).mockReset();
   silenceConsoleError();
 });
 

@@ -1,14 +1,22 @@
 // Capping log lines for a readable preview: one shared mechanism for every summary that prints a
-// bounded excerpt, counted in Unicode code points so a cap never splits a character that takes two
-// UTF-16 units.
+// bounded excerpt, counted in grapheme clusters so a cap never splits a flag, a ZWJ emoji, a
+// skin-tone sequence, or a base character with its combining marks.
+
+const GRAPHEME = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 /**
- * Caps `line` to at most `limit` code points, with an ellipsis when it ran past. Counts code points, not
- * UTF-16 units, so no character is split.
+ * Caps `line` to at most `limit` grapheme clusters, ellipsis included when it ran past. A line whose
+ * UTF-16 length already fits the limit has at most that many clusters, so it returns unchanged without
+ * segmenting; only a longer line is walked cluster by cluster.
  */
 export function previewLine(line: string, limit = 240): string {
-  const points = [...line];
-  return points.length > limit ? `${points.slice(0, limit - 1).join("")}…` : line;
+  if (line.length <= limit) return line;
+  const clusters: string[] = [];
+  for (const { segment } of GRAPHEME.segment(line)) {
+    clusters.push(segment);
+    if (clusters.length > limit) break;
+  }
+  return clusters.length > limit ? `${clusters.slice(0, limit - 1).join("")}…` : line;
 }
 
 export function keepLogTail(tail: string[], line: string): void {

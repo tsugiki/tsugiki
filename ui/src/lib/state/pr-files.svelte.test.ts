@@ -2487,6 +2487,26 @@ it("offers Edit on the viewer's own submitted comment, in a writable Repository 
   shown.openSubmittedEdit("PRRC_9", "Old text");
   shown.openEdit("PRRC_1", "Old draft");
   expect(shown.editSubmitted).toBeUndefined();
+
+  // A resolved thread holding the open submitted edit does not fold, so its composer stays at the
+  // comment's place instead of dropping to the tab's own orphan slot (#1348).
+  const resolved = await loaded({
+    ...readyFiles(0),
+    threads: {
+      kind: "shown",
+      threads: [{ ...diffThread("T1", 4), resolution: "resolved", comments: [own] }],
+    },
+  });
+  expect(resolved.folded(0)).toBe(true);
+  resolved.openSubmittedEdit("PRRC_9", "Old text");
+  expect(resolved.folded(0)).toBe(false);
+  expect(resolved.orphanSubmittedEdit).toBeUndefined();
+  resolved.toggleThread(0);
+  expect(resolved.folded(0)).toBe(false);
+  resolved.closeSubmittedEdit();
+  expect(resolved.folded(0)).toBe(false);
+  resolved.toggleThread(0);
+  expect(resolved.folded(0)).toBe(true);
 });
 
 it("reports a submitted comment gone or changed elsewhere before its edit saves", async () => {

@@ -1605,16 +1605,22 @@ export class PrFilesState {
     this.editSubmitted = undefined;
   }
 
+  /** Whether `thread` holds the open submitted edit: at the comment it names, or at the place it
+   * opened once a refresh drops that comment (#1327). */
+  #holdsSubmittedEdit(thread: DiffThread): boolean {
+    const edit = this.editSubmitted;
+    return (
+      edit !== undefined &&
+      (thread.id === edit.where?.thread ||
+        thread.comments.some((one) => one.submission === "submitted" && one.posted === edit.comment))
+    );
+  }
+
   /** The open submitted edit when no shown thread holds its place, so the tab renders it itself (#1327). */
   get orphanSubmittedEdit(): { comment: string; original: string } | undefined {
     const edit = this.editSubmitted;
     if (edit === undefined) return undefined;
-    const shown = this.threads.some(
-      (thread, at) =>
-        !this.folded(at) &&
-        (thread.id === edit.where?.thread ||
-          thread.comments.some((one) => one.submission === "submitted" && one.posted === edit.comment)),
-    );
+    const shown = this.threads.some((thread, at) => !this.folded(at) && this.#holdsSubmittedEdit(thread));
     return shown ? undefined : edit;
   }
 
@@ -1668,10 +1674,13 @@ export class PrFilesState {
     return this.held && (this.unfetched === undefined || this.unfetched.kind === "git");
   }
 
-  /** Whether thread `thread`, by its place among the threads, shows only its first line. */
+  /** Whether thread `thread`, by its place among the threads, shows only its first line. A thread
+   * holding the open submitted edit never folds (#1348): the composer renders inside it, so folding
+   * would hide the edit the user is making. */
   folded(thread: number): boolean {
     const shown = this.threads[thread];
-    return shown !== undefined && (shown.resolution === "resolved") !== this.#flipped.has(shown.id);
+    if (shown === undefined || this.#holdsSubmittedEdit(shown)) return false;
+    return (shown.resolution === "resolved") !== this.#flipped.has(shown.id);
   }
 
   /** Folds thread `thread`, by its place among the threads, or opens it. */

@@ -213,7 +213,9 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   composer with the Read-only reason, “Copy and open on GitHub”, and “Discard”.
 - Edit on the user's own posted comment opens the composer at the comment's place, filled with its raw
   Markdown, and captures that text as the edit began: a Conversation comment on an Issue or a PR, and a
-  submitted review comment in a thread. Save sends `updateIssueComment` for a Conversation comment and
+  submitted review comment in a thread. A thread holding the open submitted edit does not fold, so the
+  composer stays at its place on a resolved thread opened from the Conversation. Save sends
+  `updateIssueComment` for a Conversation comment and
   `updatePullRequestReviewComment` for a submitted review comment, each named by the comment's GitHub node
   ID, and `Ctrl+Enter` sends too. Another author's comment shows no Edit. Unsent text for the edit is keyed
   by the Repository and the comment's node ID, restores after closing the composer, navigation or reload,

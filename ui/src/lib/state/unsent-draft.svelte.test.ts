@@ -106,3 +106,24 @@ it("emits a plain draft from an edit on a conversation key, even with stranded t
   other.follow(olderDraft);
   expect(other.saved).toEqual(olderDraft);
 });
+
+it("starts a seeded edit at revision 1 so an untouched save is positive, and an unseeded composer at 0", () => {
+  const seeded = new UnsentDraft("seeded-text", conversationKey, undefined, undefined, "Old text");
+  expect(seeded.revision).toBe(1);
+  expect(seeded.body).toBe("Old text");
+
+  // An empty seed is still a seed: an edit of an empty description sends revision 1 untouched (#1346).
+  const emptySeeded = new UnsentDraft("seeded-empty", conversationKey, undefined, undefined, "");
+  expect(emptySeeded.revision).toBe(1);
+  expect(emptySeeded.body).toBe("");
+
+  const plain = new UnsentDraft("unseeded", conversationKey, undefined);
+  expect(plain.revision).toBe(0);
+  plain.edited();
+  expect(plain.revision).toBe(1);
+
+  // Saved text outranks the seed's starting revision.
+  const saved = new UnsentDraft("seeded-saved", conversationKey, stranded, undefined, "Old text");
+  expect(saved.revision).toBe(2);
+  expect(saved.body).toBe("Stranded words");
+});

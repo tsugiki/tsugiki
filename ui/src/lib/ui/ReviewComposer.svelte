@@ -47,9 +47,12 @@
   } = $props();
 
   const initial = untrack(() => target);
-  const original = untrack(() =>
-    initial.kind === "edit" || initial.kind === "submitted_edit" ? initial.original : "",
+  // Only an edit target seeds its draft, with the comment's text as it began. A new thread or a reply
+  // passes no seed, so its first edit takes revision 1 as every fresh composer does (#1346).
+  const seed = untrack(() =>
+    initial.kind === "edit" || initial.kind === "submitted_edit" ? initial.original : undefined,
   );
+  const original = seed ?? "";
   const id = untrack(() =>
     initial.kind === "reply"
       ? `reply:${diff.repository.toLowerCase()}#${String(diff.number)}:${initial.thread}`
@@ -106,7 +109,7 @@
       if (needsPlacement(state)) diff.noteStrandedEdit(target);
     }
   };
-  const draft = new UnsentDraft(id, key, untrack(saved), keep, original);
+  const draft = new UnsentDraft(id, key, untrack(saved), keep, seed);
   const view = $derived(composerView(draft, repositoryState, diff.repository));
   const problem = $derived(
     target.kind === "edit"

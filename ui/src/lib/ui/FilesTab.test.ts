@@ -6430,6 +6430,37 @@ describe("editing a draft comment", () => {
     expect(within(articles[1]!).queryByRole("form", { name: "Edit draft comment" })).toBeNull();
   });
 
+  it("saves an untouched draft edit with a positive revision", async () => {
+    const update = vi.mocked(updateReviewComment);
+    const number = nextNumber();
+    await show(
+      number,
+      ready(rows.length, {
+        threads: [draftAt("T1", "PRRC_1")],
+        pending_review: true,
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(lines()[4]).toBe("2+new line");
+    });
+    await fireEvent.click(editButtonIn(draftBox())!);
+    await tick();
+    expect(box().value).toBe("Old draft");
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update).toHaveBeenCalledExactlyOnceWith(
+      {
+        repository: "python/cpython",
+        number,
+        draft: "PRRC_1",
+        original_body: "Old draft",
+        body: "Old draft",
+        revision: 1,
+      },
+      expect.any(Function),
+    );
+  });
+
   it("shows a refused edit with Try again and keeps its text", async () => {
     const update = vi.mocked(updateReviewComment);
     update.mockResolvedValueOnce(refused("GitHub said: Validation failed"));

@@ -23,7 +23,6 @@ import type {
   Review_Serialize as Review,
   ThreadLine_Serialize as ThreadLine,
   RepositorySettings_Serialize as RepositorySettings,
-  SavedUnsent,
   Settings_Serialize as Settings,
   ShowMuted,
   Status_Serialize as Status,
@@ -270,23 +269,9 @@ export const readyFiles = (rows: number, more: Partial<Omit<ReadyFiles, "state">
   ...more,
 });
 
-/** A stub PR view owning submitted-edit Unsent text for a bare Files tab, merged the way DetailState
- * merges its note and its read (#1347): the newer revision wins either way. Tests that drive the tab
- * alone inject one; production's only construction is PrViewState, which sets the real owner. */
-export const submittedOwner = () => {
-  const held = new Map<string, SavedUnsent>();
-  return {
-    notes: held,
-    noteSubmittedEditUnsent: (comment: string, saved: SavedUnsent) => {
-      const current = held.get(comment);
-      if (current !== undefined && saved.revision < current.revision) return;
-      held.set(comment, saved);
-    },
-    submittedEditUnsent: (comment: string) => held.get(comment),
-    submittedEditComments: () => [...held.keys()],
-    submittedEditProblem: () => undefined,
-  };
-};
+/** The submitted-edit owner a bare Files tab is built with: a real DetailState, not a copy of its
+ * guard (#1347). It lives here beside the fixtures it reads beside, and each test file that builds
+ * bare tabs constructs its own, since this module must stay free of app imports for the mocks. */
 
 /** A stranded new-thread draft on a file no longer in the diff, as a read still carries it (#420, #1336):
  * its target at the former head, and its text waiting for placement. */

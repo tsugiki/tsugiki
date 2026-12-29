@@ -114,6 +114,17 @@ import {
 import { waitForSpans } from "./spans-wait";
 import type { RepositoryState } from "./repository-state.svelte";
 
+/** The PR view that owns submitted-edit Unsent text for a Files tab and answers reads of it
+ * (#1327, #1347): the one owner. Required at construction, so no Files state can run ownerless and
+ * silently drop a submitted edit's text. Production's owner is the PR view itself; tests that drive
+ * the tab alone pass a real DetailState. */
+export type SubmittedEditOwner = {
+  noteSubmittedEditUnsent: (comment: string, saved: SavedUnsent) => void;
+  submittedEditUnsent: (comment: string) => SavedUnsent | undefined;
+  submittedEditComments: () => string[];
+  submittedEditProblem: (comment: string, original: string) => string | undefined;
+};
+
 export type PrFiles = PrFiles_Serialize;
 export type DiffFile = DiffFile_Serialize;
 export type DiffRow = DiffRow_Serialize;
@@ -694,21 +705,14 @@ export class PrFilesState {
    * closed and each successful Go to definition jump, for the Detail pane's history (#456, #1236).
    * `peekLayout` says what `[diff] peek` says at the time a peek opens (#459). */
   /** The PR view that owns submitted-edit Unsent text and answers reads of it (#1327, #1347): the
-   * one owner. Set by the view that owns this Files state. Bare, as in tests that drive the tab
-   * alone, a stub owner stands in; production always sets it. */
-  onPrView:
-    | {
-        noteSubmittedEditUnsent: (comment: string, saved: SavedUnsent) => void;
-        submittedEditUnsent: (comment: string) => SavedUnsent | undefined;
-        submittedEditComments: () => string[];
-        submittedEditProblem: (comment: string, original: string) => string | undefined;
-      }
-    | undefined;
+   * one owner, required at construction so no path runs ownerless. */
+  readonly onPrView: SubmittedEditOwner;
 
   constructor(
     repository: string,
     number: number,
     panes: PanesState,
+    owner: SubmittedEditOwner,
     jumps: JumpTimer = hud,
     choice: DiffViewChoice = new DiffViewChoice(),
     mode: FilesMode = "all",
@@ -718,6 +722,7 @@ export class PrFilesState {
     this.#repository = repository;
     this.#number = number;
     this.panes = panes;
+    this.onPrView = owner;
     this.#jumps = jumps;
     this.#choice = choice;
     this.mode = mode;
@@ -896,7 +901,7 @@ export class PrFilesState {
     // reader answers the same merged state the Files helpers answer from.
     if (answer?.state === "ready") {
       for (const entry of answer.unsent_submitted_edits)
-        this.onPrView?.noteSubmittedEditUnsent(entry.comment, entry.saved);
+        this.onPrView.noteSubmittedEditUnsent(entry.comment, entry.saved);
     }
     // Judge the landed answer itself, not the merged local-plus-view state (#1334): on a ready answer,
     // a place the answer holds absent, as a draft or empty is no longer waiting, so its stored refusal
@@ -1005,7 +1010,7 @@ export class PrFilesState {
     const edits = [...(ready?.unsent_edits.map((entry) => entry.draft) ?? []), ...this.#editSaved.keys()];
     const submitted = [
       ...(ready?.unsent_submitted_edits.map((entry) => entry.comment) ?? []),
-      ...(this.onPrView?.submittedEditComments() ?? []),
+      ...this.onPrView.submittedEditComments(),
     ];
     return (
       keys.some((key) => hasText(this.#savedAt(key))) ||
@@ -1625,7 +1630,7 @@ export class PrFilesState {
    * (#1327). Before the Files view loads, the PR view's Conversation content says the same, so an edit
    * opened there checks against it too. */
   submittedEditProblem(comment: string, original: string): string | undefined {
-    const fromPr = this.onPrView?.submittedEditProblem(comment, original);
+    const fromPr = this.onPrView.submittedEditProblem(comment, original);
     if (fromPr !== undefined) return fromPr;
     const view = this.view;
     if (view?.state !== "ready" || view.threads.kind === "held_back") return undefined;
@@ -1645,13 +1650,13 @@ export class PrFilesState {
    * Files state holds it (#1327, #1347). The one reader: the Files helpers, the composer seed and
    * the Conversation badge all answer from the owner, whose state each Files read feeds. */
   unsentSubmitted(comment: string): SavedUnsent | undefined {
-    return this.onPrView?.submittedEditUnsent(comment);
+    return this.onPrView.submittedEditUnsent(comment);
   }
 
   /** Hands the saved state a submitted-edit composer handed over to the PR view that owns it
    * (#1327, #1347). The owner guards it against the merged state it answers with. */
   noteSubmittedUnsent(comment: string, saved: SavedUnsent) {
-    this.onPrView?.noteSubmittedEditUnsent(comment, saved);
+    this.onPrView.noteSubmittedEditUnsent(comment, saved);
   }
 
   /** The PR's newer head the mirror is fetching, and how many threads wait for its diff, while the tab

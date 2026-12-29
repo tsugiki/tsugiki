@@ -198,10 +198,11 @@ export class DetailState<
   }
 
   /** The comments whose submitted edits this view holds a saved state for, from its reads and its
-   * notes alike (#1347). The Files tab enumerates these to count its Unsent text. */
+   * notes alike (#1347). One enumeration for this view's count and the Files tab's alike. */
   submittedEditComments(): string[] {
     const view = this.view;
-    const remote = view != null && "unsent_submitted_edits" in view ? view.unsent_submitted_edits : [];
+    const remote =
+      view != null && "unsent_submitted_edits" in view ? (view.unsent_submitted_edits ?? []) : [];
     const comments = new SvelteSet<string>();
     for (const entry of remote) comments.add(entry.comment);
     for (const entry of this.#submittedEdits.values()) comments.add(entry.comment);
@@ -245,14 +246,7 @@ export class DetailState<
 
   /** Whether a submitted comment edit of this item holds Unsent text (#1327). */
   get hasSubmittedEditText(): boolean {
-    const view = this.view;
-    const remote = view != null && "unsent_submitted_edits" in view ? view.unsent_submitted_edits : [];
-    const edited: { comment: string }[] = [...remote, ...this.#submittedEdits.values()];
-    return edited.some(
-      (entry, at) =>
-        edited.findIndex((one) => one.comment === entry.comment) === at &&
-        hasText(this.#submittedAt(entry.comment)),
-    );
+    return this.submittedEditComments().some((comment) => hasText(this.#submittedAt(comment)));
   }
 
   /** The title edit the composer last handed over, kept until a read brings it back (#1328). */

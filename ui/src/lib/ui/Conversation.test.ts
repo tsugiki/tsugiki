@@ -1162,7 +1162,7 @@ it("offers no Edit or GitHub link while that submitted comment's edit is open", 
   const files = fakeFiles(ownOpeningComment());
   files.editSubmitted = { comment: "PRRC_9", original: "Old text" };
   const content = reviewed([reviewedThread(ownOpeningComment(), { words: "Why not a set?" })]);
-  render(Conversation, {
+  const { unmount } = render(Conversation, {
     content,
     now: NOW,
     onlink: vi.fn(),
@@ -1177,6 +1177,22 @@ it("offers no Edit or GitHub link while that submitted comment's edit is open", 
   await screen.findByRole("form", { name: "Edit comment" });
   expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Open on GitHub to edit" })).toBeNull();
+  expect(document.querySelector(".post-actions-row")).toBeNull();
+  unmount();
+
+  // A writable Repository omits the row too, rather than rendering it empty (#1350).
+  render(Conversation, {
+    content: reviewed([reviewedThread(ownOpeningComment(), { words: "Why not a set?" })]),
+    now: NOW,
+    onlink: vi.fn(),
+    repository: "owner/project",
+    number: 11,
+    kind: "pull_request",
+    viewer: "octocat",
+    diff: files,
+  });
+  await screen.findByRole("form", { name: "Edit comment" });
+  expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
   expect(document.querySelector(".post-actions-row")).toBeNull();
 });
 

@@ -2,17 +2,20 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { gh, ghGraphqlPages } from "./run.ts";
 
-vi.mock("./run.ts", () => ({
-  attempt: vi.fn(),
-  gh: vi.fn(),
-  ghGraphqlPages: vi.fn(),
-  git: vi.fn(),
-  messageOf: (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause)),
-  run: vi.fn(),
-  stop: (message: string): never => {
-    throw new Error(message);
-  },
-}));
+vi.mock("./run.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./run.ts")>();
+  return {
+    ...actual,
+    attempt: vi.fn(),
+    gh: vi.fn(),
+    ghGraphqlPages: vi.fn(),
+    git: vi.fn(),
+    run: vi.fn(),
+    stop: (message: string): never => {
+      throw new Error(message);
+    },
+  };
+});
 
 /** What `process.exit` throws in these tests, so a listing ends the import the way the real exit does. */
 class Exit extends Error {}

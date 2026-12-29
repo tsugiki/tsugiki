@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { notesFor } from "./release-notes.ts";
 import {
@@ -29,24 +29,22 @@ import {
   withVersion,
 } from "./releasing.ts";
 import { attempt, ghGraphqlPages, git } from "./run.ts";
+import { notices, silenceConsoleError } from "./testing/notices.ts";
 
-vi.mock("./run.ts", () => ({
-  ghGraphqlPages: vi.fn(),
-  attempt: vi.fn(),
-  git: vi.fn(),
-  messageOf: (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause)),
-}));
-
-/** What the milestone fallbacks printed to stderr, where a test spies on `console.error`. */
-function notices(): string[] {
-  return vi.mocked(console.error).mock.calls.map(([line]) => String(line));
-}
+vi.mock("./run.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./run.ts")>();
+  return { ...actual, ghGraphqlPages: vi.fn(), attempt: vi.fn(), git: vi.fn() };
+});
 
 beforeEach(() => {
   vi.mocked(ghGraphqlPages).mockReset();
   vi.mocked(attempt).mockReset();
   vi.mocked(git).mockReset();
-  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  silenceConsoleError();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 const CARGO_TOML = `[workspace]
@@ -229,6 +227,30 @@ describe("milestoneBaseFor", () => {
     expect(milestoneBaseFor(fetch, exists, "1339-x", true)).toBe("main");
     expect(notices()).toEqual([]);
   });
+
+  it("caps a long multiline gh failure to one readable line on stderr", () => {
+    const longFetch = (): MilestoneSummary[] => {
+      throw new Error(
+        `Command failed: gh api graphql --paginate --slurp -F owner={owner} -F name={repo} -f query=query($owner:String!,$name:String!,$endCursor:String){repository(owner:$owner,name:$name){milestones(first:100,states:OPEN,after:$endCursor){nodes{number,title}}}} HTTP 403 API rate limit exceeded\nsecond line with the request id`,
+      );
+    };
+    expect(milestoneBaseFor(longFetch, exists, "1339-x", false)).toBe("main");
+    expect(notices()).toEqual([
+      "Couldn't decide the milestone base (Command failed: gh api graphql --paginate --slurp -F owner={owner} -F name={repo} -f query=query($owner:String!,$name:String!,$endCursor:String){repository(own…), so this targets main.",
+    ]);
+    expect(notices()[0]).not.toContain("\n");
+    expect(notices()[0]).not.toContain("second line");
+  });
+
+  it("still targets main when printing the notice throws", () => {
+    vi.mocked(console.error).mockImplementation(() => {
+      throw new Error("stderr is closed");
+    });
+    const deadFetch = (): MilestoneSummary[] => {
+      throw new Error("gh is signed out");
+    };
+    expect(milestoneBaseFor(deadFetch, exists, "1339-x", false)).toBe("main");
+  });
 });
 
 describe("branchBase", () => {
@@ -255,6 +277,16 @@ describe("branchBase", () => {
 
   it("targets main when asked for it, ahead of the recorded base", () => {
     expect(branchBase("milestone/0.3.13", neverFetch, exists, "1339-x", true)).toBe("main");
+  });
+
+  it("targets main and says so on stderr when nothing is recorded and the lookup fails", () => {
+    expect(branchBase(undefined, neverFetch, exists, "1339-x", false)).toBe("main");
+    expect(notices()).toEqual(["Couldn't decide the milestone base (asked GitHub), so this targets main."]);
+    expect(branchBase("", neverFetch, exists, "1339-x", false)).toBe("main");
+    expect(notices()).toEqual([
+      "Couldn't decide the milestone base (asked GitHub), so this targets main.",
+      "Couldn't decide the milestone base (asked GitHub), so this targets main.",
+    ]);
   });
 });
 

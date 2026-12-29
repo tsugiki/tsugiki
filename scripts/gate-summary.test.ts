@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   branchJobs,
@@ -10,20 +10,20 @@ import {
 } from "./gate-summary.ts";
 import { attempt } from "./run.ts";
 import { EVERY_JOB } from "./scope.ts";
+import { notices, silenceConsoleError } from "./testing/notices.ts";
 
-vi.mock("./run.ts", () => ({
-  attempt: vi.fn(),
-  messageOf: (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause)),
-}));
-
-/** What the milestone fallbacks printed to stderr, where a test spies on `console.error`. */
-function notices(): string[] {
-  return vi.mocked(console.error).mock.calls.map(([line]) => String(line));
-}
+vi.mock("./run.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./run.ts")>();
+  return { ...actual, attempt: vi.fn() };
+});
 
 beforeEach(() => {
   vi.mocked(attempt).mockReset();
-  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  silenceConsoleError();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 describe("branchJobs", () => {

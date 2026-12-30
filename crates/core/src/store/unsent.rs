@@ -340,6 +340,36 @@ pub(super) fn mark_needs_placement(
         .map(drop)
 }
 
+/// The saved row for `place` in `repository`: its body (`None` for an Empty tombstone) and revision.
+pub(super) fn saved_row(
+    connection: &Connection,
+    repository: &RepositoryName,
+    place: &UnsentPlace,
+) -> rusqlite::Result<Option<(Option<String>, UnsentRevision)>> {
+    connection
+        .query_row(
+            "SELECT body, revision FROM unsent_text
+             WHERE repository = :repository AND place = :place",
+            named_params! { ":repository": repository, ":place": PlaceColumn(place.clone()) },
+            |row| Ok((row.get("body")?, row.get("revision")?)),
+        )
+        .optional()
+}
+
+/// Whether a pending comment check stands for `place` in `repository` (#1400).
+pub(super) fn has_pending_check(
+    connection: &Connection,
+    repository: &RepositoryName,
+    place: &UnsentPlace,
+) -> rusqlite::Result<bool> {
+    connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM pending_comment_checks
+             WHERE repository = :repository AND place = :place)",
+        named_params! { ":repository": repository, ":place": PlaceColumn(place.clone()) },
+        |row| row.get(0),
+    )
+}
+
 /// Reads the saved Unsent text or active uncertain check for `place` in `repository`.
 pub(super) fn read(
     connection: &Connection,

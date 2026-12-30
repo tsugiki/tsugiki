@@ -2839,14 +2839,17 @@ impl UnsentWriter {
     /// Reserves an empty composer for Undo. A newer edit or an uncertain send keeps its text.
     pub fn restore_text(&self, key: UnsentKey, body: String) -> Result<UnsentRevision, Error> {
         let restore = move |connection: &mut Connection| -> rusqlite::Result<_> {
-            let held = unsent::read(connection, &key.repository, &key.place)?;
-            if held
-                .as_ref()
-                .is_some_and(|one| !matches!(one.state, crate::facts::unsent::UnsentState::Empty))
-            {
+            // Occupancy reads the saved row directly: an absent row or an Empty tombstone is free,
+            // whatever an uncertain send reports as Checking. A standing pending check refuses
+            // explicitly, since no save may land over the text it is checking (#1400).
+            let held = unsent::saved_row(connection, &key.repository, &key.place)?;
+            if held.as_ref().is_some_and(|(body, _)| body.is_some()) {
                 return Ok(None);
             }
-            let based_on = held.map_or(UnsentRevision::new(0), |one| one.revision);
+            if unsent::has_pending_check(connection, &key.repository, &key.place)? {
+                return Ok(None);
+            }
+            let based_on = held.map_or(UnsentRevision::new(0), |(_, revision)| revision);
             let revision = UnsentRevision::new(based_on.get().saturating_add(1));
             match unsent::save(connection, &key, Some(&body), revision, based_on)? {
                 SaveOutcome::Saved => Ok(Some(revision)),

@@ -9,7 +9,8 @@ use crate::facts::issue_content::{Comment, CommentId, IssueComment};
 use crate::facts::pull_request_content::{Opening, Submission};
 use crate::facts::pull_requests::NodeId;
 use crate::facts::unsent::{
-    PendingCommentCheck, PendingWriteTarget, PostedId, UnsentKey, UnsentPlace, UnsentState,
+    PendingCommentCheck, PendingWriteTarget, PostedId, SaveOutcome, UnsentKey, UnsentPlace,
+    UnsentState,
 };
 use crate::github::testing::{erring, written_comment};
 use crate::github::{Reply, Unreachable};
@@ -136,7 +137,7 @@ fn posted_text(folders: &Folders, comment: &str, body: &str, revision: i64) {
         repository: gcmon(),
         place: posted_place(comment),
     };
-    drop(
+    assert_eq!(
         store
             .save_unsent_text(
                 key,
@@ -145,6 +146,7 @@ fn posted_text(folders: &Folders, comment: &str, body: &str, revision: i64) {
                 UnsentRevision::new(0),
             )
             .unwrap(),
+        SaveOutcome::Saved
     );
     store.close();
 }
@@ -155,7 +157,7 @@ fn submitted_text(folders: &Folders, comment: &str, body: &str, revision: i64) {
         repository: gcmon(),
         place: submitted_place(comment),
     };
-    drop(
+    assert_eq!(
         store
             .save_unsent_text(
                 key,
@@ -164,6 +166,7 @@ fn submitted_text(folders: &Folders, comment: &str, body: &str, revision: i64) {
                 UnsentRevision::new(0),
             )
             .unwrap(),
+        SaveOutcome::Saved
     );
     store.close();
 }
@@ -688,7 +691,7 @@ fn accepted_posted_edit_keeps_a_newer_local_edit_and_only_clears_the_submitted_r
     send_posted_edit(&session, POSTED, ORIGINAL, EDITED, 1, sent_at).unwrap();
 
     // A newer local edit saved while the older save checks stays intact.
-    drop(
+    assert_eq!(
         session
             .unsent_writer()
             .save_unsent_text(
@@ -698,6 +701,7 @@ fn accepted_posted_edit_keeps_a_newer_local_edit_and_only_clears_the_submitted_r
                 UnsentRevision::new(2),
             )
             .unwrap(),
+        SaveOutcome::Saved
     );
     let saved = saved_text(&session, &posted_place(POSTED)).unwrap();
     assert_eq!(

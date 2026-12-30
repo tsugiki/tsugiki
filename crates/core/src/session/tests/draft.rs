@@ -11,7 +11,8 @@ use crate::facts::pull_request_content::{
 };
 use crate::facts::pull_requests::NodeId;
 use crate::facts::unsent::{
-    DraftId, PendingCommentCheck, PendingWriteTarget, UnsentKey, UnsentPlace, UnsentState,
+    DraftId, PendingCommentCheck, PendingWriteTarget, SaveOutcome, UnsentKey, UnsentPlace,
+    UnsentState,
 };
 use crate::github::testing::{erring, written_comment};
 use crate::github::{Reply, Unreachable};
@@ -70,7 +71,7 @@ fn draft_text(folders: &Folders, draft: &str, body: &str, revision: i64) {
             draft: DraftId::new(draft),
         },
     };
-    drop(
+    assert_eq!(
         store
             .save_unsent_text(
                 key,
@@ -79,6 +80,7 @@ fn draft_text(folders: &Folders, draft: &str, body: &str, revision: i64) {
                 UnsentRevision::new(0),
             )
             .unwrap(),
+        SaveOutcome::Saved
     );
     store.close();
 }

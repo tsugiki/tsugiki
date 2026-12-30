@@ -154,21 +154,24 @@ it("offers Edit beside the PR title only when the viewer may edit it, and saves 
   await fireEvent.input(description, { target: { value: "A new description" } });
   await fireEvent.click(within(form).getByRole("button", { name: "Save" }));
 
-  await waitFor(() =>
-    expect(core.updateItem).toHaveBeenCalledWith(
-      {
-        repository: "python/cpython",
-        number: 11,
-        original_title: "gh-10: Fix the crash",
-        original_body: "The raw description",
-        title: "gh-10: Fix the crash better",
-        body: "A new description",
-        title_revision: 2,
-        body_revision: 2,
-      },
-      expect.anything(),
-    ),
+  await waitFor(() => expect(core.updateItem).toHaveBeenCalledTimes(1));
+  expect(core.updateItem).toHaveBeenCalledExactlyOnceWith(
+    {
+      repository: "python/cpython",
+      number: 11,
+      original_title: "gh-10: Fix the crash",
+      original_body: "The raw description",
+      title: "gh-10: Fix the crash better",
+      body: "A new description",
+      title_revision: 2,
+      body_revision: 2,
+    },
+    expect.anything(),
   );
+  expect(core.saveUnsentText.mock.calls.map((call) => call.slice(1))).toEqual([
+    ["gh-10: Fix the crash better", 2, 0],
+    ["A new description", 2, 0],
+  ]);
 });
 
 it("keeps the PR title edit open, over an empty description, when a refresh brings no content", async () => {

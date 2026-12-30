@@ -167,12 +167,12 @@ it("reissues a save whose answer never arrived once, at the same base, before th
   saveUnsent.mockReset();
   saveUnsent.mockResolvedValueOnce({ status: "error", error: { message: "lost answer" } });
   // The first save landed before its answer was lost, so the reissue refuses against its own revision
-  // and the kept state settles the base there.
+  // carrying the same body, which settles the base there as a landed save.
   saveUnsent.mockResolvedValueOnce(
     ok({
       kind: "kept",
       revision: 2,
-      state: { kind: "draft", body: "Opened, edited", not_sent: false },
+      state: { kind: "draft", body: "Opened", not_sent: false },
     } as const),
   );
   saveUnsent.mockResolvedValue(saved);
@@ -189,7 +189,58 @@ it("reissues a save whose answer never arrived once, at the same base, before th
   // The next edit chains on the settled base, not the stale one the lost save carried.
   draft.edited();
   await draft.flushSave();
-  expect(saveUnsent).toHaveBeenLastCalledWith(conversationKey, "Opened, edited", 3, 2);
+  expect(saveUnsent).toHaveBeenLastCalledWith(conversationKey, "Opened", 3, 2);
+});
+
+it("re-arms the edit when both a save and its reissue lose their answers (#1400)", async () => {
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValue({ status: "error", error: { message: "lost answer" } });
+  const draft = new UnsentDraft("double-lost", conversationKey, {
+    revision: 1,
+    state: { kind: "draft", body: "Opened", not_sent: false },
+  });
+
+  draft.edited();
+  await draft.flushSave();
+  // Both attempts lost their answers, at the same base and revision.
+  expect(saveUnsent).toHaveBeenCalledTimes(2);
+  expect(saveUnsent).toHaveBeenLastCalledWith(conversationKey, "Opened", 2, 1);
+
+  // The next flush retries the same revision on the same base, not a stale chain onto revision 3.
+  saveUnsent.mockResolvedValue(saved);
+  await draft.flushSave();
+  expect(saveUnsent).toHaveBeenLastCalledWith(conversationKey, "Opened", 2, 1);
+
+  draft.edited();
+  await draft.flushSave();
+  expect(saveUnsent).toHaveBeenLastCalledWith(conversationKey, "Opened", 3, 2);
+});
+
+it("raises the local revision to a checking kept revision a live send blocks adopting (#1400)", async () => {
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValue(
+    ok({ kind: "kept", revision: 5, state: { kind: "checking", body: "Checked words" } } as const),
+  );
+  const draft = new UnsentDraft("blocked-checking", conversationKey, {
+    revision: 2,
+    state: { kind: "draft", body: "Local words", not_sent: false },
+  });
+
+  draft.edited();
+  const sending = draft.send(true, async () => {
+    await Promise.resolve();
+    return { status: "error", error: { kind: "rate_limited", message: "Slow down", resets_at: null } };
+  });
+  await sending;
+  // The live send kept its lock and text, but the local revision rose with the base: the next edit
+  // saves above revision 5, never based_on >= its own revision.
+  expect(draft.revision).toBe(5);
+  expect(draft.body).toBe("Local words");
+
+  saveUnsent.mockResolvedValue(saved);
+  draft.edited();
+  await draft.flushSave();
+  expect(saveUnsent).toHaveBeenLastCalledWith(conversationKey, "Local words", 6, 5);
 });
 
 it("records the kept revision as the base when a live send blocks adopting it (#1400)", async () => {

@@ -2233,6 +2233,59 @@ fn retyping_on_a_pre_fix_flagged_tombstone_saves_a_plain_draft() {
 }
 
 #[test]
+fn restoring_onto_a_place_with_a_pending_check_conflicts_explicitly() {
+    let db = OpenStore::new("unsent-restore-checking");
+    let key = UnsentKey::conversation(cpython(), 23);
+    let at = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
+
+    // The place holds no saved row, so no draft text collides; a pending check stands (a draft
+    // delete's check never writes the place's text), and no save may land over it (#1400).
+    db.store
+        .save_pending_comment_check(&PendingCommentCheck {
+            key: key.clone(),
+            revision: rev(3),
+            subject: NodeId::new("IC_23".to_owned()),
+            account: Some(Login::new("octocat")),
+            since: at,
+            sent_at: at,
+            body: "Checking words".to_owned(),
+            close: None,
+            target: PendingWriteTarget::DraftDelete {
+                review: NodeId::new("PRR_23".to_owned()),
+            },
+        })
+        .unwrap();
+    // The read reports the standing check; the saved row beneath it is absent.
+    assert_eq!(
+        read_place(&db, &key),
+        Some(SavedUnsent {
+            revision: rev(3),
+            state: UnsentState::Checking {
+                body: "Checking words".to_owned(),
+            },
+        })
+    );
+
+    let refused = db
+        .unsent_writer
+        .restore_text(key.clone(), "Restored words".to_owned());
+    assert_eq!(refused.unwrap_err().kind, crate::error::ErrorKind::Conflict);
+    assert_eq!(db.store.pending_comment_checks().unwrap().len(), 1);
+
+    // Once the check resolves unmatched, the restore lands on the empty place.
+    db.store
+        .finish_unmatched_comment_check(key.clone(), rev(3))
+        .unwrap();
+    assert_eq!(
+        db.unsent_writer
+            .restore_text(key, "Restored words".to_owned())
+            .unwrap(),
+        rev(1)
+    );
+    db.close();
+}
+
+#[test]
 fn marking_placement_needs_saved_new_thread_text() {
     let db = OpenStore::new("unsent-mark-guards");
     let (source, _destination) = placement_keys();

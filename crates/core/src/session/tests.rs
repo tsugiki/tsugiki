@@ -12,7 +12,7 @@ use crate::facts::patch_ids::{CantCheck, CommitPatches, FilePatch, PatchId, Patc
 use crate::facts::patch_ids::{LastCheck, ReviewFacts, UncheckedCommit};
 use crate::facts::pull_request_content::{PullRequestContent, Review};
 use crate::facts::pull_requests::{PullRequestFacts, ReviewState};
-use crate::facts::unsent::{UnsentKey, UnsentPlace, UnsentRevision};
+use crate::facts::unsent::{SaveOutcome, UnsentKey, UnsentPlace, UnsentRevision};
 use crate::fetching::testing::QUEUED;
 use crate::fetching::{Fetched, NoHead, ScreenMove};
 use crate::filters::{Filter, FilterQuery, OnWorkbench};
@@ -491,7 +491,7 @@ fn draft_summary(folders: &Folders, body: &str, revision: i64) {
         repository: gcmon(),
         place: summary_place(),
     };
-    drop(
+    assert_eq!(
         store
             .save_unsent_text(
                 key,
@@ -500,6 +500,7 @@ fn draft_summary(folders: &Folders, body: &str, revision: i64) {
                 UnsentRevision::new(0),
             )
             .unwrap(),
+        SaveOutcome::Saved
     );
     store.close();
 }

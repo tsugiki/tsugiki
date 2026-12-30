@@ -474,6 +474,31 @@ describe("shipBase", () => {
     });
   });
 
+  it("ships to main on --main with no open PR, recording it", () => {
+    expect(shipBase(undefined, () => undefined, neverFetch, exists, "1339-x", "--main")).toEqual({
+      base: "main",
+      toRecord: "main",
+    });
+  });
+
+  it("ships to main on --release with no open PR, ahead of a recorded milestone base", () => {
+    expect(
+      shipBase(undefined, () => "milestone/0.3.13", neverFetch, exists, "release/0.3.13", "--release"),
+    ).toEqual({
+      base: "main",
+      toRecord: "main",
+    });
+  });
+
+  it("ships to main on the milestone branch with no open PR, recording nothing it already holds", () => {
+    // No PR takes the open-PR path, so branch is read here: a milestone branch ships its checkpoint
+    // to main even with a stale recorded base, and records nothing the branch already holds.
+    expect(shipBase(undefined, () => "main", neverFetch, exists, "milestone/0.3.13", undefined)).toEqual({
+      base: "main",
+      toRecord: undefined,
+    });
+  });
+
   it("refuses --main on an open PR to the milestone branch, asking for neither the record nor GitHub", () => {
     const recorded = vi.fn((): string | undefined => {
       throw new Error("asked git config");
@@ -481,6 +506,7 @@ describe("shipBase", () => {
     const refused = shipBase("milestone/0.3.13", recorded, neverFetch, exists, "1339-x", "--main");
     expect(refused.refusal).toContain("milestone/0.3.13");
     expect(refused.refusal).toContain("--main");
+    expect(refused.refusal).toContain("1339-x");
     expect(refused.refusal).toContain("can't retarget");
     expect(refused.refusal).toContain("ship without the flag");
     expect(refused.base).toBeUndefined();
@@ -494,33 +520,29 @@ describe("shipBase", () => {
     const refused = shipBase("milestone/0.3.13", recorded, neverFetch, exists, "release/0.3.13", "--release");
     expect(refused.refusal).toContain("--release");
     expect(refused.refusal).toContain("milestone/0.3.13");
+    expect(refused.refusal).toContain("release/0.3.13");
     expect(refused.refusal).toContain("can't retarget");
     expect(refused.refusal).not.toContain("ship without the flag");
     expect(refused.base).toBeUndefined();
     expect(recorded).not.toHaveBeenCalled();
   });
 
-  it("ships on --main to an open PR that already targets main, asking for neither the record nor GitHub", () => {
-    const recorded = vi.fn((): string | undefined => {
-      throw new Error("asked git config");
-    });
-    expect(shipBase("main", recorded, neverFetch, exists, "1339-x", "--main")).toEqual({
-      base: "main",
-      toRecord: undefined,
-    });
-    expect(recorded).not.toHaveBeenCalled();
-  });
-
-  it("ships the milestone branch's checkpoint PR to main on --main, asking for neither the record nor GitHub", () => {
-    const recorded = vi.fn((): string | undefined => {
-      throw new Error("asked git config");
-    });
-    expect(shipBase("main", recorded, neverFetch, exists, "milestone/0.3.13", "--main")).toEqual({
-      base: "main",
-      toRecord: undefined,
-    });
-    expect(recorded).not.toHaveBeenCalled();
-  });
+  it.each([
+    ["--main", "1339-x"],
+    ["--release", "release/0.3.13"],
+  ] as const)(
+    "ships on %s to an open PR that already targets main, asking for neither the record nor GitHub",
+    (flag, branch) => {
+      const recorded = vi.fn((): string | undefined => {
+        throw new Error("asked git config");
+      });
+      expect(shipBase("main", recorded, neverFetch, exists, branch, flag)).toEqual({
+        base: "main",
+        toRecord: undefined,
+      });
+      expect(recorded).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("branchDiffBase", () => {

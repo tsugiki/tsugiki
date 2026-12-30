@@ -298,7 +298,7 @@ export function baseToRecord(
  * and `--release` — `askMain` — can't retarget one either: when the branch already has an open PR whose
  * base isn't `main`, the run stops with that base named rather than silently shipping to it (#1395).
  * `askMain` carries the flag for that arm's message: `--release` has no ship-without-the-flag remedy,
- * so it names `main` and its branch as the only way, where `--main` can simply be dropped.
+ * so it names retargeting the branch's PR on GitHub as the only way, where `--main` can simply be dropped.
  */
 export type ShipBase =
   | {
@@ -335,7 +335,7 @@ export function shipBase(
     if (askMain !== undefined && openPrBase !== "main") {
       return {
         refusal:
-          `${askMain} can't retarget this branch's open PR to main, and a push can't either: ` +
+          `${askMain} can't retarget ${branch}'s open PR to main, and a push can't either: ` +
           `the PR still targets ${openPrBase}, so stop here and retarget it on GitHub` +
           (askMain === "--release" ? "." : ", or ship without the flag."),
       };

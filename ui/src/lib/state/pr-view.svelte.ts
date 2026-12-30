@@ -185,9 +185,13 @@ export class PrViewState extends DetailState<PrView> {
     return remote;
   }
 
-  /** Keeps the saved state the Submit form handed over before a read brings it back in the view (#415). */
+  /** Keeps the saved state the Submit form handed over before a read brings it back in the view (#415).
+   * The guard compares against the merged state this reader answers with — note and read alike — so
+   * a note older than either never replaces the newer one, nor resurfaces when a later read drops
+   * the entry that outranked it (#1398). */
   noteSubmitUnsent(saved: SavedUnsent) {
-    if (this.#submitSaved !== undefined && saved.revision < this.#submitSaved.revision) return;
+    const held = this.submitUnsent;
+    if (held !== undefined && saved.revision < held.revision) return;
     this.#submitSaved = saved;
   }
 

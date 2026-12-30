@@ -367,6 +367,28 @@ describe("PrViewState", () => {
     ]);
     expect(cleared.submitUnsent).toBeUndefined();
     expect(cleared.hasUnsentText).toBe(false);
+
+    // A stale note older than the read's entry, with no local note held, is never stored either, so
+    // it cannot resurface as Unsent text when a later read drops that entry (#1398).
+    const stale = new PrViewState("python/cpython", 13, undefined, new PanesState());
+    const readRev = at(6, "From the read");
+    stale.view = { ...view, unsent_submit: readRev };
+    stale.noteSubmitUnsent(at(4, "Stale note"));
+    expect(stale.submitUnsent).toEqual(readRev);
+    stale.view = { ...view, unsent_submit: null };
+    expect(stale.submitUnsent).toBeUndefined();
+    expect(stale.hasUnsentText).toBe(false);
+    stale.stop();
+
+    // A note at the read's own revision, with no local note held, is stored and wins the tie once
+    // the read's entry goes: the guard drops only strictly older notes (#1398).
+    const tied = new PrViewState("python/cpython", 14, undefined, new PanesState());
+    tied.view = { ...view, unsent_submit: at(6, "From the read") };
+    tied.noteSubmitUnsent(at(6, "Same revision"));
+    expect(tied.submitUnsent).toEqual(at(6, "Same revision"));
+    tied.view = { ...view, unsent_submit: null };
+    expect(tied.submitUnsent).toEqual(at(6, "Same revision"));
+    tied.stop();
     state.stop();
     cleared.stop();
   });

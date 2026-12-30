@@ -857,9 +857,9 @@ export class PrFilesState {
       for (const entry of answer.unsent_submitted_edits)
         this.onPrView.noteSubmittedEditUnsent(entry.comment, entry.saved);
     }
-    // Judge the landed answer itself, not the merged local-plus-view state (#1334): on a ready answer,
-    // a place the answer holds absent, as a draft or empty is no longer waiting, so its stored refusal
-    // goes. A non-ready answer says nothing about any place and deletes none.
+    // Judge the landed answer (#1334, #1385): on a ready answer, a place the answer holds absent
+    // ends the wait, and a place whose merged state no longer waits ends it too, so its stored
+    // refusal and any dismissal go. A non-ready answer says nothing about any place and deletes none.
     this.lineComposer.judgeAnswer(answer);
     // A read can strand the open composer's target (#1333): settle it as the read lands.
     this.lineComposer.settleComposer();

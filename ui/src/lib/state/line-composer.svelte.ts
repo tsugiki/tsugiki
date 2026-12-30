@@ -213,15 +213,19 @@ export class LineComposer {
     this.#anchor = undefined;
   }
 
-  /** Judges a landed answer's stranded places (#1334): on a ready answer, a place whose merged saved
-   * state is absent, a draft or empty is no longer waiting, so its stored refusal goes, and an old
-   * dismissal of that place goes with it (#1385). The merged state is what `#waiting` and the
-   * composers judge by, so a read older than a local stranded note ends neither. A non-ready answer
-   * says nothing about any place and deletes none. */
+  /** Judges a landed answer's stranded places (#1334): on a ready answer, a place the answer holds
+   * absent ends the wait, and a place whose merged saved state is a draft or empty has stopped
+   * waiting. Either way its stored refusal goes, and an old dismissal of that place goes with it
+   * (#1385). Absence ends the wait even over a local stranded note: absence carries no revision for
+   * the merge to weigh, and a read issued after the note that omits the place means the Store no
+   * longer holds it, as #1334 documents for refusals. A present entry the merged state still holds
+   * as waiting — a local stranded note newer than a stale draft in the read — ends neither. A
+   * non-ready answer says nothing about any place and deletes none. */
   judgeAnswer(answer: PrFiles | null | undefined): void {
     if (answer?.state !== "ready") return;
     for (const key of [...this.#placementProblem.keys(), ...this.#dismissedStranded]) {
-      if (needsPlacement(this.savedAt(key, answer))) continue;
+      const remote = answer.unsent.find((one) => newThreadKey(one.target) === key)?.saved;
+      if (remote !== undefined && needsPlacement(this.savedAt(key, answer))) continue;
       this.#placementProblem.delete(key);
       this.#dismissedStranded.delete(key);
     }
@@ -402,12 +406,7 @@ export class LineComposer {
         const at = this.lineTarget(half);
         return at !== undefined && touchesEntry(waiting, at);
       });
-    return (
-      !touched &&
-      (!readOnly ||
-        hasText(this.unsentFor(target)) ||
-        waiting.some((entry) => !this.#dismissedStranded.has(newThreadKey(entry.target))))
-    );
+    return !touched && (!readOnly || hasText(this.unsentFor(target)) || this.stranded.length > 0);
   }
 
   /** Strands the Unsent text at `target` locally (#420): the core's changed-lines refusal marked it in the
@@ -425,10 +424,13 @@ export class LineComposer {
 
   /** Hides the stranded composer for `target` in this tab, keeping its Unsent text (#420). The mark
    * lasts while the place waits: a read that ends the stranding, or a note that does, clears it
-   * (#1385), and a restart shows the composer again. Its placement refusal clears with it (#1334). */
+   * (#1385), and a restart shows the composer again. Its placement refusal clears with it (#1334).
+   * The target is kept beside the mark so the line guard still resolves the place after a read
+   * omits its entry (#1385). */
   dismissStranded(target: NewThreadTarget) {
     const key = newThreadKey(target);
     this.#dismissedStranded.add(key);
+    this.#strandedLocal.set(key, target);
     this.#placementProblem.delete(key);
   }
 

@@ -976,7 +976,7 @@ it("keeps a dismissal through a ready read that still strands its place (#1385)"
   expect(files.stranded).toEqual([]);
 });
 
-it("keeps a dismissal when a read absent for the place is older than a local stranded note (#1385)", async () => {
+it("ends a dismissal when a ready read holds the place absent, even over a local stranded note (#1385)", async () => {
   const target = newsTarget;
   const files = await loaded(
     readyFiles(1, {
@@ -987,29 +987,100 @@ it("keeps a dismissal when a read absent for the place is older than a local str
     }),
   );
   // A local stranding stands at revision 6; the user cancels the stranded composer showing it.
-  // `strandLocally` is the composer's own path, so the tab can resolve the place's target after a
-  // read that omits it.
   files.strandLocally(target, {
     revision: 6,
     state: { kind: "stranded", body: "Edited words", not_sent: false },
   });
   files.dismissStranded(target);
   expect(files.stranded).toEqual([]);
-  expect(files.unsentFor(target)).toEqual({
+
+  // A ready read holding the place absent ends the wait, as #1334 documents for refusals: absence
+  // carries no revision, and the read issued after the note means the Store no longer holds the
+  // place. A later stranding shows its composer again rather than inheriting the Cancel (#1385).
+  core.pullRequestFiles.mockResolvedValue(ok(readyFiles(1, { files: [diffFile("NEWS", 0)], unsent: [] })));
+  await files.ask();
+  files.strandLocally(target, {
+    revision: 7,
+    state: { kind: "stranded", body: "Stranded again", not_sent: false },
+  });
+  expect(files.stranded.map((entry) => entry.target)).toEqual([target]);
+});
+
+it("keeps a dismissal over a stale draft in the read while a local stranded note stands (#1385)", async () => {
+  const target = newsTarget;
+  const files = await loaded(
+    readyFiles(1, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        { target, saved: { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } },
+      ],
+    }),
+  );
+  // A local stranding stands at revision 6; the user cancels the stranded composer showing it.
+  files.strandLocally(target, {
     revision: 6,
     state: { kind: "stranded", body: "Edited words", not_sent: false },
   });
+  files.dismissStranded(target);
+  expect(files.stranded).toEqual([]);
 
-  // A ready read holding the place absent is older than that note, so the merged state still waits
-  // and the dismissal stands. Judging the raw answer alone would clear it and resurrect the
-  // cancelled composer (#1385).
-  core.pullRequestFiles.mockResolvedValue(ok(readyFiles(1, { files: [diffFile("NEWS", 0)], unsent: [] })));
+  // A ready read issued before that note still carries the place as an older draft. The merged
+  // state still waits on the local note, so the dismissal stands and the cancelled composer stays
+  // hidden (#1385).
+  core.pullRequestFiles.mockResolvedValue(
+    ok(
+      readyFiles(1, {
+        files: [diffFile("NEWS", 0)],
+        unsent: [
+          { target, saved: { revision: 2, state: { kind: "draft", body: "Words", not_sent: false } } },
+        ],
+      }),
+    ),
+  );
   await files.ask();
   expect(files.stranded).toEqual([]);
   expect(files.unsentFor(target)).toEqual({
     revision: 6,
     state: { kind: "stranded", body: "Edited words", not_sent: false },
   });
+});
+
+it("keeps a dismissed read-origin draft's line plain after a read omits its entry (#1385)", async () => {
+  const target = newsTarget;
+  const files = await loaded(
+    readyFiles(CHUNK, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        { target, saved: { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } },
+      ],
+    }),
+  );
+  core.pullRequestRows.mockResolvedValue(
+    ok([
+      { kind: "file", path: "NEWS", old_path: null, change: { kind: "lines", added: 2, removed: 0 } },
+      { kind: "added", new: 1, text: "row 0" },
+      { kind: "added", new: 2, text: "row 1" },
+    ]),
+  );
+  files.need(0, 1);
+  await vi.waitFor(() => expect(files.row(1)).toBeDefined());
+  // The composer edits the read-origin draft locally, by note alone, then the user cancels it.
+  files.noteLineUnsent(target, {
+    revision: 2,
+    state: { kind: "stranded", body: "Edited words", not_sent: false },
+  });
+  files.dismissStranded(target);
+  expect(files.stranded).toEqual([]);
+
+  // A read that omits the entry still leaves the local stranded note waiting, and its line plain:
+  // dismissal keeps the target beside the mark, so the guard resolves the place (#1385).
+  core.pullRequestFiles.mockResolvedValue(
+    ok(readyFiles(CHUNK, { files: [diffFile("NEWS", 0)], unsent: [] })),
+  );
+  await files.ask();
+  expect(files.canOpenLine(1, false)).toBe(false);
+  files.openLine(1);
+  expect(files.composer).toBeUndefined();
 });
 
 it("places nothing when the flush finds the stranded text cleared, and flushes only its own composer", async () => {

@@ -367,7 +367,15 @@ describe("PrViewState", () => {
     ]);
     expect(cleared.submitUnsent).toBeUndefined();
     expect(cleared.hasUnsentText).toBe(false);
+    state.stop();
+    cleared.stop();
+  });
 
+  it("never stores a Submit note older than the read's entry when no local note is held", () => {
+    const at = (revision: number, body: string): SavedUnsent => ({
+      revision,
+      state: { kind: "draft", body, not_sent: false },
+    });
     // A stale note older than the read's entry, with no local note held, is never stored either, so
     // it cannot resurface as Unsent text when a later read drops that entry (#1398).
     const stale = new PrViewState("python/cpython", 13, undefined, new PanesState());
@@ -379,7 +387,13 @@ describe("PrViewState", () => {
     expect(stale.submitUnsent).toBeUndefined();
     expect(stale.hasUnsentText).toBe(false);
     stale.stop();
+  });
 
+  it("stores a Submit note at the read's own revision when no local note is held", () => {
+    const at = (revision: number, body: string): SavedUnsent => ({
+      revision,
+      state: { kind: "draft", body, not_sent: false },
+    });
     // A note at the read's own revision, with no local note held, is stored and wins the tie once
     // the read's entry goes: the guard drops only strictly older notes (#1398).
     const tied = new PrViewState("python/cpython", 14, undefined, new PanesState());
@@ -388,9 +402,8 @@ describe("PrViewState", () => {
     expect(tied.submitUnsent).toEqual(at(6, "Same revision"));
     tied.view = { ...view, unsent_submit: null };
     expect(tied.submitUnsent).toEqual(at(6, "Same revision"));
+    expect(tied.hasUnsentText).toBe(true);
     tied.stop();
-    state.stop();
-    cleared.stop();
   });
 
   it("asks both the Conversation and Files view again after one store change", async () => {

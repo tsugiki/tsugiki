@@ -513,13 +513,34 @@ export class LineComposer {
         this.settleComposer();
       }
       this.noteLineUnsent(entry.target, tombstone);
-      // A dropped destination note needs no forcing here. A newer state already stands there, from
-      // a read that landed during the flight or a local note, and `unsentFor` answers with it.
-      // #1401 decides whether the tab may show that state over the Store's confirmed landing.
-      this.noteLineUnsent(destination, {
-        revision: landed,
-        state: { kind: "draft", body, not_sent: false },
-      });
+      // The destination takes the same rule as the source (#1401): an edit handed over during the
+      // flight, or a read that landed in it, can leave a local note at or above the landing the
+      // Store confirmed. Above it, the guarded note drops; at it, the note lands but the
+      // destination draft never follows it, so its pending save writes over the moved copy once
+      // the Store's conditional save accepts it (#1400). The tab would show the local text over
+      // the Store's confirmed landing either way. The Store's confirmed move outranks a held local
+      // note, so force the moved text above the held revision — or at the landing, when nothing at
+      // or above it stands. A `checking` state is an uncertain send awaiting its read-back, not an
+      // edit, so it stays held, as at the source (#1384). The still-mounted destination draft then
+      // follows the newer state and drops its pending save; a fresh edit bases itself on the
+      // forced revision.
+      const destinationKey = newThreadKey(destination);
+      const heldDestination = this.unsentFor(destination);
+      if (
+        heldDestination !== undefined &&
+        (heldDestination.state.kind === "draft" || heldDestination.state.kind === "stranded") &&
+        heldDestination.revision >= landed
+      ) {
+        this.#places.set(destinationKey, {
+          revision: Math.max(landed, heldDestination.revision + 1),
+          state: { kind: "draft", body, not_sent: false },
+        });
+      } else {
+        this.noteLineUnsent(destination, {
+          revision: landed,
+          state: { kind: "draft", body, not_sent: false },
+        });
+      }
       if (!dismissed) {
         this.#anchor = undefined;
         this.showComposer(row, destination);

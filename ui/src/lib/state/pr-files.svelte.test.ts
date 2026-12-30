@@ -1280,7 +1280,7 @@ it("opens no inline composer for a target a read strands under the open composer
   expect(files.composer).toEqual({ row: 2, target: elsewhere });
 });
 
-it("opens no destination composer when a read strands the destination during the move (#1333)", async () => {
+it("takes the move's text over a destination a read stranded during the move (#1401)", async () => {
   const target = newsTarget;
   const destination = {
     kind: "line",
@@ -1321,11 +1321,176 @@ it("opens no destination composer when a read strands the destination during the
     ),
   );
   await files.ask();
+  // The local note's composer closes on the read above. The move's confirmed landing still outranks
+  // it, so the destination shows the moved text as an ordinary draft and its composer opens (#1401).
+  release(ok(3));
+  await placing;
+
+  expect(files.composer).toEqual({ row: 0, target: destination });
+  expect(files.unsentFor(destination)).toEqual({
+    revision: 4,
+    state: { kind: "draft", body: "Words", not_sent: false },
+  });
+});
+
+it("takes the moved text over a destination draft edited during the move (#1401)", async () => {
+  const target = newsTarget;
+  const destination = {
+    kind: "line",
+    path: "NEWS",
+    side: "RIGHT",
+    line: 2,
+    start: null,
+    head: "abc",
+  } as const;
+  const files = await loaded(
+    readyFiles(1, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        { target, saved: { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } },
+        {
+          target: destination,
+          saved: { revision: 1, state: { kind: "draft", body: "Other", not_sent: false } },
+        },
+      ],
+    }),
+  );
+  let release!: (answer: { status: "ok"; data: number }) => void;
+  core.moveUnsentText.mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
+  const placing = files.placeStranded(files.stranded[0]!, destination, 0);
+  await vi.waitFor(() => expect(core.moveUnsentText).toHaveBeenCalledTimes(1));
+
+  // A during-flight edit at the destination puts its local note above the revision the move will
+  // land at: the confirmed landing outranks it, as it does at the source (#1384, #1401).
+  files.noteLineUnsent(destination, {
+    revision: 3,
+    state: { kind: "draft", body: "Other, edited twice", not_sent: false },
+  });
   release(ok(2));
   await placing;
 
-  expect(files.composer).toBeUndefined();
-  expect(files.unsentFor(destination)?.state).toEqual({ kind: "stranded", body: "Words", not_sent: false });
+  expect(files.unsentFor(destination)).toEqual({
+    revision: 4,
+    state: { kind: "draft", body: "Words", not_sent: false },
+  });
+});
+
+it("settles a destination draft edited during the move, and bases the next edit on the moved text (#1401)", async () => {
+  const target = newsTarget;
+  const destination = {
+    kind: "line",
+    path: "NEWS",
+    side: "RIGHT",
+    line: 2,
+    start: null,
+    head: "abc",
+  } as const;
+  const files = await loaded(
+    readyFiles(1, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        { target, saved: { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } },
+        {
+          target: destination,
+          saved: { revision: 1, state: { kind: "draft", body: "Other", not_sent: false } },
+        },
+      ],
+    }),
+  );
+  // The destination's still-open composer, as the line composer wires it: its edits hand over
+  // through noteLineUnsent, and it follows what unsentFor answers.
+  const { UnsentDraft } = await import("./unsent-draft.svelte");
+  const draft = new UnsentDraft(
+    "destination-during-flight",
+    { repository: "python/cpython", kind: "new_thread", number: 11, target: destination },
+    files.unsentFor(destination),
+    (saved) => files.noteLineUnsent(destination, saved),
+  );
+
+  let release!: (answer: { status: "ok"; data: number }) => void;
+  core.moveUnsentText.mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
+  const placing = files.placeStranded(files.stranded[0]!, destination, 0);
+  await vi.waitFor(() => expect(core.moveUnsentText).toHaveBeenCalledTimes(1));
+
+  // One edit during the flight puts the draft at revision 2, the revision the move will land at.
+  // The destination note at that revision lands, the draft never follows it, and its pending save
+  // survives to overwrite the moved copy, unless the note sits above it (#1401).
+  draft.edited();
+  draft.follow(files.unsentFor(destination));
+
+  release(ok(2));
+  await placing;
+  draft.follow(files.unsentFor(destination));
+
+  // The draft took the moved text above its own edit, and its pending save dropped. A fresh edit
+  // bases itself on the forced revision, so the Store's conditional save takes it (#1400).
+  expect(draft.body).toBe("Words");
+  expect(files.unsentFor(destination)).toEqual({
+    revision: 3,
+    state: { kind: "draft", body: "Words", not_sent: false },
+  });
+  core.saveUnsentText.mockClear();
+  draft.edited();
+  await draft.flushSave();
+  expect(core.saveUnsentText).toHaveBeenCalledWith(
+    { repository: "python/cpython", kind: "new_thread", number: 11, target: destination },
+    "Words",
+    4,
+    3,
+  );
+  draft.destroy();
+
+  // The next read brings the move's own landing back: the forced note stands above it, and a
+  // later edit saves on top of the moved text.
+  core.pullRequestFiles.mockResolvedValue(
+    ok(
+      readyFiles(1, {
+        files: [diffFile("NEWS", 0)],
+        unsent: [
+          {
+            target: destination,
+            saved: { revision: 2, state: { kind: "draft", body: "Words", not_sent: false } },
+          },
+        ],
+      }),
+    ),
+  );
+  await files.ask();
+  expect(files.unsentFor(destination)?.state).toEqual({ kind: "draft", body: "Words", not_sent: false });
+});
+
+it("leaves a checking state held at the destination unsuperseded by the moved text (#1401)", async () => {
+  const target = newsTarget;
+  const destination = {
+    kind: "line",
+    path: "NEWS",
+    side: "RIGHT",
+    line: 2,
+    start: null,
+    head: "abc",
+  } as const;
+  const files = await loaded(
+    readyFiles(1, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        { target, saved: { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } },
+      ],
+    }),
+  );
+  let release!: (answer: { status: "ok"; data: number }) => void;
+  core.moveUnsentText.mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
+  const placing = files.placeStranded(files.stranded[0]!, destination, 0);
+  await vi.waitFor(() => expect(core.moveUnsentText).toHaveBeenCalledTimes(1));
+
+  // A read-back lands during the flight over a later revision's uncertain send. It is not an edit
+  // at the destination, and it stands above the landing, so the move leaves it held (#1401).
+  files.noteLineUnsent(destination, { revision: 3, state: { kind: "checking", body: "Words" } });
+
+  release(ok(2));
+  await placing;
+
+  expect(files.unsentFor(destination)).toEqual({ revision: 3, state: { kind: "checking", body: "Words" } });
+  expect(files.unsentFor(target)?.state).toEqual({ kind: "empty" });
 });
 
 it("takes the move's tombstone over an edit handed over during the flight (#1384)", async () => {

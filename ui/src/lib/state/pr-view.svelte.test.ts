@@ -343,6 +343,8 @@ describe("PrViewState", () => {
     state.view = { ...view, unsent_submit: at(4, "A newer read") };
     const readNewer = state.submitUnsent;
 
+    // The read that drops the entry that outranked the form's note retires it with the entry, so
+    // the older local text does not resurface (#1410).
     state.view = { ...view, unsent_submit: null };
     const onlyLocal = state.submitUnsent;
     const cleared = new PrViewState("python/cpython", 12, undefined, new PanesState());
@@ -363,7 +365,7 @@ describe("PrViewState", () => {
       true,
       at(3, "From the form"),
       at(4, "A newer read"),
-      at(3, "From the form"),
+      undefined,
     ]);
     expect(cleared.submitUnsent).toBeUndefined();
     expect(cleared.hasUnsentText).toBe(false);
@@ -404,6 +406,36 @@ describe("PrViewState", () => {
     expect(tied.submitUnsent).toEqual(at(6, "Same revision"));
     expect(tied.hasUnsentText).toBe(true);
     tied.stop();
+  });
+
+  it("retires a Submit note stored before any read once a later read drops the entry that outranked it", () => {
+    const at = (revision: number, body: string): SavedUnsent => ({
+      revision,
+      state: { kind: "draft", body, not_sent: false },
+    });
+    const state = new PrViewState("python/cpython", 15, undefined, new PanesState());
+    // A note handed over before the first read: no view yet, so the reader answers with it alone.
+    state.noteSubmitUnsent(at(2, "Before any read"));
+    expect(state.submitUnsent).toEqual(at(2, "Before any read"));
+    expect(state.hasUnsentText).toBe(true);
+
+    // A read carrying a newer entry outranks it; the note stays stored but outranked.
+    state.view = { ...view, unsent_submit: at(5, "From the read") };
+    expect(state.submitUnsent).toEqual(at(5, "From the read"));
+
+    // A still later read drops that entry: the outranked note goes with it, and stays gone even
+    // for a note at the dropped entry's own revision (#1410).
+    state.view = { ...view, unsent_submit: null };
+    expect(state.submitUnsent).toBeUndefined();
+    expect(state.hasUnsentText).toBe(false);
+    state.noteSubmitUnsent(at(5, "Resurrection attempt"));
+    expect(state.submitUnsent).toBeUndefined();
+
+    // A genuinely newer edit after the drop saves normally.
+    state.noteSubmitUnsent(at(6, "Edited after the drop"));
+    expect(state.submitUnsent).toEqual(at(6, "Edited after the drop"));
+    expect(state.hasUnsentText).toBe(true);
+    state.stop();
   });
 
   it("asks both the Conversation and Files view again after one store change", async () => {

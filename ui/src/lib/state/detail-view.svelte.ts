@@ -19,6 +19,32 @@ export type { ReadFailure };
 /** What a command answers, as the generated bindings type it. */
 type Result<T, E> = { status: "ok"; data: T } | { status: "error"; error: E };
 
+/** Whether a note at `revision` is no newer than the one a read retired, so it cannot resurrect
+ * the retired text (#1410). A genuinely newer edit after the drop saves normally. */
+function beats(retired: number | undefined, revision: number): boolean {
+  return retired !== undefined && revision <= retired;
+}
+
+/** The revision at which a place now stands retired: the higher of what it held and the dropped
+ * entry's revision (#1410). The posted-edit map folds the same max inline, since its value type
+ * cannot hold undefined. */
+function beatOver(held: number | undefined, revision: number | undefined): number | undefined {
+  if (revision === undefined) return held;
+  return held === undefined ? revision : Math.max(held, revision);
+}
+
+/** Whether a read from `before` to `next` drops the entry that outranked a local note at a place
+ * (#1410): the entry stood in `before`, is gone in `next`, and the local note is older than it. */
+export function retirePlace(
+  local: SavedUnsent | undefined,
+  before: SavedUnsent | null | undefined,
+  next: SavedUnsent | null | undefined,
+): { retired: true; outranked: number } | { retired: false } {
+  if (local === undefined || before == null || next != null) return { retired: false };
+  if (local.revision >= before.revision) return { retired: false };
+  return { retired: true, outranked: before.revision };
+}
+
 /** A command that tells the core what the user did with an item. */
 type ItemMove = (repository: string, number: number) => Promise<Result<null, { message: string }>>;
 
@@ -38,8 +64,24 @@ export class DetailState<
     unsent_body?: SavedUnsent | null;
   },
 > {
+  #view = $state<View | null>();
+
   /** Undefined until the core answers, and null if Tsugiki doesn't hold this item. */
-  view = $state<View | null>();
+  get view(): View | null | undefined {
+    return this.#view;
+  }
+
+  /** A read that drops the entry that outranked a local note retires that note with it (#1410): the
+   * confirmed state says the text is gone, so the superseded note does not resurface once the entry
+   * that outranked it goes. */
+  set view(next: View | null | undefined) {
+    const before = this.#view;
+    this.#view = next;
+    if (before !== undefined && before !== next) {
+      this.#retireDropped(before, next);
+      this.retiredRead(before, next);
+    }
+  }
   error = $state<string>();
   /** The reason the last read from GitHub failed. Nothing, until one fails, and nothing again once a later
    * read saves an item Tsugiki didn't hold. A view that holds what the item says shows that instead. */
@@ -128,6 +170,11 @@ export class DetailState<
    * back (#1327). One entry per edited comment. The PR view carries it, so both tabs read it without
    * the Files diff loaded. */
   #submittedEdits = new SvelteMap<string, SavedPostedUnsent>();
+  /** The revision at which a read retired a superseded posted edit's note, per comment (#1410).
+   * Clearing it when a newer note lands is defensive: the guard above already refuses any note
+   * no newer than it, so the clear changes no outcome today. It keeps a reordered guard from
+   * resurrecting the retired text, and no test pins the clear itself. */
+  #postedRetired = new SvelteMap<string, number>();
 
   /** The saved state of the edit of posted `comment`, as the view last read or a composer last saved it
    * (#1327). */
@@ -147,12 +194,14 @@ export class DetailState<
 
   /** Keeps the saved state a posted-edit composer handed over before a read brings it back (#1327).
    * The guard compares against the merged state this reader answers with — note and read alike — so
-   * a note older than either never replaces the newer one, nor resurfaces when a later read drops
-   * the entry that outranked it (#1383). */
+   * a note older than either never replaces the newer one (#1383). A read that drops the entry that
+   * outranked the note retires the note with it, so it does not resurface (#1410). */
   notePostedEditUnsent(comment: string, saved: SavedUnsent) {
     const held = this.#postedAt(comment);
     if (held !== undefined && saved.revision < held.revision) return;
+    if (beats(this.#postedRetired.get(comment), saved.revision)) return;
     this.#postedEdits.set(comment, { comment, saved });
+    this.#postedRetired.delete(comment);
   }
 
   /** Whether a posted comment edit of this item holds Unsent text (#1327). */
@@ -254,6 +303,11 @@ export class DetailState<
   #itemTitleSaved: SavedUnsent | undefined;
   /** The description edit the composer last handed over, kept until a read brings it back (#1328). */
   #itemBodySaved: SavedUnsent | undefined;
+  /** The revision at which a read retired a superseded title or body note (#1410). Clearing each
+   * when a newer note lands is defensive, as with posted edits: the guards already refuse any
+   * note no newer than it, so the clears change no outcome today, and no test pins them. */
+  #titleRetired: number | undefined;
+  #bodyRetired: number | undefined;
 
   /** The saved state of the title edit, as the view last read or a composer last saved it (#1328). */
   itemTitleUnsent(): SavedUnsent | undefined {
@@ -278,20 +332,25 @@ export class DetailState<
 
   /** Keeps the saved state a title-edit composer handed over before a read brings it back (#1328).
    * The guard compares against the merged state this reader answers with, as posted edits do
-   * (#1383). */
+   * (#1383). A read that drops the entry that outranked the note retires the note with it (#1410). */
   noteItemTitleUnsent(saved: SavedUnsent) {
     const held = this.itemTitleUnsent();
     if (held !== undefined && saved.revision < held.revision) return;
+    if (beats(this.#titleRetired, saved.revision)) return;
     this.#itemTitleSaved = saved;
+    this.#titleRetired = undefined;
   }
 
   /** Keeps the saved state a description-edit composer handed over before a read brings it back
    * (#1328). The guard compares against the merged state this reader answers with, as posted
-   * edits do (#1383). */
+   * edits do (#1383). A read that drops the entry that outranked the note retires the note with
+   * it (#1410). */
   noteItemBodyUnsent(saved: SavedUnsent) {
     const held = this.itemBodyUnsent();
     if (held !== undefined && saved.revision < held.revision) return;
+    if (beats(this.#bodyRetired, saved.revision)) return;
     this.#itemBodySaved = saved;
+    this.#bodyRetired = undefined;
   }
 
   /** Whether a title or description edit of this item holds Unsent text (#1328). */
@@ -330,6 +389,69 @@ export class DetailState<
 
   /** Hears each answer the core gives, once `view` holds it, for a view to pass on what it reads. */
   protected heard?(view: View | null): void;
+
+  /** Retires the local notes a read from `before` to `next` superseded by dropping their entries
+   * (#1410): a posted-edit, title or body note the dropped entry outranked goes with it. One rule
+   * for every place: the local note holds only while it is at least the dropped entry's revision. */
+  #retireDropped(before: View | null, next: View | null | undefined) {
+    if (before === null) return;
+    for (const [comment, entry] of this.#postedEdits) {
+      const dropped = before.unsent_posted_edits?.find((one) => one.comment === comment)?.saved;
+      const kept = next?.unsent_posted_edits?.find((one) => one.comment === comment)?.saved;
+      const posted = retirePlace(entry.saved, dropped, kept);
+      if (posted.retired) {
+        this.#postedEdits.delete(comment);
+        this.#postedRetired.set(
+          comment,
+          Math.max(this.#postedRetired.get(comment) ?? posted.outranked, posted.outranked),
+        );
+      }
+    }
+    const title = retirePlace(this.#itemTitleSaved, before.unsent_title, next?.unsent_title);
+    if (title.retired) {
+      this.#itemTitleSaved = undefined;
+      this.#titleRetired = beatOver(this.#titleRetired, title.outranked);
+    }
+    const body = retirePlace(this.#itemBodySaved, before.unsent_body, next?.unsent_body);
+    if (body.retired) {
+      this.#itemBodySaved = undefined;
+      this.#bodyRetired = beatOver(this.#bodyRetired, body.outranked);
+    }
+  }
+
+  /** The revision at which this detail's own one place retired, for a subclass that keeps one
+   * (#1410), kept so a note no newer than it cannot resurrect the retired text. Clearing it when
+   * a newer note lands is defensive, as with posted edits: the subclass guard already refuses
+   * any note no newer than it, so the clear changes no outcome today, and no test pins it. */
+  #placeRetired: number | undefined;
+
+  /** Whether an older note against a retired place may stand: only one newer than the revision
+   * the read that retired the place carried (#1410). */
+  protected retiredPlace(revision: number): boolean {
+    return beats(this.#placeRetired, revision);
+  }
+
+  /** Retires this detail's own one place when a read drops the entry that outranked its note
+   * (#1410), keeping the dropped entry's revision so an older note cannot resurrect the text. */
+  protected retireOwnPlace(revision: number | undefined): void {
+    this.#placeRetired = beatOver(this.#placeRetired, revision);
+  }
+
+  /** Clears this detail's own place's retirement once a newer note stands there (#1410), so the
+   * place carries no stale tombstone for the rest of the view's life. Defensive, as with the
+   * posted-edit clears: the subclass guard already refuses any note no newer than the
+   * tombstone, so the clear changes no outcome today, and no test pins it. */
+  protected clearOwnRetired(): void {
+    this.#placeRetired = undefined;
+  }
+
+  /** Sees each read that replaces the view, after the posted-edit, title and body notes a read
+   * drops have been retired (#1410). A subclass retires a place of its own here, as the PR view
+   * retires its Submit summary. */
+  protected retiredRead(before: View | null, next: View | null | undefined): void {
+    void before;
+    void next;
+  }
 
   /** Tells the core the user did `move` with this item, once it has opened it. A refusal shows nothing: the
    * user asked for none of this, and the view still holds what it read. */

@@ -5,6 +5,7 @@ import {
   type MilestoneSummary,
   type Tree,
   baseConfigKey,
+  baseToRecord,
   branchBase,
   branchDiffBase,
   byVersion,
@@ -23,6 +24,7 @@ import {
   prepareRefusal,
   releaseBranch,
   releaseVersion,
+  shipBase,
   shipRefusal,
   tagRefusal,
   withReleasedWip,
@@ -199,12 +201,15 @@ describe("milestoneBaseFor", () => {
   const exists = (version: string): boolean => version === "0.3.13";
 
   it("targets the milestone branch that exists", () => {
-    expect(milestoneBaseFor(fetch, exists, "1339-x", false)).toBe("milestone/0.3.13");
+    expect(milestoneBaseFor(fetch, exists, "1339-x", false)).toEqual({
+      base: "milestone/0.3.13",
+      record: true,
+    });
   });
 
   it("targets main when the branch doesn't exist, or when asked for it", () => {
-    expect(milestoneBaseFor(fetch, () => false, "1339-x", false)).toBe("main");
-    expect(milestoneBaseFor(fetch, exists, "1339-x", true)).toBe("main");
+    expect(milestoneBaseFor(fetch, () => false, "1339-x", false)).toEqual({ base: "main", record: true });
+    expect(milestoneBaseFor(fetch, exists, "1339-x", true)).toEqual({ base: "main", record: true });
   });
 
   it("never asks GitHub from a milestone or release branch, and targets main from either", () => {
@@ -214,22 +219,28 @@ describe("milestoneBaseFor", () => {
     const neverExists = (): boolean => {
       throw new Error("asked git");
     };
-    expect(milestoneBaseFor(neverFetch, neverExists, "release/0.3.13", false)).toBe("main");
-    expect(milestoneBaseFor(neverFetch, neverExists, "milestone/0.3.13", false)).toBe("main");
+    expect(milestoneBaseFor(neverFetch, neverExists, "release/0.3.13", false)).toEqual({
+      base: "main",
+      record: true,
+    });
+    expect(milestoneBaseFor(neverFetch, neverExists, "milestone/0.3.13", false)).toEqual({
+      base: "main",
+      record: true,
+    });
   });
 
-  it("targets main when the lookup fails, as it did before the milestone branch existed", () => {
+  it("targets main when the lookup fails, as it did before the milestone branch existed, without recording it", () => {
     const deadFetch = (): MilestoneSummary[] => {
       throw new Error("gh is signed out");
     };
     const deadExists = (): boolean => {
       throw new Error("no network");
     };
-    expect(milestoneBaseFor(deadFetch, exists, "1339-x", false)).toBe("main");
+    expect(milestoneBaseFor(deadFetch, exists, "1339-x", false)).toEqual({ base: "main", record: false });
     expect(notices()).toEqual([
       "Couldn't decide the milestone base (gh is signed out), so this targets main.",
     ]);
-    expect(milestoneBaseFor(fetch, deadExists, "1339-x", false)).toBe("main");
+    expect(milestoneBaseFor(fetch, deadExists, "1339-x", false)).toEqual({ base: "main", record: false });
     expect(notices()).toEqual([
       "Couldn't decide the milestone base (gh is signed out), so this targets main.",
       "Couldn't decide the milestone base (no network), so this targets main.",
@@ -237,9 +248,12 @@ describe("milestoneBaseFor", () => {
   });
 
   it("says nothing on stderr when the lookup succeeds, or asks for main without asking GitHub", () => {
-    expect(milestoneBaseFor(fetch, exists, "1339-x", false)).toBe("milestone/0.3.13");
-    expect(milestoneBaseFor(fetch, () => false, "1339-x", false)).toBe("main");
-    expect(milestoneBaseFor(fetch, exists, "1339-x", true)).toBe("main");
+    expect(milestoneBaseFor(fetch, exists, "1339-x", false)).toEqual({
+      base: "milestone/0.3.13",
+      record: true,
+    });
+    expect(milestoneBaseFor(fetch, () => false, "1339-x", false)).toEqual({ base: "main", record: true });
+    expect(milestoneBaseFor(fetch, exists, "1339-x", true)).toEqual({ base: "main", record: true });
     expect(notices()).toEqual([]);
   });
 
@@ -249,7 +263,7 @@ describe("milestoneBaseFor", () => {
         `Command failed: gh api graphql --paginate --slurp -F owner={owner} -F name={repo} -f query=query($owner:String!,$name:String!,$endCursor:String){repository(owner:$owner,name:$name){milestones(first:100,states:OPEN,after:$endCursor){nodes{number,title}}}} HTTP 403 API rate limit exceeded\nsecond line with the request id`,
       );
     };
-    expect(milestoneBaseFor(longFetch, exists, "1339-x", false)).toBe("main");
+    expect(milestoneBaseFor(longFetch, exists, "1339-x", false)).toEqual({ base: "main", record: false });
     expect(notices()).toEqual([
       "Couldn't decide the milestone base (Command failed: gh api graphql --paginate --slurp -F owner={owner} -F name={repo} -f query=query($owner:String!,$name:String!,$endCursor:String){repository(own…), so this targets main.",
     ]);
@@ -261,7 +275,7 @@ describe("milestoneBaseFor", () => {
     const blankThen = (): MilestoneSummary[] => {
       throw new Error("\r\ngh is signed out\r\nsecond line");
     };
-    expect(milestoneBaseFor(blankThen, exists, "1339-x", false)).toBe("main");
+    expect(milestoneBaseFor(blankThen, exists, "1339-x", false)).toEqual({ base: "main", record: false });
     expect(notices()).toEqual([
       "Couldn't decide the milestone base (gh is signed out), so this targets main.",
     ]);
@@ -280,7 +294,7 @@ describe("milestoneBaseFor", () => {
           "1339-x",
           false,
         ),
-      ).toBe("main");
+      ).toEqual({ base: "main", record: false });
       expect(notices()).toEqual([
         "Couldn't decide the milestone base (unknown error), so this targets main.",
       ]);
@@ -292,7 +306,7 @@ describe("milestoneBaseFor", () => {
     const straddling = (): MilestoneSummary[] => {
       throw new Error(`${"x".repeat(158)}${flag}${"y".repeat(10)}`);
     };
-    expect(milestoneBaseFor(straddling, exists, "1339-x", false)).toBe("main");
+    expect(milestoneBaseFor(straddling, exists, "1339-x", false)).toEqual({ base: "main", record: false });
     expect(notices()).toEqual([
       `Couldn't decide the milestone base (${"x".repeat(158)}${flag}…), so this targets main.`,
     ]);
@@ -307,7 +321,7 @@ describe("milestoneBaseFor", () => {
     const indented = (): MilestoneSummary[] => {
       throw new Error("\n   gh is signed out   \nsecond line");
     };
-    expect(milestoneBaseFor(indented, exists, "1339-x", false)).toBe("main");
+    expect(milestoneBaseFor(indented, exists, "1339-x", false)).toEqual({ base: "main", record: false });
     expect(notices()).toEqual([
       "Couldn't decide the milestone base (gh is signed out), so this targets main.",
     ]);
@@ -320,7 +334,7 @@ describe("milestoneBaseFor", () => {
     const deadFetch = (): MilestoneSummary[] => {
       throw new Error("gh is signed out");
     };
-    expect(milestoneBaseFor(deadFetch, exists, "1339-x", false)).toBe("main");
+    expect(milestoneBaseFor(deadFetch, exists, "1339-x", false)).toEqual({ base: "main", record: false });
   });
 });
 
@@ -336,28 +350,128 @@ describe("branchBase", () => {
   });
 
   it("takes the recorded base ahead of any milestone branch that exists, without asking GitHub", () => {
-    expect(branchBase("main", neverFetch, exists, "1342-hotfix", false)).toBe("main");
-    expect(branchBase("milestone/0.3.13", neverFetch, exists, "1339-x", false)).toBe("milestone/0.3.13");
+    expect(branchBase("main", neverFetch, exists, "1342-hotfix", false)).toEqual({
+      base: "main",
+      record: true,
+    });
+    expect(branchBase("milestone/0.3.13", neverFetch, exists, "1339-x", false)).toEqual({
+      base: "milestone/0.3.13",
+      record: true,
+    });
   });
 
   it("falls back to the milestone decision when nothing is recorded", () => {
-    expect(branchBase(undefined, fetch, exists, "1339-x", false)).toBe("milestone/0.3.13");
-    expect(branchBase("", fetch, exists, "1339-x", false)).toBe("milestone/0.3.13");
-    expect(branchBase(undefined, fetch, () => false, "1339-x", false)).toBe("main");
+    expect(branchBase(undefined, fetch, exists, "1339-x", false)).toEqual({
+      base: "milestone/0.3.13",
+      record: true,
+    });
+    expect(branchBase("", fetch, exists, "1339-x", false)).toEqual({
+      base: "milestone/0.3.13",
+      record: true,
+    });
+    expect(branchBase(undefined, fetch, () => false, "1339-x", false)).toEqual({
+      base: "main",
+      record: true,
+    });
   });
 
   it("targets main when asked for it, ahead of the recorded base", () => {
-    expect(branchBase("milestone/0.3.13", neverFetch, exists, "1339-x", true)).toBe("main");
+    expect(branchBase("milestone/0.3.13", neverFetch, exists, "1339-x", true)).toEqual({
+      base: "main",
+      record: true,
+    });
   });
 
-  it("targets main and says so on stderr when nothing is recorded and the lookup fails", () => {
-    expect(branchBase(undefined, neverFetch, exists, "1339-x", false)).toBe("main");
+  it("targets main and says so on stderr when nothing is recorded and the lookup fails, without recording it", () => {
+    expect(branchBase(undefined, neverFetch, exists, "1339-x", false)).toEqual({
+      base: "main",
+      record: false,
+    });
     expect(notices()).toEqual(["Couldn't decide the milestone base (asked GitHub), so this targets main."]);
-    expect(branchBase("", neverFetch, exists, "1339-x", false)).toBe("main");
+    expect(branchBase("", neverFetch, exists, "1339-x", false)).toEqual({ base: "main", record: false });
     expect(notices()).toEqual([
       "Couldn't decide the milestone base (asked GitHub), so this targets main.",
       "Couldn't decide the milestone base (asked GitHub), so this targets main.",
     ]);
+  });
+});
+
+describe("baseToRecord", () => {
+  it("records a decided base the branch doesn't hold yet", () => {
+    expect(baseToRecord({ base: "milestone/0.3.13", record: true }, undefined)).toBe("milestone/0.3.13");
+    expect(baseToRecord({ base: "main", record: true }, undefined)).toBe("main");
+  });
+
+  it("records nothing for a failed lookup's fallback to main", () => {
+    expect(baseToRecord({ base: "main", record: false }, undefined)).toBeUndefined();
+  });
+
+  it("records nothing when the branch already holds this base", () => {
+    expect(baseToRecord({ base: "main", record: true }, "main")).toBeUndefined();
+  });
+
+  it("treats a blank recorded base as holding nothing", () => {
+    expect(baseToRecord({ base: "main", record: true }, "")).toBe("main");
+  });
+
+  it("settles a branch a failed lookup left unrecorded once the lookup works again", () => {
+    const deadFetch = (): MilestoneSummary[] => {
+      throw new Error("gh is signed out");
+    };
+    const fetch = (): MilestoneSummary[] => [{ title: "0.3.13", open: true, openIssues: 8 }];
+    const exists = (version: string): boolean => version === "0.3.13";
+    const fallback = branchBase(undefined, deadFetch, exists, "1339-x", false);
+    expect(baseToRecord(fallback, undefined)).toBeUndefined();
+    const settled = branchBase(undefined, fetch, exists, "1339-x", false);
+    expect(baseToRecord(settled, undefined)).toBe("milestone/0.3.13");
+  });
+});
+
+describe("shipBase", () => {
+  const fetch = (): MilestoneSummary[] => [{ title: "0.3.13", open: true, openIssues: 8 }];
+  const exists = (version: string): boolean => version === "0.3.13";
+  const neverFetch = (): MilestoneSummary[] => {
+    throw new Error("asked GitHub");
+  };
+
+  it("takes an open PR's base and records nothing, asking for neither the recorded base nor GitHub", () => {
+    const recorded = vi.fn((): string | undefined => {
+      throw new Error("asked git config");
+    });
+    expect(shipBase("milestone/0.3.13", recorded, neverFetch, exists, "1339-x", false)).toEqual({
+      base: "milestone/0.3.13",
+      toRecord: undefined,
+    });
+    expect(recorded).not.toHaveBeenCalled();
+  });
+
+  it("decides and records when the branch has no open PR and holds no base yet", () => {
+    expect(shipBase(undefined, () => undefined, fetch, exists, "1339-x", false)).toEqual({
+      base: "milestone/0.3.13",
+      toRecord: "milestone/0.3.13",
+    });
+  });
+
+  it("ships to the recorded base and records nothing more", () => {
+    expect(shipBase(undefined, () => "milestone/0.3.13", neverFetch, exists, "1339-x", false)).toEqual({
+      base: "milestone/0.3.13",
+      toRecord: undefined,
+    });
+  });
+
+  it("ships to a failed lookup's fallback to main this run, and records nothing for the next", () => {
+    expect(shipBase(undefined, () => undefined, neverFetch, exists, "1339-x", false)).toEqual({
+      base: "main",
+      toRecord: undefined,
+    });
+    expect(notices()).toEqual(["Couldn't decide the milestone base (asked GitHub), so this targets main."]);
+  });
+
+  it("records a deliberate main, ahead of a recorded milestone base", () => {
+    expect(shipBase(undefined, () => "milestone/0.3.13", neverFetch, exists, "1339-x", true)).toEqual({
+      base: "main",
+      toRecord: "main",
+    });
   });
 });
 

@@ -27,6 +27,13 @@ export class UnsentPlaces {
     return true;
   }
 
+  /** Keeps `saved` at `key` whatever `note` would hold. For an answer the Store itself gave —
+   * a confirmed move's tombstone at its source — which outranks a note a composer handed over
+   * during the move's flight (#1384). Never for a composer's own handover: `note` is that. */
+  set(key: string, saved: SavedUnsent): void {
+    this.#saved.set(key, saved);
+  }
+
   /** The places a composer has handed a saved state over for, by key. */
   keys(): string[] {
     return [...this.#saved.keys()];

@@ -81,6 +81,8 @@ use columns::Items;
 pub use columns::Numbers;
 pub use filters::NarrowedResults;
 pub(crate) use issue_content::AcceptedItemEdit;
+#[cfg(test)]
+pub(crate) use migrate::with_suffix;
 use migrate::{MIGRATIONS, Migration};
 pub use pr_links::Updates;
 pub use pull_request_content::{ConversationSaved, HeadKept};

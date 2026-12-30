@@ -216,7 +216,7 @@ it("re-arms the edit when both a save and its reissue lose their answers (#1400)
   expect(saveUnsent).toHaveBeenLastCalledWith(conversationKey, "Opened", 3, 2);
 });
 
-it("raises the local revision to a checking kept revision a live send blocks adopting (#1400)", async () => {
+it("settles a refused send onto a checking kept state recorded under it (#1400)", async () => {
   saveUnsent.mockReset();
   saveUnsent.mockResolvedValue(
     ok({ kind: "kept", revision: 5, state: { kind: "checking", body: "Checked words" } } as const),
@@ -232,36 +232,110 @@ it("raises the local revision to a checking kept revision a live send blocks ado
     return { status: "error", error: { kind: "rate_limited", message: "Slow down", resets_at: null } };
   });
   await sending;
-  // The live send kept its lock and text, but the local revision rose with the base: the next edit
-  // saves above revision 5, never based_on >= its own revision.
+  // The send's refusal settles it explicitly onto the kept state: the local text gives way at the
+  // refusal, and no refused entry stands over the adopted text.
   expect(draft.revision).toBe(5);
-  expect(draft.body).toBe("Local words");
+  expect(draft.body).toBe("Checked words");
+  expect(draft.status).toEqual({ kind: "checking" });
 
   saveUnsent.mockResolvedValue(saved);
   draft.edited();
   await draft.flushSave();
-  expect(saveUnsent).toHaveBeenLastCalledWith(conversationKey, "Local words", 6, 5);
+  expect(saveUnsent).toHaveBeenLastCalledWith(conversationKey, "Checked words", 6, 5);
 });
 
-it("records the kept revision as the base when a live send blocks adopting it (#1400)", async () => {
+it("settles a refused send onto a kept tombstone recorded under it (#1400)", async () => {
   saveUnsent.mockReset();
   saveUnsent.mockResolvedValue(ok({ kind: "kept", revision: 2, state: { kind: "empty" } } as const));
-  const draft = new UnsentDraft("blocked-adopt", newThreadKey, stranded);
+  const noted: SavedUnsent[] = [];
+  const draft = new UnsentDraft("blocked-adopt", newThreadKey, stranded, (saved) => noted.push(saved));
 
   draft.edited();
-  // A send in flight holds the lock; the refused save still records the kept base, so the next flush
-  // after the send settles bases itself on the tombstone instead of reissuing against the old base.
+  // A send in flight holds the lock; the refused save records the kept tombstone against the
+  // submitted revision, and the refusal settles onto it instead of silently rebasing under the send.
   const sending = draft.send(true, async () => {
     await Promise.resolve();
     return { status: "error", error: { kind: "rate_limited", message: "Slow down", resets_at: null } };
   });
   await sending;
   expect(saveUnsent).toHaveBeenCalledWith(newThreadKey, "Stranded words", 3, 2);
+  expect(draft.body).toBe("");
+  expect(draft.revision).toBe(2);
+  expect(noted.at(-1)).toEqual({ revision: 2, state: { kind: "empty" } });
 
   saveUnsent.mockResolvedValue(saved);
   draft.edited();
   await draft.flushSave();
-  expect(saveUnsent).toHaveBeenLastCalledWith(newThreadKey, "Stranded words", 4, 2);
+  expect(saveUnsent).toHaveBeenLastCalledWith(newThreadKey, null, 3, 2);
+});
+
+it("clears the moved-under record on an uncertain outcome, settling nothing (#1401)", async () => {
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValue(ok({ kind: "kept", revision: 2, state: { kind: "empty" } } as const));
+  const draft = new UnsentDraft("uncertain-over-move", newThreadKey, stranded);
+
+  draft.edited();
+  const sending = draft.send(true, async () => {
+    await Promise.resolve();
+    return { status: "error" as const, error: { kind: "write_outcome_unknown", message: "Unknown" } };
+  });
+  await sending;
+  // The outcome is uncertain: the read-back decides, so the refused text stands and no adoption
+  // happens over it — and the record does not linger to settle a later send.
+  expect(draft.status.kind).toBe("uncertain");
+  expect(draft.body).toBe("Stranded words");
+
+  saveUnsent.mockResolvedValue(saved);
+  draft.edited();
+  await draft.flushSave();
+  expect(draft.body).toBe("Stranded words");
+});
+
+it("does not settle a refused send onto a move a newer read superseded (#1401)", async () => {
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValue(ok({ kind: "kept", revision: 4, state: { kind: "empty" } } as const));
+  const draft = new UnsentDraft("superseded-move", newThreadKey, stranded);
+
+  draft.edited();
+  let releaseSend!: (answer: {
+    status: "error";
+    error: { kind: string; message: string; resets_at: null };
+  }) => void;
+  const sending = draft.send(true, () => new Promise((resolve) => (releaseSend = resolve)));
+  await Promise.resolve();
+  await Promise.resolve();
+  // A newer read adopts over the recorded move at revision 5; the refusal must not force the
+  // recorded revision-4 state backwards over it.
+  draft.follow({ revision: 5, state: { kind: "draft", body: "Newer words", not_sent: false } });
+
+  releaseSend({ status: "error", error: { kind: "rate_limited", message: "Slow down", resets_at: null } });
+  await sending;
+  expect(draft.body).toBe("Newer words");
+  expect(draft.revision).toBe(5);
+});
+
+it("clears a refused send's entry when adopting a landed state over it (#1401)", async () => {
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValue(saved);
+  const draft = new UnsentDraft("refused-then-landed", conversationKey, {
+    revision: 2,
+    state: { kind: "draft", body: "Local words", not_sent: false },
+  });
+
+  draft.edited();
+  await draft.send(true, async () => ({
+    status: "error" as const,
+    error: { kind: "rate_limited", message: "Slow down", resets_at: null },
+  }));
+  expect(draft.status.kind).toBe("refused");
+
+  draft.adoptLanded({ revision: 3, state: { kind: "draft", body: "Moved words", not_sent: false } });
+  expect(draft.status).toEqual({ kind: "ready" });
+  expect(draft.body).toBe("Moved words");
+
+  draft.edited();
+  await draft.flushSave();
+  expect(saveUnsent).toHaveBeenLastCalledWith(conversationKey, "Moved words", 4, 3);
 });
 
 it("chains one composer's saves in issue order, each based on the last acknowledged revision", async () => {

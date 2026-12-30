@@ -97,6 +97,11 @@ export class LineComposer {
   /** The flush each open stranded composer's registered, by its target's key, so a click on a line
    * number can save that composer's latest edit before the Store moves its text (#420). */
   readonly #flushStranded = new SvelteMap<string, () => Promise<void>>();
+  /** The settle each open new-thread composer's draft registered, by its target's key, so a
+   * confirmed move can settle that draft on the state the Store holds at the place (#1384, #1401).
+   * A read cannot do it: the draft's own edits can sit at or above the landing, where `follow`
+   * leaves them standing. */
+  readonly #settled = new SvelteMap<string, (state: SavedUnsent) => void>();
   /** The stranded composer the user used last, by its target's key and a sequence stamp (#1331).
    * All stranded composers stay mounted above their files, so a line click needs this to pick one.
    * The stamp is a running count over claims, not a composer's Unsent revision: revisions count per
@@ -175,6 +180,17 @@ export class LineComposer {
       if (own !== undefined && this.#editingStranded?.key === key && this.#editingStranded.sequence === own) {
         this.#editingStranded = undefined;
       }
+    };
+  }
+
+  /** Registers `settle` as `target`'s open composer's way to take the state a confirmed move left
+   * at the place, and returns its unregister (#1384, #1401). The unregister removes only its own
+   * registration, so a later composer's settle at the same place stands. */
+  registerLandedSettle(target: NewThreadTarget, settle: (state: SavedUnsent) => void): () => void {
+    const key = newThreadKey(target);
+    this.#settled.set(key, settle);
+    return () => {
+      if (this.#settled.get(key) === settle) this.#settled.delete(key);
     };
   }
 
@@ -496,30 +512,52 @@ export class LineComposer {
       this.#dismissedStranded.delete(key);
       const tombstone: SavedUnsent = { revision: revision + 1, state: { kind: "empty" } };
       // During the flight an edit can outrank the tombstone, so the guard drops the note. Or it can
-      // sit at the tombstone's revision, so the note lands, the draft never follows it, and its
-      // pending save writes its text back over the cleared source (#1384). Look at the editable
-      // text held at the source before noting. A draft or stranded draft there is an edit from
-      // this flight. The Store's confirmed move outranks it. The edit does not survive the move:
-      // the destination carries the text as it stood when the move was asked, and nothing keeps
-      // the flight's revision of it. A `checking` state is an uncertain send awaiting its
-      // read-back, not an edit, so it stays held. Take the tombstone above the held revision.
-      // The still-mounted composer's draft then follows the newer state and drops its pending save.
+      // sit at the tombstone's revision, so the note lands, the draft never follows it (`follow`
+      // takes only newer revisions), and its pending save writes its text back over the cleared
+      // source (#1384). Look at the editable text held at the source before noting. A draft or
+      // stranded draft there is an edit from this flight. The Store's confirmed move outranks it.
+      // The edit does not survive the move: the destination carries the text as it stood when the
+      // move was asked, and nothing keeps the flight's revision of it. A `checking` state above
+      // the tombstone is an uncertain send awaiting its read-back, not an edit, so it stays held;
+      // at the tombstone it is stale-local and forces like the rest, as at the destination
+      // (#1401). Force the tombstone at its own revision — the one the Store holds — and settle
+      // the still-mounted composer's draft onto it, dropping its pending save and taking that
+      // revision as its base (#1400).
       const held = this.unsentFor(entry.target);
-      if (held !== undefined && (held.state.kind === "draft" || held.state.kind === "stranded")) {
-        this.#places.set(key, {
-          revision: Math.max(tombstone.revision, held.revision + 1),
-          state: { kind: "empty" },
-        });
-        this.settleComposer();
+      if (
+        held !== undefined &&
+        held.revision >= tombstone.revision &&
+        held.state.kind !== "empty" &&
+        !(held.state.kind === "checking" && held.revision > tombstone.revision)
+      ) {
+        this.forceNote(entry.target, tombstone);
       }
       this.noteLineUnsent(entry.target, tombstone);
-      // A dropped destination note needs no forcing here. A newer state already stands there, from
-      // a read that landed during the flight or a local note, and `unsentFor` answers with it.
-      // #1401 decides whether the tab may show that state over the Store's confirmed landing.
-      this.noteLineUnsent(destination, {
-        revision: landed,
-        state: { kind: "draft", body, not_sent: false },
-      });
+      // The destination takes the same rule as the source (#1401): an edit handed over during the
+      // flight, or a read that landed in it, can leave a local note at or above the landing the
+      // Store confirmed. Above it, the guarded note drops; at it, the note lands but the
+      // destination draft never follows it, so its pending save writes over the moved copy once
+      // the Store's conditional save accepts it (#1400). The tab would show the local text over
+      // the Store's confirmed landing either way. The Store's confirmed move outranks a held local
+      // note, so force the moved text at the landing — the revision the Store itself holds — and
+      // settle the still-mounted destination draft onto it, dropping its pending save. A
+      // `checking` state above the landing is an uncertain send awaiting its read-back, not an
+      // edit, so it stays held, as at the source (#1384). At or below the landing a `checking`
+      // note is stale-local — left by a read during the flight whose check has since cleared — so
+      // it forces like the rest; the guarded note would overwrite it without settling its draft,
+      // whose `follow` no-ops at the landing's revision.
+      const landedState: SavedUnsent = { revision: landed, state: { kind: "draft", body, not_sent: false } };
+      const heldDestination = this.unsentFor(destination);
+      if (
+        heldDestination !== undefined &&
+        heldDestination.revision >= landed &&
+        heldDestination.state.kind !== "empty" &&
+        !(heldDestination.state.kind === "checking" && heldDestination.revision > landed)
+      ) {
+        this.forceNote(destination, landedState);
+      } else {
+        this.noteLineUnsent(destination, landedState);
+      }
       if (!dismissed) {
         this.#anchor = undefined;
         this.showComposer(row, destination);
@@ -689,6 +727,26 @@ export class LineComposer {
     // state changes, so no hidden composer later resurrects beside the stranded one.
     this.settleComposer();
     return stored;
+  }
+
+  /** Forces `saved` — the state a confirmed move left at `target`, at the revision the Store
+   * itself holds — over whatever a during-flight edit or read left there, and settles the open
+   * composer's draft onto it (#1384, #1401). The bookkeeping is `noteLineUnsent`'s, minus the
+   * guard the force exists to pass: a place that stops waiting ends its dismissal and refusal, an
+   * inline composer stranded by the note closes, and the draft drops its pending save and takes
+   * `saved.revision` as its base, so its next save goes out from the revision the Store holds
+   * (#1400). Never for a composer's own handover: `noteLineUnsent` is that. */
+  forceNote(target: NewThreadTarget, saved: SavedUnsent) {
+    const key = newThreadKey(target);
+    this.#places.set(key, saved);
+    if (!needsPlacement(saved)) {
+      this.#placementProblem.delete(key);
+      this.#dismissedStranded.delete(key);
+    }
+    // Settle the draft before closing an inline composer the note strands: unmounting that
+    // composer flushes its pending save, which the settle has just dropped.
+    this.#settled.get(key)?.(saved);
+    this.settleComposer();
   }
 
   /** Closes the inline composer when its target is stranded (#1333). The stranded composer above

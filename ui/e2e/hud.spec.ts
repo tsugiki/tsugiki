@@ -1,6 +1,13 @@
 import { expect, type Page, test } from "@playwright/test";
 import type { IssueView_Serialize as IssueView } from "../src/lib/data/bindings.ts";
-import { done, listedIssue, loadedSettings, ok, workbenchPage } from "../src/lib/testing/fixtures.ts";
+import {
+  done,
+  listedIssue,
+  loadedSettings,
+  OCTOCAT_ONLINE,
+  ok,
+  workbenchPage,
+} from "../src/lib/testing/fixtures.ts";
 import { home, issueView, repository } from "./fixtures.ts";
 import { changeAnswer, type CoreAnswers, emitFromCore, mockCore } from "./mock-core.ts";
 
@@ -70,18 +77,30 @@ test("the HUD follows a status bar that wraps as the window narrows", async ({ p
   const message =
     "settings.toml, line 3: expected a value for the path of the directory that holds the local mirrors";
   await page.setViewportSize({ width: 1000, height: 720 });
-  await mockCore(page, { ...core, settings: { ...loadedSettings(), problems: [message] } });
+  await mockCore(page, {
+    ...core,
+    status: OCTOCAT_ONLINE,
+    settings: { ...loadedSettings(), problems: [message] },
+  });
   await page.goto("/");
   const status = page.getByRole("status").filter({ hasText: message });
   await expect(status).toBeVisible();
   await page.keyboard.press("ControlOrMeta+Shift+H");
   await expect(hud(page)).toBeVisible();
   const singleLine = await status.evaluate((element) => element.getBoundingClientRect().height);
+  expect(singleLine).toBeLessThanOrEqual(20);
 
-  await page.setViewportSize({ width: 560, height: 720 });
-  await expect
-    .poll(() => status.evaluate((element) => element.getBoundingClientRect().height))
-    .toBeGreaterThan(singleLine + 10);
+  // The width at which the status wraps to a second line depends on the system font's widths, and the
+  // narrowest font in CI needed a narrower window than this test's 560px (#1419). So narrow step by
+  // step until the bar does wrap, and require that it does.
+  let wrapped = false;
+  for (let width = 560; width >= 320 && !wrapped; width -= 20) {
+    await page.setViewportSize({ width, height: 720 });
+    wrapped = await status
+      .evaluate((element) => element.getBoundingClientRect().height)
+      .then((height) => height > singleLine + 10);
+  }
+  expect(wrapped).toBe(true);
   await expect
     .poll(async () => {
       // The bar the HUD sits above, whose top the status line sits below its divider and padding (#1317).

@@ -8,7 +8,7 @@ use crate::facts::pull_request_content::{
 };
 use crate::facts::pull_requests::{NodeId, ReviewState};
 use crate::facts::unsent::{
-    DraftId, PendingCommentCheck, PendingWriteTarget, PostedId, SavedDraftUnsent,
+    DraftId, PendingCommentCheck, PendingWriteTarget, PostedId, SaveOutcome, SavedDraftUnsent,
     SavedPostedUnsent, SavedThreadUnsent, SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision,
     UnsentState,
 };
@@ -128,9 +128,11 @@ fn all_composer_places_and_repositories_stay_separate_across_restarts() {
 
     let store = Store::open(&path).unwrap();
     for (key, body) in &places {
-        store
-            .save_unsent_text(key.clone(), Some((*body).to_owned()), rev(1))
-            .unwrap();
+        drop(
+            store
+                .save_unsent_text(key.clone(), Some((*body).to_owned()), rev(1), rev(0))
+                .unwrap(),
+        );
     }
     store.close();
 
@@ -196,48 +198,72 @@ fn new_thread_unsent_lists_each_target_of_one_pr_with_its_state() {
     let conversation = UnsentKey::conversation(cpython(), 42);
     let key = |repository, number, target| UnsentKey::new_thread(repository, number, target);
 
-    db.store
-        .save_unsent_text(conversation, Some("Conversation".to_owned()), rev(1))
-        .unwrap();
-    db.store
-        .save_unsent_text(
-            key(cpython(), 42, first.clone()),
-            Some("First".to_owned()),
-            rev(2),
-        )
-        .unwrap();
-    db.store
-        .save_unsent_text(
-            key(cpython(), 42, second.clone()),
-            Some("Second".to_owned()),
-            rev(3),
-        )
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(
+                conversation,
+                Some("Conversation".to_owned()),
+                rev(1),
+                rev(0),
+            )
+            .unwrap(),
+    );
+    drop(
+        db.store
+            .save_unsent_text(
+                key(cpython(), 42, first.clone()),
+                Some("First".to_owned()),
+                rev(2),
+                rev(1),
+            )
+            .unwrap(),
+    );
+    drop(
+        db.store
+            .save_unsent_text(
+                key(cpython(), 42, second.clone()),
+                Some("Second".to_owned()),
+                rev(3),
+                rev(2),
+            )
+            .unwrap(),
+    );
     // Clearing leaves its tombstone, which the Files tab needs to know its revision.
-    db.store
-        .save_unsent_text(key(cpython(), 42, second.clone()), None, rev(4))
-        .unwrap();
-    db.store
-        .save_unsent_text(
-            key(cpython(), 42, elsewhere.clone()),
-            Some("Elsewhere".to_owned()),
-            rev(1),
-        )
-        .unwrap();
-    db.store
-        .save_unsent_text(
-            key(cpython(), 43, other_pr.clone()),
-            Some("Other".to_owned()),
-            rev(1),
-        )
-        .unwrap();
-    db.store
-        .save_unsent_text(
-            key(gcmon(), 42, other_pr.clone()),
-            Some("Other repo".to_owned()),
-            rev(1),
-        )
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(key(cpython(), 42, second.clone()), None, rev(4), rev(3))
+            .unwrap(),
+    );
+    drop(
+        db.store
+            .save_unsent_text(
+                key(cpython(), 42, elsewhere.clone()),
+                Some("Elsewhere".to_owned()),
+                rev(1),
+                rev(0),
+            )
+            .unwrap(),
+    );
+    drop(
+        db.store
+            .save_unsent_text(
+                key(cpython(), 43, other_pr.clone()),
+                Some("Other".to_owned()),
+                rev(1),
+                rev(0),
+            )
+            .unwrap(),
+    );
+    drop(
+        db.store
+            .save_unsent_text(
+                key(gcmon(), 42, other_pr.clone()),
+                Some("Other repo".to_owned()),
+                rev(1),
+                rev(0),
+            )
+            .unwrap(),
+    );
     let now = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
     db.store
         .save_pending_comment_check(&PendingCommentCheck {
@@ -397,24 +423,41 @@ fn draft_edits_list_each_edited_draft_of_one_pr_with_its_state() {
             draft: DraftId::new(draft),
         },
     };
-    db.store
-        .save_unsent_text(key("PRRC_1"), Some("First".to_owned()), rev(1))
-        .unwrap();
-    db.store
-        .save_unsent_text(key("PRRC_2"), Some("Second".to_owned()), rev(2))
-        .unwrap();
-    db.store
-        .save_unsent_text(key("PRRC_3"), Some("Reply".to_owned()), rev(3))
-        .unwrap();
-    db.store
-        .save_unsent_text(key("PRRC_4"), Some("Other".to_owned()), rev(1))
-        .unwrap();
-    db.store
-        .save_unsent_text(key("PRRC_missing"), Some("Gone".to_owned()), rev(1))
-        .unwrap();
-    db.store
-        .save_unsent_text(key("PRRC_submitted"), Some("Old".to_owned()), rev(1))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(key("PRRC_1"), Some("First".to_owned()), rev(1), rev(0))
+            .unwrap(),
+    );
+    drop(
+        db.store
+            .save_unsent_text(key("PRRC_2"), Some("Second".to_owned()), rev(2), rev(1))
+            .unwrap(),
+    );
+    drop(
+        db.store
+            .save_unsent_text(key("PRRC_3"), Some("Reply".to_owned()), rev(3), rev(2))
+            .unwrap(),
+    );
+    drop(
+        db.store
+            .save_unsent_text(key("PRRC_4"), Some("Other".to_owned()), rev(1), rev(0))
+            .unwrap(),
+    );
+    drop(
+        db.store
+            .save_unsent_text(key("PRRC_missing"), Some("Gone".to_owned()), rev(1), rev(0))
+            .unwrap(),
+    );
+    drop(
+        db.store
+            .save_unsent_text(
+                key("PRRC_submitted"),
+                Some("Old".to_owned()),
+                rev(1),
+                rev(0),
+            )
+            .unwrap(),
+    );
     let check = PendingCommentCheck {
         key: key("PRRC_1"),
         revision: rev(2),
@@ -603,22 +646,46 @@ fn posted_and_submitted_edits_list_each_kept_comment_of_one_item_with_its_state(
             comment: PostedId::new(comment),
         },
     };
-    db.store
-        .save_unsent_text(posted_key("IC_1"), Some("First edit".to_owned()), rev(2))
-        .unwrap();
-    db.store
-        .save_unsent_text(posted_key("IC_2"), Some("Second edit".to_owned()), rev(1))
-        .unwrap();
-    db.store
-        .save_unsent_text(posted_key("IC_gone"), Some("Gone".to_owned()), rev(1))
-        .unwrap();
-    db.store
-        .save_unsent_text(
-            submitted_key("PRRC_91"),
-            Some("Submitted edit".to_owned()),
-            rev(3),
-        )
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(
+                posted_key("IC_1"),
+                Some("First edit".to_owned()),
+                rev(2),
+                rev(1),
+            )
+            .unwrap(),
+    );
+    drop(
+        db.store
+            .save_unsent_text(
+                posted_key("IC_2"),
+                Some("Second edit".to_owned()),
+                rev(1),
+                rev(0),
+            )
+            .unwrap(),
+    );
+    drop(
+        db.store
+            .save_unsent_text(
+                posted_key("IC_gone"),
+                Some("Gone".to_owned()),
+                rev(1),
+                rev(0),
+            )
+            .unwrap(),
+    );
+    drop(
+        db.store
+            .save_unsent_text(
+                submitted_key("PRRC_91"),
+                Some("Submitted edit".to_owned()),
+                rev(3),
+                rev(2),
+            )
+            .unwrap(),
+    );
     db.store
         .save_pending_comment_check(&PendingCommentCheck {
             key: posted_key("IC_2"),
@@ -713,6 +780,10 @@ fn posted_and_submitted_edits_list_each_kept_comment_of_one_item_with_its_state(
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 fn delayed_saves_cannot_overwrite_newer_edits_or_restore_cleared_text() {
     let db = OpenStore::new("unsent-revisions");
     let key = UnsentKey::conversation(cpython(), 7);
@@ -724,13 +795,17 @@ fn delayed_saves_cannot_overwrite_newer_edits_or_restore_cleared_text() {
             .unwrap()
     };
 
-    db.store
-        .save_unsent_text(key.clone(), Some("newer".to_owned()), rev(2))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(key.clone(), Some("newer".to_owned()), rev(2), rev(1))
+            .unwrap(),
+    );
     // Delayed save with older revision is ignored.
-    db.store
-        .save_unsent_text(key.clone(), Some("older".to_owned()), rev(1))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(key.clone(), Some("older".to_owned()), rev(1), rev(0))
+            .unwrap(),
+    );
     assert_eq!(
         read(),
         Some(SavedUnsent {
@@ -743,9 +818,11 @@ fn delayed_saves_cannot_overwrite_newer_edits_or_restore_cleared_text() {
     );
 
     // Clearing the box stores an empty tombstone at revision 3.
-    db.store
-        .save_unsent_text(key.clone(), Some(String::new()), rev(3))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(key.clone(), Some(String::new()), rev(3), rev(2))
+            .unwrap(),
+    );
     assert_eq!(
         read(),
         Some(SavedUnsent {
@@ -755,9 +832,11 @@ fn delayed_saves_cannot_overwrite_newer_edits_or_restore_cleared_text() {
     );
 
     // A delayed save from before the clear cannot restore cleared text.
-    db.store
-        .save_unsent_text(key.clone(), Some("ghost".to_owned()), rev(2))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(key.clone(), Some("ghost".to_owned()), rev(2), rev(1))
+            .unwrap(),
+    );
     assert_eq!(
         read(),
         Some(SavedUnsent {
@@ -767,9 +846,11 @@ fn delayed_saves_cannot_overwrite_newer_edits_or_restore_cleared_text() {
     );
 
     // A newer edit after the clear succeeds.
-    db.store
-        .save_unsent_text(key, Some("fresh".to_owned()), rev(4))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(key, Some("fresh".to_owned()), rev(4), rev(3))
+            .unwrap(),
+    );
     assert_eq!(
         read(),
         Some(SavedUnsent {
@@ -805,9 +886,11 @@ fn accepted_comment_clears_matching_revision_and_keeps_newer_edit_intact() {
     db.store
         .save_issue_content(&cpython(), 1, empty_content)
         .unwrap();
-    db.store
-        .save_unsent_text(key.clone(), Some("First draft".to_owned()), rev(2))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(key.clone(), Some("First draft".to_owned()), rev(2), rev(1))
+            .unwrap(),
+    );
 
     // Matching revision clears unsent text and bumps tombstone revision in the comment's transaction.
     db.store
@@ -832,9 +915,11 @@ fn accepted_comment_clears_matching_revision_and_keeps_newer_edit_intact() {
     );
 
     // Save a newer edit at revision 4, then accept an older confirmation for revision 3.
-    db.store
-        .save_unsent_text(key, Some("Newer edit".to_owned()), rev(4))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(key, Some("Newer edit".to_owned()), rev(4), rev(3))
+            .unwrap(),
+    );
     db.store
         .save_accepted_comment(
             (&cpython(), 1),
@@ -884,9 +969,16 @@ fn pending_checks_persist_and_unmatched_marks_not_sent() {
 
     let (to_open, unsent_writer) = writer();
     let store = to_open.open(&path).unwrap();
-    unsent_writer
-        .save_unsent_text(key.clone(), Some("Uncertain comment".to_owned()), rev(5))
-        .unwrap();
+    drop(
+        unsent_writer
+            .save_unsent_text(
+                key.clone(),
+                Some("Uncertain comment".to_owned()),
+                rev(5),
+                rev(4),
+            )
+            .unwrap(),
+    );
     store.save_pending_comment_check(&check).unwrap();
     store.close();
 
@@ -932,9 +1024,11 @@ fn pending_checks_persist_and_unmatched_marks_not_sent() {
     );
 
     // A subsequent edit clears not_sent.
-    reopened
-        .save_unsent_text(key, Some("Edited".to_owned()), rev(6))
-        .unwrap();
+    drop(
+        reopened
+            .save_unsent_text(key, Some("Edited".to_owned()), rev(6), rev(5))
+            .unwrap(),
+    );
     let edited = reader
         .read_snapshot(&cpython(), |snapshot| {
             snapshot.unsent_text(&UnsentPlace::Conversation { number: 9 })
@@ -1051,6 +1145,7 @@ fn unsent_writer_reports_stopped_after_store_closes() {
             UnsentKey::conversation(cpython(), 1),
             Some("hi".to_owned()),
             rev(1),
+            rev(0),
         )
         .unwrap_err();
     assert_eq!(problem.kind, crate::error::ErrorKind::Internal);
@@ -1112,12 +1207,26 @@ fn an_unmatched_item_edit_marks_both_places_not_sent_and_clears_its_check() {
         place: UnsentPlace::ItemBody { number: 3 },
     };
     let now = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
-    db.store
-        .save_unsent_text(title_key.clone(), Some("New title".to_owned()), rev(2))
-        .unwrap();
-    db.store
-        .save_unsent_text(body_key.clone(), Some("New description".to_owned()), rev(3))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(
+                title_key.clone(),
+                Some("New title".to_owned()),
+                rev(2),
+                rev(1),
+            )
+            .unwrap(),
+    );
+    drop(
+        db.store
+            .save_unsent_text(
+                body_key.clone(),
+                Some("New description".to_owned()),
+                rev(3),
+                rev(2),
+            )
+            .unwrap(),
+    );
     db.store
         .save_pending_comment_check(&PendingCommentCheck {
             key: body_key.clone(),
@@ -1372,9 +1481,11 @@ fn marking_needs_placement_persists_through_a_newer_save() {
     let db = OpenStore::new("unsent-mark-placement");
     let (source, _destination) = placement_keys();
 
-    db.store
-        .save_unsent_text(source.clone(), Some("Stranded".to_owned()), rev(1))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(source.clone(), Some("Stranded".to_owned()), rev(1), rev(0))
+            .unwrap(),
+    );
     assert_eq!(
         read_place(&db, &source),
         Some(SavedUnsent {
@@ -1417,9 +1528,16 @@ fn marking_needs_placement_persists_through_a_newer_save() {
 
     // A newer edit (another flush of the stranded composer) keeps the text and the mark, so the
     // composer stays stranded at its old anchor until the user places it again.
-    db.store
-        .save_unsent_text(source.clone(), Some("Stranded, edited".to_owned()), rev(2))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(
+                source.clone(),
+                Some("Stranded, edited".to_owned()),
+                rev(2),
+                rev(1),
+            )
+            .unwrap(),
+    );
     assert_eq!(
         read_place(&db, &source),
         Some(SavedUnsent {
@@ -1438,9 +1556,11 @@ fn moving_stranded_text_places_it_and_leaves_a_clearing_revision_behind() {
     let db = OpenStore::new("unsent-move-placement");
     let (source, destination) = placement_keys();
 
-    db.store
-        .save_unsent_text(source.clone(), Some("Stranded".to_owned()), rev(1))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(source.clone(), Some("Stranded".to_owned()), rev(1), rev(0))
+            .unwrap(),
+    );
     db.unsent_writer
         .mark_needs_placement(source.clone(), rev(1))
         .unwrap();
@@ -1469,10 +1589,17 @@ fn moving_stranded_text_places_it_and_leaves_a_clearing_revision_behind() {
         })
     );
 
-    // A save flushed from before the move can't recreate the old draft.
-    db.store
-        .save_unsent_text(source.clone(), Some("ghost".to_owned()), rev(1))
-        .unwrap();
+    // A save flushed from before the move can't recreate the old draft: based on the pre-move base,
+    // it is refused against the tombstone the move left (#1400).
+    assert_eq!(
+        db.store
+            .save_unsent_text(source.clone(), Some("ghost".to_owned()), rev(1), rev(0))
+            .unwrap(),
+        SaveOutcome::Kept(SavedUnsent {
+            revision: rev(2),
+            state: UnsentState::Empty,
+        })
+    );
     assert_eq!(
         read_place(&db, &source),
         Some(SavedUnsent {
@@ -1482,9 +1609,11 @@ fn moving_stranded_text_places_it_and_leaves_a_clearing_revision_behind() {
     );
 
     // A send from the stranded composer then clears only the destination revision.
-    db.store
-        .save_unsent_text(destination, None, rev(2))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(destination, None, rev(2), rev(1))
+            .unwrap(),
+    );
     assert_eq!(
         read_place(&db, &source),
         Some(SavedUnsent {
@@ -1496,20 +1625,113 @@ fn moving_stranded_text_places_it_and_leaves_a_clearing_revision_behind() {
 }
 
 #[test]
+fn a_late_save_based_before_a_move_cannot_resurrect_the_source_but_a_fresh_edit_saves() {
+    let db = OpenStore::new("unsent-move-late-save");
+    let (source, destination) = placement_keys();
+
+    drop(
+        db.store
+            .save_unsent_text(source.clone(), Some("Stranded".to_owned()), rev(1), rev(0))
+            .unwrap(),
+    );
+    db.unsent_writer
+        .mark_needs_placement(source.clone(), rev(1))
+        .unwrap();
+
+    // The composer edits during the move's flight: its debounced save is based on revision 1 and
+    // carries revision 3, above the tombstone revision 2 the move will leave at the source.
+    let landed = db
+        .unsent_writer
+        .move_unsent_text(source.clone(), destination.clone(), rev(1))
+        .unwrap()
+        .unwrap();
+    assert_eq!(landed, rev(2));
+
+    // Processed after the move transaction, that late save is refused against the kept tombstone
+    // instead of writing the old text back at the source (#1400).
+    assert_eq!(
+        db.store
+            .save_unsent_text(
+                source.clone(),
+                Some("Edited in flight".to_owned()),
+                rev(3),
+                rev(1)
+            )
+            .unwrap(),
+        SaveOutcome::Kept(SavedUnsent {
+            revision: rev(2),
+            state: UnsentState::Empty,
+        })
+    );
+    assert_eq!(
+        read_place(&db, &source),
+        Some(SavedUnsent {
+            revision: rev(2),
+            state: UnsentState::Empty,
+        })
+    );
+    assert_eq!(
+        read_place(&db, &destination),
+        Some(SavedUnsent {
+            revision: rev(2),
+            state: UnsentState::Draft {
+                body: "Stranded".to_owned(),
+                not_sent: false,
+            },
+        })
+    );
+
+    // A new edit at the source, based on the tombstone it adopts, still saves.
+    assert_eq!(
+        db.store
+            .save_unsent_text(
+                source.clone(),
+                Some("Fresh words".to_owned()),
+                rev(3),
+                rev(2)
+            )
+            .unwrap(),
+        SaveOutcome::Saved
+    );
+    assert_eq!(
+        read_place(&db, &source),
+        Some(SavedUnsent {
+            revision: rev(3),
+            state: UnsentState::Draft {
+                body: "Fresh words".to_owned(),
+                not_sent: false,
+            },
+        })
+    );
+    db.close();
+}
+
+#[test]
 fn moving_onto_a_cleared_place_lands_above_its_tombstone() {
     let db = OpenStore::new("unsent-move-tombstone");
     let (source, destination) = placement_keys();
 
     // The destination once held text, cleared at a revision far above the source's.
-    db.store
-        .save_unsent_text(destination.clone(), Some("Once here".to_owned()), rev(9))
-        .unwrap();
-    db.store
-        .save_unsent_text(destination.clone(), None, rev(10))
-        .unwrap();
-    db.store
-        .save_unsent_text(source.clone(), Some("Stranded".to_owned()), rev(1))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(
+                destination.clone(),
+                Some("Once here".to_owned()),
+                rev(9),
+                rev(8),
+            )
+            .unwrap(),
+    );
+    drop(
+        db.store
+            .save_unsent_text(destination.clone(), None, rev(10), rev(9))
+            .unwrap(),
+    );
+    drop(
+        db.store
+            .save_unsent_text(source.clone(), Some("Stranded".to_owned()), rev(1), rev(0))
+            .unwrap(),
+    );
     db.unsent_writer
         .mark_needs_placement(source.clone(), rev(1))
         .unwrap();
@@ -1562,9 +1784,16 @@ fn a_stale_or_unstranded_move_refuses_and_keeps_both_places() {
     assert_eq!(read_place(&db, &destination), None);
 
     // Text that was never stranded can't move either.
-    db.store
-        .save_unsent_text(source.clone(), Some("Not stranded".to_owned()), rev(1))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(
+                source.clone(),
+                Some("Not stranded".to_owned()),
+                rev(1),
+                rev(0),
+            )
+            .unwrap(),
+    );
     let problem = db
         .unsent_writer
         .move_unsent_text(source.clone(), destination.clone(), rev(1))
@@ -1579,9 +1808,11 @@ fn a_stale_or_unstranded_move_refuses_and_keeps_both_places() {
     db.unsent_writer
         .mark_needs_placement(source.clone(), rev(1))
         .unwrap();
-    db.store
-        .save_unsent_text(source.clone(), Some("Edited".to_owned()), rev(2))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(source.clone(), Some("Edited".to_owned()), rev(2), rev(1))
+            .unwrap(),
+    );
     let problem = db
         .unsent_writer
         .move_unsent_text(source.clone(), destination.clone(), rev(1))
@@ -1629,15 +1860,24 @@ fn an_occupied_destination_refuses_with_the_text_and_its_check_kept() {
     let db = OpenStore::new("unsent-move-occupied");
     let (source, destination) = placement_keys();
 
-    db.store
-        .save_unsent_text(source.clone(), Some("Stranded".to_owned()), rev(1))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(source.clone(), Some("Stranded".to_owned()), rev(1), rev(0))
+            .unwrap(),
+    );
     db.unsent_writer
         .mark_needs_placement(source.clone(), rev(1))
         .unwrap();
-    db.store
-        .save_unsent_text(destination.clone(), Some("Already here".to_owned()), rev(1))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(
+                destination.clone(),
+                Some("Already here".to_owned()),
+                rev(1),
+                rev(0),
+            )
+            .unwrap(),
+    );
 
     let problem = db
         .unsent_writer
@@ -1670,9 +1910,11 @@ fn an_occupied_destination_refuses_with_the_text_and_its_check_kept() {
     );
 
     // A pending write at the destination occupies it even with no Unsent text of its own.
-    db.store
-        .save_unsent_text(destination.clone(), None, rev(2))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(destination.clone(), None, rev(2), rev(1))
+            .unwrap(),
+    );
     let now = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
     db.store
         .save_pending_comment_check(&PendingCommentCheck {
@@ -1713,9 +1955,11 @@ fn a_failed_transaction_keeps_the_stranded_text_at_its_source() {
     let db = OpenStore::new("unsent-move-failed");
     let (source, destination) = placement_keys();
 
-    db.store
-        .save_unsent_text(source.clone(), Some("Stranded".to_owned()), rev(1))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(source.clone(), Some("Stranded".to_owned()), rev(1), rev(0))
+            .unwrap(),
+    );
     db.unsent_writer
         .mark_needs_placement(source.clone(), rev(1))
         .unwrap();
@@ -1770,15 +2014,19 @@ fn check_at(key: UnsentKey, revision: UnsentRevision, body: &str) -> PendingComm
 /// The flagged tombstone is a row only the old build could write, so the seed sets the flag on the
 /// tombstone row directly; every write since then leaves a cleared place unflagged.
 fn seed_cleared_stranded(db: &OpenStore, source: &UnsentKey) {
-    db.store
-        .save_unsent_text(source.clone(), Some("Stranded".to_owned()), rev(1))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(source.clone(), Some("Stranded".to_owned()), rev(1), rev(0))
+            .unwrap(),
+    );
     db.unsent_writer
         .mark_needs_placement(source.clone(), rev(1))
         .unwrap();
-    db.store
-        .save_unsent_text(source.clone(), None, rev(2))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(source.clone(), None, rev(2), rev(1))
+            .unwrap(),
+    );
     let repository = source.repository.clone();
     let place = serde_json::to_string(&source.place).unwrap();
     let flagged = db
@@ -1803,9 +2051,16 @@ fn retyping_on_a_pre_fix_flagged_tombstone_saves_a_plain_draft() {
 
     // The tombstone still carries the old build's flag, but the place held no text when the fresh text
     // landed on it, so the save drops the flag instead of stranding the retype (#1332).
-    db.store
-        .save_unsent_text(source.clone(), Some("Fresh words".to_owned()), rev(3))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(
+                source.clone(),
+                Some("Fresh words".to_owned()),
+                rev(3),
+                rev(2),
+            )
+            .unwrap(),
+    );
     assert_eq!(
         read_place(&db, &source),
         Some(SavedUnsent {
@@ -1844,9 +2099,11 @@ fn marking_placement_needs_saved_new_thread_text() {
     let conversation = UnsentKey::conversation(cpython(), 42);
 
     // A cleared tombstone holds no text to strand, so marking its revision flags nothing.
-    db.store
-        .save_unsent_text(source.clone(), None, rev(2))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(source.clone(), None, rev(2), rev(1))
+            .unwrap(),
+    );
     db.unsent_writer
         .mark_needs_placement(source.clone(), rev(2))
         .unwrap();
@@ -1859,9 +2116,16 @@ fn marking_placement_needs_saved_new_thread_text() {
     );
 
     // A Conversation place cannot strand either: marking its text leaves a plain draft.
-    db.store
-        .save_unsent_text(conversation.clone(), Some("A comment".to_owned()), rev(1))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(
+                conversation.clone(),
+                Some("A comment".to_owned()),
+                rev(1),
+                rev(0),
+            )
+            .unwrap(),
+    );
     db.unsent_writer
         .mark_needs_placement(conversation.clone(), rev(1))
         .unwrap();
@@ -1883,9 +2147,11 @@ fn clearing_stranded_text_then_retyping_saves_a_plain_draft() {
     let db = OpenStore::new("unsent-clear-stranded");
     let (source, _destination) = placement_keys();
 
-    db.store
-        .save_unsent_text(source.clone(), Some("Stranded".to_owned()), rev(1))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(source.clone(), Some("Stranded".to_owned()), rev(1), rev(0))
+            .unwrap(),
+    );
     db.unsent_writer
         .mark_needs_placement(source.clone(), rev(1))
         .unwrap();
@@ -1901,9 +2167,11 @@ fn clearing_stranded_text_then_retyping_saves_a_plain_draft() {
     );
 
     // A clear at the same revision is a delayed duplicate: it changes nothing, so the text stays stranded.
-    db.store
-        .save_unsent_text(source.clone(), None, rev(1))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(source.clone(), None, rev(1), rev(0))
+            .unwrap(),
+    );
     assert_eq!(
         read_place(&db, &source),
         Some(SavedUnsent {
@@ -1917,9 +2185,11 @@ fn clearing_stranded_text_then_retyping_saves_a_plain_draft() {
 
     // Clearing at a newer revision drops the flag with the text, so fresh text at the same place composes
     // instead of reading as still waiting for placement (#1332).
-    db.store
-        .save_unsent_text(source.clone(), None, rev(2))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(source.clone(), None, rev(2), rev(1))
+            .unwrap(),
+    );
     assert_eq!(
         read_place(&db, &source),
         Some(SavedUnsent {
@@ -1927,9 +2197,16 @@ fn clearing_stranded_text_then_retyping_saves_a_plain_draft() {
             state: UnsentState::Empty,
         })
     );
-    db.store
-        .save_unsent_text(source.clone(), Some("Fresh words".to_owned()), rev(3))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(
+                source.clone(),
+                Some("Fresh words".to_owned()),
+                rev(3),
+                rev(2),
+            )
+            .unwrap(),
+    );
     assert_eq!(
         read_place(&db, &source),
         Some(SavedUnsent {
@@ -1950,9 +2227,11 @@ fn a_stranded_draft_left_untouched_still_reads_stranded_after_restart() {
 
     let (to_open, unsent_writer) = writer();
     let store = to_open.open(&path).unwrap();
-    unsent_writer
-        .save_unsent_text(source.clone(), Some("Stranded".to_owned()), rev(1))
-        .unwrap();
+    drop(
+        unsent_writer
+            .save_unsent_text(source.clone(), Some("Stranded".to_owned()), rev(1), rev(0))
+            .unwrap(),
+    );
     unsent_writer
         .mark_needs_placement(source.clone(), rev(1))
         .unwrap();
@@ -2012,9 +2291,16 @@ fn a_check_resaving_cleared_stranded_text_at_the_same_revision_leaves_no_flag() 
             state: UnsentState::Empty,
         })
     );
-    db.store
-        .save_unsent_text(source.clone(), Some("Fresh words".to_owned()), rev(3))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(
+                source.clone(),
+                Some("Fresh words".to_owned()),
+                rev(3),
+                rev(2),
+            )
+            .unwrap(),
+    );
     assert_eq!(
         read_place(&db, &source),
         Some(SavedUnsent {
@@ -2060,9 +2346,11 @@ fn a_check_resaving_resent_stranded_text_leaves_no_flag() {
     let db = OpenStore::new("unsent-check-resent");
     let (source, _destination) = placement_keys();
 
-    db.store
-        .save_unsent_text(source.clone(), Some("Stranded".to_owned()), rev(1))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(source.clone(), Some("Stranded".to_owned()), rev(1), rev(0))
+            .unwrap(),
+    );
     db.store
         .save_pending_comment_check(&check_at(source.clone(), rev(1), "Stranded"))
         .unwrap();
@@ -2103,9 +2391,16 @@ fn a_check_resaving_resent_stranded_text_leaves_no_flag() {
             state: UnsentState::Empty,
         })
     );
-    db.store
-        .save_unsent_text(source.clone(), Some("Fresh words".to_owned()), rev(3))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(
+                source.clone(),
+                Some("Fresh words".to_owned()),
+                rev(3),
+                rev(2),
+            )
+            .unwrap(),
+    );
     assert_eq!(
         read_place(&db, &source),
         Some(SavedUnsent {

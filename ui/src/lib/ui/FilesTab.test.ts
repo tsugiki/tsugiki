@@ -48,6 +48,7 @@ import {
   readyFiles,
   refused,
   reviewComment,
+  saved,
   strandedGone,
 } from "$lib/testing/fixtures";
 import { clickAt, nextTask, pickedWords, pressed } from "$lib/testing/helpers";
@@ -243,7 +244,7 @@ beforeEach(() => {
   core.definitionSpans.mockResolvedValue(ok([]));
   core.documentHighlights.mockResolvedValue(ok([]));
   core.cancelHighlights.mockResolvedValue();
-  vi.mocked(saveUnsentText).mockResolvedValue(done);
+  vi.mocked(saveUnsentText).mockResolvedValue(saved);
   vi.mocked(moveUnsentText).mockResolvedValue(ok(2));
   vi.mocked(postReviewThread).mockResolvedValue(ok("2026-11-04T10:00:00Z"));
   vi.mocked(replyToReviewThread).mockResolvedValue(ok("2026-11-04T10:00:00Z"));
@@ -4697,7 +4698,7 @@ describe("the new review thread composer", () => {
     await fireEvent.keyDown(box()!, { key: "Escape" });
     await tick();
     expect(composer()).toBeNull();
-    expect(save).toHaveBeenCalledWith(keyFor(number, addedTarget), "Remember me", 1);
+    expect(save).toHaveBeenCalledWith(keyFor(number, addedTarget), "Remember me", 1, 0);
 
     await fireEvent.click(commentButton("2+new line")!);
     expect(box()!.value).toBe("Remember me");
@@ -4745,7 +4746,7 @@ describe("the new review thread composer", () => {
     const send = screen.getByRole<HTMLButtonElement>("button", { name: "Start a review" });
     await fireEvent.click(send);
     await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
-    expect(save).toHaveBeenCalledWith(keyFor(number, addedTarget), "Looks good", 1);
+    expect(save).toHaveBeenCalledWith(keyFor(number, addedTarget), "Looks good", 1, 0);
     expect(box()!.readOnly).toBe(true);
     expect(send.disabled).toBe(true);
     expect(screen.getByRole("status").textContent).toBe("Sending…");
@@ -5760,7 +5761,7 @@ describe("the new review thread composer", () => {
 
     await fireEvent.click(screen.getByRole("button", { name: "Discard" }));
     await vi.waitFor(() => expect(composer()).toBeNull());
-    expect(save).toHaveBeenLastCalledWith(keyFor(number, addedTarget), null, 2);
+    expect(save).toHaveBeenLastCalledWith(keyFor(number, addedTarget), null, 2, 1);
   });
 
   it("ignores Enter and other keys, and keeps Escape from closing a sending composer", async () => {
@@ -5856,7 +5857,7 @@ describe("the new review thread composer", () => {
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Start a review" }).disabled).toBe(true);
     expect(screen.getByRole("status").textContent).toBe("Offline · send it once the connection is back");
     await fireEvent.blur(textbox);
-    expect(save).toHaveBeenCalledWith(keyFor(number, addedTarget), "Offline note", 1);
+    expect(save).toHaveBeenCalledWith(keyFor(number, addedTarget), "Offline note", 1, 0);
 
     await rerender({
       files,
@@ -5907,7 +5908,7 @@ describe("the new review thread composer", () => {
     await vi.waitFor(() => expect(composer()).toBeNull());
     expect(copyText).toHaveBeenLastCalledWith("Saved note");
     expect(openOnGitHub).toHaveBeenLastCalledWith("python/cpython", { kind: "pull_request", number });
-    expect(save).toHaveBeenLastCalledWith(keyFor(number, addedTarget), null, 3);
+    expect(save).toHaveBeenLastCalledWith(keyFor(number, addedTarget), null, 3, 2);
 
     cleanup();
     await tab(number).shown(answer, readOnly);
@@ -5917,7 +5918,7 @@ describe("the new review thread composer", () => {
     await fireEvent.click(commentButton("2+new line")!);
     await fireEvent.click(screen.getByRole("button", { name: "Discard" }));
     await vi.waitFor(() => expect(composer()).toBeNull());
-    expect(save).toHaveBeenLastCalledWith(keyFor(number, addedTarget), null, 3);
+    expect(save).toHaveBeenLastCalledWith(keyFor(number, addedTarget), null, 3, 2);
   });
 
   it.each([
@@ -6124,6 +6125,7 @@ describe("the review thread reply composer", () => {
         { repository: "python/cpython", kind: "reply", number, thread: "T2" },
         "Second draft",
         1,
+        0,
       ),
     );
     await fireEvent.click(replyButtonIn(threadBox("First thread"))!);
@@ -6133,6 +6135,7 @@ describe("the review thread reply composer", () => {
       { repository: "python/cpython", kind: "reply", number, thread: "T1" },
       "First draft",
       1,
+      0,
     );
     await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await tick();
@@ -6316,6 +6319,7 @@ describe("editing a draft comment", () => {
         { repository: "python/cpython", kind: "draft_edit", draft: "PRRC_2" },
         "Second edit",
         2,
+        0,
       ),
     );
     await fireEvent.click(editButtonIn(first)!);
@@ -6325,6 +6329,7 @@ describe("editing a draft comment", () => {
       { repository: "python/cpython", kind: "draft_edit", draft: "PRRC_1" },
       "First edit",
       2,
+      0,
     );
     await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await tick();

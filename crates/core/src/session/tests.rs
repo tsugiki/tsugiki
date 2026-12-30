@@ -491,9 +491,16 @@ fn draft_summary(folders: &Folders, body: &str, revision: i64) {
         repository: gcmon(),
         place: summary_place(),
     };
-    store
-        .save_unsent_text(key, Some(body.to_owned()), UnsentRevision::new(revision))
-        .unwrap();
+    drop(
+        store
+            .save_unsent_text(
+                key,
+                Some(body.to_owned()),
+                UnsentRevision::new(revision),
+                UnsentRevision::new(0),
+            )
+            .unwrap(),
+    );
     store.close();
 }
 

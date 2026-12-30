@@ -9,6 +9,7 @@ import {
   readyFiles,
   refused,
   reviewComment,
+  saved,
   strandedGone,
   type ReadyFiles,
 } from "$lib/testing/fixtures";
@@ -88,7 +89,7 @@ const core = vi.hoisted(() => {
     pullRequestRow: vi.fn<(line: DiffLine) => Promise<unknown>>(),
     setFileViewed: vi.fn(),
     // The settled answer a draft's save resolves with; no test drives the Store through it.
-    saveUnsentText: vi.fn(async () => ({ status: "ok", data: null })),
+    saveUnsentText: vi.fn(async () => ({ status: "ok", data: { kind: "saved" as const } })),
     moveUnsentText: vi.fn(),
     cloning: vi.fn(),
     mirrorStates: vi.fn(),
@@ -253,7 +254,7 @@ beforeEach(() => {
   core.documentHighlights.mockResolvedValue(ok([]));
   core.cancelHighlights.mockResolvedValue();
   core.setFileViewed.mockResolvedValue(ok(null));
-  core.saveUnsentText.mockResolvedValue(ok(null));
+  core.saveUnsentText.mockResolvedValue(saved);
 });
 
 afterEach(() => {

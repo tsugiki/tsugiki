@@ -11,7 +11,7 @@ use super::columns::{CloseActionColumn, NodeColumn, PendingTargetColumn, PlaceCo
 use crate::facts::pull_requests::NodeId;
 use crate::facts::unsent::{
     CloseAction, PendingClosePhase, PendingCommentCheck, PendingCommentClose, PendingWriteTarget,
-    PostedId, ResolvedClose, SavedCommentClose, SavedDraftUnsent, SavedPostedUnsent,
+    PostedId, ResolvedClose, SaveOutcome, SavedCommentClose, SavedDraftUnsent, SavedPostedUnsent,
     SavedReplyUnsent, SavedThreadUnsent, SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision,
     UnsentState,
 };
@@ -67,38 +67,57 @@ pub(super) const REVIEW_TARGETS: &str =
 pub(super) const NEEDS_PLACEMENT: &str =
     "ALTER TABLE unsent_text ADD COLUMN needs_placement INTEGER NOT NULL DEFAULT 0;";
 
-/// Saves or clears Unsent text for `key` at `revision`. An empty string clears the text. A delayed save whose
-/// revision is not newer than what is stored changes nothing.
+/// Saves or clears Unsent text for `key` at `revision`, but only from the base the writer carried.
+/// The save applies when the stored revision still equals `based_on`, the last revision the composer
+/// had acknowledged when it wrote this edit (#1400). A save issued from before the Store moved
+/// underneath it (a move's source tombstone, an accepted send's clearing) is refused against the kept
+/// state. It writes nothing, so cleared text stays cleared and a newer edit stands. Seeding and
+/// internal saves pass the held revision they read as the base. An empty string clears the text.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "key, body, revision and its base are the save itself; no fifth argument is coming"
+)]
 pub(super) fn save(
     connection: &Connection,
     key: &UnsentKey,
     body: Option<&str>,
     revision: UnsentRevision,
-) -> rusqlite::Result<()> {
+    based_on: UnsentRevision,
+) -> rusqlite::Result<SaveOutcome> {
     let body = body.filter(|text| !text.is_empty());
     let place = PlaceColumn(key.place.clone());
-    connection
-        .execute(
-            "INSERT INTO unsent_text (repository, place, body, revision, not_sent, needs_placement)
-             VALUES (:repository, :place, :body, :revision, 0, 0)
-             ON CONFLICT (repository, place) DO UPDATE SET
-                 body = excluded.body,
-                 revision = excluded.revision,
-                 not_sent = 0,
-                 needs_placement = CASE
-                     WHEN excluded.body IS NULL THEN 0
-                     WHEN unsent_text.body IS NULL THEN 0
-                     ELSE unsent_text.needs_placement
-                 END
-             WHERE excluded.revision > unsent_text.revision",
-            named_params! {
-                ":repository": key.repository,
-                ":place": place,
-                ":body": body,
-                ":revision": revision,
-            },
-        )
-        .map(drop)
+    let written = connection.execute(
+        "INSERT INTO unsent_text (repository, place, body, revision, not_sent, needs_placement)
+         VALUES (:repository, :place, :body, :revision, 0, 0)
+         ON CONFLICT (repository, place) DO UPDATE SET
+             body = excluded.body,
+             revision = excluded.revision,
+             not_sent = 0,
+             needs_placement = CASE
+                 WHEN excluded.body IS NULL THEN 0
+                 WHEN unsent_text.body IS NULL THEN 0
+                 ELSE unsent_text.needs_placement
+             END
+         WHERE unsent_text.revision = :based_on AND excluded.revision > unsent_text.revision",
+        named_params! {
+            ":repository": key.repository,
+            ":place": place,
+            ":body": body,
+            ":revision": revision,
+            ":based_on": based_on,
+        },
+    )?;
+    if written == 1 {
+        return Ok(SaveOutcome::Saved);
+    }
+    // Nothing landed: the place held no row and the insert's base was not the empty base, or the stored
+    // revision had already moved past the base. Read the kept state back. The caller adopts it; a
+    // retry against the new base would write the refused text back.
+    let kept = read(connection, &key.repository, &key.place)?.unwrap_or_else(|| SavedUnsent {
+        revision: UnsentRevision::new(0),
+        state: UnsentState::Empty,
+    });
+    Ok(SaveOutcome::Kept(kept))
 }
 
 /// Why a new review thread's Unsent text can't move to a new place (#420): the source no longer holds the

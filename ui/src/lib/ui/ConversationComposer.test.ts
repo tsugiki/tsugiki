@@ -3,7 +3,7 @@ import { tick, type ComponentProps } from "svelte";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { copyText, openOnGitHub } from "$lib/state/browser";
 import { closeItem, postComment, saveUnsentText, type SavedUnsent } from "$lib/state/item-write";
-import { done } from "$lib/testing/fixtures";
+import { done, saved } from "$lib/testing/fixtures";
 import CloseItem from "./CloseItem.svelte";
 import ConversationComposer from "./ConversationComposer.svelte";
 
@@ -34,7 +34,7 @@ beforeEach(() => {
   openGitHub.mockReset();
   openGitHub.mockResolvedValue(undefined);
   save.mockReset();
-  save.mockResolvedValue(done);
+  save.mockResolvedValue(saved);
   post.mockReset();
   close.mockReset();
 });
@@ -65,6 +65,7 @@ it("locks the text during Send, flushes the edit before debounce, and clears aft
     { repository: "owner/project", kind: "conversation", number: 42 },
     "  Thanks\n",
     1,
+    0,
   );
   expect(post).toHaveBeenCalledWith("owner/project", 42, "  Thanks\n", 1, expect.any(Function));
   expect(send.disabled).toBe(true);
@@ -94,6 +95,7 @@ it("debounces saves at 500 ms and flushes pending edits on blur and window close
     { repository: "owner/project", kind: "conversation", number: 61 },
     "First",
     1,
+    0,
   );
 
   // Blur flushes before the debounce fires, and a second blur sends nothing extra.
@@ -103,6 +105,7 @@ it("debounces saves at 500 ms and flushes pending edits on blur and window close
     { repository: "owner/project", kind: "conversation", number: 61 },
     "On blur",
     2,
+    1,
   );
   await fireEvent.blur(window);
   expect(save).toHaveBeenCalledTimes(2);
@@ -114,6 +117,7 @@ it("debounces saves at 500 ms and flushes pending edits on blur and window close
     { repository: "owner/project", kind: "conversation", number: 61 },
     "Before close",
     3,
+    2,
   );
 
   // Clearing the box flushes null on pagehide.
@@ -123,6 +127,7 @@ it("debounces saves at 500 ms and flushes pending edits on blur and window close
     { repository: "owner/project", kind: "conversation", number: 61 },
     null,
     4,
+    3,
   );
   expect(onunsent).toHaveBeenLastCalledWith({ revision: 4, state: { kind: "empty" } });
   unmount();
@@ -615,6 +620,7 @@ it("hides the empty composer in a Read-only Repository and opens restored Unsent
     { repository: "owner/project", kind: "conversation", number: 71 },
     null,
     4,
+    3,
   );
   expect(onunsent).toHaveBeenLastCalledWith({ revision: 4, state: { kind: "empty" } });
   expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull();
@@ -670,6 +676,7 @@ it("keeps refused text on Read-only, preserves it when Copy or Open fails, and h
     { repository: "owner/project", kind: "conversation", number: 72 },
     null,
     2,
+    1,
   );
   expect(openGitHub).toHaveBeenLastCalledWith("owner/project", { kind: "pull_request", number: 72 });
 });

@@ -1,6 +1,17 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ok, saved } from "$lib/testing/fixtures";
 import type { SavedUnsent, UnsentKey } from "./item-write";
-import { UnsentDraft } from "./unsent-draft.svelte";
+
+vi.mock("./item-write", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./item-write")>();
+  return { ...actual, saveUnsentText: vi.fn() };
+});
+
+const saveUnsent = vi.mocked(
+  (await import("./item-write")).saveUnsentText as typeof import("./item-write").saveUnsentText,
+);
+
+const { UnsentDraft } = await import("./unsent-draft.svelte");
 
 const newThreadKey: UnsentKey = {
   repository: "python/cpython",
@@ -123,7 +134,50 @@ it("starts a seeded edit at revision 1 so an untouched save is positive, and an 
   expect(plain.revision).toBe(1);
 
   // Saved text outranks the seed's starting revision.
-  const saved = new UnsentDraft("seeded-saved", conversationKey, stranded, undefined, "Old text");
-  expect(saved.revision).toBe(2);
-  expect(saved.body).toBe("Stranded words");
+  const savedState = new UnsentDraft("seeded-saved", conversationKey, stranded, undefined, "Old text");
+  expect(savedState.revision).toBe(2);
+  expect(savedState.body).toBe("Stranded words");
+});
+
+it("adopts the kept state a refused save answers with, and bases the next edit on it (#1400)", async () => {
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValue(ok({ kind: "kept", revision: 2, state: { kind: "empty" } } as const));
+  const noted: SavedUnsent[] = [];
+  const draft = new UnsentDraft("refused-save", newThreadKey, stranded, (saved) => noted.push(saved));
+
+  draft.edited();
+  await draft.flushSave();
+
+  // The save carried the revision it was based on, and the kept tombstone replaced the local edit
+  // instead of the draft retrying over it at the new base.
+  expect(saveUnsent).toHaveBeenCalledWith(newThreadKey, "Stranded words", 3, 2);
+  expect(draft.body).toBe("");
+  expect(draft.revision).toBe(2);
+  expect(draft.saved).toEqual({ revision: 2, state: { kind: "empty" } });
+  expect(noted.at(-1)).toEqual({ revision: 2, state: { kind: "empty" } });
+
+  // A new edit at the source saves again, based on the adopted revision.
+  saveUnsent.mockResolvedValue(saved);
+  draft.edited();
+  await draft.flushSave();
+  expect(saveUnsent).toHaveBeenLastCalledWith(newThreadKey, null, 3, 2);
+});
+
+it("chains one composer's saves in issue order, each based on the last acknowledged revision", async () => {
+  saveUnsent.mockReset();
+  const answered: number[] = [];
+  saveUnsent.mockImplementation(async (_key, _body, revision, basedOn) => {
+    answered.push(basedOn);
+    return saved;
+  });
+  const draft = new UnsentDraft("chained", conversationKey, undefined);
+
+  draft.edited();
+  const first = draft.flushSave();
+  draft.body = "More";
+  draft.edited();
+  await Promise.all([first, draft.flushSave()]);
+
+  expect(answered).toEqual([0, 1]);
+  expect(saveUnsent.mock.calls.map((call) => call[3])).toEqual([0, 1]);
 });

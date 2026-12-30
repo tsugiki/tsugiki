@@ -48,6 +48,9 @@ export const ok = <T>(data: T) => ({ status: "ok" as const, data });
 /** The answer of a command that only says it's done. */
 export const done = ok(null);
 
+/** The answer of a conditional Unsent save the Store applied (#1400). */
+export const saved = ok({ kind: "saved" } as const);
+
 /** A command's answer that it failed, saying `message`. */
 export const refused = (message: string) => ({
   status: "error" as const,

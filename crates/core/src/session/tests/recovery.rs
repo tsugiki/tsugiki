@@ -158,14 +158,17 @@ fn transport_sees_sending_committed_before_mutation_and_refusal_clears_it() {
         HOURLY,
     );
     let key = UnsentKey::conversation(gcmon(), 7);
-    session
-        .unsent_writer()
-        .save_unsent_text(
-            key,
-            Some("Before transport".to_owned()),
-            UnsentRevision::new(4),
-        )
-        .unwrap();
+    drop(
+        session
+            .unsent_writer()
+            .save_unsent_text(
+                key,
+                Some("Before transport".to_owned()),
+                UnsentRevision::new(4),
+                UnsentRevision::new(3),
+            )
+            .unwrap(),
+    );
 
     let refused = session
         .fetching()
@@ -250,13 +253,16 @@ fn transport_sees_sending_committed_before_mutation_and_refusal_clears_it() {
 fn failed_sending_store_commit_keeps_text_and_produces_zero_mutations() {
     let (folders, _folder) = seeded_for_writes("recovery-failed-commit");
     let store = Store::open(&folders.database()).unwrap();
-    store
-        .save_unsent_text(
-            UnsentKey::conversation(gcmon(), 7),
-            Some("Keep me".to_owned()),
-            UnsentRevision::new(2),
-        )
-        .unwrap();
+    drop(
+        store
+            .save_unsent_text(
+                UnsentKey::conversation(gcmon(), 7),
+                Some("Keep me".to_owned()),
+                UnsentRevision::new(2),
+                UnsentRevision::new(1),
+            )
+            .unwrap(),
+    );
     crate::store::testing::refuse_sending(&store);
     store.close();
 
@@ -341,14 +347,17 @@ fn run_crashing_send(folders: &Folders, stage: CrashStage, sent_at: OffsetDateTi
         reaching(access(transport1)),
         HOURLY,
     );
-    session1
-        .unsent_writer()
-        .save_unsent_text(
-            UnsentKey::conversation(gcmon(), 7),
-            Some("Crash draft".to_owned()),
-            UnsentRevision::new(3),
-        )
-        .unwrap();
+    drop(
+        session1
+            .unsent_writer()
+            .save_unsent_text(
+                UnsentKey::conversation(gcmon(), 7),
+                Some("Crash draft".to_owned()),
+                UnsentRevision::new(3),
+                UnsentRevision::new(2),
+            )
+            .unwrap(),
+    );
     let err = session1
         .fetching()
         .send_comment(

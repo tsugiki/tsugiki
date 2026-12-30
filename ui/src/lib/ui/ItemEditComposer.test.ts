@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { expect, it, vi } from "vitest";
 import { updateItem } from "$lib/state/item-write";
-import { done, ok, refused } from "$lib/testing/fixtures";
+import { ok, refused, saved } from "$lib/testing/fixtures";
 import ItemEditComposer from "./ItemEditComposer.svelte";
 
 vi.mock("$lib/state/item-write", async (importOriginal) => {
@@ -29,7 +29,7 @@ const base = {
 it("locks both fields while a save is in flight, so Cancel and Escape do nothing", async () => {
   updateItemMock.mockReset();
   saveUnsent.mockReset();
-  saveUnsent.mockResolvedValue(done);
+  saveUnsent.mockResolvedValue(saved);
   const pending = Promise.withResolvers<ReturnType<typeof ok<string>>>();
   updateItemMock.mockReturnValue(pending.promise);
   const onclose = vi.fn();
@@ -59,7 +59,7 @@ it("locks both fields while a save is in flight, so Cancel and Escape do nothing
 it("closes on Cancel, and on Discard clears the other field's text too", async () => {
   updateItemMock.mockReset();
   saveUnsent.mockReset();
-  saveUnsent.mockResolvedValue(done);
+  saveUnsent.mockResolvedValue(saved);
 
   const onclose = vi.fn();
   const { unmount } = render(ItemEditComposer, { ...base, mode: "title", onclose });
@@ -104,7 +104,7 @@ it("closes on Cancel, and on Discard clears the other field's text too", async (
 it("rejects typing in the read-only Title beside the description", async () => {
   updateItemMock.mockReset();
   saveUnsent.mockReset();
-  saveUnsent.mockResolvedValue(done);
+  saveUnsent.mockResolvedValue(saved);
 
   render(ItemEditComposer, {
     ...base,
@@ -125,7 +125,7 @@ it("rejects typing in the read-only Title beside the description", async () => {
 it("copies the title on a Read-only title edit", async () => {
   updateItemMock.mockReset();
   saveUnsent.mockReset();
-  saveUnsent.mockResolvedValue(done);
+  saveUnsent.mockResolvedValue(saved);
 
   render(ItemEditComposer, {
     ...base,
@@ -144,7 +144,7 @@ it("sends revision 1 for a field nobody typed in, whose seed was empty", async (
   updateItemMock.mockReset();
   updateItemMock.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
   saveUnsent.mockReset();
-  saveUnsent.mockResolvedValue(done);
+  saveUnsent.mockResolvedValue(saved);
 
   render(ItemEditComposer, { ...base, mode: "title", currentBody: "", originalBody: "" });
   const form = await screen.findByRole("form", { name: "Edit title" });
@@ -164,7 +164,7 @@ it("saves both fields untouched at revision 1", async () => {
   updateItemMock.mockReset();
   updateItemMock.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
   saveUnsent.mockReset();
-  saveUnsent.mockResolvedValue(done);
+  saveUnsent.mockResolvedValue(saved);
 
   render(ItemEditComposer, { ...base, mode: "title" });
   const form = await screen.findByRole("form", { name: "Edit title" });
@@ -182,7 +182,7 @@ it("keeps the composer open on a refused save, its untouched title seeded at rev
   updateItemMock.mockReset();
   updateItemMock.mockResolvedValue(refused("GitHub refused it"));
   saveUnsent.mockReset();
-  saveUnsent.mockResolvedValue(done);
+  saveUnsent.mockResolvedValue(saved);
   const onclose = vi.fn();
 
   render(ItemEditComposer, {
@@ -214,7 +214,7 @@ it("keeps the composer open on a refused save, its untouched title seeded at rev
 it("sends nothing on Ctrl+Enter while the title is empty", async () => {
   updateItemMock.mockReset();
   saveUnsent.mockReset();
-  saveUnsent.mockResolvedValue(done);
+  saveUnsent.mockResolvedValue(saved);
 
   render(ItemEditComposer, { ...base, mode: "title" });
   const form = await screen.findByRole("form", { name: "Edit title" });
@@ -227,7 +227,7 @@ it("sends nothing on Ctrl+Enter while the title is empty", async () => {
 it("names a title that changed on GitHub since the edit began, and keeps Save disabled", async () => {
   updateItemMock.mockReset();
   saveUnsent.mockReset();
-  saveUnsent.mockResolvedValue(done);
+  saveUnsent.mockResolvedValue(saved);
 
   render(ItemEditComposer, {
     ...base,
@@ -243,7 +243,7 @@ it("names a title that changed on GitHub since the edit began, and keeps Save di
 it("shows the description's size over the limit in a title edit, and keeps Save disabled", async () => {
   updateItemMock.mockReset();
   saveUnsent.mockReset();
-  saveUnsent.mockResolvedValue(done);
+  saveUnsent.mockResolvedValue(saved);
 
   render(ItemEditComposer, {
     ...base,
@@ -262,7 +262,7 @@ it("shows the description's size over the limit in a title edit, and keeps Save 
 it("does not cancel while the description's check is outstanding", async () => {
   updateItemMock.mockReset();
   saveUnsent.mockReset();
-  saveUnsent.mockResolvedValue(done);
+  saveUnsent.mockResolvedValue(saved);
   const pending = Promise.withResolvers<ReturnType<typeof ok<string>>>();
   updateItemMock.mockReturnValue(pending.promise);
   const onclose = vi.fn();
@@ -286,7 +286,7 @@ it("does not cancel while the description's check is outstanding", async () => {
 it("names a description that changed on GitHub since the edit began, and keeps Save disabled", async () => {
   updateItemMock.mockReset();
   saveUnsent.mockReset();
-  saveUnsent.mockResolvedValue(done);
+  saveUnsent.mockResolvedValue(saved);
 
   render(ItemEditComposer, {
     ...base,

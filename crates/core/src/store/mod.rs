@@ -66,9 +66,9 @@ use crate::facts::pull_requests::{
     MergeObservation, NodeId, PrLinks, PrState, PullRequestFacts, ReviewedCommit,
 };
 use crate::facts::unsent::{
-    CloseAction, DraftId, PendingCommentCheck, PendingCommentClose, PostedId, SavedCommentClose,
-    SavedDraftUnsent, SavedPostedUnsent, SavedReplyUnsent, SavedThreadUnsent, SavedUnsent,
-    UnsentKey, UnsentPlace, UnsentRevision,
+    CloseAction, DraftId, PendingCommentCheck, PendingCommentClose, PostedId, SaveOutcome,
+    SavedCommentClose, SavedDraftUnsent, SavedPostedUnsent, SavedReplyUnsent, SavedThreadUnsent,
+    SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision,
 };
 use crate::facts::{CommitSha, WorkFacts};
 use crate::filters::FilterQuery;
@@ -1161,19 +1161,26 @@ impl Store {
         }
     }
 
-    /// Saves or clears a composer's Unsent text at `revision` (#394).
+    /// Saves or clears a composer's Unsent text at `revision`, only from the `based_on` revision it
+    /// last acknowledged (#394, #1400).
     ///
     /// # Errors
     ///
     /// Returns an error when the store has stopped or the write fails.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "key, body, revision and its base are the save itself; no fifth argument is coming"
+    )]
     pub fn save_unsent_text(
         &self,
         key: UnsentKey,
         body: Option<String>,
         revision: UnsentRevision,
-    ) -> Result<(), Error> {
-        let saved =
-            self.call(move |connection| unsent::save(connection, &key, body.as_deref(), revision))?;
+        based_on: UnsentRevision,
+    ) -> Result<SaveOutcome, Error> {
+        let saved = self.call(move |connection| {
+            unsent::save(connection, &key, body.as_deref(), revision, based_on)
+        })?;
         saved.map_err(saying(CANT_WRITE))
     }
 
@@ -2839,10 +2846,12 @@ impl UnsentWriter {
             {
                 return Ok(None);
             }
-            let revision =
-                UnsentRevision::new(held.map_or(1, |one| one.revision.get().saturating_add(1)));
-            unsent::save(connection, &key, Some(&body), revision)?;
-            Ok(Some(revision))
+            let based_on = held.map_or(UnsentRevision::new(0), |one| one.revision);
+            let revision = UnsentRevision::new(based_on.get().saturating_add(1));
+            match unsent::save(connection, &key, Some(&body), revision, based_on)? {
+                SaveOutcome::Saved => Ok(Some(revision)),
+                SaveOutcome::Kept(_) => Ok(None),
+            }
         };
         let saved = self.call(restore)?;
         saved.map_err(saying(CANT_WRITE))?.ok_or_else(|| Error::new(ErrorKind::Conflict,
@@ -2860,15 +2869,22 @@ impl UnsentWriter {
         marked.map_err(saying(CANT_WRITE))
     }
 
-    /// Saves or clears a composer's Unsent text at `revision` straight on the Store thread.
+    /// Saves or clears a composer's Unsent text at `revision` straight on the Store thread, only from
+    /// the `based_on` revision it last acknowledged (#1400).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "key, body, revision and its base are the save itself; no fifth argument is coming"
+    )]
     pub fn save_unsent_text(
         &self,
         key: UnsentKey,
         body: Option<String>,
         revision: UnsentRevision,
-    ) -> Result<(), Error> {
-        let saved =
-            self.call(move |connection| unsent::save(connection, &key, body.as_deref(), revision))?;
+        based_on: UnsentRevision,
+    ) -> Result<SaveOutcome, Error> {
+        let saved = self.call(move |connection| {
+            unsent::save(connection, &key, body.as_deref(), revision, based_on)
+        })?;
         saved.map_err(saying(CANT_WRITE))
     }
 

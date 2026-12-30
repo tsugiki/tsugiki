@@ -7,6 +7,7 @@ import {
   type FileViewedInput,
   type ReviewThreadInput_Deserialize as ReviewThreadInput,
   type ReviewThreadReplyInput_Deserialize as ReviewThreadReplyInput,
+  type SaveOutcome,
   type SendMode,
   type SavedCommentClose_Serialize as SavedCommentClose,
   type SavedUnsent,
@@ -34,6 +35,7 @@ export type {
   FileViewedInput,
   ReviewThreadInput,
   ReviewThreadReplyInput,
+  SaveOutcome,
   SendMode,
   SavedCommentClose,
   SavedUnsent,
@@ -49,9 +51,16 @@ export type {
   ViewedAction,
 };
 
-/** Saves or clears a composer's Unsent text straight on the Store thread (#394). */
-export function saveUnsentText(key: UnsentKey, body: string | null, revision: UnsentRevision) {
-  return ask(() => commands.saveUnsentText(key, body, revision));
+/** Saves or clears a composer's Unsent text straight on the Store thread (#394), only from the
+ * `basedOn` revision the composer last acknowledged (#1400). A save issued from before the Store moved
+ * underneath it comes back `kept` with the state that stands, instead of landing over it. */
+export function saveUnsentText(
+  key: UnsentKey,
+  body: string | null,
+  revision: UnsentRevision,
+  basedOn: UnsentRevision,
+) {
+  return ask(() => commands.saveUnsentText(key, body, revision, basedOn));
 }
 
 /** Moves stranded Unsent text to the place the user clicked, straight on the Store thread (#420). Returns

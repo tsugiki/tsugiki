@@ -216,17 +216,20 @@ impl ViewWorld {
             (UnsentPlace::ItemTitle { number }, "An unsent title"),
             (UnsentPlace::ItemBody { number }, "An unsent description"),
         ] {
-            self.db
-                .store
-                .save_unsent_text(
-                    UnsentKey {
-                        repository: Self::settings().name.clone(),
-                        place,
-                    },
-                    Some(text.to_owned()),
-                    UnsentRevision::new(1),
-                )
-                .unwrap();
+            drop(
+                self.db
+                    .store
+                    .save_unsent_text(
+                        UnsentKey {
+                            repository: Self::settings().name.clone(),
+                            place,
+                        },
+                        Some(text.to_owned()),
+                        UnsentRevision::new(1),
+                        UnsentRevision::new(0),
+                    )
+                    .unwrap(),
+            );
         }
     }
 

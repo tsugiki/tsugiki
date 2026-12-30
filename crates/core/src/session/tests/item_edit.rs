@@ -97,16 +97,19 @@ fn item_text(folders: &Folders, number: u32) {
         (title_place(number), NEW_TITLE.to_owned()),
         (body_place(number), NEW_BODY.to_owned()),
     ] {
-        store
-            .save_unsent_text(
-                UnsentKey {
-                    repository: gcmon(),
-                    place,
-                },
-                Some(body),
-                UnsentRevision::new(1),
-            )
-            .unwrap();
+        drop(
+            store
+                .save_unsent_text(
+                    UnsentKey {
+                        repository: gcmon(),
+                        place,
+                    },
+                    Some(body),
+                    UnsentRevision::new(1),
+                    UnsentRevision::new(0),
+                )
+                .unwrap(),
+        );
     }
     store.close();
 }
@@ -501,16 +504,19 @@ fn accepted_item_edit_keeps_newer_local_revisions_and_only_clears_the_submitted_
         (title_place(7), "Newer title"),
         (body_place(7), "Newer description"),
     ] {
-        writer
-            .save_unsent_text(
-                UnsentKey {
-                    repository: gcmon(),
-                    place: place.clone(),
-                },
-                Some(body.to_owned()),
-                UnsentRevision::new(3),
-            )
-            .unwrap();
+        drop(
+            writer
+                .save_unsent_text(
+                    UnsentKey {
+                        repository: gcmon(),
+                        place: place.clone(),
+                    },
+                    Some(body.to_owned()),
+                    UnsentRevision::new(3),
+                    UnsentRevision::new(2),
+                )
+                .unwrap(),
+        );
         let saved = saved_text(&session, &place).unwrap();
         assert_eq!(
             (saved.revision, saved.state),

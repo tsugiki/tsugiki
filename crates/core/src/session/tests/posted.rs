@@ -136,9 +136,16 @@ fn posted_text(folders: &Folders, comment: &str, body: &str, revision: i64) {
         repository: gcmon(),
         place: posted_place(comment),
     };
-    store
-        .save_unsent_text(key, Some(body.to_owned()), UnsentRevision::new(revision))
-        .unwrap();
+    drop(
+        store
+            .save_unsent_text(
+                key,
+                Some(body.to_owned()),
+                UnsentRevision::new(revision),
+                UnsentRevision::new(0),
+            )
+            .unwrap(),
+    );
     store.close();
 }
 
@@ -148,9 +155,16 @@ fn submitted_text(folders: &Folders, comment: &str, body: &str, revision: i64) {
         repository: gcmon(),
         place: submitted_place(comment),
     };
-    store
-        .save_unsent_text(key, Some(body.to_owned()), UnsentRevision::new(revision))
-        .unwrap();
+    drop(
+        store
+            .save_unsent_text(
+                key,
+                Some(body.to_owned()),
+                UnsentRevision::new(revision),
+                UnsentRevision::new(0),
+            )
+            .unwrap(),
+    );
     store.close();
 }
 
@@ -674,14 +688,17 @@ fn accepted_posted_edit_keeps_a_newer_local_edit_and_only_clears_the_submitted_r
     send_posted_edit(&session, POSTED, ORIGINAL, EDITED, 1, sent_at).unwrap();
 
     // A newer local edit saved while the older save checks stays intact.
-    session
-        .unsent_writer()
-        .save_unsent_text(
-            key.clone(),
-            Some("Newer edit".to_owned()),
-            UnsentRevision::new(3),
-        )
-        .unwrap();
+    drop(
+        session
+            .unsent_writer()
+            .save_unsent_text(
+                key.clone(),
+                Some("Newer edit".to_owned()),
+                UnsentRevision::new(3),
+                UnsentRevision::new(2),
+            )
+            .unwrap(),
+    );
     let saved = saved_text(&session, &posted_place(POSTED)).unwrap();
     assert_eq!(
         (saved.revision, saved.state),

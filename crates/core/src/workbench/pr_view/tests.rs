@@ -499,11 +499,18 @@ fn a_pr_shows_the_unsent_text_of_each_new_thread_composer() {
         path: "Lib/ast.py".to_owned(),
     };
     let key = UnsentKey::new_thread(ViewWorld::settings().name.clone(), 9, target.clone());
-    world
-        .db
-        .store
-        .save_unsent_text(key, Some("A draft".to_owned()), UnsentRevision::new(1))
-        .unwrap();
+    drop(
+        world
+            .db
+            .store
+            .save_unsent_text(
+                key,
+                Some("A draft".to_owned()),
+                UnsentRevision::new(1),
+                UnsentRevision::new(0),
+            )
+            .unwrap(),
+    );
 
     let view = view(&world, 9).unwrap();
 
@@ -541,11 +548,18 @@ fn a_pr_shows_the_unsent_text_of_each_reply_composer() {
         repository: ViewWorld::settings().name.clone(),
         place,
     };
-    world
-        .db
-        .store
-        .save_unsent_text(key, Some("A reply".to_owned()), UnsentRevision::new(1))
-        .unwrap();
+    drop(
+        world
+            .db
+            .store
+            .save_unsent_text(
+                key,
+                Some("A reply".to_owned()),
+                UnsentRevision::new(1),
+                UnsentRevision::new(0),
+            )
+            .unwrap(),
+    );
 
     let view = view(&world, 9).unwrap();
 
@@ -607,11 +621,18 @@ fn a_pr_shows_the_unsent_text_of_each_draft_edit() {
             draft: draft.clone(),
         },
     };
-    world
-        .db
-        .store
-        .save_unsent_text(key, Some("Edited draft".to_owned()), UnsentRevision::new(2))
-        .unwrap();
+    drop(
+        world
+            .db
+            .store
+            .save_unsent_text(
+                key,
+                Some("Edited draft".to_owned()),
+                UnsentRevision::new(2),
+                UnsentRevision::new(1),
+            )
+            .unwrap(),
+    );
 
     let view = view(&world, 9).unwrap();
 
@@ -645,11 +666,18 @@ fn a_pr_shows_the_unsent_text_of_the_submit_summary() {
         repository: ViewWorld::settings().name.clone(),
         place: UnsentPlace::SubmitSummary { number: 9 },
     };
-    world
-        .db
-        .store
-        .save_unsent_text(key, Some("Looks good".to_owned()), UnsentRevision::new(1))
-        .unwrap();
+    drop(
+        world
+            .db
+            .store
+            .save_unsent_text(
+                key,
+                Some("Looks good".to_owned()),
+                UnsentRevision::new(1),
+                UnsentRevision::new(0),
+            )
+            .unwrap(),
+    );
 
     let view = view(&world, 9).unwrap();
 

@@ -986,7 +986,12 @@ fn saving_unsent_text_goes_straight_to_the_store_without_using_the_session_threa
     // Rejects non-positive revisions.
     assert_eq!(
         calls
-            .save_unsent_text(key.clone(), Some("bad".to_owned()), UnsentRevision::new(0))
+            .save_unsent_text(
+                key.clone(),
+                Some("bad".to_owned()),
+                UnsentRevision::new(0),
+                UnsentRevision::new(0)
+            )
             .unwrap_err()
             .kind,
         ErrorKind::QueryRefused
@@ -1008,13 +1013,16 @@ fn saving_unsent_text_goes_straight_to_the_store_without_using_the_session_threa
         ErrorKind::QueryRefused
     );
 
-    calls
-        .save_unsent_text(
-            key,
-            Some("Direct to Store".to_owned()),
-            UnsentRevision::new(1),
-        )
-        .unwrap();
+    drop(
+        calls
+            .save_unsent_text(
+                key,
+                Some("Direct to Store".to_owned()),
+                UnsentRevision::new(1),
+                UnsentRevision::new(0),
+            )
+            .unwrap(),
+    );
 
     // No session message was sent: the save went straight to the Store thread.
     assert!(session.try_recv().is_err());
@@ -1118,13 +1126,16 @@ fn moving_stranded_text_refuses_bad_places_and_places_good_ones() {
     assert_eq!(refusals, [ErrorKind::QueryRefused; 6]);
 
     // Text that was never stranded keeps its place.
-    calls
-        .save_unsent_text(
-            source.clone(),
-            Some("Keep me".to_owned()),
-            UnsentRevision::new(1),
-        )
-        .unwrap();
+    drop(
+        calls
+            .save_unsent_text(
+                source.clone(),
+                Some("Keep me".to_owned()),
+                UnsentRevision::new(1),
+                UnsentRevision::new(0),
+            )
+            .unwrap(),
+    );
     assert_eq!(
         calls
             .move_unsent_text(source.clone(), destination.clone(), UnsentRevision::new(1))
@@ -1235,9 +1246,16 @@ fn post_comment_enforces_the_utf8_byte_limit_while_unsent_text_keeps_oversized_d
 
     // Saving oversized Unsent text still succeeds so the user keeps their full draft while editing.
     let key = UnsentKey::conversation(cpython(), 42);
-    calls
-        .save_unsent_text(key, Some(over_multibyte.clone()), UnsentRevision::new(1))
-        .unwrap();
+    drop(
+        calls
+            .save_unsent_text(
+                key,
+                Some(over_multibyte.clone()),
+                UnsentRevision::new(1),
+                UnsentRevision::new(0),
+            )
+            .unwrap(),
+    );
     let saved = db
         .reader
         .read_snapshot(&cpython(), |snapshot| {

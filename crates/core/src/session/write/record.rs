@@ -487,8 +487,8 @@ pub fn record_fixture_file_viewed(github: &GitHub, path: &std::path::Path) -> Re
     )
 }
 
-/// Saves a read's Viewed snapshot into the scratch store, so the recorder's `?` ends a call line
-/// rather than sitting alone where the coverage gate counts it unrun (#1393).
+/// Saves a read's Viewed snapshot into the scratch store. The recorder calls this by name, so
+/// its `?` ends a call line. A lone `?` line counts unrun in the coverage gate (#1393).
 fn save_viewed_snapshot(store: &Store, item: &Item, snapshot: ViewedSnapshot) -> Result<(), Error> {
     store.save_pull_request_viewed(&item.repository, item.number, snapshot)
 }

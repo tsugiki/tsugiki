@@ -4198,7 +4198,7 @@ fn a_head_moved_at_send_time_strands_the_text_without_writing_to_github() {
 fn a_second_thread_mapping_to_the_same_line_is_unknown_while_the_first_reads_back() {
     // The first send was prepared at `old_head` line 7 and mapped to `new_head` line 9, then its
     // reply was lost and its read-back refused, so the check waits. A second send at the mapped
-    // line itself — a different anchor, the same target — would duplicate it, so it is refused
+    // line itself (a different anchor, the same target) would duplicate it, so it is refused
     // unknown before anything goes (#1393).
     let pr = LocalPr::build(
         "remap-conflict-second-disjunct",

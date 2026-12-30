@@ -332,8 +332,8 @@ fn settle_read_back<Found, Accepted>(
 
 /// Settles a check done `Err` with a final failure, showing it on the board where the kind
 /// reports its final read failures (`FinalRead::Report`). Non-generic, beside
-/// `settle_read_back`'s calls, so the coverage gate counts its lines once rather than under
-/// each kind's instantiation (#1393).
+/// `settle_read_back`'s calls. The coverage gate counts its lines once here; a generic copy
+/// would be read under one kind's instantiation only (#1393).
 fn settle_final_failure(
     active: ActiveWrite<'_>,
     problem: Error,

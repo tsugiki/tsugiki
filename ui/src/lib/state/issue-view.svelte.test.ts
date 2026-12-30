@@ -585,8 +585,8 @@ describe("IssueViewState", () => {
     state.view = { ...state.view!, unsent_body: draft(5, "From the read") };
     state.noteItemBodyUnsent(draft(4, "Stale note"));
     state.view = { ...state.view!, unsent_body: null };
-    // The read that dropped the outranking entry retired only the outranked local note; the body's
-    // own cleared revision stands, as no read outranked it (#1410).
+    // The rev5 read outranked the body's rev3 cleared note, so dropping rev5 retired that note
+    // with it (#1410).
     expect(state.itemBodyUnsent()).toBeUndefined();
     state.noteItemBodyUnsent({ revision: 6, state: { kind: "empty" } });
     expect(state.itemBodyUnsent()).toEqual({ revision: 6, state: { kind: "empty" } });
@@ -597,7 +597,6 @@ describe("IssueViewState", () => {
 
     // A note at the read's own revision, with no newer local note held, is stored and wins
     // the tie once the read's place goes (#1383).
-    state.view = { ...state.view!, unsent_title: null };
     const tide = new IssueViewState("python/cpython", 7);
     await tide.load();
     tide.view = { ...tide.view!, unsent_title: draft(6, "From the read") };

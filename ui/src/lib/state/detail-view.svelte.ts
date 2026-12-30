@@ -197,6 +197,7 @@ export class DetailState<
     if (held !== undefined && saved.revision < held.revision) return;
     if (beats(this.#postedRetired.get(comment), saved.revision)) return;
     this.#postedEdits.set(comment, { comment, saved });
+    this.#postedRetired.delete(comment);
   }
 
   /** Whether a posted comment edit of this item holds Unsent text (#1327). */
@@ -331,6 +332,7 @@ export class DetailState<
     if (held !== undefined && saved.revision < held.revision) return;
     if (beats(this.#titleRetired, saved.revision)) return;
     this.#itemTitleSaved = saved;
+    this.#titleRetired = undefined;
   }
 
   /** Keeps the saved state a description-edit composer handed over before a read brings it back
@@ -342,6 +344,7 @@ export class DetailState<
     if (held !== undefined && saved.revision < held.revision) return;
     if (beats(this.#bodyRetired, saved.revision)) return;
     this.#itemBodySaved = saved;
+    this.#bodyRetired = undefined;
   }
 
   /** Whether a title or description edit of this item holds Unsent text (#1328). */
@@ -389,9 +392,10 @@ export class DetailState<
     for (const [comment, entry] of this.#postedEdits) {
       const dropped = before.unsent_posted_edits?.find((one) => one.comment === comment)?.saved;
       const kept = next?.unsent_posted_edits?.find((one) => one.comment === comment)?.saved;
-      if (dropped !== undefined && kept === undefined && entry.saved.revision < dropped.revision) {
+      const posted = retirePlace(entry.saved, dropped, kept);
+      if (posted.retired) {
         this.#postedEdits.delete(comment);
-        this.#postedRetired.set(comment, beatOver(this.#postedRetired.get(comment), dropped.revision)!);
+        this.#postedRetired.set(comment, beatOver(this.#postedRetired.get(comment), posted.outranked));
       }
     }
     const title = retirePlace(this.#itemTitleSaved, before.unsent_title, next?.unsent_title);
@@ -420,6 +424,12 @@ export class DetailState<
    * (#1410), keeping the dropped entry's revision so an older note cannot resurrect the text. */
   protected retireOwnPlace(revision: number | undefined): void {
     this.#placeRetired = beatOver(this.#placeRetired, revision);
+  }
+
+  /** Clears this detail's own place's retirement once a newer note stands there (#1410), so the
+   * place carries no stale tombstone for the rest of the view's life. */
+  protected clearOwnRetired(): void {
+    this.#placeRetired = undefined;
   }
 
   /** Sees each read that replaces the view, after the posted-edit, title and body notes a read

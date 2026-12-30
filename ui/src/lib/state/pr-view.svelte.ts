@@ -194,6 +194,7 @@ export class PrViewState extends DetailState<PrView> {
     if (held !== undefined && saved.revision < held.revision) return;
     if (this.retiredPlace(saved.revision)) return;
     this.#submitSaved = saved;
+    this.clearOwnRetired();
   }
 
   /** Retires the Submit summary note when a read drops the entry that outranked it (#1410), as the

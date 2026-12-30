@@ -3,10 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   type Pr,
   type ShipInput,
-  baseFromPr,
   branchRefusal,
   failureLogPath,
   failureSummary,
+  prFromGh,
   shipArgs,
   shipTarget,
   unmergedReason,
@@ -75,18 +75,32 @@ describe("shipTarget", () => {
   });
 });
 
-describe("baseFromPr", () => {
+describe("prFromGh", () => {
   it("reads the open PR's base", () => {
-    expect(baseFromPr('{"state":"OPEN","baseRefName":"main"}')).toBe("main");
+    expect(prFromGh('{"state":"OPEN","baseRefName":"main"}')).toEqual({ found: true, base: "main" });
+    expect(prFromGh('{"state":"OPEN","baseRefName":"milestone/0.3.13"}')).toEqual({
+      found: true,
+      base: "milestone/0.3.13",
+    });
   });
 
-  it("gives undefined for a closed or merged PR, or the output of no PR", () => {
-    expect(baseFromPr('{"state":"MERGED","baseRefName":"main"}')).toBeUndefined();
-    expect(baseFromPr('{"state":"CLOSED","baseRefName":"main"}')).toBeUndefined();
-    expect(baseFromPr("")).toBeUndefined();
-    expect(baseFromPr("not json")).toBeUndefined();
-    expect(baseFromPr('{"state":"OPEN","baseRefName":""}')).toBeUndefined();
-    expect(baseFromPr("{}")).toBeUndefined();
+  it("reports no open PR for a closed or merged PR, or the output of no PR", () => {
+    expect(prFromGh('{"state":"MERGED","baseRefName":"main"}')).toEqual({
+      found: false,
+      lookupFailed: false,
+    });
+    expect(prFromGh('{"state":"CLOSED","baseRefName":"main"}')).toEqual({
+      found: false,
+      lookupFailed: false,
+    });
+    expect(prFromGh("")).toEqual({ found: false, lookupFailed: false });
+    expect(prFromGh("not json")).toEqual({ found: false, lookupFailed: false });
+    expect(prFromGh('{"state":"OPEN","baseRefName":""}')).toEqual({ found: false, lookupFailed: false });
+    expect(prFromGh("{}")).toEqual({ found: false, lookupFailed: false });
+  });
+
+  it("reports a failed lookup, distinct from no open PR", () => {
+    expect(prFromGh(undefined)).toEqual({ found: false, lookupFailed: true });
   });
 });
 

@@ -108,17 +108,35 @@ const PR_FIELD_SET: Record<keyof Pr, true> = {
 export const PR_FIELDS = Object.keys(PR_FIELD_SET).join(",");
 
 /**
- * The base the output of `gh pr view --json state,baseRefName` names, or `undefined` when the branch has
- * no open PR — a closed or merged PR's base is not where a new PR goes.
+ * What a branch's open-PR lookup found: its base, that it has no open PR, or that the lookup failed.
+ * A failed lookup is not a missing PR: `just ship --main` must not proceed as if there were none
+ * when it couldn't read the branch's PR (#1414).
  */
-export function baseFromPr(output: string): string | undefined {
+export type OpenPrLookup =
+  | { found: true; base: string }
+  | { found: false; lookupFailed: false }
+  | { found: false; lookupFailed: true };
+
+/**
+ * The open PR `branch`'s lookup found, from the output of `gh pr list --head <branch> --state open
+ * --json state,baseRefName` with `--jq` printing the first entry as JSON, or an empty string when
+ * the list is empty. `undefined` is that lookup failing — no credentials or no network — where the
+ * branch's open PR can't be read at all.
+ */
+export function prFromGh(output: string | undefined): OpenPrLookup {
+  if (output === undefined) {
+    return { found: false, lookupFailed: true };
+  }
+  if (output === "") {
+    return { found: false, lookupFailed: false };
+  }
   try {
     const parsed = JSON.parse(output) as { state?: unknown; baseRefName?: unknown };
     return parsed.state === "OPEN" && typeof parsed.baseRefName === "string" && parsed.baseRefName !== ""
-      ? parsed.baseRefName
-      : undefined;
+      ? { found: true, base: parsed.baseRefName }
+      : { found: false, lookupFailed: false };
   } catch {
-    return undefined;
+    return { found: false, lookupFailed: false };
   }
 }
 

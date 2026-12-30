@@ -11,6 +11,7 @@ import {
   workspaceVersionLine,
 } from "./release-notes.ts";
 import { previewLine } from "./log-preview.ts";
+import type { OpenPrLookup } from "./pr.ts";
 import { attempt, ghGraphqlPages, git, messageOf } from "./run.ts";
 
 /** The clone's branch, whether it has changes, and the commits of HEAD and `origin/main`. */
@@ -316,31 +317,41 @@ export type ShipBase =
  * The base `branch` ships to and the base to record on it, or the reason `just ship` stops: an open PR's
  * base when the branch has one, so re-shipping never moves it and nothing is recorded over the base
  * GitHub holds — but a refusal when `--main` or `--release` asked for `main` and that base isn't `main`,
- * since a push can't retarget the PR and the flag must not silently do nothing (#1395); else `branchBase`'s
- * decision. `askMain` is the flag `just ship` was given — `--main`, `--release`, or neither — and only
- * the refusal arm reads which one it was, for the remedy it names. `recorded` is the base already on the
+ * since a push can't retarget the PR and the flag must not silently do nothing (#1395); a refusal too
+ * when the open-PR lookup failed and the flag asked for `main`, since proceeding as if there were no PR
+ * would silently update one the flag can't retarget (#1414). Without the flag both lookups fall through
+ * to `branchBase`'s decision as before. `openPr` is that lookup's outcome. `askMain` is the flag
+ * `just ship` was given — `--main`, `--release`, or neither — and only the refusal arms read which one
+ * it was, for the remedy they name. `recorded` is the base already on the
  * branch, read lazily so the open-PR path never asks GitHub for a decision it discards — on a failed
  * lookup that would print a fallback notice for a base this run never ships to. `just ship` keeps the
  * whole choice here, tested, rather than in its script body.
  */
 export function shipBase(
-  openPrBase: string | undefined,
+  openPr: OpenPrLookup,
   recorded: () => string | undefined,
   fetch: () => readonly MilestoneSummary[],
   exists: (version: string) => boolean,
   branch: string,
   askMain: "--main" | "--release" | undefined,
 ): ShipBase {
-  if (openPrBase !== undefined) {
-    if (askMain !== undefined && openPrBase !== "main") {
+  if (openPr.lookupFailed && askMain !== undefined) {
+    return {
+      refusal:
+        `${askMain} needs to know whether ${branch} already has an open PR, and gh couldn't read it: ` +
+        `stop here and retry once gh works again (#1414).`,
+    };
+  }
+  if (openPr.found) {
+    if (askMain !== undefined && openPr.base !== "main") {
       return {
         refusal:
           `${askMain} can't retarget ${branch}'s open PR to main, and a push can't either: ` +
-          `the PR still targets ${openPrBase}, so stop here and retarget it on GitHub` +
+          `the PR still targets ${openPr.base}, so stop here and retarget it on GitHub` +
           (askMain === "--release" ? "." : ", or ship without the flag."),
       };
     }
-    return { base: openPrBase, toRecord: undefined };
+    return { base: openPr.base, toRecord: undefined };
   }
   const already = recorded();
   const decision = branchBase(already, fetch, exists, branch, askMain !== undefined);

@@ -13,13 +13,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 import { loggedCommand } from "./logged-command.ts";
 import { baseFromPr, branchRefusal, failureLogPath, failureSummary, shipArgs, shipTarget } from "./pr.ts";
-import {
-  baseConfigKey,
-  branchBase,
-  milestoneBranchExists,
-  openMilestones,
-  shipRefusal,
-} from "./releasing.ts";
+import { baseConfigKey, milestoneBranchExists, openMilestones, shipBase, shipRefusal } from "./releasing.ts";
 import { attempt, run, stop } from "./run.ts";
 
 const args = shipArgs(process.argv.slice(2));
@@ -45,17 +39,27 @@ if (release) {
 const openPrBase = baseFromPr(
   attempt("gh", "pr", "view", branch, "--json", "state,baseRefName", "--jq", "tojson") ?? "",
 );
-const recorded = attempt("git", "config", "--get", baseConfigKey(branch));
+// `shipBase` decides where the PR goes and what this run records on the branch, and asks for the recorded
+// base only when it needs one: with an open PR it takes the PR's base and records nothing.
+const { base: decidedBase, toRecord } = shipBase(
+  openPrBase,
+  () => attempt("git", "config", "--get", baseConfigKey(branch)),
+  openMilestones,
+  milestoneBranchExists,
+  branch,
+  main || release,
+);
 const { base, gates } = shipTarget({
   branch,
-  base: openPrBase ?? branchBase(recorded, openMilestones, milestoneBranchExists, branch, main || release),
+  base: decidedBase,
   release,
   check: asked === "check",
 });
-// Same rule for a branch made before the base was recorded: after this ship it is on the branch. An open
-// PR's base is skipped too, so an inferred base is never written over the one GitHub already holds.
-if (openPrBase === undefined && recorded !== base) {
-  run("git couldn't record the branch's base.", "git", "config", baseConfigKey(branch), base);
+// Same rule for a branch made before the base was recorded: after this ship it is on the branch, unless
+// `shipBase` leaves it off — for a failed lookup's fallback to `main` it does (#1392), so this run ships
+// to it and the next run decides again, now that credentials may work.
+if (toRecord !== undefined) {
+  run("git couldn't record the branch's base.", "git", "config", baseConfigKey(branch), toRecord);
 }
 const result = loggedCommand(`ship-${gates}`, "just", [gates], { stdin: "ignore" });
 const logPath = result.log;

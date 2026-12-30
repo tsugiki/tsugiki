@@ -31,7 +31,9 @@ if (release) {
   const why = shipRefusal(branch, readFileSync("Cargo.toml", "utf8"), readFileSync("CHANGELOG.md", "utf8"));
   if (why !== undefined) stop(why);
 }
-// Where the PR goes: an open PR's base, when the branch already has one, so re-shipping never moves it;
+// Where the PR goes: an open PR's base, when the branch already has one, so re-shipping never moves it —
+// unless `--main` or `--release` asked for `main` and the PR targets something else, which `shipBase`
+// refuses below (#1395);
 // else the base recorded on the branch when `just worktree` made it — so a `--main` hotfix branch ships
 // to `main` without `--main` being repeated — else the milestone branch for the release being built when
 // it exists, else `main`. A milestone branch ships its checkpoint PR to `main`, and a release branch
@@ -40,15 +42,19 @@ const openPrBase = baseFromPr(
   attempt("gh", "pr", "view", branch, "--json", "state,baseRefName", "--jq", "tojson") ?? "",
 );
 // `shipBase` decides where the PR goes and what this run records on the branch, and asks for the recorded
-// base only when it needs one: with an open PR it takes the PR's base and records nothing.
-const { base: decidedBase, toRecord } = shipBase(
+// base only when it needs one: with an open PR it takes the PR's base and records nothing — unless
+// `--main` or `--release` asked for `main`, which can't retarget that PR, so it refuses before the gates
+// run (#1395).
+const decided = shipBase(
   openPrBase,
   () => attempt("git", "config", "--get", baseConfigKey(branch)),
   openMilestones,
   milestoneBranchExists,
   branch,
-  main || release,
+  release ? "--release" : main ? "--main" : undefined,
 );
+if (decided.refusal !== undefined) stop(decided.refusal);
+const { base: decidedBase, toRecord } = decided;
 const { base, gates } = shipTarget({
   branch,
   base: decidedBase,

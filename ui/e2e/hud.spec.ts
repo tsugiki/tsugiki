@@ -113,12 +113,15 @@ test("the HUD follows a status bar that wraps as the window narrows", async ({ p
     wrapped = lastHeight > singleLine + 10;
   }
   if (!wrapped) {
-    // A resize can land after the read above in WebKit, so poll once more at the floor.
-    lastHeight = await expect
-      .poll(() => status.evaluate((element) => element.getBoundingClientRect().height))
-      .toBeGreaterThan(singleLine + 10)
-      .then(() => status.evaluate((element) => element.getBoundingClientRect().height));
-    wrapped = true;
+    // A resize can land after the read above in WebKit, so poll once more at the floor. The poll tests
+    // the same reading it records: the height that clears the threshold is the height reported below.
+    wrapped = await expect
+      .poll(async () => {
+        lastHeight = await status.evaluate((element) => element.getBoundingClientRect().height);
+        return lastHeight > singleLine + 10;
+      })
+      .toBe(true)
+      .then(() => true);
   }
   expect(
     wrapped,

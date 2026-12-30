@@ -749,8 +749,9 @@ it("keeps a dismissed stranded draft's own line plain text, and opens no compose
   );
   core.pullRequestRows.mockResolvedValue(
     ok([
-      { kind: "file", path: "NEWS", old_path: null, change: { kind: "lines", added: 1, removed: 0 } },
+      { kind: "file", path: "NEWS", old_path: null, change: { kind: "lines", added: 2, removed: 0 } },
       { kind: "added", new: 1, text: "row 0" },
+      { kind: "added", new: 2, text: "row 1" },
     ]),
   );
   files.need(0, 1);
@@ -765,6 +766,9 @@ it("keeps a dismissed stranded draft's own line plain text, and opens no compose
   expect(files.canOpenLine(1, false)).toBe(false);
   files.openLine(1);
   expect(files.composer).toBeUndefined();
+  // In a Read-only Repository a dismissed draft places nothing, so a neutral line offers nothing
+  // either: no button that does nothing (#1385).
+  expect(files.canOpenLine(2, true)).toBe(false);
 });
 
 it("places the only waiting draft on a neutral line while another stands dismissed (#1385)", async () => {
@@ -813,6 +817,100 @@ it("places the only waiting draft on a neutral line while another stands dismiss
     },
     1,
   );
+});
+
+it("refuses a range touching a dismissed stranded draft's line, as it refuses one touching any waiting line (#1385)", async () => {
+  const target = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
+  const files = await loaded(
+    readyFiles(CHUNK, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        { target, saved: { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } },
+      ],
+    }),
+  );
+  core.pullRequestRows.mockResolvedValue(
+    ok([
+      { kind: "file", path: "NEWS", old_path: null, change: { kind: "lines", added: 3, removed: 0 } },
+      { kind: "added", new: 1, text: "row 0" },
+      { kind: "added", new: 2, text: "row 1" },
+      { kind: "added", new: 3, text: "row 2" },
+    ]),
+  );
+  files.need(0, 2);
+  await vi.waitFor(() => expect(files.row(2)).toBeDefined());
+  files.dismissStranded(target);
+
+  // A Shift-click ranges from line 1 to the dismissed line 2: the range touches a waiting line, so
+  // no composer opens for it, exactly as for an undismissed stranded draft (#1385). The anchor
+  // click itself opens line 1's composer first; close it before the range click.
+  files.openLine(1, false, undefined, true);
+  files.closeComposer();
+  files.openLine(2, false, undefined, true);
+  await nextTask();
+  expect(files.composer).toBeUndefined();
+  expect(core.moveUnsentText).not.toHaveBeenCalled();
+
+  // A drag from line 1 to line 2 touches it too, and is refused the same way.
+  files.dragLines(1, undefined, 2, undefined);
+  await nextTask();
+  expect(files.composer).toBeUndefined();
+  expect(core.moveUnsentText).not.toHaveBeenCalled();
+});
+
+it("ends a dismissal when a note or a read ends the stranding, so a later stranding shows its composer (#1385)", async () => {
+  const target = newsTarget;
+  const files = await loaded(
+    readyFiles(1, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        { target, saved: { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } },
+      ],
+    }),
+  );
+  files.dismissStranded(target);
+  expect(files.stranded).toEqual([]);
+
+  // A note ends the stranding: the dismissal goes with it. A later stranding of the place shows its
+  // composer again instead of inheriting the old Cancel (#1385).
+  files.noteLineUnsent(target, {
+    revision: 2,
+    state: { kind: "draft", body: "Words", not_sent: false },
+  });
+  files.strandLocally(target, {
+    revision: 3,
+    state: { kind: "stranded", body: "Words again", not_sent: false },
+  });
+  expect(files.stranded.map((entry) => entry.target)).toEqual([target]);
+
+  // A read that ends the stranding ends the dismissal the same way (#1385).
+  files.dismissStranded(target);
+  core.pullRequestFiles.mockResolvedValue(
+    ok(
+      readyFiles(1, {
+        files: [diffFile("NEWS", 0)],
+        unsent: [
+          { target, saved: { revision: 4, state: { kind: "draft", body: "Words again", not_sent: false } } },
+        ],
+      }),
+    ),
+  );
+  await files.ask();
+  core.pullRequestFiles.mockResolvedValue(
+    ok(
+      readyFiles(1, {
+        files: [diffFile("NEWS", 0)],
+        unsent: [
+          {
+            target,
+            saved: { revision: 5, state: { kind: "stranded", body: "Words once more", not_sent: false } },
+          },
+        ],
+      }),
+    ),
+  );
+  await files.ask();
+  expect(files.stranded.map((entry) => entry.target)).toEqual([target]);
 });
 
 it("places nothing when the flush finds the stranded text cleared, and flushes only its own composer", async () => {

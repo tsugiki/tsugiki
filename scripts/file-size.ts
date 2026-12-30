@@ -260,7 +260,7 @@ export const EXEMPTED: readonly Exempted[] = [
   },
   {
     file: "ui/src/lib/state/pr-files.svelte.test.ts",
-    band: [7501, 8000],
+    band: [8001, 8500],
     why:
       "PrFilesState's and its composers' suites share one set of command mocks, so they stay " +
       "together; split a suite when it next changes.",

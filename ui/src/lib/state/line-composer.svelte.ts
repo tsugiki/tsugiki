@@ -214,13 +214,16 @@ export class LineComposer {
   }
 
   /** Judges a landed answer's stranded places (#1334): on a ready answer, a place the answer holds
-   * absent, as a draft or empty is no longer waiting, so its stored refusal goes. A non-ready answer
-   * says nothing about any place and deletes none. */
+   * absent, as a draft or empty is no longer waiting, so its stored refusal goes, and an old dismissal
+   * of that place goes with it (#1385). A non-ready answer says nothing about any place and deletes
+   * none. */
   judgeAnswer(answer: PrFiles | null | undefined): void {
     if (answer?.state !== "ready") return;
-    for (const key of [...this.#placementProblem.keys()]) {
+    for (const key of [...this.#placementProblem.keys(), ...this.#dismissedStranded]) {
       const saved = answer.unsent.find((one) => newThreadKey(one.target) === key)?.saved;
-      if (!needsPlacement(saved)) this.#placementProblem.delete(key);
+      if (needsPlacement(saved)) continue;
+      this.#placementProblem.delete(key);
+      this.#dismissedStranded.delete(key);
     }
   }
 
@@ -399,7 +402,7 @@ export class LineComposer {
         const at = this.lineTarget(half);
         return at !== undefined && touchesEntry(waiting, at);
       });
-    return !touched && (!readOnly || hasText(this.unsentFor(target)) || waiting.length > 0);
+    return !touched && (!readOnly || hasText(this.unsentFor(target)) || this.stranded.length > 0);
   }
 
   /** Strands the Unsent text at `target` locally (#420): the core's changed-lines refusal marked it in the
@@ -415,9 +418,9 @@ export class LineComposer {
     this.closeComposer();
   }
 
-  /** Hides the stranded composer for `target` in this tab, keeping its Unsent text (#420). A read that
-   * still carries the mark brings it back, as a restart does. Its placement refusal clears with it
-   * (#1334). */
+  /** Hides the stranded composer for `target` in this tab, keeping its Unsent text (#420). The mark
+   * lasts while the place waits: a read that ends the stranding, or a note that does, clears it
+   * (#1385), and a restart shows the composer again. Its placement refusal clears with it (#1334). */
   dismissStranded(target: NewThreadTarget) {
     const key = newThreadKey(target);
     this.#dismissedStranded.add(key);
@@ -648,7 +651,12 @@ export class LineComposer {
   noteLineUnsent(target: NewThreadTarget, saved: SavedUnsent): boolean {
     const key = newThreadKey(target);
     const stored = this.#places.note(key, saved, this.unsentFor(target));
-    if (stored && !needsPlacement(saved)) this.#placementProblem.delete(key);
+    // A place that stops waiting ends its dismissal too (#1385): a later stranding of the same
+    // place shows its composer again rather than inheriting an old Cancel.
+    if (stored && !needsPlacement(saved)) {
+      this.#placementProblem.delete(key);
+      this.#dismissedStranded.delete(key);
+    }
     // A note can strand the open composer's own target (#1333): settle it here, where the saved
     // state changes, so no hidden composer later resurrects beside the stranded one.
     this.settleComposer();

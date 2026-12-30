@@ -97,6 +97,11 @@ export class LineComposer {
   /** The flush each open stranded composer's registered, by its target's key, so a click on a line
    * number can save that composer's latest edit before the Store moves its text (#420). */
   readonly #flushStranded = new SvelteMap<string, () => Promise<void>>();
+  /** The settle each open new-thread composer's draft registered, by its target's key, so a
+   * confirmed move can settle that draft on the state the Store holds at the place (#1384, #1401).
+   * A read cannot do it: the draft's own edits can sit at or above the landing, where `follow`
+   * leaves them standing. */
+  readonly #settled = new SvelteMap<string, (state: SavedUnsent) => void>();
   /** The stranded composer the user used last, by its target's key and a sequence stamp (#1331).
    * All stranded composers stay mounted above their files, so a line click needs this to pick one.
    * The stamp is a running count over claims, not a composer's Unsent revision: revisions count per
@@ -175,6 +180,17 @@ export class LineComposer {
       if (own !== undefined && this.#editingStranded?.key === key && this.#editingStranded.sequence === own) {
         this.#editingStranded = undefined;
       }
+    };
+  }
+
+  /** Registers `settle` as `target`'s open composer's way to take the state a confirmed move left
+   * at the place, and returns its unregister (#1384, #1401). The unregister removes only its own
+   * registration, so a later composer's settle at the same place stands. */
+  registerLandedSettle(target: NewThreadTarget, settle: (state: SavedUnsent) => void): () => void {
+    const key = newThreadKey(target);
+    this.#settled.set(key, settle);
+    return () => {
+      if (this.#settled.get(key) === settle) this.#settled.delete(key);
     };
   }
 
@@ -506,11 +522,7 @@ export class LineComposer {
       // The still-mounted composer's draft then follows the newer state and drops its pending save.
       const held = this.unsentFor(entry.target);
       if (held !== undefined && (held.state.kind === "draft" || held.state.kind === "stranded")) {
-        this.#places.set(key, {
-          revision: Math.max(tombstone.revision, held.revision + 1),
-          state: { kind: "empty" },
-        });
-        this.settleComposer();
+        this.forceNote(entry.target, tombstone);
       }
       this.noteLineUnsent(entry.target, tombstone);
       // The destination takes the same rule as the source (#1401): an edit handed over during the
@@ -519,27 +531,22 @@ export class LineComposer {
       // destination draft never follows it, so its pending save writes over the moved copy once
       // the Store's conditional save accepts it (#1400). The tab would show the local text over
       // the Store's confirmed landing either way. The Store's confirmed move outranks a held local
-      // note, so force the moved text above the held revision — or at the landing, when nothing at
-      // or above it stands. A `checking` state is an uncertain send awaiting its read-back, not an
-      // edit, so it stays held, as at the source (#1384). The still-mounted destination draft then
-      // follows the newer state and drops its pending save; a fresh edit bases itself on the
-      // forced revision.
-      const destinationKey = newThreadKey(destination);
+      // note, so force the moved text at the landing — the revision the Store itself holds — and
+      // settle the still-mounted destination draft onto it, dropping its pending save. A
+      // `checking` state above the landing is an uncertain send awaiting its read-back, not an
+      // edit, so it stays held, as at the source (#1384); at or below the landing the guarded note
+      // below overwrites it, though a pending check at the destination refuses the move itself, so
+      // that case does not arise here.
+      const landedState: SavedUnsent = { revision: landed, state: { kind: "draft", body, not_sent: false } };
       const heldDestination = this.unsentFor(destination);
       if (
         heldDestination !== undefined &&
         (heldDestination.state.kind === "draft" || heldDestination.state.kind === "stranded") &&
         heldDestination.revision >= landed
       ) {
-        this.#places.set(destinationKey, {
-          revision: Math.max(landed, heldDestination.revision + 1),
-          state: { kind: "draft", body, not_sent: false },
-        });
+        this.forceNote(destination, landedState);
       } else {
-        this.noteLineUnsent(destination, {
-          revision: landed,
-          state: { kind: "draft", body, not_sent: false },
-        });
+        this.noteLineUnsent(destination, landedState);
       }
       if (!dismissed) {
         this.#anchor = undefined;
@@ -710,6 +717,26 @@ export class LineComposer {
     // state changes, so no hidden composer later resurrects beside the stranded one.
     this.settleComposer();
     return stored;
+  }
+
+  /** Forces `saved` — the state a confirmed move left at `target`, at the revision the Store
+   * itself holds — over whatever a during-flight edit or read left there, and settles the open
+   * composer's draft onto it (#1384, #1401). The bookkeeping is `noteLineUnsent`'s, minus the
+   * guard the force exists to pass: a place that stops waiting ends its dismissal and refusal, an
+   * inline composer stranded by the note closes, and the draft drops its pending save and takes
+   * `saved.revision` as its base, so its next save goes out from the revision the Store holds
+   * (#1400). Never for a composer's own handover: `noteLineUnsent` is that. */
+  forceNote(target: NewThreadTarget, saved: SavedUnsent) {
+    const key = newThreadKey(target);
+    this.#places.set(key, saved);
+    if (!needsPlacement(saved)) {
+      this.#placementProblem.delete(key);
+      this.#dismissedStranded.delete(key);
+    }
+    // Settle the draft before closing an inline composer the note strands: unmounting that
+    // composer flushes its pending save, which the settle has just dropped.
+    this.#settled.get(key)?.(saved);
+    this.settleComposer();
   }
 
   /** Closes the inline composer when its target is stranded (#1333). The stranded composer above

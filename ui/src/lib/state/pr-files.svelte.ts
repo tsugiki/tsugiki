@@ -475,6 +475,12 @@ export class PrFilesState {
     return this.lineComposer.registerStrandedFlush(target, flush);
   }
 
+  /** Registers `settle` as `target`'s composer draft's way to take the state a confirmed move
+   * left at the place, and returns its unregister (#1384, #1401). */
+  registerLandedSettle(target: NewThreadTarget, settle: (state: SavedUnsent) => void): () => void {
+    return this.lineComposer.registerLandedSettle(target, settle);
+  }
+
   /** Claims `target`'s stranded composer as the one a line click places (#1331): on its mount, on
    * focus, and on each edit, so the newest use wins whatever the composers' Unsent revisions are.
    * Returns the claim's sequence. */

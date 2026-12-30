@@ -170,6 +170,12 @@
     diff.noteStrandedEdit(home as NewThreadTarget);
     return diff.registerStrandedFlush(home as NewThreadTarget, () => draft.flushSave());
   });
+  // A confirmed move can land on this composer's place while it stands open (#1384, #1401): settle
+  // the draft onto the state the Store holds there, dropping any during-flight edit and its save.
+  $effect(() => {
+    if (home === undefined) return undefined;
+    return diff.registerLandedSettle(home, (state) => draft.adoptLanded(state));
+  });
   // A changed-lines refusal strands the text at once, without waiting for a read (#420): keep the text,
   // flag it locally, and give the inline composer up so the stranded one takes its place above the
   // file's threads. Other refusals keep the Try again they have today. It reads the live status through

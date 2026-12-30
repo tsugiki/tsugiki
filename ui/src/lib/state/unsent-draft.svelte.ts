@@ -156,6 +156,31 @@ export class UnsentDraft {
     });
   }
 
+  /** Takes the state a confirmed move left at this place (`landed`, the revision the Store itself
+   * holds), whatever this draft holds (#1384, #1401): a during-flight edit can sit at or above it,
+   * where `follow` would leave both the edit and its pending save standing. The pending save drops
+   * with the generation, and the local revision and base settle on `landed`, so the next edit
+   * saves from the revision the Store holds (#1400) — never from the higher revision the tab's
+   * note was forced to above the held text. A live send keeps its lock and its text, but takes the
+   * base, as in `#adoptKept`. A destroyed draft has nothing left to adopt into. */
+  adoptLanded(landed: SavedUnsent): void {
+    if (this.#destroyed) return;
+    const entry = activeSends.get(this.id);
+    if (entry !== undefined && entry.kind !== "accepted" && entry.kind !== "refused") {
+      this.#basedOn = landed.revision;
+      if (landed.revision > this.revision) this.revision = landed.revision;
+      this.#generation += 1;
+      return;
+    }
+    this.#generation += 1;
+    this.#clearTimer();
+    this.#dirty = false;
+    this.#basedOn = landed.revision;
+    this.revision = landed.revision;
+    this.body = landed.state.kind === "empty" ? "" : landed.state.body;
+    this.#notify(landed);
+  }
+
   #clearTimer(): void {
     if (this.#timer !== undefined) {
       clearTimeout(this.#timer);

@@ -69,7 +69,8 @@ pub(super) const NEEDS_PLACEMENT: &str =
 
 /// The conditional insert `save` tries first: an absent place takes the save only from the empty base
 /// with no check standing.
-const SAVE_INSERT: &str = "INSERT INTO unsent_text (repository, place, body, revision, not_sent, needs_placement)
+const SAVE_INSERT: &str = "INSERT INTO unsent_text
+     (repository, place, body, revision, not_sent, needs_placement)
      SELECT :repository, :place, :body, :revision, 0, 0
      WHERE :based_on = 0
        AND NOT EXISTS (

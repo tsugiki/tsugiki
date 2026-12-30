@@ -4854,6 +4854,63 @@ describe("the new review thread composer", () => {
     expect(files.stranded[0]?.target).toEqual(first);
   });
 
+  it("settles the stranded composer edited during a placement flight, saving nothing back (#1401)", async () => {
+    const move = vi.mocked(moveUnsentText);
+    const save = vi.mocked(saveUnsentText);
+    const number = nextNumber();
+    const source = {
+      kind: "line",
+      path: "news.txt",
+      side: "RIGHT",
+      line: 3,
+      start: null,
+      head: "def5678",
+    } as const;
+    const files = await tab(number).shown(
+      ready(rows.length, {
+        unsent: [
+          {
+            target: source,
+            saved: { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } },
+          },
+        ],
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(files.stranded).toHaveLength(1);
+      expect(lines()[4]).toBe("2+new line");
+      expect(
+        screen.getAllByRole<HTMLTextAreaElement>("textbox", { name: "Comment" }).map((one) => one.value),
+      ).toContain("Words");
+    });
+
+    // Hold the move in flight, then edit the still-mounted stranded composer: its edit lands at
+    // the tombstone's own revision, where the guarded note would leave its pending save standing
+    // to write the edited text back over the cleared source.
+    let land!: (answer: { status: "ok"; data: number }) => void;
+    move.mockImplementationOnce(() => new Promise((resolve) => (land = resolve)));
+    await vi.waitFor(() => expect(commentButton("2+new line")).toBeTruthy());
+    await fireEvent.click(commentButton("2+new line")!);
+    await vi.waitFor(() => expect(move).toHaveBeenCalledTimes(1));
+    expect(move).toHaveBeenCalledWith(keyFor(number, source), keyFor(number, addedTarget), 1);
+    const strandedBox = screen
+      .getAllByRole<HTMLTextAreaElement>("textbox", { name: "Comment" })
+      .find((one) => one.value === "Words")!;
+    await fireEvent.input(strandedBox, { target: { value: "Edited words" } });
+    await tick();
+
+    land(ok(2));
+    await vi.waitFor(() => expect(files.composer?.target).toEqual(addedTarget));
+    expect(
+      screen.getAllByRole<HTMLTextAreaElement>("textbox", { name: "Comment" }).map((one) => one.value),
+    ).toContain("Words");
+
+    // The mounted stranded draft settled onto the tombstone through its landed settle, dropping
+    // its pending save: past the debounce, nothing saves the during-flight edit back.
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(save).not.toHaveBeenCalledWith(keyFor(number, source), "Edited words", 2, 1);
+  });
+
   it("places the stranded text whose composer the user edited last on a drag, not the first stranded one", async () => {
     const move = vi.mocked(moveUnsentText);
     const number = nextNumber();

@@ -338,11 +338,13 @@ it("clears a refused send's entry when adopting a landed state over it (#1401)",
   expect(saveUnsent).toHaveBeenLastCalledWith(conversationKey, "Moved words", 4, 3);
 });
 
-it("re-arms the edit when a save's answer carries a typed refusal, so the next flush retries it (#1400)", async () => {
+it("re-arms the edit when a save's answer carries a typed refusal (#1400)", async () => {
   saveUnsent.mockReset();
+  // A Conflict is what the core deterministically returns for a refused write; an Internal would
+  // be a transient store failure instead, and must not stand in for a deterministic refusal.
   saveUnsent.mockResolvedValueOnce({
     status: "error" as const,
-    error: { kind: "internal" as const, message: "The Store is stopped." },
+    error: { kind: "conflict" as const, message: "This text was already cleared." },
   });
   const draft = new UnsentDraft("typed-refusal", conversationKey, {
     revision: 1,
@@ -369,8 +371,9 @@ it("re-arms the edit when a save's answer carries a typed refusal, so the next f
 it("adopts the kept state when a reissued save is refused against a moved Store (#1400)", async () => {
   saveUnsent.mockReset();
   saveUnsent.mockResolvedValueOnce({ status: "error", error: { message: "lost answer" } });
-  // The first save never landed, and the Store moved underneath it meanwhile: the reissue answers
-  // kept with another place's state, which replaces the local edit instead of settling on it.
+  // The first save never landed, and the Store moved this place underneath it meanwhile: the
+  // reissue answers kept with the state the Store moved this place to, which replaces the local
+  // edit instead of settling on it.
   saveUnsent.mockResolvedValueOnce(
     ok({
       kind: "kept",
@@ -402,7 +405,7 @@ it("adopts the kept state when a reissued save is refused against a moved Store 
   expect(saveUnsent).toHaveBeenLastCalledWith(conversationKey, "Kept words", 6, 5);
 });
 
-it("adopts the kept state when a reissue answers kept at the save's own revision with another body (#1400)", async () => {
+it("adopts the kept state when a reissue answers kept at its own revision with another body (#1400)", async () => {
   saveUnsent.mockReset();
   saveUnsent.mockResolvedValueOnce({ status: "error", error: { message: "lost answer" } });
   // Kept at the save's own revision but carrying a different body: a checking send holds that
@@ -452,6 +455,186 @@ it("settles the base when a reissue applies the save the lost answer hid (#1400)
   draft.edited();
   await draft.flushSave();
   expect(saveUnsent).toHaveBeenLastCalledWith(conversationKey, "Opened", 3, 2);
+});
+
+it("ignores a landed adoption after the draft is destroyed", async () => {
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValue(saved);
+  const draft = new UnsentDraft("destroyed-adopt", conversationKey, {
+    revision: 2,
+    state: { kind: "draft", body: "Local words", not_sent: false },
+  });
+
+  draft.destroy();
+  draft.adoptLanded({ revision: 3, state: { kind: "draft", body: "Moved words", not_sent: false } });
+  expect(draft.body).toBe("Local words");
+  expect(draft.revision).toBe(2);
+});
+
+it("adopts the kept tombstone when a reissue answers kept empty at a new revision (#1400)", async () => {
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValueOnce({ status: "error", error: { message: "lost answer" } });
+  // The first save never landed, and the Store moved this place to an empty tombstone while its
+  // answer was lost: the reissue answers kept empty, which replaces the local edit.
+  saveUnsent.mockResolvedValueOnce(ok({ kind: "kept", revision: 5, state: { kind: "empty" } } as const));
+  const noted: SavedUnsent[] = [];
+  const draft = new UnsentDraft(
+    "reissue-kept-empty",
+    conversationKey,
+    { revision: 1, state: { kind: "empty" } },
+    (saved) => noted.push(saved),
+  );
+
+  draft.edited();
+  await draft.flushSave();
+  expect(saveUnsent).toHaveBeenCalledTimes(2);
+  expect(draft.body).toBe("");
+  expect(draft.revision).toBe(5);
+  expect(noted.at(-1)).toEqual({ revision: 5, state: { kind: "empty" } });
+
+  saveUnsent.mockResolvedValue(saved);
+  draft.edited();
+  await draft.flushSave();
+  expect(saveUnsent).toHaveBeenLastCalledWith(conversationKey, null, 6, 5);
+});
+
+it("drops a save's settlement when an adoption lands during its await (#1400)", async () => {
+  saveUnsent.mockReset();
+  let releaseFirst!: (answer: Awaited<ReturnType<typeof saveUnsent>>) => void;
+  saveUnsent.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        releaseFirst = resolve;
+      }),
+  );
+  const draft = new UnsentDraft("adopt-during-save", conversationKey, {
+    revision: 1,
+    state: { kind: "draft", body: "Opened", not_sent: false },
+  });
+
+  draft.edited();
+  const saving = draft.flushSave();
+  // The save is in flight; a newer read adopts over it. When its answer lands, the save settles
+  // nothing: the adopted base stands, and the next edit chains on it.
+  draft.follow({ revision: 5, state: { kind: "draft", body: "Adopted", not_sent: false } });
+  releaseFirst(saved);
+  await saving;
+  expect(draft.body).toBe("Adopted");
+  expect(draft.revision).toBe(5);
+
+  saveUnsent.mockResolvedValue(saved);
+  draft.edited();
+  await draft.flushSave();
+  expect(saveUnsent).toHaveBeenLastCalledWith(conversationKey, "Adopted", 6, 5);
+});
+
+it("drops a save queued behind an in-flight one when an adoption lands meanwhile (#1400)", async () => {
+  saveUnsent.mockReset();
+  let releaseFirst!: (answer: Awaited<ReturnType<typeof saveUnsent>>) => void;
+  saveUnsent.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        releaseFirst = resolve;
+      }),
+  );
+  saveUnsent.mockResolvedValue(saved);
+  const draft = new UnsentDraft("queued-drop", conversationKey, {
+    revision: 1,
+    state: { kind: "draft", body: "Opened", not_sent: false },
+  });
+
+  draft.edited();
+  const first = draft.flushSave();
+  draft.edited();
+  const queued = draft.flushSave();
+  // The adoption lands while the second save queues behind the first. The queued save was based on
+  // the old generation, so it drops without issuing instead of writing its text over the adoption.
+  draft.follow({ revision: 5, state: { kind: "draft", body: "Adopted", not_sent: false } });
+  releaseFirst(saved);
+  await Promise.all([first, queued]);
+  expect(saveUnsent).toHaveBeenCalledTimes(1);
+
+  draft.edited();
+  await draft.flushSave();
+  expect(saveUnsent).toHaveBeenLastCalledWith(conversationKey, "Adopted", 6, 5);
+});
+
+it("drops a reissue's settlement when an adoption lands during its await (#1400)", async () => {
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValueOnce({ status: "error", error: { message: "lost answer" } });
+  let releaseRetry!: (answer: Awaited<ReturnType<typeof saveUnsent>>) => void;
+  let retryStarted!: () => void;
+  const retrySeen = new Promise<void>((resolve) => {
+    retryStarted = resolve;
+  });
+  saveUnsent.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        releaseRetry = resolve;
+        retryStarted();
+      }),
+  );
+  saveUnsent.mockResolvedValue(saved);
+  const draft = new UnsentDraft("adopt-during-retry", conversationKey, {
+    revision: 1,
+    state: { kind: "draft", body: "Opened", not_sent: false },
+  });
+
+  draft.edited();
+  const flushing = draft.flushSave();
+  await retrySeen;
+  // The first answer was lost and the reissue is in flight; a newer read adopts over both. When
+  // the reissue's answer lands, it settles nothing: the adopted base stands.
+  draft.follow({ revision: 5, state: { kind: "draft", body: "Adopted", not_sent: false } });
+  releaseRetry(saved);
+  await flushing;
+  expect(saveUnsent).toHaveBeenCalledTimes(2);
+
+  draft.edited();
+  await draft.flushSave();
+  expect(saveUnsent).toHaveBeenLastCalledWith(conversationKey, "Adopted", 6, 5);
+});
+
+it("frees the next flush when a save's answer rejects (#1400)", async () => {
+  saveUnsent.mockReset();
+  saveUnsent.mockRejectedValueOnce(new Error("ipc gone"));
+  const draft = new UnsentDraft("rejecting-save", conversationKey, {
+    revision: 1,
+    state: { kind: "draft", body: "Opened", not_sent: false },
+  });
+
+  draft.edited();
+  await expect(draft.flushSave()).rejects.toThrow("ipc gone");
+
+  // The draft is idle again, still on the unacknowledged base, so the next edit issues at once.
+  saveUnsent.mockResolvedValue(saved);
+  draft.edited();
+  await draft.flushSave();
+  expect(saveUnsent).toHaveBeenLastCalledWith(conversationKey, "Opened", 3, 1);
+});
+
+it("keeps the saving flag with the newer save when an older queued save rejects (#1400)", async () => {
+  saveUnsent.mockReset();
+  saveUnsent.mockRejectedValueOnce(new Error("ipc gone"));
+  saveUnsent.mockResolvedValue(saved);
+  const draft = new UnsentDraft("reject-queued", conversationKey, {
+    revision: 1,
+    state: { kind: "draft", body: "Opened", not_sent: false },
+  });
+
+  draft.edited();
+  const first = draft.flushSave();
+  draft.edited();
+  const second = draft.flushSave();
+  await expect(first).rejects.toThrow("ipc gone");
+  // The queued save chained on the rejected one, so it rejects without issuing.
+  await expect(second).rejects.toThrow("ipc gone");
+  expect(saveUnsent).toHaveBeenCalledTimes(1);
+
+  // Both rejections cleared the flag, so a fresh edit issues at once on the old base.
+  draft.edited();
+  await draft.flushSave();
+  expect(saveUnsent).toHaveBeenLastCalledWith(conversationKey, "Opened", 4, 1);
 });
 
 it("chains one composer's saves in issue order, each based on the last acknowledged revision", async () => {

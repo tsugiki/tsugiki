@@ -7,7 +7,9 @@ use super::*;
 use crate::facts::pull_request_content::{Submission, ThreadCommentId};
 use crate::facts::pull_requests::{NodeId, SubmitEvent};
 use crate::facts::unsent::UnsentState;
-use crate::github::testing::{RATE_LIMIT, answer, erring, pr_content, pull_request_answer};
+use crate::github::testing::{
+    RATE_LIMIT, answer, erring, pr_content, pull_request_answer, replied,
+};
 use crate::github::{Reply, Unreachable};
 use std::time::Duration;
 
@@ -241,6 +243,99 @@ fn a_discard_submitted_on_github_reports_that_outcome_and_refreshes_the_pr() {
 }
 
 #[test]
+fn a_confirmed_discard_read_back_whose_save_fails_reports_the_failed_save_and_keeps_the_review() {
+    let (folders, _folder) = seeded_discard("discard-readback-save-fails");
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    draft_summary(&folders, SUMMARY, 1);
+    let store = Store::open(&folders.database()).unwrap();
+    crate::store::testing::refuse_pending_reviews(&store);
+    store.close();
+    let (session, changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            Err(Unreachable::WriteOutcomeUnknown),
+            gone_review_answer(),
+        ],
+    );
+
+    let problem = send_discard(&session, PENDING, sent_at).unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
+    assert!(
+        problem
+            .message
+            .starts_with("GitHub deleted the review, but Tsugiki couldn't save it."),
+        "the failed save is named: {}",
+        problem.message
+    );
+    let read = session
+        .reader()
+        .pull_request_content(&gcmon(), 8)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        read.pending_review_id.as_ref().map(NodeId::as_str),
+        Some(PENDING),
+        "the failed save leaves the Pending review held"
+    );
+    assert_summary_stays(&session);
+    assert!(changes.try_recv().is_err(), "no change is published");
+    assert_eq!(
+        asked_operations(&asked),
+        ["Viewer", "DeletePullRequestReview", "ReadBackReview"]
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_discard_whose_read_back_the_gate_calls_final_settles_done_err_and_keeps_the_review() {
+    let (folders, _folder) = seeded_discard("discard-readback-final");
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    draft_summary(&folders, SUMMARY, 1);
+    let (session, changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            Err(Unreachable::WriteOutcomeUnknown),
+            erring(
+                json!({ "node": Value::Null }),
+                (
+                    "FORBIDDEN",
+                    "Resource not accessible by personal access token",
+                ),
+                json!(["node"]),
+            ),
+        ],
+    );
+
+    let problem = send_discard(&session, PENDING, sent_at).unwrap_err();
+
+    assert_eq!(
+        problem.kind,
+        ErrorKind::QueryRefused,
+        "a final read-back failure settles the check done Err with the failure itself"
+    );
+    let read = session
+        .reader()
+        .pull_request_content(&gcmon(), 8)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        read.pending_review_id.as_ref().map(NodeId::as_str),
+        Some(PENDING),
+        "a final read-back failure settles nothing: the Pending review stays held"
+    );
+    assert_summary_stays(&session);
+    assert!(changes.try_recv().is_err(), "no change is published");
+    assert_eq!(
+        asked_operations(&asked),
+        ["Viewer", "DeletePullRequestReview", "ReadBackReview"]
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
 fn a_delete_answer_naming_another_review_reads_back_the_one_it_targeted() {
     let (folders, _folder) = seeded_discard("discard-wrong-answer");
     let (_, _, sent_at) = mark_for_write_tests(&folders);
@@ -346,6 +441,32 @@ fn a_discard_in_a_read_only_repository_is_refused_before_transport() {
     let problem = send_discard(&session, PENDING, hours_ago(1)).unwrap_err();
 
     assert_chosen_read_only_refused(&problem, &asked);
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_refused_discard_keeps_the_pending_review_and_sends_nothing_more() {
+    let (folders, _folder) = seeded_discard("discard-refused");
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    let (session, _changes, asked) =
+        write_session(folders, vec![signed_in(), replied(403, "Forbidden")]);
+
+    let problem = send_discard(&session, PENDING, sent_at).unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::WriteRefused);
+    assert_eq!(
+        asked_operations(&asked),
+        ["Viewer", "DeletePullRequestReview"]
+    );
+    let read = session
+        .reader()
+        .pull_request_content(&gcmon(), 8)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        read.pending_review_id.as_ref().map(NodeId::as_str),
+        Some(PENDING)
+    );
     session.stop(PLENTY);
 }
 

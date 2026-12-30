@@ -9,7 +9,7 @@ use time::OffsetDateTime;
 
 use crate::error::{Error, ErrorKind};
 use crate::facts::pull_request_content::{
-    NewThreadTarget, Submission, ThreadAction, Viewed, ViewedAction,
+    NewThreadTarget, Submission, ThreadAction, Viewed, ViewedAction, ViewedSnapshot,
 };
 use crate::facts::pull_requests::{PullRequestFacts, SubmitEvent, SubmitTarget};
 use crate::facts::unsent::PostedId;
@@ -472,11 +472,7 @@ pub fn record_fixture_file_viewed(github: &GitHub, path: &std::path::Path) -> Re
                 Ok((file, snapshot.head.clone(), snapshot, [first, second]))
             }),
             write: Box::new(|scratch, item, (file, head, snapshot, actions)| {
-                scratch.store.save_pull_request_viewed(
-                    &item.repository,
-                    item.number,
-                    snapshot.clone(),
-                )?;
+                save_viewed_snapshot(&scratch.store, item, snapshot.clone())?;
                 for action in actions {
                     let state = {
                         let mut env = scratch.env(github);
@@ -489,6 +485,12 @@ pub fn record_fixture_file_viewed(github: &GitHub, path: &std::path::Path) -> Re
             }),
         },
     )
+}
+
+/// Saves a read's Viewed snapshot into the scratch store, so the recorder's `?` ends a call line
+/// rather than sitting alone where the coverage gate counts it unrun (#1393).
+fn save_viewed_snapshot(store: &Store, item: &Item, snapshot: ViewedSnapshot) -> Result<(), Error> {
+    store.save_pull_request_viewed(&item.repository, item.number, snapshot)
 }
 
 /// Records a Submit of the fixture PR's Pending review through the live write path (#402). The

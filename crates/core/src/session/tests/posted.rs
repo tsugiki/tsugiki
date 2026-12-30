@@ -902,10 +902,7 @@ fn a_submitted_edit_the_store_cannot_save_reports_unknown_and_keeps_its_checking
     let (folders, _folder) = seeded_submitted("submitted-save-failed");
     let (_, _, sent_at) = mark_for_write_tests(&folders);
     submitted_text(&folders, SUBMITTED, EDITED, 1);
-    let store = Store::open(&folders.database()).unwrap();
-    crate::store::testing::refuse_review_writes(&store);
-    store.close();
-    let (session, changes, asked) = write_session(
+    let (session, changes, asked) = write_session_refusing_review_writes(
         folders,
         vec![signed_in(), updated_submitted_answer(SUBMITTED, EDITED)],
     );
@@ -1381,6 +1378,32 @@ fn a_refused_posted_edit_keeps_the_unsent_text_editable() {
         "the edit stays editable"
     );
     assert_eq!(asked_operations(&asked), ["Viewer", "UpdateIssueComment"]);
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_posted_edit_in_a_read_only_repository_is_refused_before_transport() {
+    let (folders, _folder) = seeded_posted("posted-read-only");
+    posted_text(&folders, POSTED, EDITED, 1);
+    let (session, asked) = chosen_read_only_session(folders);
+
+    let problem =
+        send_posted_edit(&session, POSTED, ORIGINAL, EDITED, 1, hours_ago(1)).unwrap_err();
+
+    assert_chosen_read_only_refused(&problem, &asked);
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_submitted_edit_in_a_read_only_repository_is_refused_before_transport() {
+    let (folders, _folder) = seeded_submitted("submitted-read-only");
+    submitted_text(&folders, SUBMITTED, EDITED, 1);
+    let (session, asked) = chosen_read_only_session(folders);
+
+    let problem =
+        send_submitted_edit(&session, SUBMITTED, ORIGINAL, EDITED, 1, hours_ago(1)).unwrap_err();
+
+    assert_chosen_read_only_refused(&problem, &asked);
     session.stop(PLENTY);
 }
 

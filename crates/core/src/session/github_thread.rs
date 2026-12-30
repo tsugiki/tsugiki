@@ -2048,26 +2048,31 @@ fn send_submit(
             )
         },
         |_, failure| match failure {
-            write::SendRefusal::BeforeSend(problem) | write::SendRefusal::Refused(problem)
-                if problem.kind == ErrorKind::NotFound
-                    && matches!(target, SubmitTarget::Pending { .. }) =>
-            {
-                // `NOT_FOUND`: the review was submitted or discarded on github.com. Read the PR again
-                // ahead of the sync, so the cached Pending review goes; the summary stays Unsent.
-                context
-                    .refreshes
-                    .fetching
-                    .fetch_pull_request(item.repository.clone(), item.number);
-                Err(Error::new(
-                    ErrorKind::NotFound,
-                    "Your Pending review was submitted or discarded on GitHub.",
-                ))
-            }
             write::SendRefusal::BeforeSend(problem) | write::SendRefusal::Refused(problem) => {
-                Err(problem)
+                refuse_submit(&context.refreshes.fetching, item, &target, problem)
             }
         },
     )
+}
+
+/// Settles a refused Submit (#402): a `NOT_FOUND` against a Pending review means GitHub already
+/// submitted or discarded it elsewhere, so the PR is read again ahead of the sync and the cached
+/// Pending review goes while the summary stays Unsent; any other refusal stands as sent nothing.
+fn refuse_submit(
+    fetching: &crate::fetching::Fetching,
+    item: &Item,
+    target: &SubmitTarget,
+    problem: Error,
+) -> Result<Option<ReadBack>, Error> {
+    if problem.kind == ErrorKind::NotFound && matches!(target, SubmitTarget::Pending { .. }) {
+        fetching.fetch_pull_request(item.repository.clone(), item.number);
+        Err(Error::new(
+            ErrorKind::NotFound,
+            "Your Pending review was submitted or discarded on GitHub.",
+        ))
+    } else {
+        Err(problem)
+    }
 }
 
 /// The read-back an unconfirmed Submit resumes with: the review it named, or the baseline it sent
@@ -2084,13 +2089,13 @@ fn submit_read_back(
 ) -> ReadBack {
     match target {
         SubmitTarget::Pending { review } => ReadBack::Submit {
-            revision: Some(revision),
+            revision,
             review: review.clone(),
             event,
             account,
         },
         SubmitTarget::New => ReadBack::SubmitNew {
-            revision: Some(revision),
+            revision,
             baseline,
             event,
             account,

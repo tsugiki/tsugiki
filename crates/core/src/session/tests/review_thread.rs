@@ -1078,10 +1078,7 @@ fn a_review_write_the_store_cannot_save_reports_unknown_and_keeps_its_text() {
     let target = single_target();
     let place = new_thread_place(&target);
     draft_new_thread(&folders, &target, "Looks good", 1);
-    let store = Store::open(&folders.database()).unwrap();
-    crate::store::testing::refuse_review_writes(&store);
-    store.close();
-    let (session, changes, asked) = write_session(
+    let (session, changes, asked) = write_session_refusing_review_writes(
         folders,
         vec![
             signed_in(),
@@ -4190,6 +4187,85 @@ fn a_head_moved_at_send_time_strands_the_text_without_writing_to_github() {
     );
     assert_eq!(saved_text(&session, &new_thread_place(&mapped)), None);
     session.stop(PLENTY);
+    mirrors.stop_cleanly(PLENTY);
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario: two sends against one stalled read-back, so its setup, steps, and checks stay together"
+)]
+#[test]
+fn a_second_thread_mapping_to_the_same_line_is_unknown_while_the_first_reads_back() {
+    // The first send was prepared at `old_head` line 7 and mapped to `new_head` line 9, then its
+    // reply was lost and its read-back refused, so the check waits. A second send at the mapped
+    // line itself — a different anchor, the same target — would duplicate it, so it is refused
+    // unknown before anything goes (#1393).
+    let pr = LocalPr::build(
+        "remap-conflict-second-disjunct",
+        BASE_FILE,
+        OLD_FILE,
+        SHIFTED_FILE,
+    );
+    seed_local_pr(&pr.folders, &pr.new_head, "main");
+    let (_, _, sent_at) = mark_for_write_tests(&pr.folders);
+    let anchor = line_target(&pr.old_head, Side::Right, 7, None);
+    let mapped = line_target(&pr.new_head, Side::Right, 9, None);
+    draft_new_thread(&pr.folders, &anchor, "First", 1);
+    draft_new_thread(&pr.folders, &mapped, "Second", 1);
+    let mirrors = pr.start_mirrors();
+    let (script, asked) = Scripted::new(vec![
+        signed_in(),
+        Err(Unreachable::WriteOutcomeUnknown),
+        replied(503, "Unavailable"),
+    ]);
+    let connections = Connections::new(
+        access(script),
+        mirrors.requests(),
+        listed(vec![plain_gcmon()]),
+    );
+    let (board, _changes) = changes_board();
+    let session = Session::start(board, Ok(pr.folders.clone()), connections, HOURLY);
+    let fetching = session.fetching();
+    let (checking, waiting) = mpsc::channel();
+    let first = std::thread::spawn(move || {
+        fetching.send_review_thread(
+            (gcmon(), 8),
+            (
+                anchor,
+                "First".to_owned(),
+                UnsentRevision::new(1),
+                SendMode::PendingReview,
+                sent_at,
+            ),
+            Some(Box::new(move || checking.send(()).unwrap_or(()))),
+        )
+    });
+    waiting.recv_timeout(WAIT).unwrap();
+
+    let problem = send_new_thread(&session, &mapped, ("Second", 1), sent_at).unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
+    assert_eq!(
+        asked_operations(&asked),
+        [
+            "Viewer",
+            "AddPullRequestReviewThread",
+            "ReadBackReviewThread"
+        ],
+        "the second thread is not sent while the first reads back"
+    );
+    assert_eq!(
+        saved_text(&session, &new_thread_place(&mapped))
+            .unwrap()
+            .state,
+        UnsentState::Draft {
+            body: "Second".to_owned(),
+            not_sent: false,
+        }
+    );
+    session.stop(PLENTY);
+    let first_problem = first.join().unwrap().unwrap_err();
+    assert_eq!(first_problem.kind, ErrorKind::WriteOutcomeUnknown);
     mirrors.stop_cleanly(PLENTY);
 }
 

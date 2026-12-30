@@ -121,9 +121,9 @@ export class LineComposer {
 
   /** Unsent new-thread text whose lines changed in a newer push, waiting for the user to place it again
    * (#420): each saved target flagged as needing placement, with its text, and the file it sits in when
-   * the current diff still has that file. A target this tab dismissed keeps its place here out of the
-   * composers' list (`stranded`) but stays in the line guard's set (`#waiting`), so dismissal hides
-   * the composer without freeing the line (#1385). */
+   * the current diff still has that file. A target this tab dismissed is kept out of this list, but
+   * stays in the line guard's set (`#waiting`), so dismissal hides the composer without freeing the
+   * line (#1385). */
   get stranded(): { target: NewThreadTarget; saved: SavedUnsent; file: number | undefined }[] {
     return this.#waiting.filter((entry) => !this.#dismissedStranded.has(newThreadKey(entry.target)));
   }
@@ -213,15 +213,15 @@ export class LineComposer {
     this.#anchor = undefined;
   }
 
-  /** Judges a landed answer's stranded places (#1334): on a ready answer, a place the answer holds
-   * absent, as a draft or empty is no longer waiting, so its stored refusal goes, and an old dismissal
-   * of that place goes with it (#1385). A non-ready answer says nothing about any place and deletes
-   * none. */
+  /** Judges a landed answer's stranded places (#1334): on a ready answer, a place whose merged saved
+   * state is absent, a draft or empty is no longer waiting, so its stored refusal goes, and an old
+   * dismissal of that place goes with it (#1385). The merged state is what `#waiting` and the
+   * composers judge by, so a read older than a local stranded note ends neither. A non-ready answer
+   * says nothing about any place and deletes none. */
   judgeAnswer(answer: PrFiles | null | undefined): void {
     if (answer?.state !== "ready") return;
     for (const key of [...this.#placementProblem.keys(), ...this.#dismissedStranded]) {
-      const saved = answer.unsent.find((one) => newThreadKey(one.target) === key)?.saved;
-      if (needsPlacement(saved)) continue;
+      if (needsPlacement(this.savedAt(key, answer))) continue;
       this.#placementProblem.delete(key);
       this.#dismissedStranded.delete(key);
     }
@@ -402,7 +402,12 @@ export class LineComposer {
         const at = this.lineTarget(half);
         return at !== undefined && touchesEntry(waiting, at);
       });
-    return !touched && (!readOnly || hasText(this.unsentFor(target)) || this.stranded.length > 0);
+    return (
+      !touched &&
+      (!readOnly ||
+        hasText(this.unsentFor(target)) ||
+        waiting.some((entry) => !this.#dismissedStranded.has(newThreadKey(entry.target))))
+    );
   }
 
   /** Strands the Unsent text at `target` locally (#420): the core's changed-lines refusal marked it in the

@@ -771,6 +771,40 @@ it("keeps a dismissed stranded draft's own line plain text, and opens no compose
   expect(files.canOpenLine(2, true)).toBe(false);
 });
 
+it("keeps both halves of a side-by-side pair plain when a dismissed draft touches one (#1385)", async () => {
+  const choice = new DiffViewChoice();
+  choice.toggle();
+  // The dismissed draft strands on the removed (left) half, old line 4; the pair's added (right)
+  // half is new line 5. Neither number offers a composer, dismissed or not (#1385, #1366).
+  const target = { kind: "line", path: "NEWS", side: "LEFT", line: 4, start: null, head: "abc" } as const;
+  const files = await loaded(
+    readyFiles(CHUNK, {
+      files: [diffFile("NEWS", 0, { pairs: [{ row: 1, removed: 1, added: 1 }] })],
+      unsent: [
+        { target, saved: { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } },
+      ],
+    }),
+    timer(),
+    choice,
+  );
+  core.pullRequestRows.mockResolvedValue(
+    ok([
+      { kind: "file", path: "NEWS", old_path: null, change: { kind: "lines", added: 1, removed: 1 } },
+      { kind: "removed", old: 4, text: "row 0" },
+      { kind: "added", new: 5, text: "row 1" },
+    ]),
+  );
+  files.need(0, 1);
+  await vi.waitFor(() => expect(files.row(1)).toBeDefined());
+  files.dismissStranded(target);
+  expect(files.stranded).toEqual([]);
+
+  // The pair shares one place: a waiting entry on either half touches the whole place, so the
+  // removed half's number and the added half's number both stay plain text.
+  expect(files.canOpenLine(1, false, "left")).toBe(false);
+  expect(files.canOpenLine(1, false, "right")).toBe(false);
+});
+
 it("places the only waiting draft on a neutral line while another stands dismissed (#1385)", async () => {
   const first = newsTarget;
   const second = { kind: "line", path: "NEWS", side: "RIGHT", line: 3, start: null, head: "abc" } as const;
@@ -911,6 +945,71 @@ it("ends a dismissal when a note or a read ends the stranding, so a later strand
   );
   await files.ask();
   expect(files.stranded.map((entry) => entry.target)).toEqual([target]);
+});
+
+it("keeps a dismissal through a ready read that still strands its place (#1385)", async () => {
+  const target = newsTarget;
+  const files = await loaded(
+    readyFiles(1, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        { target, saved: { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } },
+      ],
+    }),
+  );
+  files.dismissStranded(target);
+  expect(files.stranded).toEqual([]);
+
+  // A ready read still carrying the stranded mark keeps the dismissal: the cancelled composer
+  // stays hidden for this tab (#1385).
+  core.pullRequestFiles.mockResolvedValue(
+    ok(
+      readyFiles(1, {
+        files: [diffFile("NEWS", 0)],
+        unsent: [
+          { target, saved: { revision: 2, state: { kind: "stranded", body: "Words", not_sent: false } } },
+        ],
+      }),
+    ),
+  );
+  await files.ask();
+  expect(files.stranded).toEqual([]);
+});
+
+it("keeps a dismissal when a read absent for the place is older than a local stranded note (#1385)", async () => {
+  const target = newsTarget;
+  const files = await loaded(
+    readyFiles(1, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        { target, saved: { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } },
+      ],
+    }),
+  );
+  // A local stranding stands at revision 6; the user cancels the stranded composer showing it.
+  // `strandLocally` is the composer's own path, so the tab can resolve the place's target after a
+  // read that omits it.
+  files.strandLocally(target, {
+    revision: 6,
+    state: { kind: "stranded", body: "Edited words", not_sent: false },
+  });
+  files.dismissStranded(target);
+  expect(files.stranded).toEqual([]);
+  expect(files.unsentFor(target)).toEqual({
+    revision: 6,
+    state: { kind: "stranded", body: "Edited words", not_sent: false },
+  });
+
+  // A ready read holding the place absent is older than that note, so the merged state still waits
+  // and the dismissal stands. Judging the raw answer alone would clear it and resurrect the
+  // cancelled composer (#1385).
+  core.pullRequestFiles.mockResolvedValue(ok(readyFiles(1, { files: [diffFile("NEWS", 0)], unsent: [] })));
+  await files.ask();
+  expect(files.stranded).toEqual([]);
+  expect(files.unsentFor(target)).toEqual({
+    revision: 6,
+    state: { kind: "stranded", body: "Edited words", not_sent: false },
+  });
 });
 
 it("places nothing when the flush finds the stranded text cleared, and flushes only its own composer", async () => {

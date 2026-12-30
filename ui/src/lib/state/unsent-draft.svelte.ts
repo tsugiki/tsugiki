@@ -50,6 +50,10 @@ export class UnsentDraft {
   /** Bumped on each adoption from elsewhere (a follow, an accepted settlement, a refused save's kept
    * state). A save queued before the adoption drops with the old generation and issues at no base. */
   #generation = 0;
+  /** The state the Store moved this place to while a send held the lock, with the revision that send
+   * submitted. The send settles onto it explicitly when it refuses (#1400, #1401); a send that
+   * submits a newer revision supersedes the record. */
+  #movedUnder: { at: number; state: SavedUnsent } | undefined;
 
   constructor(
     id: string,
@@ -128,6 +132,34 @@ export class UnsentDraft {
     activeSends.delete(this.id);
   }
 
+  /** Takes the state the Store holds at this place — a confirmed move's landing, or the kept state
+   * a refused save's answer carried (#1400, #1401) — whatever this draft holds. `follow` cannot do
+   * it: a during-flight edit can sit at or above the landing, where `follow` leaves both the edit
+   * and its pending save standing. The pending save drops with the generation, and the local
+   * revision and base settle on the state's revision, so the next edit saves from the revision the
+   * Store holds. A live send keeps its lock and its text: the move is recorded against the
+   * revision it submitted, and the send settles onto the state explicitly when it refuses — never
+   * a silent rebase under it. A refused send's entry clears with the adoption, as `edited` clears
+   * it. A destroyed draft has nothing left to adopt into. */
+  adoptLanded(state: { revision: number; state: SavedUnsent["state"] }): void {
+    if (this.#destroyed) return;
+    const entry = activeSends.get(this.id);
+    if (entry !== undefined && entry.kind !== "accepted" && entry.kind !== "refused") {
+      this.#movedUnder = { at: entry.revision, state: { revision: state.revision, state: state.state } };
+      this.#generation += 1;
+      return;
+    }
+    if (entry?.kind === "refused") activeSends.delete(this.id);
+    this.#generation += 1;
+    this.#clearTimer();
+    this.#dirty = false;
+    this.#movedUnder = undefined;
+    this.#basedOn = state.revision;
+    this.revision = state.revision;
+    this.body = state.state.kind === "empty" ? "" : state.state.body;
+    this.#notify({ revision: state.revision, state: state.state });
+  }
+
   /** Takes the saved state the view now holds. A newer revision replaces newer edits; delayed reads of
    * older revisions change nothing. */
   follow(incoming: SavedUnsent | null | undefined): void {
@@ -154,31 +186,6 @@ export class UnsentDraft {
       const entry = activeSends.get(this.id);
       if (entry !== undefined && entry.revision < incoming.revision) activeSends.delete(this.id);
     });
-  }
-
-  /** Takes the state a confirmed move left at this place (`landed`, the revision the Store itself
-   * holds), whatever this draft holds (#1384, #1401): a during-flight edit can sit at or above it,
-   * where `follow` would leave both the edit and its pending save standing. The pending save drops
-   * with the generation, and the local revision and base settle on `landed`, so the next edit
-   * saves from the revision the Store holds (#1400) — never from the higher revision the tab's
-   * note was forced to above the held text. A live send keeps its lock and its text, but takes the
-   * base, as in `#adoptKept`. A destroyed draft has nothing left to adopt into. */
-  adoptLanded(landed: SavedUnsent): void {
-    if (this.#destroyed) return;
-    const entry = activeSends.get(this.id);
-    if (entry !== undefined && entry.kind !== "accepted" && entry.kind !== "refused") {
-      this.#basedOn = landed.revision;
-      if (landed.revision > this.revision) this.revision = landed.revision;
-      this.#generation += 1;
-      return;
-    }
-    this.#generation += 1;
-    this.#clearTimer();
-    this.#dirty = false;
-    this.#basedOn = landed.revision;
-    this.revision = landed.revision;
-    this.body = landed.state.kind === "empty" ? "" : landed.state.body;
-    this.#notify(landed);
   }
 
   #clearTimer(): void {
@@ -273,29 +280,12 @@ export class UnsentDraft {
     return run;
   }
 
-  /** Adopts the state a refused save's answer kept (#1400). The Store moved underneath this composer
+  /** Adopts the state a refused save's answer kept (#1400): the Store moved underneath this composer
    * (a move's tombstone at its source, an accepted send's clearing), and the local edit gives way to
-   * the kept state, at a lower revision than the refused save carried. A retry against the new base
-   * would write the refused text back. A live send keeps its lock and its text, but the kept revision
-   * still becomes the base and the local revision rises to it, as in `follow`: the refused edit
-   * drops, and no later flush goes out based on a revision at or past its own. A destroyed draft has
-   * nothing left to adopt into. */
+   * the kept state. A retry against the new base would write the refused text back. The one
+   * adoption is `adoptLanded`'s. */
   #adoptKept(kept: { revision: number; state: SavedUnsent["state"] }): void {
-    if (this.#destroyed) return;
-    const entry = activeSends.get(this.id);
-    if (entry !== undefined && entry.kind !== "accepted" && entry.kind !== "refused") {
-      this.#basedOn = kept.revision;
-      if (kept.revision > this.revision) this.revision = kept.revision;
-      this.#generation += 1;
-      return;
-    }
-    this.#generation += 1;
-    this.#clearTimer();
-    this.#dirty = false;
-    this.#basedOn = kept.revision;
-    this.revision = kept.revision;
-    this.body = kept.state.kind === "empty" ? "" : kept.state.body;
-    this.#notify({ revision: kept.revision, state: kept.state });
+    this.adoptLanded(kept);
   }
 
   /** Records a new edit, notifying the view and scheduling the debounced save. */
@@ -367,6 +357,14 @@ export class UnsentDraft {
           };
     if (activeSends.get(this.id)?.revision === submittedRevision) {
       activeSends.set(this.id, failed);
+    }
+    // The place moved under this send while it held the lock (a confirmed landing, or a kept state
+    // a refused save carried): the refusal settles onto the state the Store holds there, explicitly,
+    // instead of leaving the refused text standing over it (#1400, #1401).
+    if (this.#movedUnder !== undefined && this.#movedUnder.at === submittedRevision) {
+      const { state } = this.#movedUnder;
+      this.#movedUnder = undefined;
+      this.adoptLanded(state);
     }
     return null;
   }

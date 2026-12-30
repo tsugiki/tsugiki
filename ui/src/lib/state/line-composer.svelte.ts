@@ -512,14 +512,16 @@ export class LineComposer {
       this.#dismissedStranded.delete(key);
       const tombstone: SavedUnsent = { revision: revision + 1, state: { kind: "empty" } };
       // During the flight an edit can outrank the tombstone, so the guard drops the note. Or it can
-      // sit at the tombstone's revision, so the note lands, the draft never follows it, and its
-      // pending save writes its text back over the cleared source (#1384). Look at the editable
-      // text held at the source before noting. A draft or stranded draft there is an edit from
-      // this flight. The Store's confirmed move outranks it. The edit does not survive the move:
-      // the destination carries the text as it stood when the move was asked, and nothing keeps
-      // the flight's revision of it. A `checking` state is an uncertain send awaiting its
-      // read-back, not an edit, so it stays held. Take the tombstone above the held revision.
-      // The still-mounted composer's draft then follows the newer state and drops its pending save.
+      // sit at the tombstone's revision, so the note lands, the draft never follows it (`follow`
+      // takes only newer revisions), and its pending save writes its text back over the cleared
+      // source (#1384). Look at the editable text held at the source before noting. A draft or
+      // stranded draft there is an edit from this flight. The Store's confirmed move outranks it.
+      // The edit does not survive the move: the destination carries the text as it stood when the
+      // move was asked, and nothing keeps the flight's revision of it. A `checking` state above
+      // the tombstone is an uncertain send awaiting its read-back, not an edit, so it stays held.
+      // Force the tombstone at its own revision — the one the Store holds — and settle the
+      // still-mounted composer's draft onto it, dropping its pending save and taking that
+      // revision as its base (#1400).
       const held = this.unsentFor(entry.target);
       if (held !== undefined && (held.state.kind === "draft" || held.state.kind === "stranded")) {
         this.forceNote(entry.target, tombstone);
@@ -534,15 +536,17 @@ export class LineComposer {
       // note, so force the moved text at the landing — the revision the Store itself holds — and
       // settle the still-mounted destination draft onto it, dropping its pending save. A
       // `checking` state above the landing is an uncertain send awaiting its read-back, not an
-      // edit, so it stays held, as at the source (#1384); at or below the landing the guarded note
-      // below overwrites it, though a pending check at the destination refuses the move itself, so
-      // that case does not arise here.
+      // edit, so it stays held, as at the source (#1384). At or below the landing a `checking`
+      // note is stale-local — left by a read during the flight whose check has since cleared — so
+      // it forces like the rest; the guarded note would overwrite it without settling its draft,
+      // whose `follow` no-ops at the landing's revision.
       const landedState: SavedUnsent = { revision: landed, state: { kind: "draft", body, not_sent: false } };
       const heldDestination = this.unsentFor(destination);
       if (
         heldDestination !== undefined &&
-        (heldDestination.state.kind === "draft" || heldDestination.state.kind === "stranded") &&
-        heldDestination.revision >= landed
+        heldDestination.revision >= landed &&
+        heldDestination.state.kind !== "empty" &&
+        !(heldDestination.state.kind === "checking" && heldDestination.revision > landed)
       ) {
         this.forceNote(destination, landedState);
       } else {

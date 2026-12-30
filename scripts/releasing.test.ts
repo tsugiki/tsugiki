@@ -473,6 +473,39 @@ describe("shipBase", () => {
       toRecord: "main",
     });
   });
+
+  it("refuses --main on an open PR to the milestone branch, asking for neither the record nor GitHub", () => {
+    const recorded = vi.fn((): string | undefined => {
+      throw new Error("asked git config");
+    });
+    const refused = shipBase("milestone/0.3.13", recorded, neverFetch, exists, "1339-x", true);
+    expect(refused.refusal).toContain("milestone/0.3.13");
+    expect(refused.refusal).toContain("--main");
+    expect(refused.refusal).toContain("can't retarget");
+    expect(refused.base).toBeUndefined();
+    expect(recorded).not.toHaveBeenCalled();
+  });
+
+  it("ships on --main to an open PR that already targets main, recording nothing", () => {
+    expect(shipBase("main", () => undefined, neverFetch, exists, "1339-x", true)).toEqual({
+      base: "main",
+      toRecord: undefined,
+    });
+  });
+
+  it("ships to the open PR's milestone base without --main, as it always has", () => {
+    expect(shipBase("milestone/0.3.13", () => undefined, neverFetch, exists, "1339-x", false)).toEqual({
+      base: "milestone/0.3.13",
+      toRecord: undefined,
+    });
+  });
+
+  it("ships to main on --main with no open PR, recording it", () => {
+    expect(shipBase(undefined, () => undefined, neverFetch, exists, "1339-x", true)).toEqual({
+      base: "main",
+      toRecord: "main",
+    });
+  });
 });
 
 describe("branchDiffBase", () => {

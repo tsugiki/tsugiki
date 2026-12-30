@@ -145,10 +145,13 @@ export class DetailState<
     return remote;
   }
 
-  /** Keeps the saved state a posted-edit composer handed over before a read brings it back (#1327). */
+  /** Keeps the saved state a posted-edit composer handed over before a read brings it back (#1327).
+   * The guard compares against the merged state this reader answers with — note and read alike — so
+   * a note older than either never replaces the newer one, nor resurfaces when a later read drops
+   * the entry that outranked it (#1383). */
   notePostedEditUnsent(comment: string, saved: SavedUnsent) {
-    const held = this.#postedEdits.get(comment);
-    if (held !== undefined && saved.revision < held.saved.revision) return;
+    const held = this.#postedAt(comment);
+    if (held !== undefined && saved.revision < held.revision) return;
     this.#postedEdits.set(comment, { comment, saved });
   }
 
@@ -273,16 +276,21 @@ export class DetailState<
     return remote;
   }
 
-  /** Keeps the saved state a title-edit composer handed over before a read brings it back (#1328). */
+  /** Keeps the saved state a title-edit composer handed over before a read brings it back (#1328).
+   * The guard compares against the merged state this reader answers with, as posted edits do
+   * (#1383). */
   noteItemTitleUnsent(saved: SavedUnsent) {
-    if (this.#itemTitleSaved !== undefined && saved.revision < this.#itemTitleSaved.revision) return;
+    const held = this.itemTitleUnsent();
+    if (held !== undefined && saved.revision < held.revision) return;
     this.#itemTitleSaved = saved;
   }
 
   /** Keeps the saved state a description-edit composer handed over before a read brings it back
-   * (#1328). */
+   * (#1328). The guard compares against the merged state this reader answers with, as posted
+   * edits do (#1383). */
   noteItemBodyUnsent(saved: SavedUnsent) {
-    if (this.#itemBodySaved !== undefined && saved.revision < this.#itemBodySaved.revision) return;
+    const held = this.itemBodyUnsent();
+    if (held !== undefined && saved.revision < held.revision) return;
     this.#itemBodySaved = saved;
   }
 

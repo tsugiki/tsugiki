@@ -190,11 +190,6 @@ export const ALLOWED: readonly Allowed[] = [
     why: "Each test file builds a thread whose first comment says “Why?”; the new posted field pushed both literals over the threshold (#1327).",
   },
   {
-    files: ["crates/core/src/session/tests/posted.rs", "crates/core/src/session/tests/review_thread.rs"],
-    tokens: [65],
-    why: "Each test installs a store refusal over seeded facts, starts a write session, sends once, and checks the kept Checking text and the requests (#1327).",
-  },
-  {
     files: ["ui/src/lib/ui/Conversation.test.ts", "ui/src/lib/ui/IssueDetail.test.ts"],
     tokens: [54, 71],
     why: "Each test opens Edit on the viewer's own posted comment and types a new body; each checks its own number and mock (#1327); each test opens an item edit, types both fields and checks the save's arguments (#1328).",

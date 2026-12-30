@@ -268,6 +268,24 @@ fn write_session_refusing_pending_reviews(
     write_session(folders, replies)
 }
 
+/// Starts a write session whose Store refuses each review-thread save, as a full disk would.
+fn write_session_refusing_review_writes(
+    folders: Folders,
+    replies: Vec<Result<Reply, Unreachable>>,
+) -> (Session, Receiver<Change>, Receiver<(String, Value)>) {
+    let store = Store::open(&folders.database()).unwrap();
+    crate::store::testing::refuse_review_writes(&store);
+    store.close();
+    write_session(folders, replies)
+}
+
+/// Asserts `folders`' store still holds its one Sending record, so a restart resumes the check.
+fn assert_sending_record_kept(folders: &Folders) {
+    let store = Store::open(&folders.database()).unwrap();
+    assert_eq!(store.pending_comment_checks().unwrap().len(), 1);
+    store.close();
+}
+
 /// A stalled write's session, its changes, the send's handle and the checking callback's receiver.
 struct StalledWrite {
     session: Session,

@@ -135,7 +135,7 @@ pub(super) enum ReadBack {
     /// A Submit of Pending review `review` whose mutation may have reached GitHub (#402). The read-back
     /// matches that exact review's state; the mutation goes out once.
     Submit {
-        revision: Option<UnsentRevision>,
+        revision: UnsentRevision,
         /// The Pending review's node ID, which the read-back matches.
         review: NodeId,
         event: SubmitEvent,
@@ -145,7 +145,7 @@ pub(super) enum ReadBack {
     /// A direct Submit whose mutation may have reached GitHub (#1308). The read-back matches a Review
     /// after `baseline`; the mutation goes out once.
     SubmitNew {
-        revision: Option<UnsentRevision>,
+        revision: UnsentRevision,
         /// The ID of the sending account's latest submitted Review when the write went out.
         baseline: Option<ReviewId>,
         event: SubmitEvent,
@@ -261,9 +261,6 @@ enum Verdict<Accepted> {
     /// refresh-before-settle for every producer of this arm, so no kind can settle out of
     /// that order; the kind still owns the decision, by choosing this arm over `Refused`.
     RefusedAndRefresh(&'static str),
-    /// Done `Err` with this failure, and shown on the board (Viewed's head change is the only
-    /// producer, shown like its final read failures).
-    RefusedFinal(Error),
 }
 
 /// How a read-back failure the `final_read_back` gate calls final is handled (#1355).
@@ -292,11 +289,10 @@ enum FinalRead {
 ///   final-kind failure there retries with the record locked, exactly as it did (#1355 review).
 /// - A read-back that answers (found or not) goes to `judge`, which names the verdict: `Confirmed`
 ///   saves through the kind's `keep_*` inside `on_confirmed` (which announces), `Refused` settles in
-///   the kind's `on_refused`, `RefusedAndRefresh` refreshes `item` here first and then settles in
-///   `on_refused` (the helper mandates that order for every producer), and `RefusedFinal` settles
-///   done `Err` with the failure, shown on the board as a final read-back the kind reports is. Thread
-///   and Viewed, the kinds that retry once, match their retry case in their own checkers before
-///   calling this helper, so no verdict here names one.
+///   the kind's `on_refused`, and `RefusedAndRefresh` refreshes `item` here first and then settles in
+///   `on_refused` (the helper mandates that order for every producer). Thread and Viewed, the kinds
+///   that retry once, match their retry case in their own checkers before calling this helper, and
+///   Viewed matches its moved head there too, so no verdict here names one.
 ///
 /// `read` is the kind's GitHub read (`read_back_*`, `find_*`, `read_back_review` and their kin), run
 /// under the kind's `Asking` by the caller. The unlock is `finish_unmatched_comment_check` on the kind's
@@ -320,13 +316,7 @@ fn settle_read_back<Found, Accepted>(
     let found = match read {
         Ok(found) => found,
         Err(problem) if final_read_back(&problem) && report_final != FinalRead::Propagate => {
-            if report_final == FinalRead::Report {
-                active.parts.board.problem(problem.clone());
-            }
-            return Ok(CheckOutcome::Done {
-                result: Err(problem),
-                follow_up: None,
-            });
+            return Ok(settle_final_failure(active, problem, report_final));
         }
         Err(problem) => return Err(problem),
     };
@@ -334,21 +324,43 @@ fn settle_read_back<Found, Accepted>(
         Verdict::Confirmed(accepted) => on_confirmed(active, accepted),
         Verdict::Refused(message) => on_refused(active, message),
         Verdict::RefusedAndRefresh(message) => {
-            let context = active.context;
-            context
-                .refreshes
-                .fetching
-                .fetch_pull_request(item.repository.clone(), item.number);
+            let message = refresh_before_refusal(active.context, item, message);
             on_refused(active, message)
         }
-        Verdict::RefusedFinal(problem) => {
-            active.parts.board.problem(problem.clone());
-            Ok(CheckOutcome::Done {
-                result: Err(problem),
-                follow_up: None,
-            })
-        }
     }
+}
+
+/// Settles a check done `Err` with a final failure, showing it on the board where the kind
+/// reports its final read failures (`FinalRead::Report`). Non-generic, beside
+/// `settle_read_back`'s calls. The coverage gate counts its lines once here; a generic copy
+/// would be read under one kind's instantiation only (#1393).
+fn settle_final_failure(
+    active: ActiveWrite<'_>,
+    problem: Error,
+    report_final: FinalRead,
+) -> CheckOutcome {
+    if report_final == FinalRead::Report {
+        active.parts.board.problem(problem.clone());
+    }
+    CheckOutcome::Done {
+        result: Err(problem),
+        follow_up: None,
+    }
+}
+
+/// Refreshes `item` through the fetching handle and gives `message` back, so a
+/// `RefusedAndRefresh` refusal settles after the refresh the helper mandates, with the refresh
+/// itself in one non-generic place (#1393).
+fn refresh_before_refusal(
+    context: &WriteContext<'_>,
+    item: &Item,
+    message: &'static str,
+) -> &'static str {
+    context
+        .refreshes
+        .fetching
+        .fetch_pull_request(item.repository.clone(), item.number);
+    message
 }
 
 /// Finishes `key`'s unmatched check at `revision`, refreshes `item` through `refresh`, announces the
@@ -574,7 +586,7 @@ impl PendingWrite {
         active: ActiveWrite<'_>,
         (item, revision, account, verdict): (
             &Item,
-            Option<UnsentRevision>,
+            UnsentRevision,
             Option<&Login>,
             Option<SubmitVerdict>,
         ),
@@ -617,7 +629,7 @@ impl PendingWrite {
         (verdict, account, revision, sent_at, item_owned): (
             SubmitVerdict,
             Option<&Login>,
-            Option<UnsentRevision>,
+            UnsentRevision,
             OffsetDateTime,
             Item,
         ),
@@ -657,7 +669,7 @@ impl PendingWrite {
             },
             active.context,
             &item_owned,
-            (submitted, &place, revision, sent_at, false),
+            (submitted, &place, Some(revision), sent_at, false),
         );
         Ok(CheckOutcome::Done {
             result,
@@ -1277,8 +1289,9 @@ impl PendingWrite {
         });
         // A read-back at the snapshot head that finds the original state sends once more, here,
         // before the shared settlement: only Thread and Viewed retry, so the judge below never
-        // yields a retry (#1379). A head that moved refuses final below, as it did through the
-        // judge (#1355), and a final read failure settles through the gate.
+        // yields a retry (#1379). A head that moved settles final here too, shown on the board
+        // like Viewed's final read failures (#1355), so the judge below only weighs the marked
+        // state; a final read failure settles through the gate.
         if !retried
             && let Ok((head, state)) = &read
             && head == snapshot_head
@@ -1286,19 +1299,26 @@ impl PendingWrite {
         {
             return Ok(self.retry_viewed(active, (path, action, snapshot_head)));
         }
+        if let Ok((head, _)) = &read
+            && head != snapshot_head
+        {
+            return Ok(settle_final_failure(
+                active,
+                Error::new(
+                    ErrorKind::Conflict,
+                    "GitHub's PR head changed before Tsugiki saved the Viewed mark. Refresh the PR \
+                     and check the file again.",
+                ),
+                FinalRead::Report,
+            ));
+        }
         settle_read_back(
             active,
             &item,
             read,
             FinalRead::Report,
             |(head, state)| {
-                if head != *snapshot_head {
-                    Verdict::RefusedFinal(Error::new(
-                        ErrorKind::Conflict,
-                        "GitHub's PR head changed before Tsugiki saved the Viewed mark. Refresh the PR \
-                         and check the file again.",
-                    ))
-                } else if state == action.state() {
+                if state == action.state() {
                     Verdict::Confirmed((head, state))
                 } else {
                     Verdict::Refused(match action {
@@ -1791,12 +1811,7 @@ impl PendingWrite {
     fn check_submitted(
         &self,
         active: ActiveWrite<'_>,
-        (revision, review, event, account): (
-            Option<UnsentRevision>,
-            &NodeId,
-            &SubmitEvent,
-            Option<&Login>,
-        ),
+        (revision, review, event, account): (UnsentRevision, &NodeId, &SubmitEvent, Option<&Login>),
     ) -> Result<CheckOutcome, Error> {
         let ThreadParts {
             board,
@@ -1834,7 +1849,7 @@ impl PendingWrite {
         &self,
         active: ActiveWrite<'_>,
         (revision, baseline, event, account, body): (
-            Option<UnsentRevision>,
+            UnsentRevision,
             Option<&ReviewId>,
             &SubmitEvent,
             Option<&Login>,
@@ -2072,7 +2087,7 @@ fn restored_write(
             Some((
                 *number,
                 ReadBack::Submit {
-                    revision: Some(check.revision),
+                    revision: check.revision,
                     review: review.clone(),
                     event: *event,
                     account: check.account.clone(),
@@ -2085,7 +2100,7 @@ fn restored_write(
         ) => Some((
             *number,
             ReadBack::SubmitNew {
-                revision: Some(check.revision),
+                revision: check.revision,
                 baseline: *baseline,
                 event: *event,
                 account: check.account.clone(),
@@ -2679,22 +2694,20 @@ fn close_outcome(seen: CloseSeen) -> Result<(), Error> {
     Err(Error::new(ErrorKind::WriteRefused, message))
 }
 
-/// Unlocks `item`'s Submit summary as not sent, finishing its unmatched check when `revision` names one.
+/// Unlocks `item`'s Submit summary as not sent and finishes its unmatched check at `revision`.
 fn settle_unmatched_submit(
     board: &mut StatusBoard,
     store: &Store,
     item: &Item,
-    revision: Option<UnsentRevision>,
+    revision: UnsentRevision,
 ) {
-    if let Some(revision) = revision {
-        let key = UnsentKey {
-            repository: item.repository.clone(),
-            place: UnsentPlace::SubmitSummary {
-                number: item.number,
-            },
-        };
-        report_store_error(board, store.finish_unmatched_comment_check(key, revision));
-    }
+    let key = UnsentKey {
+        repository: item.repository.clone(),
+        place: UnsentPlace::SubmitSummary {
+            number: item.number,
+        },
+    };
+    report_store_error(board, store.finish_unmatched_comment_check(key, revision));
 }
 
 /// Whether a read-back error settles the check as unreadable, leaving the displayed resolution as it was

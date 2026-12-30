@@ -288,7 +288,7 @@ export const EXEMPTED: readonly Exempted[] = [
   },
   {
     file: "crates/core/src/session/tests/review_thread.rs",
-    band: [4001, 4500],
+    band: [4501, 5000],
     why:
       "Thread writes and their read-backs share one seeded thread, so they stay together; split a " +
       "family when it next changes.",

@@ -51,7 +51,7 @@ const decided = shipBase(
   openMilestones,
   milestoneBranchExists,
   branch,
-  main || release,
+  release ? "--release" : main ? "--main" : undefined,
 );
 if (decided.refusal !== undefined) stop(decided.refusal);
 const { base: decidedBase, toRecord } = decided;

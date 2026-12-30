@@ -297,6 +297,8 @@ export function baseToRecord(
  * What `just ship` ships to and records, or why it stops. A push can't retarget an open PR, so `--main`
  * and `--release` — `askMain` — can't retarget one either: when the branch already has an open PR whose
  * base isn't `main`, the run stops with that base named rather than silently shipping to it (#1395).
+ * `askMain` carries the flag for that arm's message: `--release` has no ship-without-the-flag remedy,
+ * so it names `main` and its branch as the only way, where `--main` can simply be dropped.
  */
 export type ShipBase =
   | {
@@ -314,11 +316,12 @@ export type ShipBase =
  * The base `branch` ships to and the base to record on it, or the reason `just ship` stops: an open PR's
  * base when the branch has one, so re-shipping never moves it and nothing is recorded over the base
  * GitHub holds — but a refusal when `--main` or `--release` asked for `main` and that base isn't `main`,
- * since a push can't retarget the PR and the flag must not silently do nothing (#1395); else
- * `branchBase`'s decision. `recorded` is the base already on the branch, read lazily so the open-PR path
- * never asks GitHub for a decision it discards — on a failed lookup that would print a fallback notice
- * for a base this run never ships to. `just ship` keeps the whole choice here, tested, rather than in
- * its script body.
+ * since a push can't retarget the PR and the flag must not silently do nothing (#1395); else `branchBase`'s
+ * decision. `askMain` is the flag `just ship` was given — `--main`, `--release`, or neither — and only
+ * the refusal arm reads which one it was, for the remedy it names. `recorded` is the base already on the
+ * branch, read lazily so the open-PR path never asks GitHub for a decision it discards — on a failed
+ * lookup that would print a fallback notice for a base this run never ships to. `just ship` keeps the
+ * whole choice here, tested, rather than in its script body.
  */
 export function shipBase(
   openPrBase: string | undefined,
@@ -326,20 +329,21 @@ export function shipBase(
   fetch: () => readonly MilestoneSummary[],
   exists: (version: string) => boolean,
   branch: string,
-  askMain: boolean,
+  askMain: "--main" | "--release" | undefined,
 ): ShipBase {
   if (openPrBase !== undefined) {
-    if (askMain && openPrBase !== "main") {
+    if (askMain !== undefined && openPrBase !== "main") {
       return {
         refusal:
-          `--main can't retarget this branch's open PR to main, and a push can't either: ` +
-          `the PR still targets ${openPrBase}, so stop here, retarget it on GitHub, or ship without the flag.`,
+          `${askMain} can't retarget this branch's open PR to main, and a push can't either: ` +
+          `the PR still targets ${openPrBase}, so stop here and retarget it on GitHub` +
+          (askMain === "--release" ? "." : ", or ship without the flag."),
       };
     }
     return { base: openPrBase, toRecord: undefined };
   }
   const already = recorded();
-  const decision = branchBase(already, fetch, exists, branch, askMain);
+  const decision = branchBase(already, fetch, exists, branch, askMain !== undefined);
   return { base: decision.base, toRecord: baseToRecord(decision, already) };
 }
 

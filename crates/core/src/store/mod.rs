@@ -2129,9 +2129,10 @@ fn read_repository_sync(
 ) -> rusqlite::Result<RepositorySync> {
     let transaction = connection.transaction()?;
     let synced = sync_state::read(&transaction, repository)?;
+    let open = open_items::read(&transaction, repository)?;
     Ok(RepositorySync {
         last_sync: synced.map(|state| state.finished_at),
-        open: open_items::read(&transaction, repository)?,
+        open,
     })
 }
 

@@ -7,6 +7,7 @@ import type {
   NewThreadTarget_Serialize as NewThreadTarget,
   PrFiles_Serialize as PrFiles,
   SavedUnsent,
+  UnsentState,
   Side as ReviewSide,
 } from "$lib/data/bindings";
 import { moveUnsentText } from "./item-write";
@@ -510,7 +511,10 @@ export class LineComposer {
       const dismissed = this.#dismissedStranded.has(key);
       this.#placementProblem.delete(key);
       this.#dismissedStranded.delete(key);
-      const tombstone: SavedUnsent = { revision: revision + 1, state: { kind: "empty" } };
+      const tombstone: SavedUnsent & { state: Extract<UnsentState, { kind: "empty" }> } = {
+        revision: revision + 1,
+        state: { kind: "empty" },
+      };
       // During the flight an edit can outrank the tombstone, so the guard drops the note. Or it can
       // sit at the tombstone's revision, so the note lands, the draft never follows it (`follow`
       // takes only newer revisions), and its pending save writes its text back over the cleared
@@ -546,7 +550,10 @@ export class LineComposer {
       // note is stale-local — left by a read during the flight whose check has since cleared — so
       // it forces like the rest; the guarded note would overwrite it without settling its draft,
       // whose `follow` no-ops at the landing's revision.
-      const landedState: SavedUnsent = { revision: landed, state: { kind: "draft", body, not_sent: false } };
+      const landedState: SavedUnsent & { state: Extract<UnsentState, { kind: "draft" }> } = {
+        revision: landed,
+        state: { kind: "draft", body, not_sent: false },
+      };
       const heldDestination = this.unsentFor(destination);
       if (
         heldDestination !== undefined &&
@@ -735,14 +742,17 @@ export class LineComposer {
    * guard the force exists to pass: a place that stops waiting ends its dismissal and refusal, an
    * inline composer stranded by the note closes, and the draft drops its pending save and takes
    * `saved.revision` as its base, so its next save goes out from the revision the Store holds
-   * (#1400). Never for a composer's own handover: `noteLineUnsent` is that. */
-  forceNote(target: NewThreadTarget, saved: SavedUnsent) {
+   * (#1400). Never for a composer's own handover: `noteLineUnsent` is that. Only a tombstone or
+   * a landed draft is ever forced — the two callers in `placeStranded` — so `saved` never waits
+   * for placement and the place's dismissal and refusal always end with the force. */
+  forceNote(
+    target: NewThreadTarget,
+    saved: SavedUnsent & { state: Extract<UnsentState, { kind: "empty" } | { kind: "draft" }> },
+  ) {
     const key = newThreadKey(target);
     this.#places.set(key, saved);
-    if (!needsPlacement(saved)) {
-      this.#placementProblem.delete(key);
-      this.#dismissedStranded.delete(key);
-    }
+    this.#placementProblem.delete(key);
+    this.#dismissedStranded.delete(key);
     // Settle the draft before closing an inline composer the note strands: unmounting that
     // composer flushes its pending save, which the settle has just dropped.
     this.#settled.get(key)?.(saved);

@@ -1651,6 +1651,77 @@ it("takes the move's tombstone over an edit handed over during the flight (#1384
   expect(files.stranded).toEqual([]);
 });
 
+it("keeps a later landed settle standing when an earlier settle unregisters (#1401)", async () => {
+  const target = newsTarget;
+  const files = await loaded(
+    readyFiles(1, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        { target, saved: { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } },
+        {
+          target: movedTo,
+          saved: { revision: 1, state: { kind: "draft", body: "Other", not_sent: false } },
+        },
+      ],
+    }),
+  );
+  // Two composers settle at the destination in turn; the second registration replaces the first.
+  // Unregistering the first must not remove the second: it removes only its own registration.
+  const first = vi.fn();
+  const second = vi.fn();
+  const unregisterFirst = files.registerLandedSettle(movedTo, first);
+  const unregisterSecond = files.registerLandedSettle(movedTo, second);
+  unregisterFirst();
+
+  const { placing, land } = flight(files);
+  await vi.waitFor(() => expect(core.moveUnsentText).toHaveBeenCalledTimes(1));
+  // An edit handed over during the flight puts the destination at the landing, so the move forces
+  // its text there and settles whichever draft stands registered.
+  files.noteLineUnsent(movedTo, { revision: 2, state: { kind: "draft", body: "Other", not_sent: false } });
+
+  land(ok(2));
+  await placing;
+
+  expect(first).not.toHaveBeenCalled();
+  expect(second).toHaveBeenCalledExactlyOnceWith({
+    revision: 2,
+    state: { kind: "draft", body: "Words", not_sent: false },
+  });
+  unregisterSecond();
+});
+
+it("opens no inline composer at a destination a newer read still strands (#1401)", async () => {
+  const target = newsTarget;
+  const files = await loaded(
+    readyFiles(1, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        { target, saved: { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } },
+        {
+          target: movedTo,
+          saved: { revision: 5, state: { kind: "stranded", body: "Waiting there", not_sent: false } },
+        },
+      ],
+    }),
+  );
+
+  const { placing, land } = flight(files);
+  await vi.waitFor(() => expect(core.moveUnsentText).toHaveBeenCalledTimes(1));
+
+  land(ok(2));
+  await placing;
+
+  // The destination's own stranded text at revision 5 outranks the landing at 2 in the merged
+  // read, so the place still waits: the moved text is forced there but no inline composer opens
+  // over the stranded one above the file (#1333).
+  expect(files.unsentFor(movedTo)).toEqual({
+    revision: 5,
+    state: { kind: "stranded", body: "Waiting there", not_sent: false },
+  });
+  expect(files.composer?.target).not.toEqual(movedTo);
+  expect(files.stranded.map((entry) => entry.target)).toContainEqual(movedTo);
+});
+
 it("settles a stranded draft edited once during the flight, and saves nothing back (#1384)", async () => {
   const target = newsTarget;
   const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;

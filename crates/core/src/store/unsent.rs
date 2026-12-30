@@ -67,6 +67,40 @@ pub(super) const REVIEW_TARGETS: &str =
 pub(super) const NEEDS_PLACEMENT: &str =
     "ALTER TABLE unsent_text ADD COLUMN needs_placement INTEGER NOT NULL DEFAULT 0;";
 
+/// The conditional insert `save` tries first: an absent place takes the save only from the empty base
+/// with no check standing.
+const SAVE_INSERT: &str = "INSERT INTO unsent_text (repository, place, body, revision, not_sent, needs_placement)
+     SELECT :repository, :place, :body, :revision, 0, 0
+     WHERE :based_on = 0
+       AND NOT EXISTS (
+           SELECT 1 FROM pending_comment_checks
+           WHERE repository = :repository AND place = :place
+       )
+       AND NOT EXISTS (
+           SELECT 1 FROM unsent_text
+           WHERE repository = :repository AND place = :place
+       )";
+
+/// The conditional update `save` falls back to: from the carried base only, above the stored revision,
+/// and never while a pending check stands.
+const SAVE_UPDATE: &str = "UPDATE unsent_text
+     SET body = :body,
+         revision = :revision,
+         not_sent = 0,
+         needs_placement = CASE
+             WHEN :body IS NULL THEN 0
+             WHEN body IS NULL THEN 0
+             ELSE needs_placement
+         END
+     WHERE repository = :repository
+       AND place = :place
+       AND revision = :based_on
+       AND :revision > revision
+       AND NOT EXISTS (
+           SELECT 1 FROM pending_comment_checks
+           WHERE repository = :repository AND place = :place
+       )";
+
 /// Saves or clears Unsent text for `key` at `revision`, but only from the base the writer carried.
 /// The save applies when the held revision still equals `based_on`, the last revision the composer
 /// had acknowledged when it wrote this edit (#1400). The held revision is the one `read` reports: an
@@ -92,57 +126,20 @@ pub(super) fn save(
     let place = PlaceColumn(key.place.clone());
     // An absent row holds revision 0 and an absent check holds nothing, so this insert applies only
     // from the empty base with no check standing.
-    let inserted = connection.execute(
-        "INSERT INTO unsent_text (repository, place, body, revision, not_sent, needs_placement)
-         SELECT :repository, :place, :body, :revision, 0, 0
-         WHERE :based_on = 0
-           AND NOT EXISTS (
-               SELECT 1 FROM pending_comment_checks
-               WHERE repository = :repository AND place = :place
-           )
-           AND NOT EXISTS (
-               SELECT 1 FROM unsent_text
-               WHERE repository = :repository AND place = :place
-           )",
-        named_params! {
-            ":repository": key.repository,
-            ":place": place,
-            ":body": body,
-            ":revision": revision,
-            ":based_on": based_on,
-        },
-    )?;
+    let asked = named_params! {
+        ":repository": key.repository,
+        ":place": place,
+        ":body": body,
+        ":revision": revision,
+        ":based_on": based_on,
+    };
+    let inserted = connection.execute(SAVE_INSERT, asked)?;
     if inserted == 1 {
         return Ok(SaveOutcome::Saved);
     }
     // The update applies from the base only while no pending check stands, and only above the stored
     // revision.
-    let updated = connection.execute(
-        "UPDATE unsent_text
-         SET body = :body,
-             revision = :revision,
-             not_sent = 0,
-             needs_placement = CASE
-                 WHEN :body IS NULL THEN 0
-                 WHEN body IS NULL THEN 0
-                 ELSE needs_placement
-             END
-         WHERE repository = :repository
-           AND place = :place
-           AND revision = :based_on
-           AND :revision > revision
-           AND NOT EXISTS (
-               SELECT 1 FROM pending_comment_checks
-               WHERE repository = :repository AND place = :place
-           )",
-        named_params! {
-            ":repository": key.repository,
-            ":place": place,
-            ":body": body,
-            ":revision": revision,
-            ":based_on": based_on,
-        },
-    )?;
+    let updated = connection.execute(SAVE_UPDATE, asked)?;
     if updated == 1 {
         return Ok(SaveOutcome::Saved);
     }

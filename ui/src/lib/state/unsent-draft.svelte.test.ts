@@ -338,6 +338,122 @@ it("clears a refused send's entry when adopting a landed state over it (#1401)",
   expect(saveUnsent).toHaveBeenLastCalledWith(conversationKey, "Moved words", 4, 3);
 });
 
+it("re-arms the edit when a save's answer carries a typed refusal, so the next flush retries it (#1400)", async () => {
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValueOnce({
+    status: "error" as const,
+    error: { kind: "internal" as const, message: "The Store is stopped." },
+  });
+  const draft = new UnsentDraft("typed-refusal", conversationKey, {
+    revision: 1,
+    state: { kind: "draft", body: "Opened", not_sent: false },
+  });
+
+  draft.edited();
+  await draft.flushSave();
+  // A typed refusal is deterministic, so the save reissues nothing now: the edit re-arms for the
+  // next flush instead of chaining the next edit onto the unacknowledged base.
+  expect(saveUnsent).toHaveBeenCalledTimes(1);
+  expect(saveUnsent).toHaveBeenLastCalledWith(conversationKey, "Opened", 2, 1);
+
+  saveUnsent.mockResolvedValue(saved);
+  await draft.flushSave();
+  expect(saveUnsent).toHaveBeenCalledTimes(2);
+  expect(saveUnsent).toHaveBeenLastCalledWith(conversationKey, "Opened", 2, 1);
+
+  draft.edited();
+  await draft.flushSave();
+  expect(saveUnsent).toHaveBeenLastCalledWith(conversationKey, "Opened", 3, 2);
+});
+
+it("adopts the kept state when a reissued save is refused against a moved Store (#1400)", async () => {
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValueOnce({ status: "error", error: { message: "lost answer" } });
+  // The first save never landed, and the Store moved underneath it meanwhile: the reissue answers
+  // kept with another place's state, which replaces the local edit instead of settling on it.
+  saveUnsent.mockResolvedValueOnce(
+    ok({
+      kind: "kept",
+      revision: 5,
+      state: { kind: "draft", body: "Kept words", not_sent: false },
+    } as const),
+  );
+  const noted: SavedUnsent[] = [];
+  const draft = new UnsentDraft(
+    "reissue-kept-other",
+    conversationKey,
+    { revision: 1, state: { kind: "draft", body: "Opened", not_sent: false } },
+    (saved) => noted.push(saved),
+  );
+
+  draft.edited();
+  await draft.flushSave();
+  expect(saveUnsent).toHaveBeenCalledTimes(2);
+  expect(draft.body).toBe("Kept words");
+  expect(draft.revision).toBe(5);
+  expect(noted.at(-1)).toEqual({
+    revision: 5,
+    state: { kind: "draft", body: "Kept words", not_sent: false },
+  });
+
+  saveUnsent.mockResolvedValue(saved);
+  draft.edited();
+  await draft.flushSave();
+  expect(saveUnsent).toHaveBeenLastCalledWith(conversationKey, "Kept words", 6, 5);
+});
+
+it("adopts the kept state when a reissue answers kept at the save's own revision with another body (#1400)", async () => {
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValueOnce({ status: "error", error: { message: "lost answer" } });
+  // Kept at the save's own revision but carrying a different body: a checking send holds that
+  // revision over the save's text, so the kept state replaces the local edit.
+  saveUnsent.mockResolvedValueOnce(
+    ok({
+      kind: "kept",
+      revision: 2,
+      state: { kind: "checking", body: "Checking words" },
+    } as const),
+  );
+  const draft = new UnsentDraft("reissue-kept-checking", conversationKey, {
+    revision: 1,
+    state: { kind: "draft", body: "Opened", not_sent: false },
+  });
+
+  draft.edited();
+  await draft.flushSave();
+  expect(saveUnsent).toHaveBeenCalledTimes(2);
+  expect(draft.body).toBe("Checking words");
+  expect(draft.revision).toBe(2);
+  expect(draft.status).toEqual({ kind: "checking" });
+
+  saveUnsent.mockResolvedValue(saved);
+  draft.edited();
+  await draft.flushSave();
+  expect(saveUnsent).toHaveBeenLastCalledWith(conversationKey, "Checking words", 3, 2);
+});
+
+it("settles the base when a reissue applies the save the lost answer hid (#1400)", async () => {
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValueOnce({ status: "error", error: { message: "lost answer" } });
+  // The first save never reached the Store, so the reissue applies it: the base settles there and
+  // the next edit chains on it.
+  saveUnsent.mockResolvedValueOnce(saved);
+  const draft = new UnsentDraft("reissue-saved", conversationKey, {
+    revision: 1,
+    state: { kind: "draft", body: "Opened", not_sent: false },
+  });
+
+  draft.edited();
+  await draft.flushSave();
+  expect(saveUnsent).toHaveBeenCalledTimes(2);
+  expect(saveUnsent).toHaveBeenLastCalledWith(conversationKey, "Opened", 2, 1);
+
+  saveUnsent.mockResolvedValue(saved);
+  draft.edited();
+  await draft.flushSave();
+  expect(saveUnsent).toHaveBeenLastCalledWith(conversationKey, "Opened", 3, 2);
+});
+
 it("chains one composer's saves in issue order, each based on the last acknowledged revision", async () => {
   saveUnsent.mockReset();
   const answered: number[] = [];

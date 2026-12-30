@@ -2286,6 +2286,33 @@ fn restoring_onto_a_place_with_a_pending_check_conflicts_explicitly() {
 }
 
 #[test]
+fn restoring_onto_a_place_at_the_largest_revision_conflicts_without_landing() {
+    let db = OpenStore::new("unsent-restore-max-revision");
+    let key = UnsentKey::conversation(cpython(), 24);
+
+    // A cleared tombstone at the largest revision the Store holds: free as a place, but the restore's
+    // own revision saturates onto it, so its save — which lands only above the held revision — is
+    // refused against the kept tombstone and the restore conflicts without landing anything.
+    drop(
+        db.store
+            .save_unsent_text(key.clone(), None, rev(i64::MAX), rev(0))
+            .unwrap(),
+    );
+    let refused = db
+        .unsent_writer
+        .restore_text(key.clone(), "Restored words".to_owned());
+    assert_eq!(refused.unwrap_err().kind, crate::error::ErrorKind::Conflict);
+    assert_eq!(
+        read_place(&db, &key),
+        Some(SavedUnsent {
+            revision: rev(i64::MAX),
+            state: UnsentState::Empty,
+        })
+    );
+    db.close();
+}
+
+#[test]
 fn marking_placement_needs_saved_new_thread_text() {
     let db = OpenStore::new("unsent-mark-guards");
     let (source, _destination) = placement_keys();

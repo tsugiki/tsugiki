@@ -77,7 +77,7 @@ describe("shipTarget", () => {
 });
 
 describe("openPrListArgs", () => {
-  it("lists the branch's open PR candidates with the fields the selection reads", () => {
+  it("lists the branch's open PR candidates with the fields the selection reads, past gh's default cap", () => {
     expect(openPrListArgs("1339-x")).toEqual([
       "pr",
       "list",
@@ -85,6 +85,8 @@ describe("openPrListArgs", () => {
       "1339-x",
       "--state",
       "open",
+      "--limit",
+      "1000",
       "--json",
       "state,baseRefName,headRefName,isCrossRepository",
     ]);
@@ -150,6 +152,28 @@ describe("openPrFromList", () => {
     for (const output of ["not json", "null", "{}", '{"state":"OPEN","baseRefName":"main"}', ""]) {
       expect(openPrFromList(output, branch)).toEqual({ found: false, lookupFailed: true });
     }
+  });
+
+  it("reports a failed lookup for any malformed entry, keeping the skips for well-formed ones", () => {
+    const malformed = [
+      // An entry with no fields at all.
+      {},
+      // This branch's own PR with isCrossRepository dropped — it must not read as no open PR.
+      { state: "OPEN", baseRefName: "milestone/0.3.13", headRefName: branch },
+      // Wrong-typed fields, on an entry of another branch and on a fork's.
+      { state: 1, baseRefName: "main", headRefName: "other-branch", isCrossRepository: false },
+      { state: "OPEN", baseRefName: "main", headRefName: branch, isCrossRepository: "no" },
+      null,
+    ];
+    for (const entry of malformed) {
+      expect(openPrFromList(JSON.stringify([entry]), branch)).toEqual({ found: false, lookupFailed: true });
+    }
+    // One malformed entry fails the lookup even beside this branch's own well-formed PR.
+    const mixed = JSON.stringify([
+      { state: "OPEN", baseRefName: "milestone/0.3.13", headRefName: branch },
+      { state: "OPEN", baseRefName: "milestone/0.3.13", headRefName: branch, isCrossRepository: false },
+    ]);
+    expect(openPrFromList(mixed, branch)).toEqual({ found: false, lookupFailed: true });
   });
 
   it("reports a failed lookup when this branch's own PR carries no usable base", () => {

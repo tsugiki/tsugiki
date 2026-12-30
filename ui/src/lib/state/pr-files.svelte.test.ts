@@ -87,6 +87,8 @@ const core = vi.hoisted(() => {
     cancelHighlights: vi.fn<(ticket: number) => Promise<void>>(),
     pullRequestRow: vi.fn<(line: DiffLine) => Promise<unknown>>(),
     setFileViewed: vi.fn(),
+    // The settled answer a draft's save resolves with; no test drives the Store through it.
+    saveUnsentText: vi.fn(async () => ({ status: "ok", data: null })),
     moveUnsentText: vi.fn(),
     cloning: vi.fn(),
     mirrorStates: vi.fn(),
@@ -119,6 +121,7 @@ vi.mock("$lib/data/bindings", async () => {
       cancelHighlights: core.cancelHighlights,
       pullRequestRow: core.pullRequestRow,
       setFileViewed: core.setFileViewed,
+      saveUnsentText: core.saveUnsentText,
       moveUnsentText: core.moveUnsentText,
       acceptDiff: core.acceptDiff,
       cloning: core.cloning,
@@ -250,6 +253,7 @@ beforeEach(() => {
   core.documentHighlights.mockResolvedValue(ok([]));
   core.cancelHighlights.mockResolvedValue();
   core.setFileViewed.mockResolvedValue(ok(null));
+  core.saveUnsentText.mockResolvedValue(ok(null));
 });
 
 afterEach(() => {
@@ -976,6 +980,127 @@ it("opens no destination composer when a read strands the destination during the
 
   expect(files.composer).toBeUndefined();
   expect(files.unsentFor(destination)?.state).toEqual({ kind: "stranded", body: "Words", not_sent: false });
+});
+
+it("takes the move's tombstone over an edit handed over during the flight (#1384)", async () => {
+  const target = newsTarget;
+  const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
+  const files = await loaded(
+    readyFiles(1, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        { target, saved: { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } },
+      ],
+    }),
+  );
+  let release!: (answer: { status: "ok"; data: number }) => void;
+  core.moveUnsentText.mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
+  const placing = files.placeStranded(files.stranded[0]!, elsewhere, 0);
+  await vi.waitFor(() => expect(core.moveUnsentText).toHaveBeenCalledTimes(1));
+
+  // Two edits to the still-mounted stranded composer land while the move is out, at a revision
+  // above the tombstone the move will note: the guard would drop that tombstone and leave the
+  // text showing at the source beside its moved copy (#1384).
+  files.noteLineUnsent(target, {
+    revision: 2,
+    state: { kind: "stranded", body: "Edited once", not_sent: false },
+  });
+  files.noteLineUnsent(target, {
+    revision: 3,
+    state: { kind: "stranded", body: "Edited twice", not_sent: false },
+  });
+  release(ok(2));
+  await placing;
+
+  // The Store's confirmed move wins at the source: empty there, the moved text at the destination,
+  // and no stranded entry left standing beside it.
+  expect(files.unsentFor(target)).toEqual({ revision: 4, state: { kind: "empty" } });
+  expect(files.unsentFor(elsewhere)?.state).toEqual({ kind: "draft", body: "Words", not_sent: false });
+  expect(files.stranded).toEqual([]);
+});
+
+it("settles a stranded draft edited once during the flight, and saves nothing back (#1384)", async () => {
+  const target = newsTarget;
+  const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
+  const files = await loaded(
+    readyFiles(1, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        { target, saved: { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } },
+      ],
+    }),
+  );
+  // The still-mounted stranded composer, as ReviewComposer wires it: its edits hand over through
+  // noteLineUnsent, and it follows what unsentFor answers.
+  const { UnsentDraft } = await import("./unsent-draft.svelte");
+  const draft = new UnsentDraft(
+    "stranded-during-flight",
+    { repository: "python/cpython", kind: "new_thread", number: 11, target },
+    files.unsentFor(target),
+    (saved) => files.noteLineUnsent(target, saved),
+  );
+
+  let release!: (answer: { status: "ok"; data: number }) => void;
+  core.moveUnsentText.mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
+  const placing = files.placeStranded(files.stranded[0]!, elsewhere, 0);
+  await vi.waitFor(() => expect(core.moveUnsentText).toHaveBeenCalledTimes(1));
+
+  // One edit during the flight puts the draft at revision 2, the tombstone's own revision. The
+  // tombstone note lands, the draft never follows it, and its pending save survives to write its
+  // text back over the cleared source, unless the tombstone sits above it (#1384).
+  draft.edited();
+  draft.follow(files.unsentFor(target));
+
+  release(ok(2));
+  await placing;
+  draft.follow(files.unsentFor(target));
+  draft.destroy();
+
+  // The draft took the tombstone above its own edit and stands empty, its pending save dropped.
+  // Neither its flush on destroy nor any later call saves the source's text back.
+  expect(draft.body).toBe("");
+  expect(files.unsentFor(target)?.state).toEqual({ kind: "empty" });
+  expect(files.stranded).toEqual([]);
+  expect(core.saveUnsentText).not.toHaveBeenCalled();
+
+  // And the source stays empty when the next read brings the move's own tombstone back.
+  core.pullRequestFiles.mockResolvedValue(
+    ok(
+      readyFiles(1, {
+        files: [diffFile("NEWS", 0)],
+        unsent: [{ target, saved: { revision: 2, state: { kind: "empty" } } }],
+      }),
+    ),
+  );
+  await files.ask();
+  expect(files.unsentFor(target)?.state).toEqual({ kind: "empty" });
+});
+
+it("leaves a checking state held at the source unsuperseded by the move's tombstone (#1384)", async () => {
+  const target = newsTarget;
+  const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
+  const files = await loaded(
+    readyFiles(1, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        { target, saved: { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } },
+      ],
+    }),
+  );
+  let release!: (answer: { status: "ok"; data: number }) => void;
+  core.moveUnsentText.mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
+  const placing = files.placeStranded(files.stranded[0]!, elsewhere, 0);
+  await vi.waitFor(() => expect(core.moveUnsentText).toHaveBeenCalledTimes(1));
+
+  // A read-back lands during the flight over a later revision's uncertain send. It is not an edit
+  // of the stranded composer, and it stands above the tombstone, so the move leaves it held (#1384).
+  files.noteLineUnsent(target, { revision: 3, state: { kind: "checking", body: "Words" } });
+
+  release(ok(2));
+  await placing;
+
+  expect(files.unsentFor(target)).toEqual({ revision: 3, state: { kind: "checking", body: "Words" } });
+  expect(files.unsentFor(elsewhere)?.state).toEqual({ kind: "draft", body: "Words", not_sent: false });
 });
 
 it("keeps a stored placement refusal when a ready read still strands its place (#1334)", async () => {

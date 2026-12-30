@@ -439,7 +439,14 @@ describe("shipBase", () => {
       throw new Error("asked git config");
     });
     expect(
-      shipBase({ found: true, base: "milestone/0.3.13" }, recorded, neverFetch, exists, "1339-x", undefined),
+      shipBase(
+        { found: true, base: "milestone/0.3.13", lookupFailed: false },
+        recorded,
+        neverFetch,
+        exists,
+        "1339-x",
+        undefined,
+      ),
     ).toEqual({
       base: "milestone/0.3.13",
       toRecord: undefined,
@@ -598,7 +605,7 @@ describe("shipBase", () => {
       throw new Error("asked git config");
     });
     const refused = shipBase(
-      { found: true, base: "milestone/0.3.13" },
+      { found: true, base: "milestone/0.3.13", lookupFailed: false },
       recorded,
       neverFetch,
       exists,
@@ -619,7 +626,7 @@ describe("shipBase", () => {
       throw new Error("asked git config");
     });
     const refused = shipBase(
-      { found: true, base: "milestone/0.3.13" },
+      { found: true, base: "milestone/0.3.13", lookupFailed: false },
       recorded,
       neverFetch,
       exists,
@@ -644,7 +651,16 @@ describe("shipBase", () => {
       const recorded = vi.fn((): string | undefined => {
         throw new Error("asked git config");
       });
-      expect(shipBase({ found: true, base: "main" }, recorded, neverFetch, exists, branch, flag)).toEqual({
+      expect(
+        shipBase(
+          { found: true, base: "main", lookupFailed: false },
+          recorded,
+          neverFetch,
+          exists,
+          branch,
+          flag,
+        ),
+      ).toEqual({
         base: "main",
         toRecord: undefined,
       });

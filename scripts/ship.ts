@@ -12,7 +12,15 @@
 import { readFileSync, writeFileSync } from "node:fs";
 
 import { loggedCommand } from "./logged-command.ts";
-import { branchRefusal, failureLogPath, failureSummary, prFromGh, shipArgs, shipTarget } from "./pr.ts";
+import {
+  branchRefusal,
+  failureLogPath,
+  failureSummary,
+  openPrFromList,
+  openPrListArgs,
+  shipArgs,
+  shipTarget,
+} from "./pr.ts";
 import { baseConfigKey, milestoneBranchExists, openMilestones, shipBase, shipRefusal } from "./releasing.ts";
 import { attempt, run, stop } from "./run.ts";
 
@@ -38,23 +46,11 @@ if (release) {
 // else the base recorded on the branch when `just worktree` made it — so a `--main` hotfix branch ships
 // to `main` without `--main` being repeated — else the milestone branch for the release being built when
 // it exists, else `main`. A milestone branch ships its checkpoint PR to `main`, and a release branch
-// always ships to `main`, so neither asks GitHub for its base. `gh pr list` answers an empty string when
-// the branch has no open PR and fails the lookup otherwise, so the two never read alike (#1414).
-const openPr = prFromGh(
-  attempt(
-    "gh",
-    "pr",
-    "list",
-    "--head",
-    branch,
-    "--state",
-    "open",
-    "--json",
-    "state,baseRefName",
-    "--jq",
-    'if length == 0 then "" else .[0] | tojson end',
-  ),
-);
+// always ships to `main`, so neither asks GitHub for its base. `gh pr list` answers `[]` when the
+// branch has no open PR and fails the lookup otherwise, so the two never read alike; `openPrFromList`
+// parses the whole list and picks this branch's own PR, so no jq in this script decides what a failed
+// lookup means (#1414).
+const openPr = openPrFromList(attempt("gh", ...openPrListArgs(branch)), branch);
 // `shipBase` decides where the PR goes and what this run records on the branch, and asks for the recorded
 // base only when it needs one: with an open PR it takes the PR's base and records nothing — unless
 // `--main` or `--release` asked for `main`, which can't retarget that PR, so it refuses before the gates

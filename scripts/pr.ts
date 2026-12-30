@@ -113,31 +113,59 @@ export const PR_FIELDS = Object.keys(PR_FIELD_SET).join(",");
  * when it couldn't read the branch's PR (#1414).
  */
 export type OpenPrLookup =
-  | { found: true; base: string }
+  | { found: true; base: string; lookupFailed: false }
   | { found: false; lookupFailed: false }
   | { found: false; lookupFailed: true };
 
 /**
- * The open PR `branch`'s lookup found, from the output of `gh pr list --head <branch> --state open
- * --json state,baseRefName` with `--jq` printing the first entry as JSON, or an empty string when
- * the list is empty. `undefined` is that lookup failing — no credentials or no network — where the
- * branch's open PR can't be read at all.
+ * The fields `just ship`'s lookup asks `gh pr list` for: each candidate's head and base, and whether
+ * its head lives in another repository. The selection in `openPrFromList` reads all three, so the
+ * args and the parse stay in this file and one test pins them together (#1414).
  */
-export function prFromGh(output: string | undefined): OpenPrLookup {
+export const OPEN_PR_FIELDS = "state,baseRefName,headRefName,isCrossRepository";
+
+/** The `gh pr list` args that list `branch`'s open PR candidates; `just ship` runs them with `attempt`. */
+export function openPrListArgs(branch: string): string[] {
+  return ["pr", "list", "--head", branch, "--state", "open", "--json", OPEN_PR_FIELDS];
+}
+
+/**
+ * The open PR `branch`'s lookup found, from the full JSON list `gh pr list` prints for
+ * `openPrListArgs(branch)`. `undefined` is that lookup failing — no credentials or no network.
+ * Anything else that isn't a well-formed list of this branch's own open PRs is a failed lookup too:
+ * gh answering garbage on stdout must not read as "no open PR" (#1414). A same-head PR from a fork
+ * (`isCrossRepository`) is not this branch's PR, so it never counts. When this branch has open PRs to
+ * more than one base, the earliest-listed own PR's base wins — gh lists newest first, so the newest
+ * PR's base — the same PR a push updates.
+ */
+export function openPrFromList(output: string | undefined, branch: string): OpenPrLookup {
   if (output === undefined) {
     return { found: false, lookupFailed: true };
   }
-  if (output === "") {
-    return { found: false, lookupFailed: false };
-  }
+  let listed: unknown;
   try {
-    const parsed = JSON.parse(output) as { state?: unknown; baseRefName?: unknown };
-    return parsed.state === "OPEN" && typeof parsed.baseRefName === "string" && parsed.baseRefName !== ""
-      ? { found: true, base: parsed.baseRefName }
-      : { found: false, lookupFailed: false };
+    listed = JSON.parse(output);
   } catch {
+    return { found: false, lookupFailed: true };
+  }
+  if (!Array.isArray(listed)) {
+    return { found: false, lookupFailed: true };
+  }
+  const own = listed.find(
+    (entry) =>
+      entry !== null &&
+      typeof entry === "object" &&
+      (entry as { state?: unknown }).state === "OPEN" &&
+      (entry as { headRefName?: unknown }).headRefName === branch &&
+      (entry as { isCrossRepository?: unknown }).isCrossRepository === false,
+  );
+  if (own === undefined) {
     return { found: false, lookupFailed: false };
   }
+  const base = (own as { baseRefName?: unknown }).baseRefName;
+  return typeof base === "string" && base !== ""
+    ? { found: true, base, lookupFailed: false }
+    : { found: false, lookupFailed: true };
 }
 
 /**

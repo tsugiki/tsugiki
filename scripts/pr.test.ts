@@ -6,7 +6,8 @@ import {
   branchRefusal,
   failureLogPath,
   failureSummary,
-  prFromGh,
+  openPrFromList,
+  openPrListArgs,
   shipArgs,
   shipTarget,
   unmergedReason,
@@ -75,32 +76,93 @@ describe("shipTarget", () => {
   });
 });
 
-describe("prFromGh", () => {
-  it("reads the open PR's base", () => {
-    expect(prFromGh('{"state":"OPEN","baseRefName":"main"}')).toEqual({ found: true, base: "main" });
-    expect(prFromGh('{"state":"OPEN","baseRefName":"milestone/0.3.13"}')).toEqual({
+describe("openPrListArgs", () => {
+  it("lists the branch's open PR candidates with the fields the selection reads", () => {
+    expect(openPrListArgs("1339-x")).toEqual([
+      "pr",
+      "list",
+      "--head",
+      "1339-x",
+      "--state",
+      "open",
+      "--json",
+      "state,baseRefName,headRefName,isCrossRepository",
+    ]);
+  });
+});
+
+describe("openPrFromList", () => {
+  const branch = "1339-x";
+  const own = (baseRefName: string) =>
+    JSON.stringify([{ state: "OPEN", baseRefName, headRefName: branch, isCrossRepository: false }]);
+
+  it("reads this branch's own open PR's base", () => {
+    expect(openPrFromList(own("main"), branch)).toEqual({ found: true, base: "main", lookupFailed: false });
+    expect(openPrFromList(own("milestone/0.3.13"), branch)).toEqual({
       found: true,
       base: "milestone/0.3.13",
+      lookupFailed: false,
     });
   });
 
-  it("reports no open PR for a closed or merged PR, or the output of no PR", () => {
-    expect(prFromGh('{"state":"MERGED","baseRefName":"main"}')).toEqual({
-      found: false,
+  it("takes the first-listed own PR when the branch has open PRs to two bases", () => {
+    // gh lists newest first, so the first own entry is the newest PR — the one a push updates.
+    const listed = JSON.stringify([
+      { state: "OPEN", baseRefName: "milestone/0.3.13", headRefName: branch, isCrossRepository: false },
+      { state: "OPEN", baseRefName: "main", headRefName: branch, isCrossRepository: false },
+    ]);
+    expect(openPrFromList(listed, branch)).toEqual({
+      found: true,
+      base: "milestone/0.3.13",
       lookupFailed: false,
     });
-    expect(prFromGh('{"state":"CLOSED","baseRefName":"main"}')).toEqual({
-      found: false,
-      lookupFailed: false,
-    });
-    expect(prFromGh("")).toEqual({ found: false, lookupFailed: false });
-    expect(prFromGh("not json")).toEqual({ found: false, lookupFailed: false });
-    expect(prFromGh('{"state":"OPEN","baseRefName":""}')).toEqual({ found: false, lookupFailed: false });
-    expect(prFromGh("{}")).toEqual({ found: false, lookupFailed: false });
   });
 
-  it("reports a failed lookup, distinct from no open PR", () => {
-    expect(prFromGh(undefined)).toEqual({ found: false, lookupFailed: true });
+  it("skips a same-named fork branch's PR and finds this branch's own", () => {
+    const listed = JSON.stringify([
+      { state: "OPEN", baseRefName: "main", headRefName: branch, isCrossRepository: true },
+      { state: "OPEN", baseRefName: "milestone/0.3.13", headRefName: branch, isCrossRepository: false },
+    ]);
+    expect(openPrFromList(listed, branch)).toEqual({
+      found: true,
+      base: "milestone/0.3.13",
+      lookupFailed: false,
+    });
+  });
+
+  it("reports no open PR when only a fork's same-named branch, or nothing, is listed", () => {
+    const forkOnly = JSON.stringify([
+      { state: "OPEN", baseRefName: "main", headRefName: branch, isCrossRepository: true },
+    ]);
+    expect(openPrFromList(forkOnly, branch)).toEqual({ found: false, lookupFailed: false });
+    expect(openPrFromList("[]", branch)).toEqual({ found: false, lookupFailed: false });
+  });
+
+  it("reports no open PR for a list holding no entry of this branch's", () => {
+    const other = JSON.stringify([
+      { state: "OPEN", baseRefName: "main", headRefName: "other-branch", isCrossRepository: false },
+      { state: "CLOSED", baseRefName: "main", headRefName: branch, isCrossRepository: false },
+    ]);
+    expect(openPrFromList(other, branch)).toEqual({ found: false, lookupFailed: false });
+  });
+
+  it("reports a failed lookup for output that isn't a well-formed list", () => {
+    for (const output of ["not json", "null", "{}", '{"state":"OPEN","baseRefName":"main"}', ""]) {
+      expect(openPrFromList(output, branch)).toEqual({ found: false, lookupFailed: true });
+    }
+  });
+
+  it("reports a failed lookup when this branch's own PR carries no usable base", () => {
+    for (const entry of [
+      { state: "OPEN", baseRefName: "", headRefName: branch, isCrossRepository: false },
+      { state: "OPEN", headRefName: branch, isCrossRepository: false },
+    ]) {
+      expect(openPrFromList(JSON.stringify([entry]), branch)).toEqual({ found: false, lookupFailed: true });
+    }
+  });
+
+  it("reports a failed lookup, distinct from no open PR, when gh itself failed", () => {
+    expect(openPrFromList(undefined, branch)).toEqual({ found: false, lookupFailed: true });
   });
 });
 

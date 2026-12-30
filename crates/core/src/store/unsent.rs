@@ -68,11 +68,15 @@ pub(super) const NEEDS_PLACEMENT: &str =
     "ALTER TABLE unsent_text ADD COLUMN needs_placement INTEGER NOT NULL DEFAULT 0;";
 
 /// Saves or clears Unsent text for `key` at `revision`, but only from the base the writer carried.
-/// The save applies when the stored revision still equals `based_on`, the last revision the composer
-/// had acknowledged when it wrote this edit (#1400). A save issued from before the Store moved
-/// underneath it (a move's source tombstone, an accepted send's clearing) is refused against the kept
-/// state. It writes nothing, so cleared text stays cleared and a newer edit stands. Seeding and
-/// internal saves pass the held revision they read as the base. An empty string clears the text.
+/// The save applies when the held revision still equals `based_on`, the last revision the composer
+/// had acknowledged when it wrote this edit (#1400). The held revision is the one `read` reports: an
+/// absent row holds revision 0, and a pending comment check holds the greater of its revision and the
+/// saved row's. Both the insert and the update test the base against it, so an absent row takes a
+/// save only from base 0, and no save lands while a pending check stands: the save is refused against
+/// the kept state and writes nothing. Cleared text stays cleared, a newer edit stands, and checking
+/// text is never overwritten. The kept answer carries the held revision itself, so a later save can
+/// be based on it. Seeding and internal saves pass the held revision they read as the base. An empty
+/// string clears the text.
 #[expect(
     clippy::too_many_arguments,
     reason = "key, body, revision and its base are the save itself; no fifth argument is coming"
@@ -86,19 +90,20 @@ pub(super) fn save(
 ) -> rusqlite::Result<SaveOutcome> {
     let body = body.filter(|text| !text.is_empty());
     let place = PlaceColumn(key.place.clone());
-    let written = connection.execute(
+    // An absent row holds revision 0 and an absent check holds nothing, so this insert applies only
+    // from the empty base with no check standing.
+    let inserted = connection.execute(
         "INSERT INTO unsent_text (repository, place, body, revision, not_sent, needs_placement)
-         VALUES (:repository, :place, :body, :revision, 0, 0)
-         ON CONFLICT (repository, place) DO UPDATE SET
-             body = excluded.body,
-             revision = excluded.revision,
-             not_sent = 0,
-             needs_placement = CASE
-                 WHEN excluded.body IS NULL THEN 0
-                 WHEN unsent_text.body IS NULL THEN 0
-                 ELSE unsent_text.needs_placement
-             END
-         WHERE unsent_text.revision = :based_on AND excluded.revision > unsent_text.revision",
+         SELECT :repository, :place, :body, :revision, 0, 0
+         WHERE :based_on = 0
+           AND NOT EXISTS (
+               SELECT 1 FROM pending_comment_checks
+               WHERE repository = :repository AND place = :place
+           )
+           AND NOT EXISTS (
+               SELECT 1 FROM unsent_text
+               WHERE repository = :repository AND place = :place
+           )",
         named_params! {
             ":repository": key.repository,
             ":place": place,
@@ -107,12 +112,44 @@ pub(super) fn save(
             ":based_on": based_on,
         },
     )?;
-    if written == 1 {
+    if inserted == 1 {
         return Ok(SaveOutcome::Saved);
     }
-    // Nothing landed: the place held no row and the insert's base was not the empty base, or the stored
-    // revision had already moved past the base. Read the kept state back. The caller adopts it; a
-    // retry against the new base would write the refused text back.
+    // The update applies from the base only while no pending check stands, and only above the stored
+    // revision.
+    let updated = connection.execute(
+        "UPDATE unsent_text
+         SET body = :body,
+             revision = :revision,
+             not_sent = 0,
+             needs_placement = CASE
+                 WHEN :body IS NULL THEN 0
+                 WHEN body IS NULL THEN 0
+                 ELSE needs_placement
+             END
+         WHERE repository = :repository
+           AND place = :place
+           AND revision = :based_on
+           AND :revision > revision
+           AND NOT EXISTS (
+               SELECT 1 FROM pending_comment_checks
+               WHERE repository = :repository AND place = :place
+           )",
+        named_params! {
+            ":repository": key.repository,
+            ":place": place,
+            ":body": body,
+            ":revision": revision,
+            ":based_on": based_on,
+        },
+    )?;
+    if updated == 1 {
+        return Ok(SaveOutcome::Saved);
+    }
+    // Nothing landed: the stored revision had already moved past the base, or a pending check stands.
+    // Read the kept state back. The caller adopts it; a retry against the new base would write the
+    // refused text back. The fallback stands behind a race no caller here can produce; `read` reports
+    // the kept revision itself.
     let kept = read(connection, &key.repository, &key.place)?.unwrap_or_else(|| SavedUnsent {
         revision: UnsentRevision::new(0),
         state: UnsentState::Empty,

@@ -163,6 +163,56 @@ it("adopts the kept state a refused save answers with, and bases the next edit o
   expect(saveUnsent).toHaveBeenLastCalledWith(newThreadKey, null, 3, 2);
 });
 
+it("reissues a save whose answer never arrived once, at the same base, before the next flush (#1400)", async () => {
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValueOnce({ status: "error", error: { message: "lost answer" } });
+  // The first save landed before its answer was lost, so the reissue refuses against its own revision
+  // and the kept state settles the base there.
+  saveUnsent.mockResolvedValueOnce(
+    ok({
+      kind: "kept",
+      revision: 2,
+      state: { kind: "draft", body: "Opened, edited", not_sent: false },
+    } as const),
+  );
+  saveUnsent.mockResolvedValue(saved);
+  const draft = new UnsentDraft("lost-answer", conversationKey, {
+    revision: 1,
+    state: { kind: "draft", body: "Opened", not_sent: false },
+  });
+
+  draft.edited();
+  await draft.flushSave();
+  expect(saveUnsent).toHaveBeenCalledTimes(2);
+  expect(saveUnsent).toHaveBeenLastCalledWith(conversationKey, "Opened", 2, 1);
+
+  // The next edit chains on the settled base, not the stale one the lost save carried.
+  draft.edited();
+  await draft.flushSave();
+  expect(saveUnsent).toHaveBeenLastCalledWith(conversationKey, "Opened, edited", 3, 2);
+});
+
+it("records the kept revision as the base when a live send blocks adopting it (#1400)", async () => {
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValue(ok({ kind: "kept", revision: 2, state: { kind: "empty" } } as const));
+  const draft = new UnsentDraft("blocked-adopt", newThreadKey, stranded);
+
+  draft.edited();
+  // A send in flight holds the lock; the refused save still records the kept base, so the next flush
+  // after the send settles bases itself on the tombstone instead of reissuing against the old base.
+  const sending = draft.send(true, async () => {
+    await Promise.resolve();
+    return { status: "error", error: { kind: "rate_limited", message: "Slow down", resets_at: null } };
+  });
+  await sending;
+  expect(saveUnsent).toHaveBeenCalledWith(newThreadKey, "Stranded words", 3, 2);
+
+  saveUnsent.mockResolvedValue(saved);
+  draft.edited();
+  await draft.flushSave();
+  expect(saveUnsent).toHaveBeenLastCalledWith(newThreadKey, "Stranded words", 4, 2);
+});
+
 it("chains one composer's saves in issue order, each based on the last acknowledged revision", async () => {
   saveUnsent.mockReset();
   const answered: number[] = [];

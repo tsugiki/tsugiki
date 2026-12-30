@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { remapKeys } from "$lib/state/keymap.svelte";
@@ -23,6 +23,7 @@ import {
   readyFiles,
   refused,
   reviewComment,
+  saved,
   reviewOf,
   reviewedThread,
   treedFiles,
@@ -136,7 +137,7 @@ const editablePrView = (body: string): PrView => ({
 
 it("offers Edit beside the PR title only when the viewer may edit it, and saves the new title", async () => {
   core.updateItem.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
-  core.saveUnsentText.mockResolvedValue(done);
+  core.saveUnsentText.mockResolvedValue(saved);
   await shown(editablePrView("The raw description"), undefined);
 
   expect(screen.queryByRole("form", { name: "Edit title" })).toBeNull();
@@ -153,25 +154,26 @@ it("offers Edit beside the PR title only when the viewer may edit it, and saves 
   await fireEvent.input(description, { target: { value: "A new description" } });
   await fireEvent.click(within(form).getByRole("button", { name: "Save" }));
 
-  await tick();
-  expect(core.updateItem).toHaveBeenCalledWith(
-    {
-      repository: "python/cpython",
-      number: 11,
-      original_title: "gh-10: Fix the crash",
-      original_body: "The raw description",
-      title: "gh-10: Fix the crash better",
-      body: "A new description",
-      title_revision: 2,
-      body_revision: 2,
-    },
-    expect.anything(),
+  await waitFor(() =>
+    expect(core.updateItem).toHaveBeenCalledWith(
+      {
+        repository: "python/cpython",
+        number: 11,
+        original_title: "gh-10: Fix the crash",
+        original_body: "The raw description",
+        title: "gh-10: Fix the crash better",
+        body: "A new description",
+        title_revision: 2,
+        body_revision: 2,
+      },
+      expect.anything(),
+    ),
   );
 });
 
 it("keeps the PR title edit open, over an empty description, when a refresh brings no content", async () => {
   core.updateItem.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
-  core.saveUnsentText.mockResolvedValue(done);
+  core.saveUnsentText.mockResolvedValue(saved);
   await shown(editablePrView("The raw description"), undefined);
 
   const heading = screen.getByRole("heading", { level: 2 });
@@ -206,7 +208,7 @@ it("links the PR title to GitHub on a Read-only Repository with no saved edit te
 
 it("offers Edit beside the PR description when the viewer may edit it, and saves both fields", async () => {
   core.updateItem.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
-  core.saveUnsentText.mockResolvedValue(done);
+  core.saveUnsentText.mockResolvedValue(saved);
   await shown(editablePrView("The raw description"), undefined);
 
   const heading = screen.getByRole("heading", { name: "Description Edit" });
@@ -222,19 +224,20 @@ it("offers Edit beside the PR description when the viewer may edit it, and saves
   await fireEvent.blur(title);
   await fireEvent.click(within(form).getByRole("button", { name: "Save" }));
 
-  await tick();
-  expect(core.updateItem).toHaveBeenCalledWith(
-    {
-      repository: "python/cpython",
-      number: 11,
-      original_title: "gh-10: Fix the crash",
-      original_body: "The raw description",
-      title: "gh-10: Fix the crash better",
-      body: "A new description",
-      title_revision: 2,
-      body_revision: 2,
-    },
-    expect.anything(),
+  await waitFor(() =>
+    expect(core.updateItem).toHaveBeenCalledWith(
+      {
+        repository: "python/cpython",
+        number: 11,
+        original_title: "gh-10: Fix the crash",
+        original_body: "The raw description",
+        title: "gh-10: Fix the crash better",
+        body: "A new description",
+        title_revision: 2,
+        body_revision: 2,
+      },
+      expect.anything(),
+    ),
   );
 
   // The title's Edit button stays offered while the description composer is open.
@@ -255,7 +258,7 @@ vi.mock("$lib/data/channel", () => ({ Channel: class {} }));
 
 it("sends a comment to the PR in the pane", async () => {
   await shown(view, undefined);
-  core.saveUnsentText.mockResolvedValue(done);
+  core.saveUnsentText.mockResolvedValue(saved);
   core.postComment.mockResolvedValueOnce(ok("2026-11-04T10:00:00Z"));
   const draft = screen.getByRole("textbox", { name: "Comment" });
   await fireEvent.input(draft, { target: { value: "PR comment" } });
@@ -284,7 +287,7 @@ it("edits the viewer's own posted comment in the PR's Conversation", async () =>
     }),
     undefined,
   );
-  core.saveUnsentText.mockResolvedValue(done);
+  core.saveUnsentText.mockResolvedValue(saved);
   core.updatePostedComment.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
 
   await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
@@ -323,7 +326,7 @@ it("edits the viewer's own submitted comment in the PR's Conversation", async ()
     undefined,
   );
   onShow!.files.viewer = "octocat";
-  core.saveUnsentText.mockResolvedValue(done);
+  core.saveUnsentText.mockResolvedValue(saved);
   core.updateSubmittedComment.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
 
   await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
@@ -333,22 +336,23 @@ it("edits the viewer's own submitted comment in the PR's Conversation", async ()
   await fireEvent.input(box, { target: { value: "New text" } });
   expect(onShow!.submittedEditUnsent("PRRC_9")?.state.kind).toBe("draft");
   await fireEvent.click(within(form).getByRole("button", { name: "Save" }));
-  await tick();
 
-  expect(core.updateSubmittedComment).toHaveBeenCalledExactlyOnceWith(
-    {
-      repository: "python/cpython",
-      number: 11,
-      comment: "PRRC_9",
-      original_body: "Old text",
-      body: "New text",
-      revision: 2,
-    },
-    expect.anything(),
+  await waitFor(() =>
+    expect(core.updateSubmittedComment).toHaveBeenCalledExactlyOnceWith(
+      {
+        repository: "python/cpython",
+        number: 11,
+        comment: "PRRC_9",
+        original_body: "Old text",
+        body: "New text",
+        revision: 2,
+      },
+      expect.anything(),
+    ),
   );
 
   // A successful Save clears the submitted edit's Unsent text.
-  expect(onShow!.submittedEditUnsent("PRRC_9")?.state.kind).toBe("empty");
+  await waitFor(() => expect(onShow!.submittedEditUnsent("PRRC_9")?.state.kind).toBe("empty"));
 });
 
 it("opens a saved submitted edit in a Read-only Repository's Conversation", async () => {
@@ -378,7 +382,7 @@ it("opens a saved submitted edit in a Read-only Repository's Conversation", asyn
     { repositoryState: readOnly },
   );
   onShow!.files.viewer = "octocat";
-  core.saveUnsentText.mockResolvedValue(done);
+  core.saveUnsentText.mockResolvedValue(saved);
   await tick();
 
   expect(screen.queryByRole("button", { name: "Edit" })).toBeTruthy();
@@ -402,7 +406,7 @@ it("refuses a submitted edit a refresh changed before the Files tab loaded", asy
   await shown(withOpening("Old text"), undefined);
   onShow!.files.viewer = "octocat";
   expect(onShow!.files.view).toBeUndefined();
-  core.saveUnsentText.mockResolvedValue(done);
+  core.saveUnsentText.mockResolvedValue(saved);
 
   await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   const form = await screen.findByRole("form", { name: "Edit comment" });
@@ -421,8 +425,8 @@ it("refuses a submitted edit a refresh changed before the Files tab loaded", asy
   expect(refreshed.textContent).toContain("has changed on GitHub");
 
   await fireEvent.click(discard);
-  expect(screen.queryByRole("form", { name: "Edit comment" })).toBeNull();
-  expect(onShow!.submittedEditUnsent("PRRC_9")?.state.kind).toBe("empty");
+  await waitFor(() => expect(screen.queryByRole("form", { name: "Edit comment" })).toBeNull());
+  await waitFor(() => expect(onShow!.submittedEditUnsent("PRRC_9")?.state.kind).toBe("empty"));
 });
 
 it("refuses a submitted edit a refresh deleted before the Files tab loaded", async () => {
@@ -435,7 +439,7 @@ it("refuses a submitted edit a refresh deleted before the Files tab loaded", asy
   await shown(content([reviewedThread(ownOpeningComment())]), undefined);
   onShow!.files.viewer = "octocat";
   expect(onShow!.files.view).toBeUndefined();
-  core.saveUnsentText.mockResolvedValue(done);
+  core.saveUnsentText.mockResolvedValue(saved);
 
   await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   const form = await screen.findByRole("form", { name: "Edit comment" });
@@ -451,8 +455,8 @@ it("refuses a submitted edit a refresh deleted before the Files tab loaded", asy
   expect(orphan.textContent).toContain("no longer in the PR");
 
   await fireEvent.click(discard);
-  expect(screen.queryByRole("form", { name: "Edit comment" })).toBeNull();
-  expect(onShow!.submittedEditUnsent("PRRC_9")?.state.kind).toBe("empty");
+  await waitFor(() => expect(screen.queryByRole("form", { name: "Edit comment" })).toBeNull());
+  await waitFor(() => expect(onShow!.submittedEditUnsent("PRRC_9")?.state.kind).toBe("empty"));
 });
 
 it("keeps a read-only saved submitted edit open when the Files diff loads with no thread holding it", async () => {
@@ -482,7 +486,7 @@ it("keeps a read-only saved submitted edit open when the Files diff loads with n
   );
   onShow!.files.viewer = "octocat";
   expect(onShow!.files.view).toBeUndefined();
-  core.saveUnsentText.mockResolvedValue(done);
+  core.saveUnsentText.mockResolvedValue(saved);
   await tick();
 
   await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
@@ -568,7 +572,7 @@ it("keeps a submitted edit opened in the Conversation visible in its resolved th
   );
   onShow!.files.viewer = "octocat";
   expect(onShow!.files.view).toBeUndefined();
-  core.saveUnsentText.mockResolvedValue(done);
+  core.saveUnsentText.mockResolvedValue(saved);
 
   // Opened in the Conversation, before the Files diff has loaded, the edit carries its thread.
   await fireEvent.click(screen.getByRole("button", { name: "Edit" }));

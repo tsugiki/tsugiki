@@ -10,8 +10,8 @@ use crate::facts::pull_request_content::{
 };
 use crate::facts::pull_requests::{CiState, NodeId, PrTotals, PullRequestFacts};
 use crate::facts::unsent::{
-    DraftId, SavedDraftUnsent, SavedReplyUnsent, SavedThreadUnsent, SavedUnsent, UnsentKey,
-    UnsentPlace, UnsentRevision, UnsentState,
+    DraftId, SaveOutcome, SavedDraftUnsent, SavedReplyUnsent, SavedThreadUnsent, SavedUnsent,
+    UnsentKey, UnsentPlace, UnsentRevision, UnsentState,
 };
 use crate::login::Login;
 use crate::store::testing::OpenStore;
@@ -579,6 +579,10 @@ fn a_pr_shows_the_unsent_text_of_each_reply_composer() {
     world.finish();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
 #[test]
 fn a_pr_shows_the_unsent_text_of_each_draft_edit() {
     let world = ViewWorld::new("pr-view-unsent-edits");
@@ -621,7 +625,7 @@ fn a_pr_shows_the_unsent_text_of_each_draft_edit() {
             draft: draft.clone(),
         },
     };
-    drop(
+    assert_eq!(
         world
             .db
             .store
@@ -629,9 +633,10 @@ fn a_pr_shows_the_unsent_text_of_each_draft_edit() {
                 key,
                 Some("Edited draft".to_owned()),
                 UnsentRevision::new(2),
-                UnsentRevision::new(1),
+                UnsentRevision::new(0),
             )
             .unwrap(),
+        SaveOutcome::Saved
     );
 
     let view = view(&world, 9).unwrap();

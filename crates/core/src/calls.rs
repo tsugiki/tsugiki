@@ -660,8 +660,8 @@ impl Calls {
     ///
     /// # Errors
     ///
-    /// Returns an error when `revision` isn't positive (`QueryRefused`), or when the store has
-    /// stopped or can't save the text.
+    /// Returns an error when `revision` isn't positive, or `based_on` is negative or not below
+    /// `revision` (`QueryRefused`), or when the store has stopped or can't save the text.
     #[expect(
         clippy::too_many_arguments,
         reason = "key, body, revision and its base are the save itself; no fifth argument is coming"
@@ -677,6 +677,12 @@ impl Calls {
             return Err(Error::new(
                 ErrorKind::QueryRefused,
                 "Unsent text revision must be positive.",
+            ));
+        }
+        if based_on.get() < 0 || based_on.get() >= revision.get() {
+            return Err(Error::new(
+                ErrorKind::QueryRefused,
+                "Unsent text save must be based on an earlier revision.",
             ));
         }
         self.unsent_writer

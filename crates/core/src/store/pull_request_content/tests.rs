@@ -7,7 +7,9 @@ use crate::facts::pull_request_content::{
     ThreadState,
 };
 use crate::facts::pull_requests::{NodeId, PullRequestFacts, ReviewedCommit};
-use crate::facts::unsent::{DraftId, UnsentKey, UnsentPlace, UnsentRevision, UnsentState};
+use crate::facts::unsent::{
+    DraftId, SaveOutcome, UnsentKey, UnsentPlace, UnsentRevision, UnsentState,
+};
 use crate::login::Login;
 use crate::repository::RepositoryName;
 use crate::store::Store;
@@ -2930,15 +2932,16 @@ fn a_draft_edit_replaces_the_kept_comment_and_clears_only_its_revision() {
         repository: cpython(),
         place: place.clone(),
     };
-    drop(
+    assert_eq!(
         db.store
             .save_unsent_text(
                 key.clone(),
                 Some("Old body edited".to_owned()),
                 rev(2),
-                rev(1),
+                rev(0),
             )
             .unwrap(),
+        SaveOutcome::Saved
     );
     let saved = db
         .store
@@ -3025,10 +3028,11 @@ fn a_draft_edit_keeps_a_newer_unsent_revision_and_an_opening_hidden_reason() {
         repository: cpython(),
         place: place.clone(),
     };
-    drop(
+    assert_eq!(
         db.store
-            .save_unsent_text(key.clone(), Some("Newer edit".to_owned()), rev(3), rev(2))
+            .save_unsent_text(key.clone(), Some("Newer edit".to_owned()), rev(3), rev(0))
             .unwrap(),
+        SaveOutcome::Saved
     );
     let mut comment = draft_comment("PRRC_1", "Accepted body", Submission::Pending);
     comment.comment.hidden = Some(HiddenReason::Spam);

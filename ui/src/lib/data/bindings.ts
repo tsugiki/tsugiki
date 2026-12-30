@@ -4400,10 +4400,10 @@ export type Review_Serialize = {
 export type RowKind = "issue" | "pull_request";
 
 /**
- *  What a conditional Unsent save did (#1400): the text landed, or the Store kept its own state because
- *  the stored revision had moved past the base the save was based on. A late save from before a move
- *  lands here at its source instead of resurrecting the moved text; the caller adopts the kept state
- *  rather than retrying against the new base, which would write the old text back.
+ *  The outcome of a conditional Unsent save (#1400). The text landed at its revision, or the Store's
+ *  stored revision no longer equalled the save's base and the Store kept its own state. The kept state
+ *  carries the state that stands at the place, for the caller to adopt. A save from before a move
+ *  lands here at its source: it writes nothing.
  */
 export type SaveOutcome = 
 /**  The save applied at its revision. */

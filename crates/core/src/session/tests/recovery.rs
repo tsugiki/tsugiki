@@ -9,8 +9,8 @@ use super::comment::{accepted, candidate, read_back, start_watched};
 use super::*;
 use crate::facts::issue_content::CommentId;
 use crate::facts::unsent::{
-    CloseAction, SavedCommentClose, SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision,
-    UnsentState,
+    CloseAction, SaveOutcome, SavedCommentClose, SavedUnsent, UnsentKey, UnsentPlace,
+    UnsentRevision, UnsentState,
 };
 use crate::fetching::WriteAction;
 use crate::github::{Selection, Write};
@@ -253,15 +253,16 @@ fn transport_sees_sending_committed_before_mutation_and_refusal_clears_it() {
 fn failed_sending_store_commit_keeps_text_and_produces_zero_mutations() {
     let (folders, _folder) = seeded_for_writes("recovery-failed-commit");
     let store = Store::open(&folders.database()).unwrap();
-    drop(
+    assert_eq!(
         store
             .save_unsent_text(
                 UnsentKey::conversation(gcmon(), 7),
                 Some("Keep me".to_owned()),
                 UnsentRevision::new(2),
-                UnsentRevision::new(1),
+                UnsentRevision::new(0),
             )
             .unwrap(),
+        SaveOutcome::Saved
     );
     crate::store::testing::refuse_sending(&store);
     store.close();

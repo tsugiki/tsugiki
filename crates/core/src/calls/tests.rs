@@ -961,7 +961,9 @@ fn action_history_reads_recorded_entries_from_the_store_reader() {
 )]
 #[test]
 fn saving_unsent_text_goes_straight_to_the_store_without_using_the_session_thread() {
-    use crate::facts::unsent::{SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision, UnsentState};
+    use crate::facts::unsent::{
+        SaveOutcome, SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision, UnsentState,
+    };
 
     let root = temp_path("calls-unsent-direct");
     fs::create_dir_all(&root).unwrap();
@@ -996,6 +998,21 @@ fn saving_unsent_text_goes_straight_to_the_store_without_using_the_session_threa
             .kind,
         ErrorKind::QueryRefused
     );
+    // Rejects a base that is negative or not below the revision it carries (#1400).
+    for based_on in [UnsentRevision::new(-1), UnsentRevision::new(2)] {
+        assert_eq!(
+            calls
+                .save_unsent_text(
+                    key.clone(),
+                    Some("bad".to_owned()),
+                    UnsentRevision::new(2),
+                    based_on,
+                )
+                .unwrap_err()
+                .kind,
+            ErrorKind::QueryRefused
+        );
+    }
     assert_eq!(
         calls
             .post_comment(
@@ -1013,7 +1030,7 @@ fn saving_unsent_text_goes_straight_to_the_store_without_using_the_session_threa
         ErrorKind::QueryRefused
     );
 
-    drop(
+    assert_eq!(
         calls
             .save_unsent_text(
                 key,
@@ -1022,6 +1039,7 @@ fn saving_unsent_text_goes_straight_to_the_store_without_using_the_session_threa
                 UnsentRevision::new(0),
             )
             .unwrap(),
+        SaveOutcome::Saved
     );
 
     // No session message was sent: the save went straight to the Store thread.

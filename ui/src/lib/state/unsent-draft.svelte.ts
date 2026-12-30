@@ -200,7 +200,21 @@ export class UnsentDraft {
         this.#basedOn = saveRevision;
         return;
       }
-      if (answer.status === "ok" && answer.data.kind === "kept") this.#adoptKept(answer.data);
+      if (answer.status === "ok" && answer.data.kind === "kept") {
+        this.#adoptKept(answer.data);
+        return;
+      }
+      // The answer never arrived: the save may have landed, or never reached the Store. Reissue the
+      // same save once, at the same base. A landed save answers kept at its own revision, which
+      // settles the base at the Store's revision; an unlanded one applies now. Either way the next
+      // chained flush goes out on a settled base, never a stale one.
+      const retry = await saveUnsentText(this.key, saveBody, saveRevision, basedOn);
+      if (generation !== this.#generation) return;
+      if (retry.status === "ok" && retry.data.kind === "saved") {
+        this.#basedOn = saveRevision;
+        return;
+      }
+      if (retry.status === "ok" && retry.data.kind === "kept") this.#adoptKept(retry.data);
     };
     const run = this.#saving ? this.#inFlight.then(issue) : issue();
     this.#saving = true;
@@ -219,12 +233,17 @@ export class UnsentDraft {
   /** Adopts the state a refused save's answer kept (#1400). The Store moved underneath this composer
    * (a move's tombstone at its source, an accepted send's clearing), and the local edit gives way to
    * the kept state, at a lower revision than the refused save carried. A retry against the new base
-   * would write the refused text back. A live send keeps its lock and its text. A destroyed draft has
-   * nothing left to adopt into. */
+   * would write the refused text back. A live send keeps its lock and its text, but the kept revision
+   * still becomes the base: the refused edit drops, and no later flush reissues against the old base.
+   * A destroyed draft has nothing left to adopt into. */
   #adoptKept(kept: { revision: number; state: SavedUnsent["state"] }): void {
     if (this.#destroyed) return;
     const entry = activeSends.get(this.id);
-    if (entry !== undefined && entry.kind !== "accepted" && entry.kind !== "refused") return;
+    if (entry !== undefined && entry.kind !== "accepted" && entry.kind !== "refused") {
+      this.#basedOn = kept.revision;
+      this.#generation += 1;
+      return;
+    }
     this.#generation += 1;
     this.#clearTimer();
     this.#dirty = false;

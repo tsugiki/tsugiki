@@ -98,7 +98,12 @@ const core = vi.hoisted(() => {
       { revision: number; body: string | null; check?: { revision: number; body: string } }
     >(),
     hold: (key: unknown, revision: number, body: string | null) => {
-      core.stored.set(JSON.stringify(key), { revision, body });
+      const held = core.stored.get(JSON.stringify(key));
+      core.stored.set(JSON.stringify(key), {
+        revision,
+        body,
+        ...(held?.check !== undefined ? { check: held.check } : {}),
+      });
     },
     check: (key: unknown, revision: number, body: string) => {
       const held = core.stored.get(JSON.stringify(key)) ?? { revision: 0, body: null };
@@ -1540,21 +1545,71 @@ it("takes the moved text over a checking state at the landing at the destination
   // without settling the draft, whose `follow` no-ops at its own revision, leaving the checking
   // text showing over the moved copy (#1401). The modelled Store holds a pending check there.
   files.noteLineUnsent(movedTo, { revision: 2, state: { kind: "checking", body: "Other" } });
-  core.check(movedToKey, 2, "Other");
   core.hold(movedToKey, 2, "Words");
+  core.check(movedToKey, 2, "Other");
+
+  // While the check stands, the modelled Store refuses the draft's pending save kept-checking:
+  // the draft's flush settles onto the checking state, never onto its own text.
+  draft.edited();
+  await draft.flushSave();
+  expect(draft.body).toBe("Other");
+  expect(files.unsentFor(movedTo)?.state).toEqual({ kind: "checking", body: "Other" });
 
   land(ok(2));
   await placing;
   draft.follow(files.unsentFor(movedTo));
 
-  // The draft settled on the moved text at the landing, its pending save dropped: a fresh edit
-  // saves from the landing and the modelled Store takes it once no check stands.
+  // The draft settled on the moved text at the landing, its refusal cleared with the adoption.
   expect(draft.body).toBe("Words");
   expect(draft.revision).toBe(2);
   expect(files.unsentFor(movedTo)).toEqual({
     revision: 2,
     state: { kind: "draft", body: "Words", not_sent: false },
   });
+  settled();
+  draft.destroy();
+});
+
+it("takes the tombstone over a checking state at its revision at the source (#1401)", async () => {
+  const target = newsTarget;
+  const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
+  const files = await loaded(
+    readyFiles(1, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        { target, saved: { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } },
+      ],
+    }),
+  );
+  const { UnsentDraft } = await import("./unsent-draft.svelte");
+  const draft = new UnsentDraft(
+    "source-checking",
+    { repository: "python/cpython", kind: "new_thread", number: 11, target },
+    files.unsentFor(target),
+    (saved) => files.noteLineUnsent(target, saved),
+  );
+  const settled = files.registerLandedSettle(target, (state) => draft.adoptLanded(state));
+
+  let release!: (answer: { status: "ok"; data: number }) => void;
+  core.moveUnsentText.mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
+  const placing = files.placeStranded(files.stranded[0]!, elsewhere, 0);
+  await vi.waitFor(() => expect(core.moveUnsentText).toHaveBeenCalledTimes(1));
+
+  // A read during the flight brings a checking note at the tombstone's own revision — a check the
+  // Store has since cleared, so the note is stale-local. The draft follows it there: the guarded
+  // tombstone would land at that revision without settling the draft (`follow` no-ops at its own
+  // revision), leaving the checking text showing beside its moved copy (#1401).
+  files.noteLineUnsent(target, { revision: 2, state: { kind: "checking", body: "Words" } });
+  draft.follow(files.unsentFor(target));
+
+  release(ok(2));
+  await placing;
+  draft.follow(files.unsentFor(target));
+
+  expect(draft.body).toBe("");
+  expect(draft.revision).toBe(2);
+  expect(files.unsentFor(target)).toEqual({ revision: 2, state: { kind: "empty" } });
+  expect(files.unsentFor(elsewhere)?.state).toEqual({ kind: "draft", body: "Words", not_sent: false });
   settled();
   draft.destroy();
 });

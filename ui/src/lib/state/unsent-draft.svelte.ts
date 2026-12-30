@@ -51,8 +51,9 @@ export class UnsentDraft {
    * state). A save queued before the adoption drops with the old generation and issues at no base. */
   #generation = 0;
   /** The state the Store moved this place to while a send held the lock, with the revision that send
-   * submitted. The send settles onto it explicitly when it refuses (#1400, #1401); a send that
-   * submits a newer revision supersedes the record. */
+   * submitted. The send settles onto it explicitly when it typed-refuses (#1400, #1401). The record
+   * dies with that send: an accepted settlement, a newer read's adoption, or a superseding send
+   * clears it, and an uncertain outcome clears it without settling. */
   #movedUnder: { at: number; state: SavedUnsent } | undefined;
 
   constructor(
@@ -123,6 +124,7 @@ export class UnsentDraft {
     if (entry.revision >= this.revision) {
       this.#clearTimer();
       this.#dirty = false;
+      this.#movedUnder = undefined;
       this.#generation += 1;
       this.body = "";
       this.revision = entry.revision;
@@ -180,6 +182,9 @@ export class UnsentDraft {
       this.#clearTimer();
       this.#dirty = false;
       this.#generation += 1;
+      // A newer read adopts over the recorded move: the landing it carried is superseded, and a
+      // later refusal of the send must not settle backwards onto it (#1401).
+      this.#movedUnder = undefined;
       this.revision = incoming.revision;
       this.#basedOn = incoming.revision;
       this.body = incoming.state.kind === "empty" ? "" : incoming.state.body;
@@ -326,6 +331,8 @@ export class UnsentDraft {
     request: (body: string, revision: UnsentRevision, onChecking: () => void) => Promise<Answer<Data>>,
   ): Promise<Data | null> {
     if (!allowed) return null;
+    // A new send supersedes any move recorded against the send it replaces (#1401).
+    this.#movedUnder = undefined;
     const submittedBody = this.body;
     const submittedRevision = this.revision;
     const sent: SendState = { kind: "sending", body: submittedBody, revision: submittedRevision };
@@ -359,12 +366,16 @@ export class UnsentDraft {
       activeSends.set(this.id, failed);
     }
     // The place moved under this send while it held the lock (a confirmed landing, or a kept state
-    // a refused save carried): the refusal settles onto the state the Store holds there, explicitly,
-    // instead of leaving the refused text standing over it (#1400, #1401).
-    if (this.#movedUnder !== undefined && this.#movedUnder.at === submittedRevision) {
-      const { state } = this.#movedUnder;
+    // a refused save carried). A typed refusal settles onto the state the Store holds there,
+    // explicitly, instead of leaving the refused text standing over it (#1400, #1401). The record
+    // is keyed to this send's submitted revision, and a newer read's adoption clears it (`follow`),
+    // so it cannot settle backwards over a state adopted since. An uncertain outcome settles
+    // nothing: the send may have landed, so the record clears and the read-back decides, never an
+    // adoption over the uncertain text.
+    const moved = this.#movedUnder as { at: number; state: SavedUnsent } | undefined;
+    if (moved !== undefined && moved.at === submittedRevision) {
       this.#movedUnder = undefined;
-      this.adoptLanded(state);
+      if (failed.kind === "refused") this.adoptLanded(moved.state);
     }
     return null;
   }
@@ -372,6 +383,7 @@ export class UnsentDraft {
   #accepted(submittedRevision: number): void {
     const clearedRevision = submittedRevision + 1;
     if (activeSends.get(this.id)?.revision !== submittedRevision) return;
+    this.#movedUnder = undefined;
     if (this.#destroyed) {
       activeSends.set(this.id, { kind: "accepted", revision: clearedRevision });
       return;

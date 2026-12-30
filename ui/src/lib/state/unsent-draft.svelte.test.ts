@@ -269,6 +269,51 @@ it("settles a refused send onto a kept tombstone recorded under it (#1400)", asy
   expect(saveUnsent).toHaveBeenLastCalledWith(newThreadKey, null, 3, 2);
 });
 
+it("clears the moved-under record on an uncertain outcome, settling nothing (#1401)", async () => {
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValue(ok({ kind: "kept", revision: 2, state: { kind: "empty" } } as const));
+  const draft = new UnsentDraft("uncertain-over-move", newThreadKey, stranded);
+
+  draft.edited();
+  const sending = draft.send(true, async () => {
+    await Promise.resolve();
+    return { status: "error" as const, error: { kind: "write_outcome_unknown", message: "Unknown" } };
+  });
+  await sending;
+  // The outcome is uncertain: the read-back decides, so the refused text stands and no adoption
+  // happens over it — and the record does not linger to settle a later send.
+  expect(draft.status.kind).toBe("uncertain");
+  expect(draft.body).toBe("Stranded words");
+
+  saveUnsent.mockResolvedValue(saved);
+  draft.edited();
+  await draft.flushSave();
+  expect(draft.body).toBe("Stranded words");
+});
+
+it("does not settle a refused send onto a move a newer read superseded (#1401)", async () => {
+  saveUnsent.mockReset();
+  saveUnsent.mockResolvedValue(ok({ kind: "kept", revision: 4, state: { kind: "empty" } } as const));
+  const draft = new UnsentDraft("superseded-move", newThreadKey, stranded);
+
+  draft.edited();
+  let releaseSend!: (answer: {
+    status: "error";
+    error: { kind: string; message: string; resets_at: null };
+  }) => void;
+  const sending = draft.send(true, () => new Promise((resolve) => (releaseSend = resolve)));
+  await Promise.resolve();
+  await Promise.resolve();
+  // A newer read adopts over the recorded move at revision 5; the refusal must not force the
+  // recorded revision-4 state backwards over it.
+  draft.follow({ revision: 5, state: { kind: "draft", body: "Newer words", not_sent: false } });
+
+  releaseSend({ status: "error", error: { kind: "rate_limited", message: "Slow down", resets_at: null } });
+  await sending;
+  expect(draft.body).toBe("Newer words");
+  expect(draft.revision).toBe(5);
+});
+
 it("clears a refused send's entry when adopting a landed state over it (#1401)", async () => {
   saveUnsent.mockReset();
   saveUnsent.mockResolvedValue(saved);

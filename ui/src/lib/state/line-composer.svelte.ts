@@ -518,12 +518,18 @@ export class LineComposer {
       // stranded draft there is an edit from this flight. The Store's confirmed move outranks it.
       // The edit does not survive the move: the destination carries the text as it stood when the
       // move was asked, and nothing keeps the flight's revision of it. A `checking` state above
-      // the tombstone is an uncertain send awaiting its read-back, not an edit, so it stays held.
-      // Force the tombstone at its own revision — the one the Store holds — and settle the
-      // still-mounted composer's draft onto it, dropping its pending save and taking that
+      // the tombstone is an uncertain send awaiting its read-back, not an edit, so it stays held;
+      // at the tombstone it is stale-local and forces like the rest, as at the destination
+      // (#1401). Force the tombstone at its own revision — the one the Store holds — and settle
+      // the still-mounted composer's draft onto it, dropping its pending save and taking that
       // revision as its base (#1400).
       const held = this.unsentFor(entry.target);
-      if (held !== undefined && (held.state.kind === "draft" || held.state.kind === "stranded")) {
+      if (
+        held !== undefined &&
+        held.revision >= tombstone.revision &&
+        held.state.kind !== "empty" &&
+        !(held.state.kind === "checking" && held.revision > tombstone.revision)
+      ) {
         this.forceNote(entry.target, tombstone);
       }
       this.noteLineUnsent(entry.target, tombstone);

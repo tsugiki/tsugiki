@@ -430,18 +430,32 @@ pub(super) fn draft_new_thread(
 ) {
     let store = Store::open(&folders.database()).unwrap();
     let key = UnsentKey::new_thread(gcmon(), 8, target.clone());
-    store
-        .save_unsent_text(key, Some(body.to_owned()), UnsentRevision::new(revision))
-        .unwrap();
+    drop(
+        store
+            .save_unsent_text(
+                key,
+                Some(body.to_owned()),
+                UnsentRevision::new(revision),
+                UnsentRevision::new(0),
+            )
+            .unwrap(),
+    );
     store.close();
 }
 
 pub(super) fn draft_reply(folders: &Folders, thread: &str, body: &str, revision: i64) {
     let store = Store::open(&folders.database()).unwrap();
     let key = UnsentKey::reply(gcmon(), 8, ThreadId::new(thread));
-    store
-        .save_unsent_text(key, Some(body.to_owned()), UnsentRevision::new(revision))
-        .unwrap();
+    drop(
+        store
+            .save_unsent_text(
+                key,
+                Some(body.to_owned()),
+                UnsentRevision::new(revision),
+                UnsentRevision::new(0),
+            )
+            .unwrap(),
+    );
     store.close();
 }
 

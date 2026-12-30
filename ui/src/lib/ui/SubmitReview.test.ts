@@ -89,7 +89,7 @@ const why = () => document.querySelector(".why")?.textContent ?? null;
 
 beforeEach(() => {
   save.mockReset();
-  save.mockResolvedValue({ status: "ok", data: null });
+  save.mockResolvedValue({ status: "ok", data: { kind: "saved" } });
   submit.mockReset();
   submit.mockResolvedValue({ status: "ok", data: SUBMITTED_AT });
   discard.mockReset();
@@ -369,7 +369,7 @@ it("restores the summary as Unsent text and saves edits under the PR's Submit su
     state: { kind: "draft", body: "A newer summary", not_sent: false },
   });
   await fireEvent.blur(box);
-  expect(save).toHaveBeenCalledExactlyOnceWith(submitKey(pr.number), "A newer summary", 5);
+  expect(save).toHaveBeenCalledExactlyOnceWith(submitKey(pr.number), "A newer summary", 5, 4);
 });
 
 it("keeps the summary editable offline, saves it, and disables Submit with the reason", async () => {
@@ -378,7 +378,7 @@ it("keeps the summary editable offline, saves it, and disables Submit with the r
   await fireEvent.input(box, { target: { value: "Write this later" } });
   await fireEvent.blur(box);
 
-  expect(save).toHaveBeenCalledExactlyOnceWith(submitKey(pr.number), "Write this later", 1);
+  expect(save).toHaveBeenCalledExactlyOnceWith(submitKey(pr.number), "Write this later", 1, 0);
   expect([box.readOnly, button().disabled, why()]).toEqual([false, true, OFFLINE_REASON]);
   await fireEvent.click(button());
   expect(submit).not.toHaveBeenCalled();
@@ -473,7 +473,7 @@ it("shows the byte counter near GitHub's limit and blocks an oversized summary",
   expect(screen.getByRole("alert").textContent).toBe("262,145 of 262,144 bytes · 1 byte over GitHub's limit");
   expect([button().disabled, box.readOnly]).toEqual([true, false]);
   await fireEvent.blur(box);
-  expect(save).toHaveBeenCalledWith(submitKey(pr.number), "a".repeat(262_145), 2);
+  expect(save).toHaveBeenCalledWith(submitKey(pr.number), "a".repeat(262_145), 2, 0);
 });
 
 it("shows Discard review only while a Pending review is open", () => {

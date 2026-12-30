@@ -11,7 +11,7 @@ use super::columns::{CloseActionColumn, NodeColumn, PendingTargetColumn, PlaceCo
 use crate::facts::pull_requests::NodeId;
 use crate::facts::unsent::{
     CloseAction, PendingClosePhase, PendingCommentCheck, PendingCommentClose, PendingWriteTarget,
-    PostedId, ResolvedClose, SavedCommentClose, SavedDraftUnsent, SavedPostedUnsent,
+    PostedId, ResolvedClose, SaveOutcome, SavedCommentClose, SavedDraftUnsent, SavedPostedUnsent,
     SavedReplyUnsent, SavedThreadUnsent, SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision,
     UnsentState,
 };
@@ -67,38 +67,94 @@ pub(super) const REVIEW_TARGETS: &str =
 pub(super) const NEEDS_PLACEMENT: &str =
     "ALTER TABLE unsent_text ADD COLUMN needs_placement INTEGER NOT NULL DEFAULT 0;";
 
-/// Saves or clears Unsent text for `key` at `revision`. An empty string clears the text. A delayed save whose
-/// revision is not newer than what is stored changes nothing.
+/// Saves or clears Unsent text for `key` at `revision`, but only from the base the writer carried.
+/// The save applies when the held revision still equals `based_on`, the last revision the composer
+/// had acknowledged when it wrote this edit (#1400). The held revision is the one `read` reports: an
+/// absent row holds revision 0, and a pending comment check holds the greater of its revision and the
+/// saved row's. Both the insert and the update test the base against it, so an absent row takes a
+/// save only from base 0, and no save lands while a pending check stands: the save is refused against
+/// the kept state and writes nothing. Cleared text stays cleared, a newer edit stands, and checking
+/// text is never overwritten. The kept answer carries the held revision itself, so a later save can
+/// be based on it. Seeding and internal saves pass the held revision they read as the base. An empty
+/// string clears the text.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "key, body, revision and its base are the save itself; no fifth argument is coming"
+)]
 pub(super) fn save(
     connection: &Connection,
     key: &UnsentKey,
     body: Option<&str>,
     revision: UnsentRevision,
-) -> rusqlite::Result<()> {
+    based_on: UnsentRevision,
+) -> rusqlite::Result<SaveOutcome> {
     let body = body.filter(|text| !text.is_empty());
     let place = PlaceColumn(key.place.clone());
-    connection
-        .execute(
-            "INSERT INTO unsent_text (repository, place, body, revision, not_sent, needs_placement)
-             VALUES (:repository, :place, :body, :revision, 0, 0)
-             ON CONFLICT (repository, place) DO UPDATE SET
-                 body = excluded.body,
-                 revision = excluded.revision,
-                 not_sent = 0,
-                 needs_placement = CASE
-                     WHEN excluded.body IS NULL THEN 0
-                     WHEN unsent_text.body IS NULL THEN 0
-                     ELSE unsent_text.needs_placement
-                 END
-             WHERE excluded.revision > unsent_text.revision",
-            named_params! {
-                ":repository": key.repository,
-                ":place": place,
-                ":body": body,
-                ":revision": revision,
-            },
-        )
-        .map(drop)
+    // An absent row holds revision 0 and an absent check holds nothing, so this insert applies only
+    // from the empty base with no check standing.
+    let inserted = connection.execute(
+        "INSERT INTO unsent_text (repository, place, body, revision, not_sent, needs_placement)
+         SELECT :repository, :place, :body, :revision, 0, 0
+         WHERE :based_on = 0
+           AND NOT EXISTS (
+               SELECT 1 FROM pending_comment_checks
+               WHERE repository = :repository AND place = :place
+           )
+           AND NOT EXISTS (
+               SELECT 1 FROM unsent_text
+               WHERE repository = :repository AND place = :place
+           )",
+        named_params! {
+            ":repository": key.repository,
+            ":place": place,
+            ":body": body,
+            ":revision": revision,
+            ":based_on": based_on,
+        },
+    )?;
+    if inserted == 1 {
+        return Ok(SaveOutcome::Saved);
+    }
+    // The update applies from the base only while no pending check stands, and only above the stored
+    // revision.
+    let updated = connection.execute(
+        "UPDATE unsent_text
+         SET body = :body,
+             revision = :revision,
+             not_sent = 0,
+             needs_placement = CASE
+                 WHEN :body IS NULL THEN 0
+                 WHEN body IS NULL THEN 0
+                 ELSE needs_placement
+             END
+         WHERE repository = :repository
+           AND place = :place
+           AND revision = :based_on
+           AND :revision > revision
+           AND NOT EXISTS (
+               SELECT 1 FROM pending_comment_checks
+               WHERE repository = :repository AND place = :place
+           )",
+        named_params! {
+            ":repository": key.repository,
+            ":place": place,
+            ":body": body,
+            ":revision": revision,
+            ":based_on": based_on,
+        },
+    )?;
+    if updated == 1 {
+        return Ok(SaveOutcome::Saved);
+    }
+    // Nothing landed: the stored revision had already moved past the base, or a pending check stands.
+    // Read the kept state back. The caller adopts it; a retry against the new base would write the
+    // refused text back. The fallback stands behind a race no caller here can produce; `read` reports
+    // the kept revision itself.
+    let kept = read(connection, &key.repository, &key.place)?.unwrap_or_else(|| SavedUnsent {
+        revision: UnsentRevision::new(0),
+        state: UnsentState::Empty,
+    });
+    Ok(SaveOutcome::Kept(kept))
 }
 
 /// Why a new review thread's Unsent text can't move to a new place (#420): the source no longer holds the
@@ -282,6 +338,36 @@ pub(super) fn mark_needs_placement(
             },
         )
         .map(drop)
+}
+
+/// The saved row for `place` in `repository`: its body (`None` for an Empty tombstone) and revision.
+pub(super) fn saved_row(
+    connection: &Connection,
+    repository: &RepositoryName,
+    place: &UnsentPlace,
+) -> rusqlite::Result<Option<(Option<String>, UnsentRevision)>> {
+    connection
+        .query_row(
+            "SELECT body, revision FROM unsent_text
+             WHERE repository = :repository AND place = :place",
+            named_params! { ":repository": repository, ":place": PlaceColumn(place.clone()) },
+            |row| Ok((row.get("body")?, row.get("revision")?)),
+        )
+        .optional()
+}
+
+/// Whether a pending comment check stands for `place` in `repository` (#1400).
+pub(super) fn has_pending_check(
+    connection: &Connection,
+    repository: &RepositoryName,
+    place: &UnsentPlace,
+) -> rusqlite::Result<bool> {
+    connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM pending_comment_checks
+             WHERE repository = :repository AND place = :place)",
+        named_params! { ":repository": repository, ":place": PlaceColumn(place.clone()) },
+        |row| row.get(0),
+    )
 }
 
 /// Reads the saved Unsent text or active uncertain check for `place` in `repository`.

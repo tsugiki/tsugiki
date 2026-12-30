@@ -37,14 +37,14 @@ vi.mock("$lib/data/bindings", () => ({
 }));
 vi.mock("$lib/data/channel", () => ({ Channel: class {} }));
 
-it("saves Unsent text straight through the save command", async () => {
-  vi.mocked(commands.saveUnsentText).mockResolvedValueOnce({ status: "ok", data: null });
+it("saves Unsent text straight through the save command, based on the last acknowledged revision", async () => {
+  vi.mocked(commands.saveUnsentText).mockResolvedValueOnce({ status: "ok", data: { kind: "saved" } });
   const key = { repository: "owner/project", kind: "conversation", number: 42 } as const;
 
-  const answer = await saveUnsentText(key, "Draft", 3);
+  const answer = await saveUnsentText(key, "Draft", 3, 2);
 
-  expect(commands.saveUnsentText).toHaveBeenCalledExactlyOnceWith(key, "Draft", 3);
-  expect(answer).toEqual({ status: "ok", data: null });
+  expect(commands.saveUnsentText).toHaveBeenCalledExactlyOnceWith(key, "Draft", 3, 2);
+  expect(answer).toEqual({ status: "ok", data: { kind: "saved" } });
 });
 
 it("moves stranded Unsent text straight through the move command", async () => {

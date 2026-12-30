@@ -13,7 +13,7 @@ use crate::facts::activity::{ActivityFacts, ItemKey, PutAway};
 use crate::facts::issues::IssueFacts;
 use crate::facts::patch_ids::ReviewFacts;
 use crate::facts::pull_requests::{OffDefault, PrState, PullRequestFacts};
-use crate::facts::unsent::{UnsentKey, UnsentPlace, UnsentRevision, UnsentState};
+use crate::facts::unsent::{SaveOutcome, UnsentKey, UnsentPlace, UnsentRevision, UnsentState};
 use crate::facts::{CommitSha, WorkFacts};
 use crate::login::Login;
 use crate::repository_settings::RepositorySettings;
@@ -216,17 +216,21 @@ impl ViewWorld {
             (UnsentPlace::ItemTitle { number }, "An unsent title"),
             (UnsentPlace::ItemBody { number }, "An unsent description"),
         ] {
-            self.db
-                .store
-                .save_unsent_text(
-                    UnsentKey {
-                        repository: Self::settings().name.clone(),
-                        place,
-                    },
-                    Some(text.to_owned()),
-                    UnsentRevision::new(1),
-                )
-                .unwrap();
+            assert_eq!(
+                self.db
+                    .store
+                    .save_unsent_text(
+                        UnsentKey {
+                            repository: Self::settings().name.clone(),
+                            place,
+                        },
+                        Some(text.to_owned()),
+                        UnsentRevision::new(1),
+                        UnsentRevision::new(0),
+                    )
+                    .unwrap(),
+                SaveOutcome::Saved
+            );
         }
     }
 

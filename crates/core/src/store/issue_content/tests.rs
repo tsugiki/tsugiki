@@ -138,16 +138,19 @@ fn an_accepted_posted_edit_replaces_the_comment_and_clears_only_its_revision() {
             content("<p>Issue</p>", vec![original.clone(), other.clone()]),
         )
         .unwrap();
-    db.store
-        .save_unsent_text(
-            UnsentKey {
-                repository: cpython(),
-                place: place.clone(),
-            },
-            Some("New text".to_owned()),
-            UnsentRevision::new(1),
-        )
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(
+                UnsentKey {
+                    repository: cpython(),
+                    place: place.clone(),
+                },
+                Some("New text".to_owned()),
+                UnsentRevision::new(1),
+                UnsentRevision::new(0),
+            )
+            .unwrap(),
+    );
     let earlier = OffsetDateTime::from_unix_timestamp(1_700_000_050).unwrap();
     let sent_at = OffsetDateTime::from_unix_timestamp(1_700_000_100).unwrap();
     db.store
@@ -186,16 +189,19 @@ fn an_accepted_posted_edit_replaces_the_comment_and_clears_only_its_revision() {
     assert!(!facts.marked_unseen.contains_key(&1));
 
     // A newer local edit survives an older confirmation.
-    db.store
-        .save_unsent_text(
-            UnsentKey {
-                repository: cpython(),
-                place: place.clone(),
-            },
-            Some("Newer edit".to_owned()),
-            UnsentRevision::new(3),
-        )
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(
+                UnsentKey {
+                    repository: cpython(),
+                    place: place.clone(),
+                },
+                Some("Newer edit".to_owned()),
+                UnsentRevision::new(3),
+                UnsentRevision::new(2),
+            )
+            .unwrap(),
+    );
     let mut older_edit = edited.clone();
     older_edit.body = "Older edit".to_owned();
     db.store
@@ -404,16 +410,19 @@ fn an_accepted_item_edit_replaces_the_title_and_description_and_clears_both_revi
         (&title_place, "New title"),
         (&body_place, "New description"),
     ] {
-        db.store
-            .save_unsent_text(
-                UnsentKey {
-                    repository: cpython(),
-                    place: place.clone(),
-                },
-                Some(text.to_owned()),
-                UnsentRevision::new(1),
-            )
-            .unwrap();
+        drop(
+            db.store
+                .save_unsent_text(
+                    UnsentKey {
+                        repository: cpython(),
+                        place: place.clone(),
+                    },
+                    Some(text.to_owned()),
+                    UnsentRevision::new(1),
+                    UnsentRevision::new(0),
+                )
+                .unwrap(),
+        );
     }
     let earlier = OffsetDateTime::from_unix_timestamp(1_700_000_050).unwrap();
     let sent_at = OffsetDateTime::from_unix_timestamp(1_700_000_100).unwrap();
@@ -485,16 +494,19 @@ fn an_accepted_item_edit_replaces_the_title_and_description_and_clears_both_revi
     assert_eq!(held[0].title, "New title");
 
     // A newer local edit survives an older confirmation.
-    db.store
-        .save_unsent_text(
-            UnsentKey {
-                repository: cpython(),
-                place: title_place.clone(),
-            },
-            Some("Newer title".to_owned()),
-            UnsentRevision::new(3),
-        )
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(
+                UnsentKey {
+                    repository: cpython(),
+                    place: title_place.clone(),
+                },
+                Some("Newer title".to_owned()),
+                UnsentRevision::new(3),
+                UnsentRevision::new(2),
+            )
+            .unwrap(),
+    );
     db.store
         .save_accepted_item_edit(
             (&cpython(), 1),
@@ -590,16 +602,19 @@ fn an_accepted_pr_item_edit_replaces_the_facts_title_and_recomputes_its_links() 
         (&title_place, "gh-9: Rework the parser"),
         (&body_place, "New description"),
     ] {
-        db.store
-            .save_unsent_text(
-                UnsentKey {
-                    repository: cpython(),
-                    place: place.clone(),
-                },
-                Some(text.to_owned()),
-                UnsentRevision::new(1),
-            )
-            .unwrap();
+        drop(
+            db.store
+                .save_unsent_text(
+                    UnsentKey {
+                        repository: cpython(),
+                        place: place.clone(),
+                    },
+                    Some(text.to_owned()),
+                    UnsentRevision::new(1),
+                    UnsentRevision::new(0),
+                )
+                .unwrap(),
+        );
     }
     let answered_at = OffsetDateTime::from_unix_timestamp(1_700_000_200).unwrap();
     let sent_at = OffsetDateTime::from_unix_timestamp(1_700_000_100).unwrap();

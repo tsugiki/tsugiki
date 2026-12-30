@@ -20,6 +20,7 @@ import {
   refused,
   reviewOf,
   reviewedThread,
+  saved,
 } from "$lib/testing/fixtures";
 import { openOnGitHubFrom } from "$lib/testing/helpers";
 import Conversation from "./Conversation.svelte";
@@ -687,7 +688,7 @@ it("offers Edit on the viewer's own posted comment and saves the edit, and none 
   updatePosted.mockReset();
   updatePosted.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
   saveUnsent.mockReset();
-  saveUnsent.mockResolvedValue(done);
+  saveUnsent.mockResolvedValue(saved);
   const notes = vi.fn();
   const content = reviewed([], {
     comments: [ownComment, { ...ownComment, id: 2, author: "some-reviewer", node: "IC_2" }],
@@ -731,7 +732,7 @@ it("saves an untouched posted edit at revision 1", async () => {
   updatePosted.mockReset();
   updatePosted.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
   saveUnsent.mockReset();
-  saveUnsent.mockResolvedValue(done);
+  saveUnsent.mockResolvedValue(saved);
   render(Conversation, {
     content: reviewed([], { comments: [ownComment] }),
     now: NOW,
@@ -768,7 +769,7 @@ it("keeps a posted edit open when Save is refused, and ignores other keys", asyn
   updatePosted.mockReset();
   updatePosted.mockResolvedValue(refused("Turned down"));
   saveUnsent.mockReset();
-  saveUnsent.mockResolvedValue(done);
+  saveUnsent.mockResolvedValue(saved);
   render(Conversation, {
     content: reviewed([], { comments: [ownComment] }),
     now: NOW,
@@ -821,7 +822,7 @@ it("names a posted comment changed elsewhere and keeps its edit open", async () 
 
 it("keeps a posted edit open above the Conversation when its comment goes away", async () => {
   saveUnsent.mockReset();
-  saveUnsent.mockResolvedValue(done);
+  saveUnsent.mockResolvedValue(saved);
   const notes = vi.fn();
   const { rerender } = render(Conversation, {
     content: reviewed([], { comments: [ownComment] }),
@@ -838,12 +839,12 @@ it("keeps a posted edit open above the Conversation when its comment goes away",
   const box = screen.getByRole("textbox", { name: "Edit comment" }) as HTMLTextAreaElement;
   await fireEvent.input(box, { target: { value: "My edit" } });
   await fireEvent.blur(box);
-  const saved = notes.mock.calls.at(-1)?.[1] as SavedUnsent;
-  expect(saved.state.kind === "draft" && saved.state.body).toBe("My edit");
+  const draft = notes.mock.calls.at(-1)?.[1] as SavedUnsent;
+  expect(draft.state.kind === "draft" && draft.state.body).toBe("My edit");
 
   await rerender({
     content: reviewed([], { comments: [] }),
-    postedEditUnsent: () => saved,
+    postedEditUnsent: () => draft,
   });
 
   const orphanBox = screen.getByRole("textbox", { name: "Edit comment" }) as HTMLTextAreaElement;
@@ -944,7 +945,7 @@ it("opens a saved submitted edit in a Read-only Repository, and links a comment 
 it("saves a posted edit on Ctrl+Enter and closes it on Escape", async () => {
   updatePosted.mockReset();
   saveUnsent.mockReset();
-  saveUnsent.mockResolvedValue(done);
+  saveUnsent.mockResolvedValue(saved);
   let settle: (value: { status: "ok"; data: string }) => void = () => {};
   updatePosted.mockImplementation(
     () =>
@@ -985,7 +986,7 @@ it("saves a posted edit on Ctrl+Enter and closes it on Escape", async () => {
 
 it("keeps a posted edit editable offline, saving its Unsent text with Save disabled", async () => {
   saveUnsent.mockReset();
-  saveUnsent.mockResolvedValue(done);
+  saveUnsent.mockResolvedValue(saved);
   const notes = vi.fn();
   render(Conversation, {
     content: reviewed([], { comments: [ownComment] }),
@@ -1009,6 +1010,7 @@ it("keeps a posted edit editable offline, saving its Unsent text with Save disab
       expect.objectContaining({ kind: "posted_edit", comment: "IC_1" }),
       "Offline edit",
       2,
+      0,
     ),
   );
   expect(screen.getByText("Offline · send it once the connection is back")).toBeTruthy();
@@ -1049,7 +1051,7 @@ it("offers Edit on the viewer's own submitted comment in the Conversation and sa
   updateSubmitted.mockReset();
   updateSubmitted.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
   saveUnsent.mockReset();
-  saveUnsent.mockResolvedValue(done);
+  saveUnsent.mockResolvedValue(saved);
   const content = reviewed([reviewedThread(ownOpeningComment(), { words: "Why not a set?" })]);
   const files = fakeFiles(ownOpeningComment());
   render(Conversation, {
@@ -1095,7 +1097,7 @@ it("saves an untouched submitted edit in the Conversation at revision 1", async 
   updateSubmitted.mockReset();
   updateSubmitted.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
   saveUnsent.mockReset();
-  saveUnsent.mockResolvedValue(done);
+  saveUnsent.mockResolvedValue(saved);
   const content = reviewed([reviewedThread(ownOpeningComment(), { words: "Why not a set?" })]);
   render(Conversation, {
     content,
@@ -1133,7 +1135,7 @@ it("closes the Files tab's submitted edit when the Conversation's save succeeds"
   updateSubmitted.mockReset();
   updateSubmitted.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
   saveUnsent.mockReset();
-  saveUnsent.mockResolvedValue(done);
+  saveUnsent.mockResolvedValue(saved);
   const files = fakeFiles(ownOpeningComment());
   files.editSubmitted = { comment: "PRRC_9", original: "Old text" };
   const content = reviewed([reviewedThread(ownOpeningComment(), { words: "Why not a set?" })]);
@@ -1266,7 +1268,7 @@ it("shows no Edit on a submitted comment by another author in the Conversation",
 
 it("keeps one edit composer open at a time between posted and submitted edits", async () => {
   saveUnsent.mockReset();
-  saveUnsent.mockResolvedValue(done);
+  saveUnsent.mockResolvedValue(saved);
   const files = fakeFiles(ownOpeningComment());
   const content = reviewed([reviewedThread(ownOpeningComment(), { words: "Why not a set?" })], {
     comments: [ownComment],
@@ -1319,7 +1321,7 @@ it("picks up the Files tab's open submitted edit when the Conversation mounts", 
 
 it("keeps a submitted edit open above the Conversation when its thread goes away", async () => {
   saveUnsent.mockReset();
-  saveUnsent.mockResolvedValue(done);
+  saveUnsent.mockResolvedValue(saved);
   const shown = () => reviewed([reviewedThread(ownOpeningComment(), { words: "Why not a set?" })]);
   const files = fakeFiles(ownOpeningComment());
   const { rerender } = render(Conversation, {
@@ -1337,8 +1339,8 @@ it("keeps a submitted edit open above the Conversation when its thread goes away
   const box = within(form).getByRole("textbox") as HTMLTextAreaElement;
   await fireEvent.input(box, { target: { value: "My edit" } });
   await fireEvent.blur(box);
-  const saved = vi.mocked(files.noteSubmittedUnsent).mock.calls.at(-1)?.[1] as SavedUnsent;
-  expect(saved.state.kind === "draft" && saved.state.body).toBe("My edit");
+  const draft = vi.mocked(files.noteSubmittedUnsent).mock.calls.at(-1)?.[1] as SavedUnsent;
+  expect(draft.state.kind === "draft" && draft.state.body).toBe("My edit");
   files.unsentSubmitted = () => vi.mocked(files.noteSubmittedUnsent).mock.calls.at(-1)?.[1] as SavedUnsent;
   files.submittedEditProblem = () =>
     "This comment is no longer in the PR. Your edit is kept; reopen the PR to see it.";
@@ -1395,7 +1397,7 @@ it("offers Edit beside the description only when the viewer may edit the item, a
   updateItemMock.mockReset();
   updateItemMock.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
   saveUnsent.mockReset();
-  saveUnsent.mockResolvedValue(done);
+  saveUnsent.mockResolvedValue(saved);
   const titleNotes = vi.fn();
   const bodyNotes = vi.fn();
   let editing: "title" | "body" | undefined;
@@ -1489,7 +1491,7 @@ it("offers no description Edit on an item the viewer may not edit", () => {
 
 it("blocks a description edit over GitHub's byte limit and lifts the block when it shortens", async () => {
   saveUnsent.mockReset();
-  saveUnsent.mockResolvedValue(done);
+  saveUnsent.mockResolvedValue(saved);
   let editing: "title" | "body" | undefined = "body";
   render(Conversation, {
     content: reviewed([], { body: "Short", can_edit: true }),

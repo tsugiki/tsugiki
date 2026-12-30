@@ -41,7 +41,15 @@ export class UnsentDraft {
   #dirty = false;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #inFlight: Promise<void> = Promise.resolve();
+  /** Whether a save is in flight, so the next flush queues behind it instead of issuing at once. */
+  #saving = false;
   #destroyed = false;
+  /** The last revision the Store acknowledged for this place. Each save is based on it, and the Store
+   * applies a save while its stored revision still equals it (#1400). */
+  #basedOn = 0;
+  /** Bumped on each adoption from elsewhere (a follow, an accepted settlement, a refused save's kept
+   * state). A save queued before the adoption drops with the old generation and issues at no base. */
+  #generation = 0;
 
   constructor(
     id: string,
@@ -56,6 +64,9 @@ export class UnsentDraft {
     const initialUnsent = untrack(() => unsent);
     this.saved = initialUnsent;
     this.revision = Math.max(initialUnsent?.revision ?? 0, activeSends.get(id)?.revision ?? 0);
+    // Seeded from the saved state opened with, or from a live send already holding a newer revision
+    // (its flush saved there before sending): the last revision the Store acknowledged (#1400).
+    this.#basedOn = this.revision;
     // A seeded edit starts at revision 1, so saving it untouched sends a positive revision (#1327,
     // #1346). An empty seed is still a seed: an edit of an empty description takes it too.
     if (this.revision === 0 && seed !== undefined) this.revision = 1;
@@ -108,8 +119,10 @@ export class UnsentDraft {
     if (entry.revision >= this.revision) {
       this.#clearTimer();
       this.#dirty = false;
+      this.#generation += 1;
       this.body = "";
       this.revision = entry.revision;
+      this.#basedOn = entry.revision;
       this.#notify({ revision: entry.revision, state: { kind: "empty" } });
     }
     activeSends.delete(this.id);
@@ -134,7 +147,9 @@ export class UnsentDraft {
       if (incoming.revision <= this.revision) return;
       this.#clearTimer();
       this.#dirty = false;
+      this.#generation += 1;
       this.revision = incoming.revision;
+      this.#basedOn = incoming.revision;
       this.body = incoming.state.kind === "empty" ? "" : incoming.state.body;
       const entry = activeSends.get(this.id);
       if (entry !== undefined && entry.revision < incoming.revision) activeSends.delete(this.id);
@@ -164,16 +179,98 @@ export class UnsentDraft {
     this.#onsaved?.(value);
   }
 
-  /** Flushes a pending edit straight to the Store. */
+  /** Flushes a pending edit straight to the Store. A flush issued while another save is in flight
+   * queues behind it, so this composer's own saves reach the Store in issue order and a refusal can
+   * only mean the Store changed underneath it (#1400); an idle flush issues at once. */
   flushSave(): Promise<void> {
     this.#clearTimer();
     if (!this.#dirty) return this.#inFlight;
     this.#dirty = false;
     const saveRevision = this.revision;
     const saveBody = this.body === "" ? null : this.body;
-    const run = saveUnsentText(this.key, saveBody, saveRevision).then(() => {});
+    const generation = this.#generation;
+    const issue = async (): Promise<void> => {
+      // An adoption landed while this save queued behind the one in flight. The save was based on
+      // the old base, so it drops here. A retry against the new base would resurrect the old text.
+      if (generation !== this.#generation) return;
+      const basedOn = this.#basedOn;
+      const answer = await saveUnsentText(this.key, saveBody, saveRevision, basedOn);
+      if (generation !== this.#generation) return;
+      if (answer.status === "ok") {
+        if (answer.data.kind === "saved") {
+          this.#basedOn = saveRevision;
+          return;
+        }
+        this.#adoptKept(answer.data);
+        return;
+      }
+      // A typed refusal refuses deterministically: reissuing the same save refuses again on the same
+      // base. Re-arm the edit: the next flush retries it once the Store moves, and a send's flush
+      // surfaces the refusal instead of settling on a stale base.
+      if ("kind" in answer.error) {
+        this.#dirty = true;
+        return;
+      }
+      // The answer never arrived: the save may have landed, or never reached the Store. Reissue the
+      // same save once, at the same base. A landed save answers kept at its own revision carrying
+      // this save's body, which settles the base there; an unlanded one applies now. Either way the
+      // next chained flush goes out on a settled base, never a stale one.
+      const retry = await saveUnsentText(this.key, saveBody, saveRevision, basedOn);
+      if (generation !== this.#generation) return;
+      if (retry.status === "ok" && retry.data.kind === "saved") {
+        this.#basedOn = saveRevision;
+        return;
+      }
+      if (retry.status === "ok" && retry.data.kind === "kept") {
+        const keptBody = retry.data.state.kind === "empty" ? null : retry.data.state.body;
+        if (retry.data.revision === saveRevision && keptBody === saveBody) {
+          this.#basedOn = saveRevision;
+          return;
+        }
+        this.#adoptKept(retry.data);
+        return;
+      }
+      // Both answers were lost. Re-arm the edit: the next debounce or send flush retries the save
+      // instead of chaining the next edit onto a base the Store may already have passed.
+      this.#dirty = true;
+    };
+    const run = this.#saving ? this.#inFlight.then(issue) : issue();
+    this.#saving = true;
     this.#inFlight = run;
+    void run.then(
+      () => {
+        if (this.#inFlight === run) this.#saving = false;
+      },
+      () => {
+        if (this.#inFlight === run) this.#saving = false;
+      },
+    );
     return run;
+  }
+
+  /** Adopts the state a refused save's answer kept (#1400). The Store moved underneath this composer
+   * (a move's tombstone at its source, an accepted send's clearing), and the local edit gives way to
+   * the kept state, at a lower revision than the refused save carried. A retry against the new base
+   * would write the refused text back. A live send keeps its lock and its text, but the kept revision
+   * still becomes the base and the local revision rises to it, as in `follow`: the refused edit
+   * drops, and no later flush goes out based on a revision at or past its own. A destroyed draft has
+   * nothing left to adopt into. */
+  #adoptKept(kept: { revision: number; state: SavedUnsent["state"] }): void {
+    if (this.#destroyed) return;
+    const entry = activeSends.get(this.id);
+    if (entry !== undefined && entry.kind !== "accepted" && entry.kind !== "refused") {
+      this.#basedOn = kept.revision;
+      if (kept.revision > this.revision) this.revision = kept.revision;
+      this.#generation += 1;
+      return;
+    }
+    this.#generation += 1;
+    this.#clearTimer();
+    this.#dirty = false;
+    this.#basedOn = kept.revision;
+    this.revision = kept.revision;
+    this.body = kept.state.kind === "empty" ? "" : kept.state.body;
+    this.#notify({ revision: kept.revision, state: kept.state });
   }
 
   /** Records a new edit, notifying the view and scheduling the debounced save. */
@@ -259,8 +356,10 @@ export class UnsentDraft {
     activeSends.delete(this.id);
     this.#clearTimer();
     this.#dirty = false;
+    this.#generation += 1;
     this.body = "";
     this.revision = clearedRevision;
+    this.#basedOn = clearedRevision;
     this.#notify({ revision: clearedRevision, state: { kind: "empty" } });
   }
 }

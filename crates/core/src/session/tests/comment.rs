@@ -519,14 +519,17 @@ fn direct_accept_and_read_back_clear_matching_revision_and_keep_refused_and_newe
     };
 
     // Known refusal keeps Unsent text intact.
-    session
-        .unsent_writer()
-        .save_unsent_text(
-            key.clone(),
-            Some("First".to_owned()),
-            UnsentRevision::new(1),
-        )
-        .unwrap();
+    drop(
+        session
+            .unsent_writer()
+            .save_unsent_text(
+                key.clone(),
+                Some("First".to_owned()),
+                UnsentRevision::new(1),
+                UnsentRevision::new(0),
+            )
+            .unwrap(),
+    );
     let refused = session
         .fetching()
         .send_comment(
@@ -565,14 +568,17 @@ fn direct_accept_and_read_back_clear_matching_revision_and_keep_refused_and_newe
     );
 
     // #396 read-back match clears matching revision 3 in the same accepted-comment transaction.
-    session
-        .unsent_writer()
-        .save_unsent_text(
-            key.clone(),
-            Some("Second".to_owned()),
-            UnsentRevision::new(3),
-        )
-        .unwrap();
+    drop(
+        session
+            .unsent_writer()
+            .save_unsent_text(
+                key.clone(),
+                Some("Second".to_owned()),
+                UnsentRevision::new(3),
+                UnsentRevision::new(2),
+            )
+            .unwrap(),
+    );
     session
         .fetching()
         .send_comment(
@@ -589,11 +595,19 @@ fn direct_accept_and_read_back_clear_matching_revision_and_keep_refused_and_newe
         })
     );
 
-    // An older confirmation for revision 5 leaves a newer revision 6 intact.
-    session
-        .unsent_writer()
-        .save_unsent_text(key, Some("Newer edit".to_owned()), UnsentRevision::new(6))
-        .unwrap();
+    // An older confirmation for revision 5 leaves a newer revision 6 intact. The rev-6 edit is based
+    // on the rev-4 tombstone the second accept left, so its save still applies (#1400).
+    drop(
+        session
+            .unsent_writer()
+            .save_unsent_text(
+                key,
+                Some("Newer edit".to_owned()),
+                UnsentRevision::new(6),
+                UnsentRevision::new(4),
+            )
+            .unwrap(),
+    );
     session
         .fetching()
         .send_comment(
@@ -668,14 +682,17 @@ fn restart_while_uncertain_comment_waits_offline_resumes_check_and_sends_no_seco
         reaching(access(script1)),
         HOURLY,
     );
-    session1
-        .unsent_writer()
-        .save_unsent_text(
-            key.clone(),
-            Some("Persisted uncertain".to_owned()),
-            UnsentRevision::new(2),
-        )
-        .unwrap();
+    drop(
+        session1
+            .unsent_writer()
+            .save_unsent_text(
+                key.clone(),
+                Some("Persisted uncertain".to_owned()),
+                UnsentRevision::new(2),
+                UnsentRevision::new(1),
+            )
+            .unwrap(),
+    );
     let fetching1 = session1.fetching();
     let (checking, waiting) = mpsc::channel();
     let send = std::thread::spawn(move || {
@@ -794,10 +811,17 @@ fn restart_while_uncertain_comment_waits_on_rate_limit_marks_not_sent_when_unmat
         reaching(access(script1)),
         HOURLY,
     );
-    session1
-        .unsent_writer()
-        .save_unsent_text(key, Some("Lost post".to_owned()), UnsentRevision::new(3))
-        .unwrap();
+    drop(
+        session1
+            .unsent_writer()
+            .save_unsent_text(
+                key,
+                Some("Lost post".to_owned()),
+                UnsentRevision::new(3),
+                UnsentRevision::new(2),
+            )
+            .unwrap(),
+    );
     let fetching1 = session1.fetching();
     let (checking, waiting) = mpsc::channel();
     let send = std::thread::spawn(move || {
@@ -1088,14 +1112,17 @@ fn assert_fine_grained_comment_refusal(name: &str, kind: &str) {
 
     // Save Unsent text and send a comment that receives the permission refusal.
     let key = UnsentKey::conversation(gcmon(), 7);
-    session
-        .unsent_writer()
-        .save_unsent_text(
-            key,
-            Some("Unsent comment".to_owned()),
-            UnsentRevision::new(1),
-        )
-        .unwrap();
+    drop(
+        session
+            .unsent_writer()
+            .save_unsent_text(
+                key,
+                Some("Unsent comment".to_owned()),
+                UnsentRevision::new(1),
+                UnsentRevision::new(0),
+            )
+            .unwrap(),
+    );
     let refused = session
         .fetching()
         .send_comment(
@@ -1186,10 +1213,17 @@ fn fine_grained_close_refusal_after_posted_comment_marks_read_only_without_resto
 
     let key = UnsentKey::conversation(gcmon(), 7);
     let now = OffsetDateTime::now_utc();
-    session
-        .unsent_writer()
-        .save_unsent_text(key, Some("Closing note".to_owned()), UnsentRevision::new(1))
-        .unwrap();
+    drop(
+        session
+            .unsent_writer()
+            .save_unsent_text(
+                key,
+                Some("Closing note".to_owned()),
+                UnsentRevision::new(1),
+                UnsentRevision::new(0),
+            )
+            .unwrap(),
+    );
 
     // Comment succeeds and clears Unsent text, recording the follow-up close.
     session

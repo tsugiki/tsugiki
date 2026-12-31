@@ -1190,6 +1190,29 @@ it("places nothing when the flush finds the stranded text cleared, and flushes o
   expect(files.composer).toBeUndefined();
 });
 
+it("places nothing when a read drops the stranded place while the flush runs", async () => {
+  const target = newsTarget;
+  const files = await loaded(
+    readyFiles(1, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        {
+          target,
+          saved: { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } },
+        },
+      ],
+    }),
+  );
+  files.registerStrandedFlush(target, async () => {
+    files.view = readyFiles(0);
+  });
+
+  await files.placeStranded(files.stranded[0]!, elsewhere, 0);
+
+  expect(core.moveUnsentText).not.toHaveBeenCalled();
+  expect(files.composer).toBeUndefined();
+});
+
 it("keys a refused placement's reason to the stranded composer it refused, and clears it with that composer (#1334)", async () => {
   const first = newsTarget;
   const second = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;

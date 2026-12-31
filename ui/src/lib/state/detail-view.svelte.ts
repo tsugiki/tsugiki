@@ -21,7 +21,7 @@ type Result<T, E> = { status: "ok"; data: T } | { status: "error"; error: E };
 
 /** Whether a note at `revision` is no newer than the one a read retired, so it cannot resurrect
  * the retired text (#1410). A genuinely newer edit after the drop saves normally. */
-function beats(retired: number | undefined, revision: number): boolean {
+export function beats(retired: number | undefined, revision: number): boolean {
   return retired !== undefined && revision <= retired;
 }
 
@@ -162,6 +162,12 @@ export class DetailState<
    * back (#1327). One entry per edited comment. The PR view carries it, so both tabs read it without
    * the Files diff loaded. */
   #submittedEdits = new SvelteMap<string, SavedPostedUnsent>();
+  /** The submitted edits the last Files read handed to this owner, by comment (#1347). Read entries,
+   * not local notes, so dropping their entry drops them too (#1425). */
+  #submittedRead = new SvelteMap<string, SavedUnsent>();
+  /** The revision at which a read retired a superseded submitted edit's note, per comment (#1425),
+   * kept as posted edits keep theirs (#1410). */
+  #submittedRetired = new SvelteMap<string, number>();
   /** The revision at which a read retired a superseded posted edit's note, per comment (#1410).
    * Clearing it when a newer note lands is what keeps it singular: a place retires only while a
    * stored note stands there, and the only way a note comes to stand there again is past this guard,
@@ -221,9 +227,12 @@ export class DetailState<
   #submittedAt(comment: string): SavedUnsent | undefined {
     const local = this.#submittedEdits.get(comment)?.saved;
     const remote = this.#submittedRemote(comment);
-    if (local === undefined) return remote;
-    if (remote === undefined || local.revision >= remote.revision) return local;
-    return remote;
+    const fed = this.#submittedRead.get(comment);
+    const read =
+      fed === undefined ? remote : remote === undefined || fed.revision >= remote.revision ? fed : remote;
+    if (local === undefined) return read;
+    if (read === undefined || local.revision >= read.revision) return local;
+    return read;
   }
 
   /** The read's saved state of the edit of submitted `comment`, where the view carries submitted edits
@@ -235,11 +244,30 @@ export class DetailState<
 
   /** Keeps the saved state a submitted-edit composer handed over before a read brings it back (#1327).
    * The guard compares against the merged state this reader answers with — note and read alike — so
-   * a note older than either never replaces the newer one (#1347). */
+   * a note older than either never replaces the newer one (#1347). A read that drops the entry that
+   * outranked the note retires the note with it, so it does not resurface (#1425). */
   noteSubmittedEditUnsent(comment: string, saved: SavedUnsent) {
     const held = this.#submittedAt(comment);
     if (held !== undefined && saved.revision < held.revision) return;
+    if (beats(this.#submittedRetired.get(comment), saved.revision)) return;
     this.#submittedEdits.set(comment, { comment, saved });
+    this.#submittedRetired.delete(comment);
+  }
+
+  /** Takes the submitted edits a ready Files read brought (#1347), replacing the entries its last
+   * ready read handed over. A read that drops an entry that outranked a local note retires the note
+   * with it (#1425); entries the read itself drops do not stay (#1425). */
+  readSubmittedEdits(next: readonly SavedPostedUnsent[]) {
+    const before = [...this.#submittedRead];
+    this.#retireSubmitted(
+      (comment) => before.find(([key]) => key === comment)?.[1],
+      (comment) => next.find((entry) => entry.comment === comment)?.saved,
+    );
+    for (const entry of next) {
+      const old = before.find(([key]) => key === entry.comment)?.[1];
+      if (old === undefined || entry.saved.revision >= old.revision)
+        this.#submittedRead.set(entry.comment, entry.saved);
+    }
   }
 
   /** The comments whose submitted edits this view holds a saved state for, from its reads and its
@@ -249,6 +277,7 @@ export class DetailState<
     const comments = new SvelteSet<string>();
     for (const entry of remote) comments.add(entry.comment);
     for (const entry of this.#submittedEdits.values()) comments.add(entry.comment);
+    for (const comment of this.#submittedRead.keys()) comments.add(comment);
     return [...comments];
   }
 
@@ -385,8 +414,9 @@ export class DetailState<
   protected heard?(view: View | null): void;
 
   /** Retires the local notes a read from `before` to `next` superseded by dropping their entries
-   * (#1410): a posted-edit, title or body note the dropped entry outranked goes with it. One rule
-   * for every place: the local note holds only while it is at least the dropped entry's revision. */
+   * (#1410): a posted-edit, submitted-edit, title or body note the dropped entry outranked goes with
+   * it. One rule for every place: the local note holds only while it is at least the dropped entry's
+   * revision. */
   #retireDropped(before: View | null, next: View | null | undefined) {
     if (before === null) return;
     for (const [comment, entry] of this.#postedEdits) {
@@ -398,6 +428,10 @@ export class DetailState<
         this.#postedRetired.set(comment, posted.outranked);
       }
     }
+    this.#retireSubmitted(
+      (comment) => before.unsent_submitted_edits?.find((one) => one.comment === comment)?.saved,
+      (comment) => next?.unsent_submitted_edits?.find((one) => one.comment === comment)?.saved,
+    );
     const title = retirePlace(this.#itemTitleSaved, before.unsent_title, next?.unsent_title);
     if (title.retired) {
       this.#itemTitleSaved = undefined;
@@ -407,6 +441,25 @@ export class DetailState<
     if (body.retired) {
       this.#itemBodySaved = undefined;
       this.#bodyRetired = body.outranked;
+    }
+  }
+
+  /** Retires a submitted-edit note that a read from `before` to `next` left outranked by dropping
+   * its entry (#1425), as the other places do. A read entry the owner held from a Files read goes
+   * when the PR view drops its entry, or when a later Files read drops it (#1425). */
+  #retireSubmitted(
+    before: (comment: string) => SavedUnsent | undefined,
+    next: (comment: string) => SavedUnsent | undefined,
+  ) {
+    for (const [comment, entry] of this.#submittedEdits) {
+      const submitted = retirePlace(entry.saved, before(comment), next(comment));
+      if (submitted.retired) {
+        this.#submittedEdits.delete(comment);
+        this.#submittedRetired.set(comment, submitted.outranked);
+      }
+    }
+    for (const comment of [...this.#submittedRead.keys()]) {
+      if (before(comment) != null && next(comment) == null) this.#submittedRead.delete(comment);
     }
   }
 

@@ -210,8 +210,22 @@ export class LineComposer {
   /** The saved state of the new review thread whose key is `key`, as the view last read or a composer last
    * saved it. A newer read wins over what a composer saved before it. */
   savedAt(key: string, view: ReadyFiles | undefined): SavedUnsent | undefined {
-    const remote = view?.unsent.find((entry) => newThreadKey(entry.target) === key)?.saved ?? undefined;
+    const remote = view === undefined ? undefined : this.#remote(key, view);
     return this.#places.at(key, remote);
+  }
+
+  /** The read's saved state of the new review thread whose key is `key`. */
+  #remote(key: string, view: ReadyFiles): SavedUnsent | undefined {
+    return view.unsent.find((entry) => newThreadKey(entry.target) === key)?.saved;
+  }
+
+  /** Retires notes a ready read from `before` to `next` left outranked by dropping their entries
+   * (#1425). */
+  retireDropped(before: ReadyFiles, next: ReadyFiles): void {
+    this.#places.retireDropped(
+      (key) => this.#remote(key, before),
+      (key) => this.#remote(key, next),
+    );
   }
 
   /** The read's keys for `hasUnsentText`, with the noted ones. */

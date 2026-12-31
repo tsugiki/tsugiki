@@ -3252,6 +3252,87 @@ it("keeps draft-edit Unsent text keyed by draft and counts it among the tab's Un
   expect(bare.unsentEdit("PRRC_1")).toEqual(empty);
 });
 
+it("retires a line-composer note stored before any read when a later read drops the entry that outranked it", () => {
+  const target = newsTarget;
+  const at = (revision: number, body: string) =>
+    ({ revision, state: { kind: "draft", body, not_sent: false } }) as const;
+  const files = bareFiles(11, timer());
+  files.noteLineUnsent(target, at(2, "Before any read"));
+  expect(files.unsentFor(target)).toEqual(at(2, "Before any read"));
+  expect(files.hasUnsentText).toBe(true);
+
+  // A read carrying a newer entry outranks it; the note stays stored but outranked.
+  files.view = readyFiles(0, { unsent: [{ target, saved: at(5, "From the read") }] });
+  expect(files.unsentFor(target)).toEqual(at(5, "From the read"));
+  expect(files.hasUnsentText).toBe(true);
+  // A read still carrying the entry leaves the outranked note stored.
+  files.view = readyFiles(0, { unsent: [{ target, saved: at(5, "From the read") }] });
+  expect(files.unsentFor(target)).toEqual(at(5, "From the read"));
+
+  // A still later read drops that entry: the outranked note goes with it, and stays gone even
+  // for a note at the dropped entry's own revision (#1425).
+  files.view = readyFiles(0);
+  expect(files.unsentFor(target)).toBeUndefined();
+  expect(files.hasUnsentText).toBe(false);
+  files.noteLineUnsent(target, at(5, "Resurrection attempt"));
+  expect(files.unsentFor(target)).toBeUndefined();
+
+  // A genuinely newer edit after the drop saves normally.
+  files.noteLineUnsent(target, at(6, "Edited after the drop"));
+  expect(files.unsentFor(target)).toEqual(at(6, "Edited after the drop"));
+  expect(files.hasUnsentText).toBe(true);
+});
+
+it("retires a reply note stored before any read when a later read drops the entry that outranked it", () => {
+  const at = (revision: number, body: string) =>
+    ({ revision, state: { kind: "draft", body, not_sent: false } }) as const;
+  const files = bareFiles(11, timer());
+  files.noteReplyUnsent("T1", at(2, "Before any read"));
+  expect(files.unsentReply("T1")).toEqual(at(2, "Before any read"));
+  expect(files.hasUnsentText).toBe(true);
+
+  files.view = readyFiles(0, { unsent_replies: [{ thread: "T1", saved: at(5, "From the read") }] });
+  expect(files.unsentReply("T1")).toEqual(at(5, "From the read"));
+  expect(files.hasUnsentText).toBe(true);
+  files.view = readyFiles(0, { unsent_replies: [{ thread: "T1", saved: at(5, "From the read") }] });
+  expect(files.unsentReply("T1")).toEqual(at(5, "From the read"));
+
+  files.view = readyFiles(0);
+  expect(files.unsentReply("T1")).toBeUndefined();
+  expect(files.hasUnsentText).toBe(false);
+  files.noteReplyUnsent("T1", at(5, "Resurrection attempt"));
+  expect(files.unsentReply("T1")).toBeUndefined();
+
+  files.noteReplyUnsent("T1", at(6, "Edited after the drop"));
+  expect(files.unsentReply("T1")).toEqual(at(6, "Edited after the drop"));
+  expect(files.hasUnsentText).toBe(true);
+});
+
+it("retires a draft-edit note stored before any read when a later read drops the entry that outranked it", () => {
+  const at = (revision: number, body: string) =>
+    ({ revision, state: { kind: "draft", body, not_sent: false } }) as const;
+  const files = bareFiles(11, timer());
+  files.noteEditUnsent("PRRC_1", at(2, "Before any read"));
+  expect(files.unsentEdit("PRRC_1")).toEqual(at(2, "Before any read"));
+  expect(files.hasUnsentText).toBe(true);
+
+  files.view = readyFiles(0, { unsent_edits: [{ draft: "PRRC_1", saved: at(5, "From the read") }] });
+  expect(files.unsentEdit("PRRC_1")).toEqual(at(5, "From the read"));
+  expect(files.hasUnsentText).toBe(true);
+  files.view = readyFiles(0, { unsent_edits: [{ draft: "PRRC_1", saved: at(5, "From the read") }] });
+  expect(files.unsentEdit("PRRC_1")).toEqual(at(5, "From the read"));
+
+  files.view = readyFiles(0);
+  expect(files.unsentEdit("PRRC_1")).toBeUndefined();
+  expect(files.hasUnsentText).toBe(false);
+  files.noteEditUnsent("PRRC_1", at(5, "Resurrection attempt"));
+  expect(files.unsentEdit("PRRC_1")).toBeUndefined();
+
+  files.noteEditUnsent("PRRC_1", at(6, "Edited after the drop"));
+  expect(files.unsentEdit("PRRC_1")).toEqual(at(6, "Edited after the drop"));
+  expect(files.hasUnsentText).toBe(true);
+});
+
 it("keeps submitted-edit Unsent text keyed by comment and counts it among the tab's Unsent text", async () => {
   const draft = {
     revision: 2,

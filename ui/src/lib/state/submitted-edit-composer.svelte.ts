@@ -4,6 +4,7 @@
 import type {
   DiffThread_Serialize as DiffThread,
   PrFiles_Serialize as PrFiles,
+  SavedPostedUnsent,
   SavedUnsent,
 } from "$lib/data/bindings";
 import { hasText, normalizedDraft } from "./unsent-text";
@@ -18,6 +19,7 @@ type ReadyFiles = Extract<PrFiles, { state: "ready" }>;
  * the tab alone pass a real DetailState. */
 export type SubmittedEditOwner = {
   noteSubmittedEditUnsent: (comment: string, saved: SavedUnsent) => void;
+  readSubmittedEdits: (entries: readonly SavedPostedUnsent[]) => void;
   submittedEditUnsent: (comment: string) => SavedUnsent | undefined;
   submittedEditComments: () => string[];
   submittedEditProblem: (comment: string, original: string) => string | undefined;

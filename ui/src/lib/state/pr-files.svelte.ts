@@ -193,8 +193,29 @@ export class DiffViewChoice {
 }
 
 export class PrFilesState {
+  #view = $state<PrFiles | null>();
+  /** The last ready view, kept across non-ready reads, which say nothing about any place (#1425). */
+  #lastReady: Extract<PrFiles, { state: "ready" }> | undefined;
   /** Undefined until the core answers, and null if Tsugiki doesn't hold this PR. */
-  view = $state<PrFiles | null>();
+  get view(): PrFiles | null | undefined {
+    return this.#view;
+  }
+
+  /** A ready read retires notes it superseded by dropping their entries (#1425), and hands its
+   * submitted edits to the PR view owner (#1347). A non-ready read says nothing about any place. */
+  set view(next: PrFiles | null | undefined) {
+    const before = this.#view;
+    this.#view = next;
+    if (before === next || next?.state !== "ready") return;
+    const prior = this.#lastReady;
+    this.#lastReady = next;
+    if (prior !== undefined && prior !== next) {
+      this.lineComposer.retireDropped(prior, next);
+      this.replyComposer.retireDropped(prior, next);
+      this.draftEditComposer.retireDropped(prior, next);
+    }
+    this.onPrView.readSubmittedEdits(next.unsent_submitted_edits);
+  }
   error = $state<string>();
   /** The mirror's clone under way, which a Repository's first diff waits for. */
   cloning = $state<Cloning | null>(null);
@@ -857,12 +878,6 @@ export class PrFilesState {
     // The threads the tab showed with the same diff, whose lines it has opened.
     const before = anew ? [] : this.threads;
     this.view = answer;
-    // The PR view owns submitted-edit Unsent text (#1347): hand this read's edits to it, so its
-    // reader answers the same merged state the Files helpers answer from.
-    if (answer?.state === "ready") {
-      for (const entry of answer.unsent_submitted_edits)
-        this.onPrView.noteSubmittedEditUnsent(entry.comment, entry.saved);
-    }
     // Judge the landed answer (#1334, #1385): on a ready answer, a place the answer holds absent
     // ends the wait, and a place whose merged state no longer waits ends it too, so its stored
     // refusal and any dismissal go. A non-ready answer says nothing about any place and deletes none.

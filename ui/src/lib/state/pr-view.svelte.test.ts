@@ -657,6 +657,106 @@ describe("PrViewState", () => {
     state.stop();
   });
 
+  it("retires a submitted-edit note stored before any read once a later read drops the entry that outranked it", () => {
+    const at = (revision: number, body: string): SavedUnsent => ({
+      revision,
+      state: { kind: "draft", body, not_sent: false },
+    });
+    const state = new PrViewState("python/cpython", 15, undefined, new PanesState());
+    // A note handed over before the first read: no view yet, so the reader answers with it alone.
+    state.noteSubmittedEditUnsent("PRRC_1", at(2, "Before any read"));
+    expect(state.submittedEditUnsent("PRRC_1")).toEqual(at(2, "Before any read"));
+    expect(state.hasSubmittedEditText).toBe(true);
+
+    // A read carrying a newer entry outranks it; the note stays stored but outranked.
+    state.view = {
+      ...view,
+      unsent_submitted_edits: [{ comment: "PRRC_1", saved: at(5, "From the read") }],
+    };
+    expect(state.submittedEditUnsent("PRRC_1")).toEqual(at(5, "From the read"));
+
+    // A still later read drops that entry: the outranked note goes with it, and stays gone even
+    // for a note at the dropped entry's own revision (#1425).
+    state.view = { ...view, unsent_submitted_edits: [] };
+    expect(state.submittedEditUnsent("PRRC_1")).toBeUndefined();
+    expect(state.hasSubmittedEditText).toBe(false);
+    state.noteSubmittedEditUnsent("PRRC_1", at(5, "Resurrection attempt"));
+    expect(state.submittedEditUnsent("PRRC_1")).toBeUndefined();
+
+    // A genuinely newer edit after the drop saves normally.
+    state.noteSubmittedEditUnsent("PRRC_1", at(6, "Edited after the drop"));
+    expect(state.submittedEditUnsent("PRRC_1")).toEqual(at(6, "Edited after the drop"));
+    expect(state.hasSubmittedEditText).toBe(true);
+    state.stop();
+  });
+
+  it("retires a submitted-edit note stored before any read when a Files read drops the entry that outranked it", async () => {
+    const at = (revision: number, body: string): SavedUnsent => ({
+      revision,
+      state: { kind: "draft", body, not_sent: false },
+    });
+    const state = new PrViewState("python/cpython", 11, undefined, new PanesState());
+    await state.load();
+    state.noteSubmittedEditUnsent("PRRC_1", at(2, "Before any read"));
+    expect(state.submittedEditUnsent("PRRC_1")).toEqual(at(2, "Before any read"));
+
+    // A Files read carrying a newer entry outranks the note; a still later Files read drops it.
+    vi.mocked(commands.pullRequestFiles).mockResolvedValue(
+      ok(readyFiles(0, { unsent_submitted_edits: [{ comment: "PRRC_1", saved: at(5, "From Files") }] })),
+    );
+    await state.files.ask();
+    expect(state.submittedEditUnsent("PRRC_1")).toEqual(at(5, "From Files"));
+    vi.mocked(commands.pullRequestFiles).mockResolvedValue(ok(readyFiles(0)));
+    await state.files.ask();
+    expect(state.submittedEditUnsent("PRRC_1")).toBeUndefined();
+    expect(state.hasSubmittedEditText).toBe(false);
+    state.noteSubmittedEditUnsent("PRRC_1", at(5, "Resurrection attempt"));
+    expect(state.submittedEditUnsent("PRRC_1")).toBeUndefined();
+
+    state.noteSubmittedEditUnsent("PRRC_1", at(6, "Edited after the drop"));
+    expect(state.submittedEditUnsent("PRRC_1")).toEqual(at(6, "Edited after the drop"));
+    expect(state.hasSubmittedEditText).toBe(true);
+    state.stop();
+  });
+
+  it("does not keep a submitted edit a Files read handed the owner when a view read drops its entry", async () => {
+    const at = (revision: number, body: string): SavedUnsent => ({
+      revision,
+      state: { kind: "draft", body, not_sent: false },
+    });
+    const state = new PrViewState("python/cpython", 11, undefined, new PanesState());
+    await state.load();
+    // The PR view read holds an entry, and a newer Files read hands the same place to the owner.
+    state.view = {
+      ...view,
+      unsent_submitted_edits: [{ comment: "PRRC_1", saved: at(2, "From the read") }],
+    };
+    vi.mocked(commands.pullRequestFiles).mockResolvedValue(
+      ok(readyFiles(0, { unsent_submitted_edits: [{ comment: "PRRC_1", saved: at(3, "From Files") }] })),
+    );
+    await state.files.ask();
+    expect(state.submittedEditUnsent("PRRC_1")).toEqual(at(3, "From Files"));
+
+    // Dropping the entry in the PR view read drops the read entry the Files feed stored with it.
+    state.view = { ...view, unsent_submitted_edits: [] };
+    expect(state.submittedEditUnsent("PRRC_1")).toBeUndefined();
+    expect(state.hasSubmittedEditText).toBe(false);
+
+    // The next Files read's dropped entry goes the same way.
+    vi.mocked(commands.pullRequestFiles).mockResolvedValue(
+      ok(
+        readyFiles(0, { unsent_submitted_edits: [{ comment: "PRRC_1", saved: at(4, "From Files again") }] }),
+      ),
+    );
+    await state.files.ask();
+    expect(state.submittedEditUnsent("PRRC_1")).toEqual(at(4, "From Files again"));
+    vi.mocked(commands.pullRequestFiles).mockResolvedValue(ok(readyFiles(0)));
+    await state.files.ask();
+    expect(state.submittedEditUnsent("PRRC_1")).toBeUndefined();
+    expect(state.hasSubmittedEditText).toBe(false);
+    state.stop();
+  });
+
   it("says whether a submitted edit is safe from the Conversation alone, before the diff loads", async () => {
     const state = new PrViewState("python/cpython", 11, undefined, new PanesState());
     expect(state.submittedEditProblem("PRRC_9", "Old text")).toBeUndefined();

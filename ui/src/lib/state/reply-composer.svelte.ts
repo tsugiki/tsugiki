@@ -35,11 +35,22 @@ export class ReplyComposer {
    * saved before it. */
   #replySavedAt(thread: string): SavedUnsent | undefined {
     const view = this.#host.view;
-    const remote =
-      view?.state === "ready"
-        ? view.unsent_replies.find((entry) => entry.thread === thread)?.saved
-        : undefined;
+    const remote = view?.state === "ready" ? this.#remote(thread, view) : undefined;
     return this.#places.at(thread, remote);
+  }
+
+  /** The read's saved state of the reply in `thread`. */
+  #remote(thread: string, view: ReadyFiles): SavedUnsent | undefined {
+    return view.unsent_replies.find((entry) => entry.thread === thread)?.saved;
+  }
+
+  /** Retires notes a ready read from `before` to `next` left outranked by dropping their entries
+   * (#1425). */
+  retireDropped(before: ReadyFiles, next: ReadyFiles): void {
+    this.#places.retireDropped(
+      (thread) => this.#remote(thread, before),
+      (thread) => this.#remote(thread, next),
+    );
   }
 
   /** Whether any read or noted reply holds Unsent text. */

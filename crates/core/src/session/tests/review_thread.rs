@@ -485,7 +485,21 @@ pub(super) fn send_new_thread_in(
     mode: SendMode,
     sent_at: OffsetDateTime,
 ) -> Result<(), Error> {
-    session.fetching().send_review_thread(
+    send_new_thread_with(&session.fetching(), target, (body, revision), mode, sent_at)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a test send names its fetching handle, target, text, revision, mode and time in order"
+)]
+fn send_new_thread_with(
+    fetching: &Fetching,
+    target: &NewThreadTarget,
+    (body, revision): (&str, i64),
+    mode: SendMode,
+    sent_at: OffsetDateTime,
+) -> Result<(), Error> {
+    fetching.send_review_thread(
         (gcmon(), 8),
         (
             target.clone(),
@@ -4086,31 +4100,6 @@ fn a_selection_outside_the_new_diff_refuses_without_writing() {
     mirrors.stop_cleanly(PLENTY);
 }
 
-/// Moves #8's stored head to `head` the first time GitHub is asked for anything, the Viewer
-/// sign-in ask between prepare and `before_send`, then answers through `inner` (#1331). The send
-/// announces itself in flight before `before_send` runs, so a send prepared at the old head meets the
-/// moved head at its send-time
-/// check, as a push landing between prepare and send would move it. The move goes through a second
-/// connection on the same file: the session's Store holds the lock, and opening a second Store here
-/// would be refused as another Tsugiki.
-struct HeadMovedOnAsk {
-    inner: Scripted,
-    database: PathBuf,
-    head: CommitSha,
-    moved: std::sync::atomic::AtomicBool,
-}
-
-impl HeadMovedOnAsk {
-    fn new(database: PathBuf, head: CommitSha, script: Scripted) -> Self {
-        Self {
-            inner: script,
-            database,
-            head,
-            moved: std::sync::atomic::AtomicBool::new(false),
-        }
-    }
-}
-
 /// Moves #8's stored head in `database` to `head` through a second connection on the same file. A
 /// test only, and only because the session's own Store holds the database lock.
 #[expect(
@@ -4131,24 +4120,6 @@ fn move_stored_head(database: &Path, head: &CommitSha) {
     assert_eq!(updated, 1);
 }
 
-impl Transport for HeadMovedOnAsk {
-    fn post(&self, token: &Token, request: &Request<'_>) -> Result<Reply, Unreachable> {
-        if !self.moved.swap(true, Ordering::SeqCst) {
-            move_stored_head(&self.database, &self.head.clone());
-        }
-        self.inner.post(token, request)
-    }
-
-    fn write(
-        &self,
-        token: &Token,
-        writable: &crate::read_only::WritableRepository,
-        sent: (&crate::github::Write, crate::github::Selection<'_>),
-    ) -> Result<Reply, Unreachable> {
-        self.inner.write(token, writable, sent)
-    }
-}
-
 #[test]
 fn a_head_moved_at_send_time_strands_the_text_without_writing_to_github() {
     // Through the real send path (#1331 review): the thread was prepared by mapping its old anchor
@@ -4166,19 +4137,22 @@ fn a_head_moved_at_send_time_strands_the_text_without_writing_to_github() {
     draft_new_thread(&pr.folders, &anchor, "Looks good", 1);
     let mirrors = pr.start_mirrors();
     let (script, asked) = Scripted::new(vec![signed_in(), signed_in()]);
-    // The head moves past the head the send was mapped to, as a push landing between prepare and send.
-    let later = CommitSha::parse("3333333333333333333333333333333333333333").unwrap();
-    let transport = HeadMovedOnAsk::new(pr.folders.database(), later, script);
     let connections = Connections::new(
-        access(transport),
+        access(script),
         mirrors.requests(),
         listed(vec![plain_gcmon()]),
     );
     let (board, changes) = changes_board();
     let session = Session::start(board, Ok(pr.folders.clone()), connections, HOURLY);
+    // The head moves past the head the send was mapped to, as a push landing between prepare and send.
+    let later = CommitSha::parse("3333333333333333333333333333333333333333").unwrap();
+    let database = pr.folders.database();
+    let fetching = session
+        .fetching()
+        .after_prepare(move || move_stored_head(&database, &later));
 
-    let problem = send_new_thread_in(
-        &session,
+    let problem = send_new_thread_with(
+        &fetching,
         &anchor,
         ("Looks good", 1),
         SendMode::PendingReview,
@@ -4298,17 +4272,21 @@ fn a_head_moved_at_send_time_strands_a_comment_now_without_writing_to_github() {
     let target = line_target(&pr.old_head, Side::Right, 7, None);
     draft_new_thread(&pr.folders, &target, "Looks good", 1);
     let (script, asked) = Scripted::new(vec![signed_in(), signed_in()]);
-    let transport = HeadMovedOnAsk::new(pr.folders.database(), pr.new_head.clone(), script);
     let connections = Connections::new(
-        access(transport),
+        access(script),
         HeardRequests::new().0,
         listed(vec![plain_gcmon()]),
     );
     let (board, changes) = changes_board();
     let session = Session::start(board, Ok(pr.folders.clone()), connections, HOURLY);
+    let database = pr.folders.database();
+    let head = pr.new_head.clone();
+    let fetching = session
+        .fetching()
+        .after_prepare(move || move_stored_head(&database, &head));
 
-    let problem = send_new_thread_in(
-        &session,
+    let problem = send_new_thread_with(
+        &fetching,
         &target,
         ("Looks good", 1),
         SendMode::CommentNow,

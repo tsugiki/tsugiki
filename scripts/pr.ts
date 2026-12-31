@@ -108,18 +108,79 @@ const PR_FIELD_SET: Record<keyof Pr, true> = {
 export const PR_FIELDS = Object.keys(PR_FIELD_SET).join(",");
 
 /**
- * The base the output of `gh pr view --json state,baseRefName` names, or `undefined` when the branch has
- * no open PR — a closed or merged PR's base is not where a new PR goes.
+ * What a branch's open-PR lookup found: its base, that it has no open PR, or that the lookup failed.
+ * A failed lookup is not a missing PR: `just ship --main` must not proceed as if there were none
+ * when it couldn't read the branch's PR (#1414).
  */
-export function baseFromPr(output: string): string | undefined {
-  try {
-    const parsed = JSON.parse(output) as { state?: unknown; baseRefName?: unknown };
-    return parsed.state === "OPEN" && typeof parsed.baseRefName === "string" && parsed.baseRefName !== ""
-      ? parsed.baseRefName
-      : undefined;
-  } catch {
-    return undefined;
+export type OpenPrLookup =
+  | { found: true; base: string; lookupFailed: false }
+  | { found: false; lookupFailed: false }
+  | { found: false; lookupFailed: true };
+
+/**
+ * The fields `just ship`'s lookup asks `gh pr list` for — state, baseRefName, headRefName and
+ * isCrossRepository. The selection in `openPrFromList` reads every field listed, so the args and the
+ * parse stay in this file and one test pins them together (#1414).
+ */
+export const OPEN_PR_FIELDS = "state,baseRefName,headRefName,isCrossRepository";
+
+/**
+ * The `gh pr list` args that list `branch`'s open PR candidates; `just ship` runs them with `attempt`.
+ * `--limit 1000` lifts gh's default of 30, so a cap can't hide this branch's own PR behind same-named
+ * fork branches (#1414).
+ */
+export function openPrListArgs(branch: string): string[] {
+  return ["pr", "list", "--head", branch, "--state", "open", "--limit", "1000", "--json", OPEN_PR_FIELDS];
+}
+
+/**
+ * The open PR `branch`'s lookup found, from the full JSON list `gh pr list` prints for
+ * `openPrListArgs(branch)`. `undefined` is that lookup failing — no credentials or no network.
+ * Anything else that isn't a well-formed list of this branch's own open PRs is a failed lookup too:
+ * gh answering garbage on stdout must not read as "no open PR" (#1414). Every entry is validated
+ * first — an object with a string `state` and `headRefName` and a boolean `isCrossRepository` — so
+ * a malformed entry anywhere fails the lookup rather than being skipped as another branch's PR.
+ * A same-head PR from a fork (`isCrossRepository`) is not this branch's PR, so it never counts.
+ * When this branch has open PRs to more than one base, the earliest-listed own PR's base wins —
+ * gh lists newest first, so the newest PR's base — the same PR a push updates.
+ */
+export function openPrFromList(output: string | undefined, branch: string): OpenPrLookup {
+  if (output === undefined) {
+    return { found: false, lookupFailed: true };
   }
+  let listed: unknown;
+  try {
+    listed = JSON.parse(output);
+  } catch {
+    return { found: false, lookupFailed: true };
+  }
+  if (!Array.isArray(listed)) {
+    return { found: false, lookupFailed: true };
+  }
+  const wellFormed = listed.every(
+    (entry) =>
+      entry !== null &&
+      typeof entry === "object" &&
+      typeof (entry as { state?: unknown }).state === "string" &&
+      typeof (entry as { headRefName?: unknown }).headRefName === "string" &&
+      typeof (entry as { isCrossRepository?: unknown }).isCrossRepository === "boolean",
+  );
+  if (!wellFormed) {
+    return { found: false, lookupFailed: true };
+  }
+  const own = listed.find(
+    (entry) =>
+      (entry as { state?: unknown }).state === "OPEN" &&
+      (entry as { headRefName?: unknown }).headRefName === branch &&
+      (entry as { isCrossRepository?: unknown }).isCrossRepository === false,
+  );
+  if (own === undefined) {
+    return { found: false, lookupFailed: false };
+  }
+  const base = (own as { baseRefName?: unknown }).baseRefName;
+  return typeof base === "string" && base !== ""
+    ? { found: true, base, lookupFailed: false }
+    : { found: false, lookupFailed: true };
 }
 
 /**

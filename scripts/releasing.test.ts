@@ -438,7 +438,16 @@ describe("shipBase", () => {
     const recorded = vi.fn((): string | undefined => {
       throw new Error("asked git config");
     });
-    expect(shipBase("milestone/0.3.13", recorded, neverFetch, exists, "1339-x", undefined)).toEqual({
+    expect(
+      shipBase(
+        { found: true, base: "milestone/0.3.13", lookupFailed: false },
+        recorded,
+        neverFetch,
+        exists,
+        "1339-x",
+        undefined,
+      ),
+    ).toEqual({
       base: "milestone/0.3.13",
       toRecord: undefined,
     });
@@ -446,21 +455,79 @@ describe("shipBase", () => {
   });
 
   it("decides and records when the branch has no open PR and holds no base yet", () => {
-    expect(shipBase(undefined, () => undefined, fetch, exists, "1339-x", undefined)).toEqual({
+    expect(
+      shipBase({ found: false, lookupFailed: false }, () => undefined, fetch, exists, "1339-x", undefined),
+    ).toEqual({
       base: "milestone/0.3.13",
       toRecord: "milestone/0.3.13",
     });
   });
 
   it("ships to the recorded base and records nothing more", () => {
-    expect(shipBase(undefined, () => "milestone/0.3.13", neverFetch, exists, "1339-x", undefined)).toEqual({
+    expect(
+      shipBase(
+        { found: false, lookupFailed: false },
+        () => "milestone/0.3.13",
+        neverFetch,
+        exists,
+        "1339-x",
+        undefined,
+      ),
+    ).toEqual({
       base: "milestone/0.3.13",
       toRecord: undefined,
     });
   });
 
-  it("ships to a failed lookup's fallback to main this run, and records nothing for the next", () => {
-    expect(shipBase(undefined, () => undefined, neverFetch, exists, "1339-x", undefined)).toEqual({
+  it("proceeds without the flag when the open-PR lookup failed, shipping to the branch's recorded base", () => {
+    // #1414 scopes the stop to --main/--release: without a flag nothing is retargeted, so a failed
+    // lookup reads as no open PR and the run falls through to branchBase as before.
+    const recorded = vi.fn((): string | undefined => "milestone/0.3.13");
+    expect(
+      shipBase({ found: false, lookupFailed: true }, recorded, neverFetch, exists, "1339-x", undefined),
+    ).toEqual({
+      base: "milestone/0.3.13",
+      toRecord: undefined,
+    });
+    expect(recorded).toHaveBeenCalled();
+  });
+
+  it.each([
+    ["--main", "1339-x"],
+    ["--release", "release/0.3.13"],
+  ] as const)(
+    "refuses %s when the open-PR lookup failed, asking for neither the record nor GitHub",
+    (flag, branch) => {
+      const recorded = vi.fn((): string | undefined => {
+        throw new Error("asked git config");
+      });
+      const refused = shipBase(
+        { found: false, lookupFailed: true },
+        recorded,
+        neverFetch,
+        exists,
+        branch,
+        flag,
+      );
+      expect(refused.refusal).toContain(flag);
+      expect(refused.refusal).toContain(branch);
+      expect(refused.refusal).toContain("couldn't read");
+      expect(refused.base).toBeUndefined();
+      expect(recorded).not.toHaveBeenCalled();
+    },
+  );
+
+  it("ships to a failed milestone lookup's fallback to main this run, and records nothing for the next", () => {
+    expect(
+      shipBase(
+        { found: false, lookupFailed: false },
+        () => undefined,
+        neverFetch,
+        exists,
+        "1339-x",
+        undefined,
+      ),
+    ).toEqual({
       base: "main",
       toRecord: undefined,
     });
@@ -468,14 +535,32 @@ describe("shipBase", () => {
   });
 
   it("records a deliberate main, ahead of a recorded milestone base", () => {
-    expect(shipBase(undefined, () => "milestone/0.3.13", neverFetch, exists, "1339-x", "--main")).toEqual({
+    expect(
+      shipBase(
+        { found: false, lookupFailed: false },
+        () => "milestone/0.3.13",
+        neverFetch,
+        exists,
+        "1339-x",
+        "--main",
+      ),
+    ).toEqual({
       base: "main",
       toRecord: "main",
     });
   });
 
   it("ships to main on --main with no open PR, recording it", () => {
-    expect(shipBase(undefined, () => undefined, neverFetch, exists, "1339-x", "--main")).toEqual({
+    expect(
+      shipBase(
+        { found: false, lookupFailed: false },
+        () => undefined,
+        neverFetch,
+        exists,
+        "1339-x",
+        "--main",
+      ),
+    ).toEqual({
       base: "main",
       toRecord: "main",
     });
@@ -483,7 +568,14 @@ describe("shipBase", () => {
 
   it("ships to main on --release with no open PR, ahead of a recorded milestone base", () => {
     expect(
-      shipBase(undefined, () => "milestone/0.3.13", neverFetch, exists, "release/0.3.13", "--release"),
+      shipBase(
+        { found: false, lookupFailed: false },
+        () => "milestone/0.3.13",
+        neverFetch,
+        exists,
+        "release/0.3.13",
+        "--release",
+      ),
     ).toEqual({
       base: "main",
       toRecord: "main",
@@ -493,7 +585,16 @@ describe("shipBase", () => {
   it("ships to main on the milestone branch with no open PR, recording nothing it already holds", () => {
     // No PR takes the open-PR path, so branch is read here: a milestone branch ships its checkpoint
     // to main even with a stale recorded base, and records nothing the branch already holds.
-    expect(shipBase(undefined, () => "main", neverFetch, exists, "milestone/0.3.13", undefined)).toEqual({
+    expect(
+      shipBase(
+        { found: false, lookupFailed: false },
+        () => "main",
+        neverFetch,
+        exists,
+        "milestone/0.3.13",
+        undefined,
+      ),
+    ).toEqual({
       base: "main",
       toRecord: undefined,
     });
@@ -503,7 +604,14 @@ describe("shipBase", () => {
     const recorded = vi.fn((): string | undefined => {
       throw new Error("asked git config");
     });
-    const refused = shipBase("milestone/0.3.13", recorded, neverFetch, exists, "1339-x", "--main");
+    const refused = shipBase(
+      { found: true, base: "milestone/0.3.13", lookupFailed: false },
+      recorded,
+      neverFetch,
+      exists,
+      "1339-x",
+      "--main",
+    );
     expect(refused.refusal).toContain("milestone/0.3.13");
     expect(refused.refusal).toContain("--main");
     expect(refused.refusal).toContain("1339-x");
@@ -517,7 +625,14 @@ describe("shipBase", () => {
     const recorded = vi.fn((): string | undefined => {
       throw new Error("asked git config");
     });
-    const refused = shipBase("milestone/0.3.13", recorded, neverFetch, exists, "release/0.3.13", "--release");
+    const refused = shipBase(
+      { found: true, base: "milestone/0.3.13", lookupFailed: false },
+      recorded,
+      neverFetch,
+      exists,
+      "release/0.3.13",
+      "--release",
+    );
     expect(refused.refusal).toContain("--release");
     expect(refused.refusal).toContain("milestone/0.3.13");
     expect(refused.refusal).toContain("release/0.3.13");
@@ -536,7 +651,16 @@ describe("shipBase", () => {
       const recorded = vi.fn((): string | undefined => {
         throw new Error("asked git config");
       });
-      expect(shipBase("main", recorded, neverFetch, exists, branch, flag)).toEqual({
+      expect(
+        shipBase(
+          { found: true, base: "main", lookupFailed: false },
+          recorded,
+          neverFetch,
+          exists,
+          branch,
+          flag,
+        ),
+      ).toEqual({
         base: "main",
         toRecord: undefined,
       });

@@ -25,14 +25,6 @@ function beats(retired: number | undefined, revision: number): boolean {
   return retired !== undefined && revision <= retired;
 }
 
-/** The revision at which a place now stands retired: the higher of what it held and the dropped
- * entry's revision (#1410). The posted-edit map folds the same max inline, since its value type
- * cannot hold undefined. */
-function beatOver(held: number | undefined, revision: number | undefined): number | undefined {
-  if (revision === undefined) return held;
-  return held === undefined ? revision : Math.max(held, revision);
-}
-
 /** Whether a read from `before` to `next` drops the entry that outranked a local note at a place
  * (#1410): the entry stood in `before`, is gone in `next`, and the local note is older than it. */
 export function retirePlace(
@@ -171,9 +163,10 @@ export class DetailState<
    * the Files diff loaded. */
   #submittedEdits = new SvelteMap<string, SavedPostedUnsent>();
   /** The revision at which a read retired a superseded posted edit's note, per comment (#1410).
-   * Clearing it when a newer note lands is defensive: the guard above already refuses any note
-   * no newer than it, so the clear changes no outcome today. It keeps a reordered guard from
-   * resurrecting the retired text, and no test pins the clear itself. */
+   * Clearing it when a newer note lands is what keeps it singular: a place retires only while a
+   * stored note stands there, and the only way a note comes to stand there again is past this guard,
+   * which clears the tombstone first. A second retirement therefore never finds an old tombstone
+   * behind the new one, so it stores the dropped entry's revision outright. */
   #postedRetired = new SvelteMap<string, number>();
 
   /** The saved state of the edit of posted `comment`, as the view last read or a composer last saved it
@@ -304,8 +297,9 @@ export class DetailState<
   /** The description edit the composer last handed over, kept until a read brings it back (#1328). */
   #itemBodySaved: SavedUnsent | undefined;
   /** The revision at which a read retired a superseded title or body note (#1410). Clearing each
-   * when a newer note lands is defensive, as with posted edits: the guards already refuse any
-   * note no newer than it, so the clears change no outcome today, and no test pins them. */
+   * when a newer note lands is what keeps it singular, as with posted edits: a place retires only
+   * while a stored note stands there, and a note comes to stand there again only past the guard,
+   * which clears the tombstone first, so a second retirement never finds an old one behind it. */
   #titleRetired: number | undefined;
   #bodyRetired: number | undefined;
 
@@ -401,28 +395,26 @@ export class DetailState<
       const posted = retirePlace(entry.saved, dropped, kept);
       if (posted.retired) {
         this.#postedEdits.delete(comment);
-        this.#postedRetired.set(
-          comment,
-          Math.max(this.#postedRetired.get(comment) ?? posted.outranked, posted.outranked),
-        );
+        this.#postedRetired.set(comment, posted.outranked);
       }
     }
     const title = retirePlace(this.#itemTitleSaved, before.unsent_title, next?.unsent_title);
     if (title.retired) {
       this.#itemTitleSaved = undefined;
-      this.#titleRetired = beatOver(this.#titleRetired, title.outranked);
+      this.#titleRetired = title.outranked;
     }
     const body = retirePlace(this.#itemBodySaved, before.unsent_body, next?.unsent_body);
     if (body.retired) {
       this.#itemBodySaved = undefined;
-      this.#bodyRetired = beatOver(this.#bodyRetired, body.outranked);
+      this.#bodyRetired = body.outranked;
     }
   }
 
   /** The revision at which this detail's own one place retired, for a subclass that keeps one
    * (#1410), kept so a note no newer than it cannot resurrect the retired text. Clearing it when
-   * a newer note lands is defensive, as with posted edits: the subclass guard already refuses
-   * any note no newer than it, so the clear changes no outcome today, and no test pins it. */
+   * a newer note lands is what keeps it singular, as with the other places: the place retires only
+   * while a stored note stands there, and a note comes to stand there again only past the guard,
+   * which clears the tombstone first. */
   #placeRetired: number | undefined;
 
   /** Whether an older note against a retired place may stand: only one newer than the revision
@@ -433,14 +425,14 @@ export class DetailState<
 
   /** Retires this detail's own one place when a read drops the entry that outranked its note
    * (#1410), keeping the dropped entry's revision so an older note cannot resurrect the text. */
-  protected retireOwnPlace(revision: number | undefined): void {
-    this.#placeRetired = beatOver(this.#placeRetired, revision);
+  protected retireOwnPlace(revision: number): void {
+    this.#placeRetired = revision;
   }
 
   /** Clears this detail's own place's retirement once a newer note stands there (#1410), so the
-   * place carries no stale tombstone for the rest of the view's life. Defensive, as with the
-   * posted-edit clears: the subclass guard already refuses any note no newer than the
-   * tombstone, so the clear changes no outcome today, and no test pins it. */
+   * place carries no stale tombstone for the rest of the view's life. As with the other places'
+   * clears, it is what keeps the tombstone singular: a note stands there again only past the
+   * guard, which clears first, so the next retirement stores its revision outright. */
   protected clearOwnRetired(): void {
     this.#placeRetired = undefined;
   }

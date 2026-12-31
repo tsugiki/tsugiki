@@ -12,7 +12,15 @@
 import { readFileSync, writeFileSync } from "node:fs";
 
 import { loggedCommand } from "./logged-command.ts";
-import { baseFromPr, branchRefusal, failureLogPath, failureSummary, shipArgs, shipTarget } from "./pr.ts";
+import {
+  branchRefusal,
+  failureLogPath,
+  failureSummary,
+  openPrFromList,
+  openPrListArgs,
+  shipArgs,
+  shipTarget,
+} from "./pr.ts";
 import { baseConfigKey, milestoneBranchExists, openMilestones, shipBase, shipRefusal } from "./releasing.ts";
 import { attempt, run, stop } from "./run.ts";
 
@@ -33,20 +41,22 @@ if (release) {
 }
 // Where the PR goes: an open PR's base, when the branch already has one, so re-shipping never moves it —
 // unless `--main` or `--release` asked for `main` and the PR targets something else, which `shipBase`
-// refuses below (#1395);
+// refuses below (#1395), or the lookup itself failed while the flag asked for `main`, which it refuses
+// too (#1414);
 // else the base recorded on the branch when `just worktree` made it — so a `--main` hotfix branch ships
 // to `main` without `--main` being repeated — else the milestone branch for the release being built when
 // it exists, else `main`. A milestone branch ships its checkpoint PR to `main`, and a release branch
-// always ships to `main`, so neither asks GitHub for its base.
-const openPrBase = baseFromPr(
-  attempt("gh", "pr", "view", branch, "--json", "state,baseRefName", "--jq", "tojson") ?? "",
-);
+// always ships to `main`, so neither asks GitHub for its base. `gh pr list` answers `[]` when the
+// branch has no open PR and fails the lookup otherwise, so the two never read alike; `openPrFromList`
+// parses the whole list and picks this branch's own PR, so no jq in this script decides what a failed
+// lookup means (#1414).
+const openPr = openPrFromList(attempt("gh", ...openPrListArgs(branch)), branch);
 // `shipBase` decides where the PR goes and what this run records on the branch, and asks for the recorded
 // base only when it needs one: with an open PR it takes the PR's base and records nothing — unless
 // `--main` or `--release` asked for `main`, which can't retarget that PR, so it refuses before the gates
-// run (#1395).
+// run (#1395), or the lookup failed under the flag, which it refuses for the same reason (#1414).
 const decided = shipBase(
-  openPrBase,
+  openPr,
   () => attempt("git", "config", "--get", baseConfigKey(branch)),
   openMilestones,
   milestoneBranchExists,

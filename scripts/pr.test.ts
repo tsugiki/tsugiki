@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   type Pr,
   type ShipInput,
+  afterPush,
   branchRefusal,
   failureLogPath,
   failureSummary,
@@ -88,21 +89,28 @@ describe("openPrListArgs", () => {
       "--limit",
       "1000",
       "--json",
-      "state,baseRefName,headRefName,isCrossRepository",
+      "state,baseRefName,headRefName,isCrossRepository,url",
     ]);
   });
 });
 
 describe("openPrFromList", () => {
   const branch = "1339-x";
+  const url = "https://github.com/tsugiki/tsugiki/pull/1";
   const own = (baseRefName: string) =>
-    JSON.stringify([{ state: "OPEN", baseRefName, headRefName: branch, isCrossRepository: false }]);
+    JSON.stringify([{ state: "OPEN", baseRefName, headRefName: branch, isCrossRepository: false, url }]);
 
-  it("reads this branch's own open PR's base", () => {
-    expect(openPrFromList(own("main"), branch)).toEqual({ found: true, base: "main", lookupFailed: false });
+  it("reads this branch's own open PR's base and url", () => {
+    expect(openPrFromList(own("main"), branch)).toEqual({
+      found: true,
+      base: "main",
+      url,
+      lookupFailed: false,
+    });
     expect(openPrFromList(own("milestone/0.3.13"), branch)).toEqual({
       found: true,
       base: "milestone/0.3.13",
+      url,
       lookupFailed: false,
     });
   });
@@ -110,31 +118,39 @@ describe("openPrFromList", () => {
   it("takes the first-listed own PR when the branch has open PRs to two bases", () => {
     // gh lists newest first, so the first own entry is the newest PR — the one a push updates.
     const listed = JSON.stringify([
-      { state: "OPEN", baseRefName: "milestone/0.3.13", headRefName: branch, isCrossRepository: false },
-      { state: "OPEN", baseRefName: "main", headRefName: branch, isCrossRepository: false },
+      { state: "OPEN", baseRefName: "milestone/0.3.13", headRefName: branch, isCrossRepository: false, url },
+      {
+        state: "OPEN",
+        baseRefName: "main",
+        headRefName: branch,
+        isCrossRepository: false,
+        url: "https://github.com/tsugiki/tsugiki/pull/2",
+      },
     ]);
     expect(openPrFromList(listed, branch)).toEqual({
       found: true,
       base: "milestone/0.3.13",
+      url,
       lookupFailed: false,
     });
   });
 
   it("skips a same-named fork branch's PR and finds this branch's own", () => {
     const listed = JSON.stringify([
-      { state: "OPEN", baseRefName: "main", headRefName: branch, isCrossRepository: true },
-      { state: "OPEN", baseRefName: "milestone/0.3.13", headRefName: branch, isCrossRepository: false },
+      { state: "OPEN", baseRefName: "main", headRefName: branch, isCrossRepository: true, url },
+      { state: "OPEN", baseRefName: "milestone/0.3.13", headRefName: branch, isCrossRepository: false, url },
     ]);
     expect(openPrFromList(listed, branch)).toEqual({
       found: true,
       base: "milestone/0.3.13",
+      url,
       lookupFailed: false,
     });
   });
 
   it("reports no open PR when only a fork's same-named branch, or nothing, is listed", () => {
     const forkOnly = JSON.stringify([
-      { state: "OPEN", baseRefName: "main", headRefName: branch, isCrossRepository: true },
+      { state: "OPEN", baseRefName: "main", headRefName: branch, isCrossRepository: true, url },
     ]);
     expect(openPrFromList(forkOnly, branch)).toEqual({ found: false, lookupFailed: false });
     expect(openPrFromList("[]", branch)).toEqual({ found: false, lookupFailed: false });
@@ -142,8 +158,8 @@ describe("openPrFromList", () => {
 
   it("reports no open PR for a list holding no entry of this branch's", () => {
     const other = JSON.stringify([
-      { state: "OPEN", baseRefName: "main", headRefName: "other-branch", isCrossRepository: false },
-      { state: "CLOSED", baseRefName: "main", headRefName: branch, isCrossRepository: false },
+      { state: "OPEN", baseRefName: "main", headRefName: "other-branch", isCrossRepository: false, url },
+      { state: "CLOSED", baseRefName: "main", headRefName: branch, isCrossRepository: false, url },
     ]);
     expect(openPrFromList(other, branch)).toEqual({ found: false, lookupFailed: false });
   });
@@ -159,10 +175,11 @@ describe("openPrFromList", () => {
       // An entry with no fields at all.
       {},
       // This branch's own PR with isCrossRepository dropped — it must not read as no open PR.
-      { state: "OPEN", baseRefName: "milestone/0.3.13", headRefName: branch },
+      { state: "OPEN", baseRefName: "milestone/0.3.13", headRefName: branch, url },
       // Wrong-typed fields, on an entry of another branch and on a fork's.
-      { state: 1, baseRefName: "main", headRefName: "other-branch", isCrossRepository: false },
-      { state: "OPEN", baseRefName: "main", headRefName: branch, isCrossRepository: "no" },
+      { state: 1, baseRefName: "main", headRefName: "other-branch", isCrossRepository: false, url },
+      { state: "OPEN", baseRefName: "main", headRefName: branch, isCrossRepository: "no", url },
+      { state: "OPEN", baseRefName: "main", headRefName: branch, isCrossRepository: false, url: 1 },
       null,
     ];
     for (const entry of malformed) {
@@ -171,15 +188,17 @@ describe("openPrFromList", () => {
     // One malformed entry fails the lookup even beside this branch's own well-formed PR.
     const mixed = JSON.stringify([
       { state: "OPEN", baseRefName: "milestone/0.3.13", headRefName: branch },
-      { state: "OPEN", baseRefName: "milestone/0.3.13", headRefName: branch, isCrossRepository: false },
+      { state: "OPEN", baseRefName: "milestone/0.3.13", headRefName: branch, isCrossRepository: false, url },
     ]);
     expect(openPrFromList(mixed, branch)).toEqual({ found: false, lookupFailed: true });
   });
 
-  it("reports a failed lookup when this branch's own PR carries no usable base", () => {
+  it("reports a failed lookup when this branch's own PR carries no usable base or url", () => {
     for (const entry of [
-      { state: "OPEN", baseRefName: "", headRefName: branch, isCrossRepository: false },
-      { state: "OPEN", headRefName: branch, isCrossRepository: false },
+      { state: "OPEN", baseRefName: "", headRefName: branch, isCrossRepository: false, url },
+      { state: "OPEN", headRefName: branch, isCrossRepository: false, url },
+      { state: "OPEN", baseRefName: "main", headRefName: branch, isCrossRepository: false, url: "" },
+      { state: "OPEN", baseRefName: "main", headRefName: branch, isCrossRepository: false },
     ]) {
       expect(openPrFromList(JSON.stringify([entry]), branch)).toEqual({ found: false, lookupFailed: true });
     }
@@ -187,6 +206,33 @@ describe("openPrFromList", () => {
 
   it("reports a failed lookup, distinct from no open PR, when gh itself failed", () => {
     expect(openPrFromList(undefined, branch)).toEqual({ found: false, lookupFailed: true });
+  });
+});
+
+describe("afterPush", () => {
+  const branch = "1339-x";
+  const url = "https://github.com/tsugiki/tsugiki/pull/1";
+
+  it("reports the open PR the push updated", () => {
+    expect(afterPush({ found: true, base: "main", url, lookupFailed: false }, branch)).toEqual({
+      action: "updated",
+      url,
+    });
+  });
+
+  it("creates a PR when the branch genuinely has none", () => {
+    expect(afterPush({ found: false, lookupFailed: false }, branch)).toEqual({ action: "create" });
+  });
+
+  it("reports an unreadable PR lookup after the push landed, not a failed create", () => {
+    const outcome = afterPush({ found: false, lookupFailed: true }, branch);
+    expect(outcome.action).toBe("stop");
+    if (outcome.action === "stop") {
+      expect(outcome.refusal).toContain("push landed");
+      expect(outcome.refusal).toContain(branch);
+      expect(outcome.refusal).toContain("couldn't read");
+      expect(outcome.refusal).not.toContain("pr create");
+    }
   });
 });
 

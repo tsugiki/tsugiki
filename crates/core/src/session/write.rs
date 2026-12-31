@@ -44,6 +44,18 @@ use crate::store::{
 
 use super::read_only::{ThreadParts, mark_token_read_only};
 
+#[cfg(any(test, feature = "testing"))]
+mod record;
+
+#[cfg(any(test, feature = "testing"))]
+pub use record::{
+    record_fixture_comment, record_fixture_comment_now, record_fixture_direct_submit,
+    record_fixture_discard, record_fixture_edit_draft, record_fixture_edit_item,
+    record_fixture_edit_posted, record_fixture_edit_submitted, record_fixture_file_viewed,
+    record_fixture_review_reply, record_fixture_review_thread, record_fixture_submit,
+    record_fixture_thread_resolution,
+};
+
 /// A write to item `number` of `repository`, whose payload asks for `selection`.
 pub struct ItemWrite<'a> {
     pub repository: RepositoryName,
@@ -67,12 +79,17 @@ pub(crate) fn read_only_reasons(
         .collect())
 }
 
+/// What a send did not confirm, beside the subject and the time it began: the facts a `ReadBack` is
+/// built from (#1355).
+#[derive(Debug, Clone)]
+pub(super) struct Unconfirmed {
+    pub(super) subject: NodeId,
+    pub(super) began: OffsetDateTime,
+}
+
 #[derive(Debug)]
 pub(super) enum SendFailure {
-    Unconfirmed {
-        subject: NodeId,
-        began: OffsetDateTime,
-    },
+    Unconfirmed(Unconfirmed),
     /// Failed during local checks or while committing Sending, before transport was called.
     BeforeSend(Error),
     /// Transport returned a known refusal after Sending had been committed.
@@ -83,7 +100,28 @@ impl SendFailure {
     /// The error a failed write reports: its own, or an unknown outcome's.
     pub(super) fn problem(self) -> Error {
         match self {
-            Self::Unconfirmed { .. } => Error::write_outcome_unknown(),
+            Self::Unconfirmed(_) => Error::write_outcome_unknown(),
+            Self::BeforeSend(problem) => SendRefusal::BeforeSend(problem).problem(),
+            Self::Refused(problem) => SendRefusal::Refused(problem).problem(),
+        }
+    }
+}
+
+/// A send failure that settles as a refusal, naming only the paths `run_write` hands a refusal
+/// settlement (#1379): an unconfirmed send settles as a read-back there, so it is not a refusal
+/// `run_write` can supply, and a caller with no read-back reports it through `SendFailure::problem`.
+#[derive(Debug)]
+pub(super) enum SendRefusal {
+    /// Failed during local checks or while committing Sending, before transport was called.
+    BeforeSend(Error),
+    /// Transport returned a known refusal after Sending had been committed.
+    Refused(Error),
+}
+
+impl SendRefusal {
+    /// The error a refused write reports: its own.
+    pub(super) fn problem(self) -> Error {
+        match self {
             Self::BeforeSend(problem) | Self::Refused(problem) => problem,
         }
     }
@@ -154,7 +192,7 @@ fn send_with<D: DeserializeOwned>(
             Err(SendFailure::Refused(problem))
         }
         Err(WriteError::Other(problem)) if problem.kind == ErrorKind::WriteOutcomeUnknown => {
-            Err(SendFailure::Unconfirmed { subject, began })
+            Err(SendFailure::Unconfirmed(Unconfirmed { subject, began }))
         }
         Err(WriteError::Other(problem)) => {
             on_refused(env.board, &problem);
@@ -480,10 +518,10 @@ pub(super) fn post_comment_now_thread(
     })?;
     // An answer that doesn't confirm the send is unconfirmed, not a refusal (#419): GitHub may
     // already have submitted the Review, so the caller reads the thread back instead.
-    let unconfirmed = SendFailure::Unconfirmed {
+    let unconfirmed = SendFailure::Unconfirmed(Unconfirmed {
         subject: sent.subject,
         began: sent.began,
-    };
+    });
     sent.answer
         .commented((target, body, &item.repository, item.number))
         .map_err(|problem| {
@@ -584,10 +622,10 @@ pub(super) fn submit_review(
     })?;
     // An answer that doesn't confirm the Submit is unconfirmed, not a refusal (#402): GitHub may
     // already have published the review, so the caller reads the review back instead.
-    let unconfirmed = SendFailure::Unconfirmed {
+    let unconfirmed = SendFailure::Unconfirmed(Unconfirmed {
         subject: sent.subject,
         began: sent.began,
-    };
+    });
     let confirmed = match target {
         SubmitTarget::Pending { review } => {
             sent.answer
@@ -777,10 +815,10 @@ pub(super) fn update_issue_comment(
     let sent = env.github.asking(asked, || {
         send_with::<UpdatedIssueCommentAnswer>(env, item_write, before_send, &mut on_refused)
     })?;
-    let unconfirmed = SendFailure::Unconfirmed {
+    let unconfirmed = SendFailure::Unconfirmed(Unconfirmed {
         subject: sent.subject,
         began: sent.began,
-    };
+    });
     sent.answer.accepted((comment, body)).map_err(|problem| {
         log::warn!(
             "GitHub's UpdateIssueComment answer confirmed nothing: {}",
@@ -815,10 +853,10 @@ pub(super) fn update_submitted_review_comment(
     let sent = env.github.asking(asked, || {
         send_with::<UpdatedReviewCommentAnswer>(env, item_write, before_send, &mut on_refused)
     })?;
-    let unconfirmed = SendFailure::Unconfirmed {
+    let unconfirmed = SendFailure::Unconfirmed(Unconfirmed {
         subject: sent.subject,
         began: sent.began,
-    };
+    });
     sent.answer
         .accepted_submitted((comment, body))
         .map_err(|problem| {
@@ -960,7 +998,7 @@ pub(super) fn update_item_with(
             "GitHub's item edit answer confirmed nothing: {}",
             problem.message
         );
-        SendFailure::Unconfirmed { subject, began }
+        SendFailure::Unconfirmed(Unconfirmed { subject, began })
     })
 }
 
@@ -1055,10 +1093,10 @@ pub(super) fn update_review_comment(
     let sent = env.github.asking(asked, || {
         send_with::<UpdatedReviewCommentAnswer>(env, item_write, before_send, &mut on_refused)
     })?;
-    let unconfirmed = SendFailure::Unconfirmed {
+    let unconfirmed = SendFailure::Unconfirmed(Unconfirmed {
         subject: sent.subject,
         began: sent.began,
-    };
+    });
     sent.answer
         .accepted((draft, review, body))
         .map_err(|problem| {
@@ -1094,7 +1132,7 @@ pub(super) fn delete_draft(
         send_with::<serde_json::Value>(env, item_write, before_send, on_refused)
     }) {
         Ok(sent) => Ok(sent.subject),
-        Err(SendFailure::Unconfirmed { subject, .. }) => Ok(subject),
+        Err(SendFailure::Unconfirmed(Unconfirmed { subject, .. })) => Ok(subject),
         Err(other) => Err(other),
     }
 }
@@ -1121,10 +1159,10 @@ pub(super) fn discard_review(
     let sent = env.github.asking(asked, || {
         send_with::<DeletedReviewAnswer>(env, item_write, |_, _| Ok(()), &mut on_refused)
     })?;
-    let unconfirmed = SendFailure::Unconfirmed {
+    let unconfirmed = SendFailure::Unconfirmed(Unconfirmed {
         subject: sent.subject,
         began: sent.began,
-    };
+    });
     sent.answer.deleted(review).map_err(|problem| {
         log::warn!(
             "GitHub's DeletePullRequestReview answer confirmed nothing: {}",
@@ -1180,10 +1218,10 @@ pub(super) fn close_item(
     {
         return Ok(observed);
     }
-    Err(SendFailure::Unconfirmed {
+    Err(SendFailure::Unconfirmed(Unconfirmed {
         subject: sent.subject,
         began: sent.began,
-    })
+    }))
 }
 
 /// The state the store last confirmed for review thread `thread` of `item`, or why Tsugiki can't send a
@@ -1233,10 +1271,10 @@ pub(super) fn change_thread(
     })?;
     match sent.answer.state() {
         Ok(state) if state.id == *thread && state.resolution == action.resolution() => Ok(state),
-        Ok(_) | Err(_) => Err(SendFailure::Unconfirmed {
+        Ok(_) | Err(_) => Err(SendFailure::Unconfirmed(Unconfirmed {
             subject: sent.subject,
             began: sent.began,
-        }),
+        })),
     }
 }
 
@@ -1300,10 +1338,10 @@ pub(super) fn change_viewed(
         Ok((id, answer_head)) if id == sent.subject.as_str() && answer_head == head => {
             Ok(action.state())
         }
-        Ok(_) | Err(_) => Err(SendFailure::Unconfirmed {
+        Ok(_) | Err(_) => Err(SendFailure::Unconfirmed(Unconfirmed {
             subject: sent.subject,
             began: sent.began,
-        }),
+        })),
     }
 }
 
@@ -1460,825 +1498,6 @@ fn refused(why: Unwritable, repository: &RepositoryName, number: u32) -> Error {
         ),
     };
     Error::new(kind, &format!("Tsugiki sent nothing, as {why}."))
-}
-
-/// Records a comment through the live write path on the repository's dedicated fixture PR.
-///
-/// # Errors
-///
-/// Returns an error when GitHub or the store fails while the comment is read, posted or saved on the
-/// fixture PR.
-#[cfg(any(test, feature = "testing"))]
-pub fn record_fixture_comment(github: &GitHub, path: &std::path::Path) -> Result<(), Error> {
-    const FIXTURE_PR: u32 = 1173;
-    let repository = RepositoryName::parse("tsugiki/tsugiki")?;
-    let item = Item {
-        repository,
-        number: FIXTURE_PR,
-    };
-    let content = github
-        .pull_request_content(&item.repository, item.number)?
-        .content;
-    let store = Store::open(path)?;
-    let (to_open, reader) = crate::store::reader();
-    let open = to_open.open(path)?;
-    let settings = crate::testing::listed(Vec::new());
-    let mut board = StatusBoard::quiet();
-    let mut env = WriteEnv {
-        github,
-        settings: &settings,
-        store: &store,
-        reader: &reader,
-        board: &mut board,
-    };
-    let result = store
-        .save_issue_content(&item.repository, item.number, content.conversation)
-        .and_then(|()| {
-            post_comment(
-                &mut env,
-                (&item, "Conversation write fixture."),
-                |_, _| Ok(()),
-                |_, _| {},
-            )
-            .map_err(SendFailure::problem)
-            .and_then(|comment| {
-                save_comment(
-                    &store,
-                    &item,
-                    comment,
-                    (None, OffsetDateTime::now_utc(), None),
-                )
-            })
-        });
-    open.close();
-    store.close();
-    result
-}
-
-/// Records both review thread mutations through the live write path on the repository's dedicated fixture
-/// PR, one after the other, and returns the thread to its starting resolution once both succeed.
-///
-/// # Errors
-///
-/// Returns an error when the fixture PR has no review thread the user may change (`Conflict`), or when
-/// GitHub or the store fails while resolving or unresolving it and saving the result.
-#[cfg(any(test, feature = "testing"))]
-pub fn record_fixture_thread_resolution(
-    github: &GitHub,
-    path: &std::path::Path,
-) -> Result<(), Error> {
-    const FIXTURE_PR: u32 = 1173;
-    let repository = RepositoryName::parse("tsugiki/tsugiki")?;
-    let item = Item {
-        repository,
-        number: FIXTURE_PR,
-    };
-    let read = github.pull_request_content(&item.repository, item.number)?;
-    let (thread, first) = read
-        .content
-        .reviews
-        .iter()
-        .flat_map(|review| &review.threads)
-        .chain(&read.content.pending)
-        .find_map(|thread| thread.action.map(|action| (thread.id.clone(), action)))
-        .ok_or_else(|| {
-            Error::new(
-                ErrorKind::Conflict,
-                "The fixture PR has no review thread the user may change.",
-            )
-        })?;
-    let second = match first {
-        ThreadAction::Resolve => ThreadAction::Unresolve,
-        ThreadAction::Unresolve => ThreadAction::Resolve,
-    };
-    let store = Store::open(path)?;
-    let (to_open, reader) = crate::store::reader();
-    let open = to_open.open(path)?;
-    let settings = crate::testing::listed(Vec::new());
-    let mut board = StatusBoard::quiet();
-    let saved = store
-        .save_pull_request_read(
-            &item.repository,
-            item.number,
-            (read.content, read.updated_at, read.merge),
-        )
-        .map(|_| ());
-    let result = saved.and_then(|()| {
-        let mut env = WriteEnv {
-            github,
-            settings: &settings,
-            store: &store,
-            reader: &reader,
-            board: &mut board,
-        };
-        for action in [first, second] {
-            let state =
-                change_thread(&mut env, &item, &thread, action).map_err(SendFailure::problem)?;
-            save_thread(&store, &item, &state, OffsetDateTime::now_utc())?;
-        }
-        Ok(())
-    });
-    open.close();
-    store.close();
-    result
-}
-
-/// Records a new review thread through the live write path on the repository's dedicated fixture PR.
-///
-/// # Errors
-///
-/// Returns an error when GitHub or the store fails while reading, creating or saving the thread on the
-/// fixture PR, or when GitHub refuses the write.
-#[cfg(any(test, feature = "testing"))]
-pub fn record_fixture_review_thread(
-    github: &GitHub,
-    path: &std::path::Path,
-    (target, body): (NewThreadTarget, &str),
-) -> Result<(), Error> {
-    const FIXTURE_PR: u32 = 1173;
-    let repository = RepositoryName::parse("tsugiki/tsugiki")?;
-    let item = Item {
-        repository,
-        number: FIXTURE_PR,
-    };
-    let read = github.pull_request_content(&item.repository, item.number)?;
-    let store = Store::open(path)?;
-    let (to_open, reader) = crate::store::reader();
-    let open = to_open.open(path)?;
-    let settings = crate::testing::listed(Vec::new());
-    let mut board = StatusBoard::quiet();
-    let saved = store
-        .save_pull_request_read(
-            &item.repository,
-            item.number,
-            (read.content, read.updated_at, read.merge),
-        )
-        .map(|_| ());
-    let result = saved.and_then(|()| {
-        let mut env = WriteEnv {
-            github,
-            settings: &settings,
-            store: &store,
-            reader: &reader,
-            board: &mut board,
-        };
-        let accepted =
-            post_review_thread(&mut env, (&item, &target, body), |_, _| Ok(()), |_, _| {})
-                .map_err(SendFailure::problem)?;
-        let place = UnsentPlace::NewThread {
-            number: item.number,
-            target,
-        };
-        save_review_write(
-            &store,
-            &item,
-            accepted,
-            (&place, UnsentRevision::new(1), OffsetDateTime::now_utc()),
-        )
-        .map(|_| ())
-    });
-    open.close();
-    store.close();
-    result
-}
-
-/// Records a Comment now thread through the live write path on the repository's dedicated fixture PR
-/// (#419). The maintainer makes sure the fixture PR has no Pending review of theirs first, as the
-/// send refuses one.
-///
-/// # Errors
-///
-/// Returns an error when the fixture PR has no head (`Conflict`), or when GitHub or the store fails
-/// while reading, creating or saving the thread, or when GitHub refuses the write.
-#[cfg(any(test, feature = "testing"))]
-pub fn record_fixture_comment_now(
-    github: &GitHub,
-    path: &std::path::Path,
-    (target, body): (NewThreadTarget, &str),
-) -> Result<(), Error> {
-    const FIXTURE_PR: u32 = 1173;
-    let repository = RepositoryName::parse("tsugiki/tsugiki")?;
-    let item = Item {
-        repository,
-        number: FIXTURE_PR,
-    };
-    let read = github.pull_request_content(&item.repository, item.number)?;
-    let commit_oid = read.content.head.clone().ok_or_else(|| {
-        Error::new(
-            ErrorKind::Conflict,
-            "The fixture PR has no head to comment on.",
-        )
-    })?;
-    let store = Store::open(path)?;
-    let (to_open, reader) = crate::store::reader();
-    let open = to_open.open(path)?;
-    let settings = crate::testing::listed(Vec::new());
-    let mut board = StatusBoard::quiet();
-    let saved = store
-        .save_pull_request_read(
-            &item.repository,
-            item.number,
-            (read.content, read.updated_at, read.merge),
-        )
-        .map(|_| ());
-    let result = saved.and_then(|()| {
-        let mut env = WriteEnv {
-            github,
-            settings: &settings,
-            store: &store,
-            reader: &reader,
-            board: &mut board,
-        };
-        let accepted = post_comment_now_thread(
-            &mut env,
-            (&item, &commit_oid, &target, body),
-            |_, _| Ok(()),
-            |_, _| {},
-        )
-        .map_err(SendFailure::problem)?;
-        let place = UnsentPlace::NewThread {
-            number: item.number,
-            target,
-        };
-        save_review_write(
-            &store,
-            &item,
-            accepted,
-            (&place, UnsentRevision::new(1), OffsetDateTime::now_utc()),
-        )
-        .map(|_| ())
-    });
-    open.close();
-    store.close();
-    result
-}
-
-/// Records a reply to the fixture PR's first review thread through the live write path.
-///
-/// # Errors
-///
-/// Returns an error when the fixture PR has no review thread (`Conflict`), when no pending review exists
-/// and one can't be started or saved, or when GitHub or the store fails while replying and saving.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the recording is one end-to-end scenario: read the fixture PR, open the store, reply \
-              through the live path and save, kept together so the order reads in one place"
-)]
-#[cfg(any(test, feature = "testing"))]
-pub fn record_fixture_review_reply(
-    github: &GitHub,
-    path: &std::path::Path,
-    body: &str,
-) -> Result<(), Error> {
-    const FIXTURE_PR: u32 = 1173;
-    let repository = RepositoryName::parse("tsugiki/tsugiki")?;
-    let item = Item {
-        repository,
-        number: FIXTURE_PR,
-    };
-    let read = github.pull_request_content(&item.repository, item.number)?;
-    let thread = read
-        .content
-        .threads()
-        .map(|thread| thread.id.clone())
-        .next()
-        .ok_or_else(|| {
-            Error::new(
-                ErrorKind::Conflict,
-                "The fixture PR has no review thread to reply in.",
-            )
-        })?;
-    let (pending_review, head) = (
-        read.content.pending_review_id.clone(),
-        read.content.head.clone(),
-    );
-    let store = Store::open(path)?;
-    let (to_open, reader) = crate::store::reader();
-    let open = to_open.open(path)?;
-    let settings = crate::testing::listed(Vec::new());
-    let mut board = StatusBoard::quiet();
-    let saved = store
-        .save_pull_request_read(
-            &item.repository,
-            item.number,
-            (read.content, read.updated_at, read.merge),
-        )
-        .map(|_| ());
-    let result = saved.and_then(|()| {
-        let mut env = WriteEnv {
-            github,
-            settings: &settings,
-            store: &store,
-            reader: &reader,
-            board: &mut board,
-        };
-        let review = if let Some(review) = pending_review {
-            review
-        } else {
-            let review = start_pending_review(&mut env, &item, head.as_ref(), |_, _| {})
-                .map_err(SendFailure::problem)?;
-            store.save_pending_review_id((&item.repository, item.number), &review.id)?;
-            review.id
-        };
-        let accepted = post_review_reply(
-            &mut env,
-            (&item, Some(&review), &thread, body),
-            |_, _| Ok(()),
-            |_, _| {},
-        )
-        .map_err(SendFailure::problem)?;
-        let place = UnsentPlace::Reply {
-            number: item.number,
-            thread,
-        };
-        save_review_write(
-            &store,
-            &item,
-            accepted,
-            (&place, UnsentRevision::new(1), OffsetDateTime::now_utc()),
-        )
-        .map(|_| ())
-    });
-    open.close();
-    store.close();
-    result
-}
-
-/// Records both file Viewed mutations through the live write path on the repository's dedicated fixture PR,
-/// one after the other, leaving the fixture file's Viewed state as it started.
-///
-/// # Errors
-///
-/// Returns an error when the fixture PR has no complete Viewed snapshot or no file whose Viewed mark
-/// can be restored (`Conflict`), or when GitHub or the store fails while toggling it and saving.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the recording toggles the mark and restores it in one end-to-end scenario, kept together \
-              so the toggle-and-restore order reads in one place"
-)]
-#[cfg(any(test, feature = "testing"))]
-pub fn record_fixture_file_viewed(github: &GitHub, path: &std::path::Path) -> Result<(), Error> {
-    const FIXTURE_PR: u32 = 1173;
-    let repository = RepositoryName::parse("tsugiki/tsugiki")?;
-    let item = Item {
-        repository,
-        number: FIXTURE_PR,
-    };
-    let read = github.pull_request_content(&item.repository, item.number)?;
-    let snapshot = match read.viewed {
-        crate::github::pull_request_content::ViewedRead::Complete(snapshot) => snapshot,
-        crate::github::pull_request_content::ViewedRead::Unknown
-        | crate::github::pull_request_content::ViewedRead::Partial(_) => {
-            return Err(Error::new(
-                ErrorKind::Conflict,
-                "The fixture PR has no complete Viewed snapshot.",
-            ));
-        }
-    };
-    let (file, initial) = snapshot
-        .files
-        .iter()
-        .find(|(_, state)| **state != Viewed::ChangedSinceViewed)
-        .map(|(file, state)| (file.clone(), *state))
-        .ok_or_else(|| {
-            Error::new(
-                ErrorKind::Conflict,
-                "The fixture PR has no file whose Viewed mark can be restored.",
-            )
-        })?;
-    let (first, second) = if initial == Viewed::Viewed {
-        (ViewedAction::Unmark, ViewedAction::Mark)
-    } else {
-        (ViewedAction::Mark, ViewedAction::Unmark)
-    };
-    let store = Store::open(path)?;
-    let (to_open, reader) = crate::store::reader();
-    let open = to_open.open(path)?;
-    let settings = crate::testing::listed(Vec::new());
-    let mut board = StatusBoard::quiet();
-    let head = snapshot.head.clone();
-    let saved = store
-        .save_pull_request_read(
-            &item.repository,
-            item.number,
-            (read.content, read.updated_at, read.merge),
-        )
-        .map(|_| ());
-    let result = saved.and_then(|()| {
-        store
-            .save_pull_request_viewed(&item.repository, item.number, snapshot)
-            .and_then(|()| {
-                let mut env = WriteEnv {
-                    github,
-                    settings: &settings,
-                    store: &store,
-                    reader: &reader,
-                    board: &mut board,
-                };
-                for action in [first, second] {
-                    let state = change_viewed(&mut env, &item, (&file, &head, action))
-                        .map_err(SendFailure::problem)?;
-                    save_viewed(&store, &item, (&file, &head, state))?;
-                }
-                Ok(())
-            })
-    });
-    open.close();
-    store.close();
-    result
-}
-
-/// Records a Submit of the fixture PR's Pending review through the live write path (#402). The
-/// recording starts its Pending review on github.com, or with a draft thread first: recording all
-/// three choices one after the other needs a fresh Pending review for each, so the maintainer
-/// discards the submitted review's drafts on github.com between runs, or starts a new one with a
-/// thread write.
-///
-/// # Errors
-///
-/// Returns an error when the fixture PR has no known Pending review to submit (`Conflict`), or when
-/// GitHub or the store fails while submitting it or saving the result.
-#[cfg(any(test, feature = "testing"))]
-pub fn record_fixture_submit(
-    github: &GitHub,
-    path: &std::path::Path,
-    (event, body): (SubmitEvent, Option<&str>),
-) -> Result<(), Error> {
-    const FIXTURE_PR: u32 = 1173;
-    let repository = RepositoryName::parse("tsugiki/tsugiki")?;
-    let item = Item {
-        repository,
-        number: FIXTURE_PR,
-    };
-    let read = github.pull_request_content(&item.repository, item.number)?;
-    let store = Store::open(path)?;
-    let (to_open, reader) = crate::store::reader();
-    let open = to_open.open(path)?;
-    let settings = crate::testing::listed(Vec::new());
-    let mut board = StatusBoard::quiet();
-    let saved = store
-        .save_pull_request_read(
-            &item.repository,
-            item.number,
-            (read.content, read.updated_at, read.merge),
-        )
-        .map(|_| ());
-    let result = saved.and_then(|()| {
-        let review = pending_review_id(&reader, &item)?;
-        let mut env = WriteEnv {
-            github,
-            settings: &settings,
-            store: &store,
-            reader: &reader,
-            board: &mut board,
-        };
-        let submitted = submit_review(
-            &mut env,
-            (&item, &SubmitTarget::Pending { review }, event, body),
-            |_, _| Ok(()),
-            |_, _| {},
-        )
-        .map_err(SendFailure::problem)?;
-        let place = UnsentPlace::SubmitSummary {
-            number: item.number,
-        };
-        save_submitted(
-            &store,
-            &item,
-            submitted,
-            (&place, None, OffsetDateTime::now_utc()),
-        )
-        .map(|_| ())
-    });
-    open.close();
-    store.close();
-    result
-}
-
-/// Records a direct Submit through the live write path (#1308, #1315): a new Review submitted in
-/// one `addPullRequestReview` write, with no Pending review involved. The target is an open PR in
-/// `sergey-miryanov/gcmon` authored by someone else, because GitHub refuses an Approve on the
-/// maintainer's own PR (#1173); a Dependabot version-bump PR there is the recording's PR. The
-/// maintainer makes sure GitHub shows no Pending review of theirs on it first. The recording lands
-/// under `pr-1173/direct-submit-approve/` beside the other write fixtures, and its PR fields are
-/// scrubbed onto the stand-in seeds the replay test uses (see `replays_the_direct_submit_recording`).
-///
-/// # Errors
-///
-/// Returns an error when the recording PR already has a known Pending review to submit over
-/// (`Conflict`), or when GitHub or the store fails while submitting it or saving the result.
-#[cfg(any(test, feature = "testing"))]
-pub fn record_fixture_direct_submit(
-    github: &GitHub,
-    path: &std::path::Path,
-    (event, body): (SubmitEvent, Option<&str>),
-) -> Result<(), Error> {
-    const RECORDING_PR: u32 = 278;
-    let repository = RepositoryName::parse("sergey-miryanov/gcmon")?;
-    let item = Item {
-        repository,
-        number: RECORDING_PR,
-    };
-    let read = github.pull_request_content(&item.repository, item.number)?;
-    if read.content.pending_review_id.is_some() {
-        return Err(Error::new(
-            ErrorKind::Conflict,
-            "The recording PR already has a Pending review. Discard it on github.com first.",
-        ));
-    }
-    let store = Store::open(path)?;
-    let (to_open, reader) = crate::store::reader();
-    let open = to_open.open(path)?;
-    let settings = crate::testing::listed(Vec::new());
-    let mut board = StatusBoard::quiet();
-    let saved = store
-        .save_pull_request_read(
-            &item.repository,
-            item.number,
-            (read.content, read.updated_at, read.merge),
-        )
-        .map(|_| ());
-    let result = saved.and_then(|()| {
-        let mut env = WriteEnv {
-            github,
-            settings: &settings,
-            store: &store,
-            reader: &reader,
-            board: &mut board,
-        };
-        let submitted = submit_review(
-            &mut env,
-            (&item, &SubmitTarget::New, event, body),
-            |_, _| Ok(()),
-            |_, _| {},
-        )
-        .map_err(SendFailure::problem)?;
-        let place = UnsentPlace::SubmitSummary {
-            number: item.number,
-        };
-        save_submitted(
-            &store,
-            &item,
-            submitted,
-            (&place, None, OffsetDateTime::now_utc()),
-        )
-        .map(|_| ())
-    });
-    open.close();
-    store.close();
-    result
-}
-
-/// Records a Discard of the fixture PR's Pending review through the live write path (#416). The
-/// maintainer starts a Pending review on github.com first, as `record-submit-review` needs.
-///
-/// # Errors
-///
-/// Returns an error when the fixture PR has no known Pending review to discard (`Conflict`), or when
-/// GitHub or the store fails while discarding it or saving the result.
-#[cfg(any(test, feature = "testing"))]
-pub fn record_fixture_discard(github: &GitHub, path: &std::path::Path) -> Result<(), Error> {
-    const FIXTURE_PR: u32 = 1173;
-    let repository = RepositoryName::parse("tsugiki/tsugiki")?;
-    let item = Item {
-        repository,
-        number: FIXTURE_PR,
-    };
-    let read = github.pull_request_content(&item.repository, item.number)?;
-    let store = Store::open(path)?;
-    let (to_open, reader) = crate::store::reader();
-    let open = to_open.open(path)?;
-    let settings = crate::testing::listed(Vec::new());
-    let mut board = StatusBoard::quiet();
-    let saved = store
-        .save_pull_request_read(
-            &item.repository,
-            item.number,
-            (read.content, read.updated_at, read.merge),
-        )
-        .map(|_| ());
-    let result = saved.and_then(|()| {
-        let review = pending_review_id(&reader, &item)?;
-        let mut env = WriteEnv {
-            github,
-            settings: &settings,
-            store: &store,
-            reader: &reader,
-            board: &mut board,
-        };
-        discard_review(&mut env, (&item, &review), |_, _| {}).map_err(SendFailure::problem)?;
-        save_discarded(&store, &item, &review, OffsetDateTime::now_utc())
-    });
-    open.close();
-    store.close();
-    result
-}
-
-/// Records an edit of a draft in the fixture PR's Pending review through the live write path (#417). The
-/// maintainer starts a Pending review with a draft on github.com first, as `record-discard-review` needs.
-///
-/// # Errors
-///
-/// Returns an error when the fixture PR has no draft comment in its Pending review (`NotFound`), when
-/// the store knows no Pending review for it yet (`Conflict`), or when GitHub or the store fails while
-/// editing and saving it.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the recording is one end-to-end scenario: find the draft, open the store, edit through \
-              the live path and save, kept together so the order reads in one place"
-)]
-#[cfg(any(test, feature = "testing"))]
-pub fn record_fixture_edit_draft(github: &GitHub, path: &std::path::Path) -> Result<(), Error> {
-    const FIXTURE_PR: u32 = 1173;
-    const EDITED: &str = "Fixture edited draft.";
-    let repository = RepositoryName::parse("tsugiki/tsugiki")?;
-    let item = Item {
-        repository,
-        number: FIXTURE_PR,
-    };
-    let read = github.pull_request_content(&item.repository, item.number)?;
-    let draft = std::iter::once(&read.content.pending)
-        .flat_map(|threads| threads.iter())
-        .flat_map(|thread| &thread.comments)
-        .chain(
-            read.content
-                .reviews
-                .iter()
-                .flat_map(|review| &review.threads)
-                .flat_map(|thread| &thread.comments),
-        )
-        .find_map(|comment| {
-            (comment.submission == Submission::Pending)
-                .then(|| comment.draft.clone())
-                .flatten()
-        })
-        .ok_or_else(|| {
-            Error::new(
-                ErrorKind::NotFound,
-                "The fixture PR has no draft comment in its Pending review. Add a draft on the fixture \
-                 PR first.",
-            )
-        })?;
-    let store = Store::open(path)?;
-    let (to_open, reader) = crate::store::reader();
-    let open = to_open.open(path)?;
-    let settings = crate::testing::listed(Vec::new());
-    let mut board = StatusBoard::quiet();
-    let saved = store
-        .save_pull_request_read(
-            &item.repository,
-            item.number,
-            (read.content, read.updated_at, read.merge),
-        )
-        .map(|_| ());
-    let result = saved.and_then(|()| {
-        let review = pending_review_id(&reader, &item)?;
-        let mut env = WriteEnv {
-            github,
-            settings: &settings,
-            store: &store,
-            reader: &reader,
-            board: &mut board,
-        };
-        let accepted = update_review_comment(
-            &mut env,
-            (&item, &review, &draft, EDITED),
-            |_, _| Ok(()),
-            |_, _| {},
-        )
-        .map_err(SendFailure::problem)?;
-        let place = UnsentPlace::DraftEdit { draft };
-        save_review_write(
-            &store,
-            &item,
-            accepted,
-            (&place, UnsentRevision::new(1), OffsetDateTime::now_utc()),
-        )
-        .map(|_| ())
-    });
-    open.close();
-    store.close();
-    result
-}
-
-/// Records an edit of the fixture PR's title and description through the live write path (#1328): it
-/// changes both, records that answer, then changes them back, so the fixture PR reads as it did. The
-/// restoring edit goes through `restore`, which the recording caller gives a transport that records
-/// nothing, since one recording is kept per operation.
-///
-/// # Errors
-///
-/// Returns an error when GitHub or the store fails while editing and saving the title and description.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the recording is one end-to-end scenario: read the PR, edit both parts, save, restore \
-              them, kept together so the order reads in one place"
-)]
-#[cfg(any(test, feature = "testing"))]
-pub fn record_fixture_edit_item(
-    github: &GitHub,
-    restore: &GitHub,
-    path: &std::path::Path,
-) -> Result<(), Error> {
-    const FIXTURE_PR: u32 = 1173;
-    const EDITED_TITLE: &str = "Permanent GitHub write fixture for tests (edited)";
-    const EDITED_BODY: &str = "Fixture edited description.";
-    let repository = RepositoryName::parse("tsugiki/tsugiki")?;
-    let item = Item {
-        repository,
-        number: FIXTURE_PR,
-    };
-    let read = github.pull_request_content(&item.repository, item.number)?;
-    let original_body = read.content.conversation.body.clone();
-    let store = Store::open(path)?;
-    let (to_open, reader) = crate::store::reader();
-    let open = to_open.open(path)?;
-    let settings = crate::testing::listed(Vec::new());
-    let mut board = StatusBoard::quiet();
-    let saved = store
-        .save_pull_request_read(
-            &item.repository,
-            item.number,
-            (read.content, read.updated_at, read.merge),
-        )
-        .map(|_| ());
-    let result = saved.and_then(|()| {
-        let saved_facts = store.save_pull_requests(
-            &item.repository,
-            vec![crate::facts::pull_requests::PullRequestFacts {
-                title: "Permanent GitHub write fixture for tests".to_owned(),
-                ..crate::testing::pr_facts(FIXTURE_PR)
-            }],
-        );
-        saved_facts?;
-        let title_place = UnsentPlace::ItemTitle {
-            number: item.number,
-        };
-        let body_place = UnsentPlace::ItemBody {
-            number: item.number,
-        };
-        let mut env = WriteEnv {
-            github,
-            settings: &settings,
-            store: &store,
-            reader: &reader,
-            board: &mut board,
-        };
-        let accepted = update_item_with(
-            &mut env,
-            (&item, Some(EDITED_TITLE), Some(EDITED_BODY)),
-            (EDITED_TITLE, EDITED_BODY),
-            |_, _| Ok(()),
-            |_, _| {},
-        )
-        .map_err(SendFailure::problem)?;
-        let saved_edit = save_item_edit(
-            &store,
-            &item,
-            accepted,
-            &title_place,
-            UnsentRevision::new(1),
-            &body_place,
-            UnsentRevision::new(1),
-            OffsetDateTime::now_utc(),
-        );
-        saved_edit?;
-        let mut env = WriteEnv {
-            github: restore,
-            settings: &settings,
-            store: &store,
-            reader: &reader,
-            board: &mut board,
-        };
-        let restored = update_item_with(
-            &mut env,
-            (
-                &item,
-                Some("Permanent GitHub write fixture for tests"),
-                Some(original_body.as_str()),
-            ),
-            (
-                "Permanent GitHub write fixture for tests",
-                original_body.as_str(),
-            ),
-            |_, _| Ok(()),
-            |_, _| {},
-        )
-        .map_err(SendFailure::problem)?;
-        save_item_edit(
-            &store,
-            &item,
-            restored,
-            &title_place,
-            UnsentRevision::new(2),
-            &body_place,
-            UnsentRevision::new(2),
-            OffsetDateTime::now_utc(),
-        )
-    });
-    open.close();
-    store.close();
-    result
 }
 
 #[cfg(test)]

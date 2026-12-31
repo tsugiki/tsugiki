@@ -9,7 +9,8 @@ use crate::facts::issue_content::{Comment, CommentId, IssueComment};
 use crate::facts::pull_request_content::{Opening, Submission};
 use crate::facts::pull_requests::NodeId;
 use crate::facts::unsent::{
-    PendingCommentCheck, PendingWriteTarget, PostedId, UnsentKey, UnsentPlace, UnsentState,
+    PendingCommentCheck, PendingWriteTarget, PostedId, SaveOutcome, UnsentKey, UnsentPlace,
+    UnsentState,
 };
 use crate::github::testing::{erring, written_comment};
 use crate::github::{Reply, Unreachable};
@@ -136,9 +137,17 @@ fn posted_text(folders: &Folders, comment: &str, body: &str, revision: i64) {
         repository: gcmon(),
         place: posted_place(comment),
     };
-    store
-        .save_unsent_text(key, Some(body.to_owned()), UnsentRevision::new(revision))
-        .unwrap();
+    assert_eq!(
+        store
+            .save_unsent_text(
+                key,
+                Some(body.to_owned()),
+                UnsentRevision::new(revision),
+                UnsentRevision::new(0),
+            )
+            .unwrap(),
+        SaveOutcome::Saved
+    );
     store.close();
 }
 
@@ -148,9 +157,17 @@ fn submitted_text(folders: &Folders, comment: &str, body: &str, revision: i64) {
         repository: gcmon(),
         place: submitted_place(comment),
     };
-    store
-        .save_unsent_text(key, Some(body.to_owned()), UnsentRevision::new(revision))
-        .unwrap();
+    assert_eq!(
+        store
+            .save_unsent_text(
+                key,
+                Some(body.to_owned()),
+                UnsentRevision::new(revision),
+                UnsentRevision::new(0),
+            )
+            .unwrap(),
+        SaveOutcome::Saved
+    );
     store.close();
 }
 
@@ -545,7 +562,6 @@ fn a_posted_edit_read_back_that_finds_another_text_or_no_comment_keeps_the_unsen
                 UnsentState::Draft {
                     body: EDITED.to_owned(),
                     not_sent: true,
-                    needs_placement: false,
                 },
             ),
             "{name}: the edit stays available, marked not sent"
@@ -604,7 +620,6 @@ fn a_submitted_edit_read_back_that_finds_another_text_or_no_comment_keeps_the_un
                 UnsentState::Draft {
                     body: EDITED.to_owned(),
                     not_sent: true,
-                    needs_placement: false,
                 },
             ),
             "{name}: the edit stays available, marked not sent"
@@ -676,14 +691,18 @@ fn accepted_posted_edit_keeps_a_newer_local_edit_and_only_clears_the_submitted_r
     send_posted_edit(&session, POSTED, ORIGINAL, EDITED, 1, sent_at).unwrap();
 
     // A newer local edit saved while the older save checks stays intact.
-    session
-        .unsent_writer()
-        .save_unsent_text(
-            key.clone(),
-            Some("Newer edit".to_owned()),
-            UnsentRevision::new(3),
-        )
-        .unwrap();
+    assert_eq!(
+        session
+            .unsent_writer()
+            .save_unsent_text(
+                key.clone(),
+                Some("Newer edit".to_owned()),
+                UnsentRevision::new(3),
+                UnsentRevision::new(2),
+            )
+            .unwrap(),
+        SaveOutcome::Saved
+    );
     let saved = saved_text(&session, &posted_place(POSTED)).unwrap();
     assert_eq!(
         (saved.revision, saved.state),
@@ -692,7 +711,6 @@ fn accepted_posted_edit_keeps_a_newer_local_edit_and_only_clears_the_submitted_r
             UnsentState::Draft {
                 body: "Newer edit".to_owned(),
                 not_sent: false,
-                needs_placement: false,
             },
         )
     );
@@ -905,10 +923,7 @@ fn a_submitted_edit_the_store_cannot_save_reports_unknown_and_keeps_its_checking
     let (folders, _folder) = seeded_submitted("submitted-save-failed");
     let (_, _, sent_at) = mark_for_write_tests(&folders);
     submitted_text(&folders, SUBMITTED, EDITED, 1);
-    let store = Store::open(&folders.database()).unwrap();
-    crate::store::testing::refuse_review_writes(&store);
-    store.close();
-    let (session, changes, asked) = write_session(
+    let (session, changes, asked) = write_session_refusing_review_writes(
         folders,
         vec![signed_in(), updated_submitted_answer(SUBMITTED, EDITED)],
     );
@@ -1189,7 +1204,6 @@ fn a_not_found_posted_edit_reads_the_item_again_and_keeps_the_unsent_text() {
             UnsentState::Draft {
                 body: EDITED.to_owned(),
                 not_sent: false,
-                needs_placement: false,
             }
         ),
         "the edit stays editable"
@@ -1242,7 +1256,6 @@ fn a_not_found_posted_edit_on_a_pr_conversation_reads_the_pr_again_and_keeps_the
             UnsentState::Draft {
                 body: EDITED.to_owned(),
                 not_sent: false,
-                needs_placement: false,
             }
         ),
         "the edit stays editable"
@@ -1288,7 +1301,6 @@ fn a_posted_edit_on_a_pr_conversation_read_back_as_gone_reads_the_pr_again() {
             UnsentState::Draft {
                 body: EDITED.to_owned(),
                 not_sent: true,
-                needs_placement: false,
             }
         ),
         "the edit stays available, marked not sent"
@@ -1345,7 +1357,6 @@ fn a_not_found_submitted_edit_reads_the_pr_again_and_keeps_the_unsent_text() {
             UnsentState::Draft {
                 body: EDITED.to_owned(),
                 not_sent: false,
-                needs_placement: false,
             }
         ),
         "the edit stays editable"
@@ -1383,12 +1394,37 @@ fn a_refused_posted_edit_keeps_the_unsent_text_editable() {
             UnsentState::Draft {
                 body: EDITED.to_owned(),
                 not_sent: false,
-                needs_placement: false,
             }
         ),
         "the edit stays editable"
     );
     assert_eq!(asked_operations(&asked), ["Viewer", "UpdateIssueComment"]);
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_posted_edit_in_a_read_only_repository_is_refused_before_transport() {
+    let (folders, _folder) = seeded_posted("posted-read-only");
+    posted_text(&folders, POSTED, EDITED, 1);
+    let (session, asked) = chosen_read_only_session(folders);
+
+    let problem =
+        send_posted_edit(&session, POSTED, ORIGINAL, EDITED, 1, hours_ago(1)).unwrap_err();
+
+    assert_chosen_read_only_refused(&problem, &asked);
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_submitted_edit_in_a_read_only_repository_is_refused_before_transport() {
+    let (folders, _folder) = seeded_submitted("submitted-read-only");
+    submitted_text(&folders, SUBMITTED, EDITED, 1);
+    let (session, asked) = chosen_read_only_session(folders);
+
+    let problem =
+        send_submitted_edit(&session, SUBMITTED, ORIGINAL, EDITED, 1, hours_ago(1)).unwrap_err();
+
+    assert_chosen_read_only_refused(&problem, &asked);
     session.stop(PLENTY);
 }
 
@@ -1413,7 +1449,6 @@ fn a_refused_submitted_edit_keeps_the_unsent_text_editable() {
             UnsentState::Draft {
                 body: EDITED.to_owned(),
                 not_sent: false,
-                needs_placement: false,
             }
         ),
         "the edit stays editable"

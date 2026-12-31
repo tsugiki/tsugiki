@@ -35,21 +35,28 @@ old flow, for hotfixes: `--main` on `just worktree` and `just ship` asks for `ma
 Two sets of gates (#1339). Per ticket, before it enters the milestone branch: it compiles, the touched
 crates' tests and touched Vitest files pass, then `just ticket-gates` — `just quick`, `just lint`,
 `just typecheck`, `just stale-bindings` and `just dupes`. At the milestone's midpoint and before it merges
-to `main`: `just rust-coverage`, `just vitest`, the full Playwright suite, macOS CI, and smoke when the
-release needs it — the heavy gates `just check` runs. CI splits the same way: a ticket PR against the
-milestone branch runs no heavy job, and a PR to `main` or a push to the milestone branch runs them all.
+to `main`: `just rust-coverage`, `just vitest`, the full Playwright suite, macOS CI and the Linux leg, and
+smoke when the release needs it — the heavy gates `just check` runs. CI splits the same way: a ticket PR
+against the milestone branch runs no heavy job, and a PR to `main` or a push to the milestone branch runs
+them all. The Linux leg (`checks (ubuntu-latest)` in `ci.yml`) runs the platform-neutral gates — clippy,
+Vitest, both coverage gates, and Playwright on WebKit — on `ubuntu-latest`, so their result shows sooner
+than the macOS job's, which still runs them in full. It is a CI leg only, not a target: Linux is another
+unix, so its coverage measures the `cfg(unix)` paths Windows skips, and Windows and macOS keep their own
+coverage gates
+for the lines only they build.
 
 While you work, run single test files with `just vitest-file <file>`, their paths relative to `ui/`, the
 tests of each crate the change touches with `just test-crate <crate>`, `just typecheck` and `just doc-width`.
 Then run `/code-review`, fix what it finds, and push with `just ship`, which runs the gates for where the PR
 goes, pushes and opens the PR. Push each later commit and each merge of the branch it targets with
 `just ship` too. Leave `just check` and `just coverage` to CI: on a ticket PR it runs the per-ticket gates,
-on a PR to `main` and on pushes to `main` and the milestone branch the heavy ones too, and macOS as well,
-and you wait for its result before the merge. If CI fails, fix the gate that failed, rerun only that gate,
-and push again.
+on a PR to `main` and on pushes to `main` and the milestone branch the heavy ones too, and macOS and Linux
+as well, and you wait for its result before the merge. If CI fails, fix the gate that failed, rerun only
+that gate, and push again.
 
-Before a push, read the diff for what only macOS's CI catches: a `C:/` path isn't absolute there, and a
-closure behind `cfg!(windows)` leaves a line macOS's coverage never runs. Once a branch is pushed, fix it with
+Before a push, read the diff for what only one non-Windows CI catches: a `C:/` path isn't absolute on macOS
+or Linux, and a closure behind `cfg!(windows)` leaves a line neither's coverage runs. Once a branch is
+pushed, fix it with
 new commits and bring its base in with `git merge origin/milestone/<version>` — or `origin/main`, for a
 hotfix. An amend or a rebase needs a force push, and each force push needs the user's say. The PR
 squash-merges anyway.
@@ -139,6 +146,10 @@ copy goes stale.
 
 `just dupes` fails when two files hold the same block of code, from about five lines up. A repeat that stays
 goes in `ALLOWED` in `scripts/copies.ts`, with why. Repeats inside one file pass.
+
+`just filesize` fails when a production file runs past 2,000 lines or a test file past 3,000, and warns past
+1,000. A giant that stays goes in `EXEMPTED` in `scripts/file-size.ts`, with its band and why it stays one
+file; a file that leaves its band fails until someone looks again.
 
 ## Rust design rules
 

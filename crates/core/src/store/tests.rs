@@ -455,13 +455,16 @@ fn view_statements(connection: &mut Connection) -> Vec<String> {
         tx.commit().unwrap();
         id
     };
-    unsent::save(
-        connection,
-        &UnsentKey::conversation(cpython.clone(), 1),
-        Some("Unsent draft"),
-        UnsentRevision::new(1),
-    )
-    .unwrap();
+    drop(
+        unsent::save(
+            connection,
+            &UnsentKey::conversation(cpython.clone(), 1),
+            Some("Unsent draft"),
+            UnsentRevision::new(1),
+            UnsentRevision::new(0),
+        )
+        .unwrap(),
+    );
     unsent::save_pending_check(
         connection,
         &PendingCommentCheck {

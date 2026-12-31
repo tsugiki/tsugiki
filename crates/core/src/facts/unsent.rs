@@ -182,6 +182,20 @@ pub struct SavedUnsent {
     pub state: UnsentState,
 }
 
+/// The outcome of a conditional Unsent save (#1400). The text landed at its revision, or the Store's
+/// stored revision no longer equalled the save's base and the Store kept its own state. The kept state
+/// carries the state that stands at the place, for the caller to adopt. A save from before a move
+/// lands here at its source: it writes nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SaveOutcome {
+    /// The save applied at its revision.
+    Saved,
+    /// The stored revision no longer equalled the save's base, so nothing was written and the kept
+    /// state stands.
+    Kept(SavedUnsent),
+}
+
 /// Saved Unsent text or an active uncertain check for a new review thread target on a PR (#404).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct SavedThreadUnsent {
@@ -229,9 +243,14 @@ pub enum UnsentState {
         body: String,
         /// True when a read-back for this revision finished and found no matching comment on GitHub.
         not_sent: bool,
-        /// True when the line this text anchors to changed in a newer push, so the text keeps its old
-        /// anchor until the user places it again (#420). Only a new review thread carries it.
-        needs_placement: bool,
+    },
+    /// A new review thread's Unsent text whose line changed in a newer push, so the text keeps its old
+    /// anchor until the user places it again (#420). Only a new review thread can strand, so only it
+    /// reads back this way.
+    Stranded {
+        body: String,
+        /// True when a read-back for this revision finished and found no matching comment on GitHub.
+        not_sent: bool,
     },
     /// A send for this revision had an uncertain outcome and waits for read-back to confirm or clear it.
     Checking { body: String },

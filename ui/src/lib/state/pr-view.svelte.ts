@@ -13,7 +13,7 @@ import {
   type SavedUnsent,
   type ThreadLine_Serialize,
 } from "$lib/data/bindings";
-import { DetailState } from "./detail-view.svelte";
+import { DetailState, retirePlace } from "./detail-view.svelte";
 import { FileTreeState } from "./file-tree.svelte";
 import type { HistoryMove } from "./file-view.svelte";
 import { hud } from "./hud.svelte";
@@ -78,8 +78,17 @@ export class PrViewState extends DetailState<PrView> {
       read: (repository, number) => commands.pullRequest(repository, number),
     });
     this.issue = issue;
-    this.files = new PrFilesState(repository, number, panes, hud, choice, mode, historyMoved, peekLayout);
-    this.files.onPrView = this;
+    this.files = new PrFilesState(
+      repository,
+      number,
+      panes,
+      this,
+      hud,
+      choice,
+      mode,
+      historyMoved,
+      peekLayout,
+    );
     this.search = new TextSearchState(repository, () => this.files.ask());
     this.tree = new FileTreeState(this.files);
   }
@@ -176,10 +185,26 @@ export class PrViewState extends DetailState<PrView> {
     return remote;
   }
 
-  /** Keeps the saved state the Submit form handed over before a read brings it back in the view (#415). */
+  /** Keeps the saved state the Submit form handed over before a read brings it back in the view (#415).
+   * The guard compares against the merged state this reader answers with — note and read alike — so
+   * a note older than either never replaces the newer one (#1398). A read that drops the entry that
+   * outranked the note retires the note with it, so it does not resurface (#1410). */
   noteSubmitUnsent(saved: SavedUnsent) {
-    if (this.#submitSaved !== undefined && saved.revision < this.#submitSaved.revision) return;
+    const held = this.submitUnsent;
+    if (held !== undefined && saved.revision < held.revision) return;
+    if (this.retiredPlace(saved.revision)) return;
     this.#submitSaved = saved;
+    this.clearOwnRetired();
+  }
+
+  /** Retires the Submit summary note when a read drops the entry that outranked it (#1410), as the
+   * Detail view retires posted-edit, title and body notes: the same rule, at the PR's own place. */
+  protected override retiredRead(before: PrView | null, next: PrView | null | undefined) {
+    const dropped = retirePlace(this.#submitSaved, before?.unsent_submit, next?.unsent_submit);
+    if (dropped.retired) {
+      this.#submitSaved = undefined;
+      this.retireOwnPlace(dropped.outranked);
+    }
   }
 
   /** Whether the PR holds Unsent text in a composer of either of its tabs or in the Submit form (#413,

@@ -115,7 +115,7 @@ fn sources_for(
 /// only slow down: the real ty has tests of its own.
 fn ty_program(name: &str, answers: Vec<serde_json::Value>) -> (PathBuf, TempPath) {
     let folder = crate::testing::temp_path(name);
-    let program = folder.join("ty.exe");
+    let program = folder.join(format!("ty{}", std::env::consts::EXE_SUFFIX));
     let version = format!("ty {}", ServerName::Ty.tested()[0]);
     fake_program(&program, &version, answers);
     (program, folder)
@@ -942,7 +942,10 @@ fn a_program_that_isnt_a_language_server_stops_and_says_how() {
 fn a_rust_analyzer_outside_a_toolchain_didnt_start_and_says_why() {
     let fixture = crate_with_a_build_script("definitions-rust-outside");
     // Its folder's parent holds no `lib/rustlib`, as rustup's proxy in `~/.cargo/bin` doesn't.
-    let program = fixture.checkout.folder.join("rust-analyzer.exe");
+    let program = fixture
+        .checkout
+        .folder
+        .join(format!("rust-analyzer{}", std::env::consts::EXE_SUFFIX));
     let checkout = fixture.checkout.clone();
     let mut owner = owner_of(sources_for(
         Some(checkout),
@@ -2501,17 +2504,19 @@ fn each_start_writes_the_server_s_log_beside_the_checkout_and_keeps_the_last_one
     assert!(log.is_file());
 }
 
-/// A folder unpacked from clangd's archive, as far as `files` go, and the path of its `bin\clangd.exe`,
-/// which is empty, as a [`FakeClangd`] runs nothing, until [`fake_program`] puts a program there. Then the
-/// folder.
+/// A folder unpacked from clangd's archive, as far as `files` go, and the path of its `bin\clangd` (with
+/// `.exe` on Windows), which is empty, as a [`FakeClangd`] runs nothing, until [`fake_program`] puts a
+/// program there. Then the folder.
 fn clangd_folder(name: &str, files: &[&str]) -> (PathBuf, crate::testing::TempPath) {
     let root = crate::testing::temp_path(name);
-    for path in ["bin/clangd.exe"].iter().chain(files) {
+    let program = format!("clangd{}", std::env::consts::EXE_SUFFIX);
+    let first = format!("bin/{program}");
+    for path in [first.as_str()].iter().chain(files) {
         let file = root.join(path);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file, "").unwrap();
     }
-    (root.join("bin").join("clangd.exe"), root)
+    (root.join("bin").join(program), root)
 }
 
 /// The headers clangd has beside it.

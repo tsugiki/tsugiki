@@ -445,7 +445,8 @@ fn a_conversation_write_goes_to_the_session_and_back_with_its_error() {
         json!({
             "key": { "repository": CPYTHON, "kind": "conversation", "number": 12 },
             "body": "Draft via command",
-            "revision": 1
+            "revision": 1,
+            "basedOn": 0
         }),
     );
     let bad_rev = wired.ask(
@@ -453,7 +454,8 @@ fn a_conversation_write_goes_to_the_session_and_back_with_its_error() {
         json!({
             "key": { "repository": CPYTHON, "kind": "conversation", "number": 12 },
             "body": "Draft",
-            "revision": 0
+            "revision": 0,
+            "basedOn": 0
         }),
     );
     let close = wired.ask(
@@ -897,7 +899,7 @@ fn delete_checks_the_draft_and_undo_preserves_existing_unsent_text() {
         wired
             .ask(
                 "save_unsent_text",
-                json!({"key":key,"body":null,"revision":2}),
+                json!({"key":key,"body":null,"revision":2,"basedOn":1}),
             )
             .unwrap(),
     );
@@ -1005,7 +1007,8 @@ fn unsent_text_restores_per_conversation_and_repository_across_restart() {
                     json!({
                         "key": { "repository": repository, "kind": "conversation", "number": number },
                         "body": body,
-                        "revision": revision
+                        "revision": revision,
+                        "basedOn": revision - 1
                     }),
                 )
                 .unwrap(),
@@ -1035,15 +1038,15 @@ fn unsent_text_restores_per_conversation_and_repository_across_restart() {
         .unwrap();
     assert_eq!(
         cpython_issue["unsent"],
-        json!({ "revision": 1, "state": { "kind": "draft", "body": "cpython issue 7", "not_sent": false, "needs_placement": false } })
+        json!({ "revision": 1, "state": { "kind": "draft", "body": "cpython issue 7", "not_sent": false } })
     );
     assert_eq!(
         cpython_pr["unsent"],
-        json!({ "revision": 1, "state": { "kind": "draft", "body": "cpython pr 8", "not_sent": false, "needs_placement": false } })
+        json!({ "revision": 1, "state": { "kind": "draft", "body": "cpython pr 8", "not_sent": false } })
     );
     assert_eq!(
         gcmon_issue["unsent"],
-        json!({ "revision": 1, "state": { "kind": "draft", "body": "gcmon issue 7", "not_sent": false, "needs_placement": false } })
+        json!({ "revision": 1, "state": { "kind": "draft", "body": "gcmon issue 7", "not_sent": false } })
     );
 
     // Clearing the box and receiving a delayed older save leaves it empty.
@@ -1075,7 +1078,7 @@ fn moving_unsent_text_refuses_a_place_that_was_never_stranded() {
         wired
             .ask(
                 "save_unsent_text",
-                json!({ "key": key(CPYTHON, 45), "body": "Keep me", "revision": 1 }),
+                json!({ "key": key(CPYTHON, 45), "body": "Keep me", "revision": 1, "basedOn": 0 }),
             )
             .unwrap(),
     );

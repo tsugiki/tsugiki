@@ -10,8 +10,8 @@ use crate::facts::pull_request_content::{
 };
 use crate::facts::pull_requests::{CiState, NodeId, PrTotals, PullRequestFacts};
 use crate::facts::unsent::{
-    DraftId, SavedDraftUnsent, SavedReplyUnsent, SavedThreadUnsent, SavedUnsent, UnsentKey,
-    UnsentPlace, UnsentRevision, UnsentState,
+    DraftId, SaveOutcome, SavedDraftUnsent, SavedReplyUnsent, SavedThreadUnsent, SavedUnsent,
+    UnsentKey, UnsentPlace, UnsentRevision, UnsentState,
 };
 use crate::login::Login;
 use crate::store::testing::OpenStore;
@@ -499,11 +499,18 @@ fn a_pr_shows_the_unsent_text_of_each_new_thread_composer() {
         path: "Lib/ast.py".to_owned(),
     };
     let key = UnsentKey::new_thread(ViewWorld::settings().name.clone(), 9, target.clone());
-    world
-        .db
-        .store
-        .save_unsent_text(key, Some("A draft".to_owned()), UnsentRevision::new(1))
-        .unwrap();
+    drop(
+        world
+            .db
+            .store
+            .save_unsent_text(
+                key,
+                Some("A draft".to_owned()),
+                UnsentRevision::new(1),
+                UnsentRevision::new(0),
+            )
+            .unwrap(),
+    );
 
     let view = view(&world, 9).unwrap();
 
@@ -516,7 +523,6 @@ fn a_pr_shows_the_unsent_text_of_each_new_thread_composer() {
                 state: UnsentState::Draft {
                     body: "A draft".to_owned(),
                     not_sent: false,
-                    needs_placement: false,
                 },
             },
         }]
@@ -542,11 +548,18 @@ fn a_pr_shows_the_unsent_text_of_each_reply_composer() {
         repository: ViewWorld::settings().name.clone(),
         place,
     };
-    world
-        .db
-        .store
-        .save_unsent_text(key, Some("A reply".to_owned()), UnsentRevision::new(1))
-        .unwrap();
+    drop(
+        world
+            .db
+            .store
+            .save_unsent_text(
+                key,
+                Some("A reply".to_owned()),
+                UnsentRevision::new(1),
+                UnsentRevision::new(0),
+            )
+            .unwrap(),
+    );
 
     let view = view(&world, 9).unwrap();
 
@@ -559,7 +572,6 @@ fn a_pr_shows_the_unsent_text_of_each_reply_composer() {
                 state: UnsentState::Draft {
                     body: "A reply".to_owned(),
                     not_sent: false,
-                    needs_placement: false,
                 },
             },
         }]
@@ -567,11 +579,11 @@ fn a_pr_shows_the_unsent_text_of_each_reply_composer() {
     world.finish();
 }
 
-#[test]
 #[expect(
     clippy::too_many_lines,
     reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
 )]
+#[test]
 fn a_pr_shows_the_unsent_text_of_each_draft_edit() {
     let world = ViewWorld::new("pr-view-unsent-edits");
     world.has(
@@ -613,11 +625,19 @@ fn a_pr_shows_the_unsent_text_of_each_draft_edit() {
             draft: draft.clone(),
         },
     };
-    world
-        .db
-        .store
-        .save_unsent_text(key, Some("Edited draft".to_owned()), UnsentRevision::new(2))
-        .unwrap();
+    assert_eq!(
+        world
+            .db
+            .store
+            .save_unsent_text(
+                key,
+                Some("Edited draft".to_owned()),
+                UnsentRevision::new(2),
+                UnsentRevision::new(0),
+            )
+            .unwrap(),
+        SaveOutcome::Saved
+    );
 
     let view = view(&world, 9).unwrap();
 
@@ -630,7 +650,6 @@ fn a_pr_shows_the_unsent_text_of_each_draft_edit() {
                 state: UnsentState::Draft {
                     body: "Edited draft".to_owned(),
                     not_sent: false,
-                    needs_placement: false,
                 },
             },
         }]
@@ -652,11 +671,18 @@ fn a_pr_shows_the_unsent_text_of_the_submit_summary() {
         repository: ViewWorld::settings().name.clone(),
         place: UnsentPlace::SubmitSummary { number: 9 },
     };
-    world
-        .db
-        .store
-        .save_unsent_text(key, Some("Looks good".to_owned()), UnsentRevision::new(1))
-        .unwrap();
+    drop(
+        world
+            .db
+            .store
+            .save_unsent_text(
+                key,
+                Some("Looks good".to_owned()),
+                UnsentRevision::new(1),
+                UnsentRevision::new(0),
+            )
+            .unwrap(),
+    );
 
     let view = view(&world, 9).unwrap();
 
@@ -667,7 +693,6 @@ fn a_pr_shows_the_unsent_text_of_the_submit_summary() {
             state: UnsentState::Draft {
                 body: "Looks good".to_owned(),
                 not_sent: false,
-                needs_placement: false,
             },
         })
     );

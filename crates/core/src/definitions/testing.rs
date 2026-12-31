@@ -51,11 +51,20 @@ pub(crate) fn fake_program(program: &Path, version: &str, answers: Vec<Value>) {
         assert_eq!(error.kind(), ErrorKind::NotFound, "{error}");
     }
     // A copy, not a link: the program is small, and the build may be on another drive.
+    let built = tsugiki_test_git::fake_server();
     #[expect(
         unused_results,
         reason = "the copy fails unless it copies the whole program, so its size says nothing more"
     )]
-    fs::copy(tsugiki_test_git::fake_server(), program).unwrap();
+    fs::copy(&built, program).unwrap();
+    // A copy over a program the tests start keeps the built one's permissions on Windows, where there is no
+    // exec bit outside `.exe`: off Windows the copy must be made executable again, or the OS refuses it.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = fs::metadata(&built).unwrap().permissions().mode();
+        fs::set_permissions(program, fs::Permissions::from_mode(mode)).unwrap();
+    }
     let script = fake_server_script(version, answers).to_string();
     fs::write(folder.join(FAKE_SERVER_SCRIPT), script).unwrap();
 }

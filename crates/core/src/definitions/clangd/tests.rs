@@ -162,19 +162,20 @@ fn clangd_s_index_counts_its_files_until_it_ends_and_other_progress_says_nothing
 #[test]
 fn built_in_headers_are_a_stddef_h_in_the_folder_above_clangd_s_own() {
     let root = temp_path("clangd-built-ins");
+    let program = format!("clangd{}", std::env::consts::EXE_SUFFIX);
     touch(
         &root,
         &[
-            "whole/bin/clangd.exe",
+            &format!("whole/bin/{program}"),
             "whole/lib/clang/23/include/stddef.h",
-            "lone/bin/clangd.exe",
-            "empty/bin/clangd.exe",
+            &format!("lone/bin/{program}"),
+            &format!("empty/bin/{program}"),
             "empty/lib/clang/23/include/stdint.h",
         ],
     );
 
     let found = ["whole", "lone", "empty"]
-        .map(|folder| has_built_ins(&root.join(folder).join("bin").join("clangd.exe")));
+        .map(|folder| has_built_ins(&root.join(folder).join("bin").join(&program)));
 
     assert_eq!(found, [true, false, false]);
 }
@@ -213,13 +214,14 @@ fn a_header_in_angle_brackets_says_nothing_while_git_can_t_list_the_repository_s
     // A URI keeps no `..`, as the server names files.
     let folder = temp_path("clangd-headers-no-git");
     let root = super::super::plain(&folder);
-    touch(&root, &["bin/clangd.exe", "lookup/eggs.c"]);
+    let program = format!("clangd{}", std::env::consts::EXE_SUFFIX);
+    touch(&root, &[&format!("bin/{program}"), "lookup/eggs.c"]);
     let uri = Uri::from_path(&root.join("lookup").join("eggs.c")).unwrap();
     // No such commit: git fails each time it is asked.
     let head = CommitSha::parse("0123456789abcdef0123456789abcdef01234567").unwrap();
     let text = Arc::from("#include <stdlib.h>\n#include <stddef.h>\n");
     let mut headers = Headers::new(
-        root.join("bin").join("clangd.exe"),
+        root.join("bin").join(&program),
         (root.join("lookup"), head),
         vec![(uri.clone(), vec![text])],
     );
@@ -256,16 +258,17 @@ fn any_system_header_missing_beside_a_clangd_without_its_built_in_headers_is_the
     let other = Uri::from_path(&folder.join("Objects").join("other.c")).unwrap();
     let text: Arc<str> = Arc::from("#include <stdint.h>\n#include \"gen.h\"\n#include <spam.h>\n");
     let root = temp_path("clangd-headers-built-ins-programs");
+    let program = format!("clangd{}", std::env::consts::EXE_SUFFIX);
     touch(
         &root,
         &[
-            "lone/bin/clangd.exe",
-            "whole/bin/clangd.exe",
+            &format!("lone/bin/{program}"),
+            &format!("whole/bin/{program}"),
             "whole/lib/clang/23/include/stddef.h",
         ],
     );
     let headers = |folder: &str| {
-        let program = root.join(folder).join("bin").join("clangd.exe");
+        let program = root.join(folder).join("bin").join(&program);
         let at = (
             fixture.checkout.folder.clone(),
             fixture.checkout.at.head.clone(),

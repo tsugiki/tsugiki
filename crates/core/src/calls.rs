@@ -25,7 +25,7 @@ use crate::facts::pull_request_content::{
 };
 use crate::facts::pull_requests::{HeadInMirror, NodeId, SubmitEvent, SubmitTarget};
 use crate::facts::unsent::{
-    COMMENT_BODY_MAX_BYTES, DraftId, PostedId, SavedDraftUnsent, SavedPostedUnsent,
+    COMMENT_BODY_MAX_BYTES, DraftId, PostedId, SaveOutcome, SavedDraftUnsent, SavedPostedUnsent,
     SavedReplyUnsent, SavedThreadUnsent, UnsentKey, UnsentRevision,
 };
 pub use crate::fetching::{
@@ -655,25 +655,38 @@ impl Calls {
     }
 
     /// Saves or clears a composer's Unsent text straight on the Store thread, bypassing the session thread
-    /// (#394).
+    /// (#394). The save applies only from the `based_on` revision the composer last acknowledged; a save
+    /// from before the Store moved underneath it comes back `Kept` with the state that stands (#1400).
     ///
     /// # Errors
     ///
-    /// Returns an error when `revision` isn't positive (`QueryRefused`), or when the store has
-    /// stopped or can't save the text.
+    /// Returns an error when `revision` isn't positive, or `based_on` is negative or not below
+    /// `revision` (`QueryRefused`), or when the store has stopped or can't save the text.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "key, body, revision and its base are the save itself; no fifth argument is coming"
+    )]
     pub fn save_unsent_text(
         &self,
         key: UnsentKey,
         body: Option<String>,
         revision: UnsentRevision,
-    ) -> Result<(), Error> {
+        based_on: UnsentRevision,
+    ) -> Result<SaveOutcome, Error> {
         if revision.get() <= 0 {
             return Err(Error::new(
                 ErrorKind::QueryRefused,
                 "Unsent text revision must be positive.",
             ));
         }
-        self.unsent_writer.save_unsent_text(key, body, revision)
+        if based_on.get() < 0 || based_on.get() >= revision.get() {
+            return Err(Error::new(
+                ErrorKind::QueryRefused,
+                "Unsent text save must be based on an earlier revision.",
+            ));
+        }
+        self.unsent_writer
+            .save_unsent_text(key, body, revision, based_on)
     }
 
     /// Moves a stranded new review thread's Unsent text from `source` to `destination` (#420), returning

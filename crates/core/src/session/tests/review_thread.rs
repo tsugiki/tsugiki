@@ -430,18 +430,32 @@ pub(super) fn draft_new_thread(
 ) {
     let store = Store::open(&folders.database()).unwrap();
     let key = UnsentKey::new_thread(gcmon(), 8, target.clone());
-    store
-        .save_unsent_text(key, Some(body.to_owned()), UnsentRevision::new(revision))
-        .unwrap();
+    drop(
+        store
+            .save_unsent_text(
+                key,
+                Some(body.to_owned()),
+                UnsentRevision::new(revision),
+                UnsentRevision::new(0),
+            )
+            .unwrap(),
+    );
     store.close();
 }
 
 pub(super) fn draft_reply(folders: &Folders, thread: &str, body: &str, revision: i64) {
     let store = Store::open(&folders.database()).unwrap();
     let key = UnsentKey::reply(gcmon(), 8, ThreadId::new(thread));
-    store
-        .save_unsent_text(key, Some(body.to_owned()), UnsentRevision::new(revision))
-        .unwrap();
+    drop(
+        store
+            .save_unsent_text(
+                key,
+                Some(body.to_owned()),
+                UnsentRevision::new(revision),
+                UnsentRevision::new(0),
+            )
+            .unwrap(),
+    );
     store.close();
 }
 
@@ -471,7 +485,21 @@ pub(super) fn send_new_thread_in(
     mode: SendMode,
     sent_at: OffsetDateTime,
 ) -> Result<(), Error> {
-    session.fetching().send_review_thread(
+    send_new_thread_with(&session.fetching(), target, (body, revision), mode, sent_at)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a test send names its fetching handle, target, text, revision, mode and time in order"
+)]
+fn send_new_thread_with(
+    fetching: &Fetching,
+    target: &NewThreadTarget,
+    (body, revision): (&str, i64),
+    mode: SendMode,
+    sent_at: OffsetDateTime,
+) -> Result<(), Error> {
+    fetching.send_review_thread(
         (gcmon(), 8),
         (
             target.clone(),
@@ -1078,10 +1106,7 @@ fn a_review_write_the_store_cannot_save_reports_unknown_and_keeps_its_text() {
     let target = single_target();
     let place = new_thread_place(&target);
     draft_new_thread(&folders, &target, "Looks good", 1);
-    let store = Store::open(&folders.database()).unwrap();
-    crate::store::testing::refuse_review_writes(&store);
-    store.close();
-    let (session, changes, asked) = write_session(
+    let (session, changes, asked) = write_session_refusing_review_writes(
         folders,
         vec![
             signed_in(),
@@ -1161,7 +1186,6 @@ fn a_null_new_thread_or_reply_refuses_and_keeps_the_text_and_last_seen() {
         UnsentState::Draft {
             body: "Looks good".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -1207,7 +1231,6 @@ fn a_null_new_thread_or_reply_refuses_and_keeps_the_text_and_last_seen() {
         UnsentState::Draft {
             body: "Thanks".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -1644,7 +1667,6 @@ fn read_back_rejects_another_author_older_comment_or_wrong_anchor() {
             UnsentState::Draft {
                 body: "Looks good".to_owned(),
                 not_sent: true,
-                needs_placement: false,
             },
             "{name}"
         );
@@ -1727,7 +1749,6 @@ fn read_back_rejects_another_author_older_comment_or_another_thread() {
             UnsentState::Draft {
                 body: "Thanks".to_owned(),
                 not_sent: true,
-                needs_placement: false,
             },
             "{name}"
         );
@@ -1942,7 +1963,6 @@ fn a_rate_limited_reply_check_stays_locked_until_it_finds_no_match() {
         UnsentState::Draft {
             body: "Thanks".to_owned(),
             not_sent: true,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -2018,7 +2038,6 @@ fn failed_sending_commit_for_review_writes_keeps_both_texts_and_sends_no_mutatio
             state: UnsentState::Draft {
                 body: "Looks good".to_owned(),
                 not_sent: false,
-                needs_placement: false,
             },
         })
     );
@@ -2029,7 +2048,6 @@ fn failed_sending_commit_for_review_writes_keeps_both_texts_and_sends_no_mutatio
             state: UnsentState::Draft {
                 body: "Thanks".to_owned(),
                 not_sent: false,
-                needs_placement: false,
             },
         })
     );
@@ -2132,7 +2150,6 @@ fn a_write_queued_behind_another_is_refused_when_the_repository_turns_read_only(
         UnsentState::Draft {
             body: "Second".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     drop(assert_only_operation(&asked, "AddPullRequestReviewThread"));
@@ -2387,7 +2404,6 @@ fn a_retry_checks_for_the_pending_review_of_an_unresolved_start_before_starting_
         UnsentState::Draft {
             body: "Thanks".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
 
@@ -2566,7 +2582,6 @@ fn a_reply_keeps_the_started_review_and_unsent_text_when_the_reply_fails() {
         UnsentState::Draft {
             body: "Thanks".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -2663,7 +2678,6 @@ fn a_reply_stays_unsent_when_github_closes_the_review_between_the_writes() {
         UnsentState::Draft {
             body: "Thanks".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -2687,10 +2701,6 @@ fn a_reply_stays_unsent_when_github_closes_the_review_between_the_writes() {
     session.stop(PLENTY);
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
-)]
 #[test]
 fn a_reply_reports_two_review_starts_with_unknown_outcomes() {
     let (folders, _folder) = seeded_pr(
@@ -2733,7 +2743,6 @@ fn a_reply_reports_two_review_starts_with_unknown_outcomes() {
         UnsentState::Draft {
             body: "Thanks".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -2798,7 +2807,6 @@ fn a_reply_keeps_a_started_review_when_saving_its_sending_record_fails() {
         UnsentState::Draft {
             body: "Thanks".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -2856,7 +2864,6 @@ fn a_reply_refuses_when_the_started_review_is_not_pending() {
         UnsentState::Draft {
             body: "Thanks".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -2917,7 +2924,6 @@ fn a_reply_keeps_the_start_refusal_when_the_pending_review_check_fails() {
         UnsentState::Draft {
             body: "Thanks".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert!(changes.try_recv().is_err());
@@ -3072,7 +3078,6 @@ fn a_reply_whose_review_is_no_longer_pending_reconciles_with_github() {
             UnsentState::Draft {
                 body: "Thanks".to_owned(),
                 not_sent: false,
-                needs_placement: false,
             },
             "{name}"
         );
@@ -3137,7 +3142,6 @@ fn a_reply_reports_a_started_review_the_store_cannot_save() {
         UnsentState::Draft {
             body: "Thanks".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -3198,7 +3202,6 @@ fn a_reply_reports_a_stale_review_the_store_cannot_clear() {
         UnsentState::Draft {
             body: "Thanks".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -3263,7 +3266,6 @@ fn a_not_found_reply_keeps_a_pending_review_that_is_still_open() {
         UnsentState::Draft {
             body: "Thanks".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert!(changes.try_recv().is_err());
@@ -3313,7 +3315,6 @@ fn success_preserves_text_newer_than_the_submitted_revision() {
         UnsentState::Draft {
             body: "Newer".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     let read = session
@@ -3496,7 +3497,6 @@ fn replays_the_scripted_review_reply_and_null_fixtures() {
         UnsentState::Draft {
             body: "Looks good".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -3536,7 +3536,6 @@ fn replays_the_scripted_review_reply_and_null_fixtures() {
         UnsentState::Draft {
             body: "Thanks".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -4059,10 +4058,9 @@ fn changed_selected_and_interior_lines_refuse_without_writing() {
         assert_eq!(saved.revision, UnsentRevision::new(1));
         assert_eq!(
             saved.state,
-            UnsentState::Draft {
+            UnsentState::Stranded {
                 body: body.to_owned(),
                 not_sent: false,
-                needs_placement: true,
             }
         );
     }
@@ -4093,14 +4091,223 @@ fn a_selection_outside_the_new_diff_refuses_without_writing() {
         saved_text(&session, &new_thread_place(&target))
             .unwrap()
             .state,
-        UnsentState::Draft {
+        UnsentState::Stranded {
             body: "Looks good".to_owned(),
             not_sent: false,
-            needs_placement: true,
         }
     );
     session.stop(PLENTY);
     mirrors.stop_cleanly(PLENTY);
+}
+
+/// Moves #8's stored head in `database` to `head` through a second connection on the same file. A
+/// test only, and only because the session's own Store holds the database lock.
+#[expect(
+    clippy::disallowed_types,
+    reason = "the session's Store holds the lock, so the move reaches the file through a second connection"
+)]
+fn move_stored_head(database: &Path, head: &CommitSha) {
+    let connection = rusqlite::Connection::open(database).unwrap();
+    connection
+        .pragma_update(None, "busy_timeout", 10_000)
+        .unwrap();
+    let updated = connection
+        .execute(
+            "UPDATE pull_requests SET head = ?1 WHERE repository = ?2 AND number = 8",
+            rusqlite::params![head.as_str(), gcmon().to_string()],
+        )
+        .unwrap();
+    assert_eq!(updated, 1);
+}
+
+#[test]
+fn a_head_moved_at_send_time_strands_the_text_without_writing_to_github() {
+    // Through the real send path (#1331 review): the thread was prepared by mapping its old anchor
+    // (`old_head`, line 7) to `new_head` line 9, then the Store's head moved past `new_head` before
+    // `before_send` ran, so the send-time check refuses as changed against the mapped target and
+    // strands the text at that anchor. Anchor and mapped target differ here, so swapping them (or
+    // the revision) at either `before_send` call site would strand at the mapped target, or not at
+    // all, and this would fail.
+    let pr = LocalPr::build("moved-at-send", BASE_FILE, OLD_FILE, SHIFTED_FILE);
+    pr.seed_new();
+    seed_local_pr(&pr.folders, &pr.new_head, "main");
+    let (_, _, sent_at) = mark_for_write_tests(&pr.folders);
+    let anchor = line_target(&pr.old_head, Side::Right, 7, None);
+    let mapped = line_target(&pr.new_head, Side::Right, 9, None);
+    draft_new_thread(&pr.folders, &anchor, "Looks good", 1);
+    let mirrors = pr.start_mirrors();
+    let (script, asked) = Scripted::new(vec![signed_in(), signed_in()]);
+    let connections = Connections::new(
+        access(script),
+        mirrors.requests(),
+        listed(vec![plain_gcmon()]),
+    );
+    let (board, changes) = changes_board();
+    let session = Session::start(board, Ok(pr.folders.clone()), connections, HOURLY);
+    // The head moves past the head the send was mapped to, as a push landing between prepare and send.
+    let later = CommitSha::parse("3333333333333333333333333333333333333333").unwrap();
+    let database = pr.folders.database();
+    let fetching = session
+        .fetching()
+        .after_prepare(move || move_stored_head(&database, &later));
+
+    let problem = send_new_thread_with(
+        &fetching,
+        &anchor,
+        ("Looks good", 1),
+        SendMode::PendingReview,
+        sent_at,
+    )
+    .unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::Conflict);
+    assert_eq!(problem.message, "These lines changed in the newer push.");
+    assert!(changes.try_recv().is_err());
+    assert_eq!(asked_operations(&asked), ["Viewer"]);
+    assert_eq!(
+        saved_text(&session, &new_thread_place(&anchor))
+            .unwrap()
+            .state,
+        UnsentState::Stranded {
+            body: "Looks good".to_owned(),
+            not_sent: false,
+        }
+    );
+    assert_eq!(saved_text(&session, &new_thread_place(&mapped)), None);
+    session.stop(PLENTY);
+    mirrors.stop_cleanly(PLENTY);
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario: two sends against one stalled read-back, so its setup, steps, and checks stay together"
+)]
+#[test]
+fn a_second_thread_mapping_to_the_same_line_is_unknown_while_the_first_reads_back() {
+    // The first send was prepared at `old_head` line 7 and mapped to `new_head` line 9, then its
+    // reply was lost and its read-back refused, so the check waits. A second send at the mapped
+    // line itself (a different anchor, the same target) would duplicate it, so it is refused
+    // unknown before anything goes (#1393).
+    let pr = LocalPr::build(
+        "remap-conflict-second-disjunct",
+        BASE_FILE,
+        OLD_FILE,
+        SHIFTED_FILE,
+    );
+    seed_local_pr(&pr.folders, &pr.new_head, "main");
+    let (_, _, sent_at) = mark_for_write_tests(&pr.folders);
+    let anchor = line_target(&pr.old_head, Side::Right, 7, None);
+    let mapped = line_target(&pr.new_head, Side::Right, 9, None);
+    draft_new_thread(&pr.folders, &anchor, "First", 1);
+    draft_new_thread(&pr.folders, &mapped, "Second", 1);
+    let mirrors = pr.start_mirrors();
+    let (script, asked) = Scripted::new(vec![
+        signed_in(),
+        Err(Unreachable::WriteOutcomeUnknown),
+        replied(503, "Unavailable"),
+    ]);
+    let connections = Connections::new(
+        access(script),
+        mirrors.requests(),
+        listed(vec![plain_gcmon()]),
+    );
+    let (board, _changes) = changes_board();
+    let session = Session::start(board, Ok(pr.folders.clone()), connections, HOURLY);
+    let fetching = session.fetching();
+    let (checking, waiting) = mpsc::channel();
+    let first = std::thread::spawn(move || {
+        fetching.send_review_thread(
+            (gcmon(), 8),
+            (
+                anchor,
+                "First".to_owned(),
+                UnsentRevision::new(1),
+                SendMode::PendingReview,
+                sent_at,
+            ),
+            Some(Box::new(move || checking.send(()).unwrap_or(()))),
+        )
+    });
+    waiting.recv_timeout(WAIT).unwrap();
+
+    let problem = send_new_thread(&session, &mapped, ("Second", 1), sent_at).unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
+    assert_eq!(
+        asked_operations(&asked),
+        [
+            "Viewer",
+            "AddPullRequestReviewThread",
+            "ReadBackReviewThread"
+        ],
+        "the second thread is not sent while the first reads back"
+    );
+    assert_eq!(
+        saved_text(&session, &new_thread_place(&mapped))
+            .unwrap()
+            .state,
+        UnsentState::Draft {
+            body: "Second".to_owned(),
+            not_sent: false,
+        }
+    );
+    session.stop(PLENTY);
+    let first_problem = first.join().unwrap().unwrap_err();
+    assert_eq!(first_problem.kind, ErrorKind::WriteOutcomeUnknown);
+    mirrors.stop_cleanly(PLENTY);
+}
+
+#[test]
+fn a_head_moved_at_send_time_strands_a_comment_now_without_writing_to_github() {
+    // The Comment now send shares the closure (#1331 review): prepared at `old_head`, refused at
+    // send time after the head moves, stranded at the anchor, and no mutation reaches GitHub.
+    let pr = LocalPr::build(
+        "moved-at-send-comment-now",
+        BASE_FILE,
+        OLD_FILE,
+        SHIFTED_FILE,
+    );
+    seed_local_pr(&pr.folders, &pr.old_head, "main");
+    let (_, _, sent_at) = mark_for_write_tests(&pr.folders);
+    let target = line_target(&pr.old_head, Side::Right, 7, None);
+    draft_new_thread(&pr.folders, &target, "Looks good", 1);
+    let (script, asked) = Scripted::new(vec![signed_in(), signed_in()]);
+    let connections = Connections::new(
+        access(script),
+        HeardRequests::new().0,
+        listed(vec![plain_gcmon()]),
+    );
+    let (board, changes) = changes_board();
+    let session = Session::start(board, Ok(pr.folders.clone()), connections, HOURLY);
+    let database = pr.folders.database();
+    let head = pr.new_head.clone();
+    let fetching = session
+        .fetching()
+        .after_prepare(move || move_stored_head(&database, &head));
+
+    let problem = send_new_thread_with(
+        &fetching,
+        &target,
+        ("Looks good", 1),
+        SendMode::CommentNow,
+        sent_at,
+    )
+    .unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::Conflict);
+    assert_eq!(problem.message, "These lines changed in the newer push.");
+    assert!(changes.try_recv().is_err());
+    assert_eq!(asked_operations(&asked), ["Viewer"]);
+    assert_eq!(
+        saved_text(&session, &new_thread_place(&target))
+            .unwrap()
+            .state,
+        UnsentState::Stranded {
+            body: "Looks good".to_owned(),
+            not_sent: false,
+        }
+    );
+    session.stop(PLENTY);
 }
 
 #[test]
@@ -4131,7 +4338,6 @@ fn an_unavailable_mirror_refuses_and_keeps_the_text() {
         UnsentState::Draft {
             body: "Looks good".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     session.stop(PLENTY);

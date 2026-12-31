@@ -97,16 +97,19 @@ fn item_text(folders: &Folders, number: u32) {
         (title_place(number), NEW_TITLE.to_owned()),
         (body_place(number), NEW_BODY.to_owned()),
     ] {
-        store
-            .save_unsent_text(
-                UnsentKey {
-                    repository: gcmon(),
-                    place,
-                },
-                Some(body),
-                UnsentRevision::new(1),
-            )
-            .unwrap();
+        drop(
+            store
+                .save_unsent_text(
+                    UnsentKey {
+                        repository: gcmon(),
+                        place,
+                    },
+                    Some(body),
+                    UnsentRevision::new(1),
+                    UnsentRevision::new(0),
+                )
+                .unwrap(),
+        );
     }
     store.close();
 }
@@ -426,7 +429,6 @@ fn an_item_edit_read_back_that_finds_another_text_or_no_item_keeps_both_unsent_t
                     UnsentState::Draft {
                         body: body.to_owned(),
                         not_sent: true,
-                        needs_placement: false,
                     },
                 ),
                 "{name}: the edit stays available, marked not sent"
@@ -502,16 +504,19 @@ fn accepted_item_edit_keeps_newer_local_revisions_and_only_clears_the_submitted_
         (title_place(7), "Newer title"),
         (body_place(7), "Newer description"),
     ] {
-        writer
-            .save_unsent_text(
-                UnsentKey {
-                    repository: gcmon(),
-                    place: place.clone(),
-                },
-                Some(body.to_owned()),
-                UnsentRevision::new(3),
-            )
-            .unwrap();
+        drop(
+            writer
+                .save_unsent_text(
+                    UnsentKey {
+                        repository: gcmon(),
+                        place: place.clone(),
+                    },
+                    Some(body.to_owned()),
+                    UnsentRevision::new(3),
+                    UnsentRevision::new(2),
+                )
+                .unwrap(),
+        );
         let saved = saved_text(&session, &place).unwrap();
         assert_eq!(
             (saved.revision, saved.state),
@@ -520,7 +525,6 @@ fn accepted_item_edit_keeps_newer_local_revisions_and_only_clears_the_submitted_
                 UnsentState::Draft {
                     body: body.to_owned(),
                     not_sent: false,
-                    needs_placement: false,
                 },
             )
         );
@@ -664,7 +668,6 @@ fn an_item_edit_the_store_cannot_save_reports_unknown_and_keeps_its_checking_tex
             UnsentState::Draft {
                 body: NEW_TITLE.to_owned(),
                 not_sent: false,
-                needs_placement: false,
             },
         )
     );
@@ -752,7 +755,6 @@ fn a_not_found_item_edit_reads_the_item_again_and_keeps_both_unsent_texts() {
                 UnsentState::Draft {
                     body: body.to_owned(),
                     not_sent: false,
-                    needs_placement: false,
                 },
             ),
             "the edit stays editable"
@@ -763,6 +765,19 @@ fn a_not_found_item_edit_reads_the_item_again_and_keeps_both_unsent_texts() {
         ["Viewer", "UpdateIssue", "FetchIssueContent"],
         "the item is read again"
     );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn an_item_edit_in_a_read_only_repository_is_refused_before_transport() {
+    let (folders, _folder) = seeded_issue_edit("item-edit-read-only");
+    item_text(&folders, 7);
+    let (session, asked) = chosen_read_only_session(folders);
+
+    let problem =
+        send_item_edit(&session, 7, TITLE, BODY, NEW_TITLE, NEW_BODY, hours_ago(1)).unwrap_err();
+
+    assert_chosen_read_only_refused(&problem, &asked);
     session.stop(PLENTY);
 }
 
@@ -787,7 +802,6 @@ fn a_refused_item_edit_keeps_both_unsent_texts_editable() {
                 UnsentState::Draft {
                     body: body.to_owned(),
                     not_sent: false,
-                    needs_placement: false,
                 },
             ),
             "the edit stays editable"
@@ -951,7 +965,6 @@ fn a_stored_item_edit_check_for_an_item_tsugiki_no_longer_holds_settles_both_pla
             UnsentState::Draft {
                 body: NEW_TITLE.to_owned(),
                 not_sent: false,
-                needs_placement: false,
             },
         )
     );
@@ -962,6 +975,116 @@ fn a_stored_item_edit_check_for_an_item_tsugiki_no_longer_holds_settles_both_pla
             UnsentRevision::new(1),
             UnsentState::Checking {
                 body: NEW_BODY.to_owned()
+            },
+        )
+    );
+    assert_eq!(
+        asked_operations(&asked),
+        ["Viewer"],
+        "the recovery settles from the store alone and sends no read-back"
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_stored_item_edit_check_whose_subject_read_fails_stays_locked_for_the_next_try() {
+    let (folders, _folder) = seeded_issue_edit("item-edit-restart-read-fails");
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    item_text(&folders, 7);
+    stored_item_edit_check(&folders, sent_at);
+    // Recovery reads the subject through a snapshot before any GitHub read; a
+    // store that cannot answer it ends the check with the failure, and the
+    // queue keeps the Sending record locked for the next try. The table goes
+    // after the item text is seeded, as a store losing its Issue view would.
+    let store = Store::open(&folders.database()).unwrap();
+    crate::store::testing::refuse_node_lookup(&store);
+    store.close();
+    let kept = folders.clone();
+    let (board, _seen) = watched_board();
+    let (script, asked) = Scripted::new(vec![signed_in()]);
+    let session = Session::start(board, Ok(folders), reaching(access(script)), HOURLY);
+
+    // The failed subject read ends the check with that failure, silently: an Internal
+    // failure never speaks on the board, so the locked body and the unsettled title
+    // are the only sign.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let title_saved = saved_text(&session, &title_place(7)).unwrap();
+    assert_eq!(
+        (title_saved.revision, title_saved.state),
+        (
+            UnsentRevision::new(1),
+            UnsentState::Draft {
+                body: NEW_TITLE.to_owned(),
+                not_sent: false,
+            },
+        ),
+        "the failed subject read settles neither place"
+    );
+    let body_saved = saved_text(&session, &body_place(7)).unwrap();
+    assert_eq!(
+        (body_saved.revision, body_saved.state),
+        (
+            UnsentRevision::new(1),
+            UnsentState::Checking {
+                body: NEW_BODY.to_owned()
+            },
+        ),
+        "the failed subject read leaves the check locked"
+    );
+    assert_eq!(asked_operations(&asked), ["Viewer"]);
+    session.stop(PLENTY);
+    let stored = Store::open(&kept.database()).unwrap();
+    assert_eq!(
+        stored.pending_comment_checks().unwrap().len(),
+        1,
+        "the Sending record stays for the next try"
+    );
+    stored.close();
+}
+
+#[test]
+fn a_stored_item_edit_check_for_an_item_tsugiki_no_longer_holds_with_a_clean_settlement_settles_quietly()
+ {
+    let (folders, _folder) = seeded_issue_edit("item-edit-restart-gone-clean");
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    item_text(&folders, 7);
+    stored_item_edit_check(&folders, sent_at);
+    let store = Store::open(&folders.database()).unwrap();
+    crate::store::testing::drop_item_content(&store, &gcmon(), 7);
+    store.close();
+    let (board, seen) = watched_board();
+    let (script, asked) = Scripted::new(vec![signed_in()]);
+    let session = Session::start(board, Ok(folders), reaching(access(script)), HOURLY);
+
+    // The settlement lands, so nothing is reported and both places settle as not sent.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let shown = seen.try_iter().last();
+    assert!(
+        shown
+            .as_ref()
+            .and_then(|status| status.problem.as_ref())
+            .is_none(),
+        "a clean settlement reports no problem"
+    );
+    let title_saved = saved_text(&session, &title_place(7)).unwrap();
+    assert_eq!(
+        (title_saved.revision, title_saved.state),
+        (
+            UnsentRevision::new(1),
+            UnsentState::Draft {
+                body: NEW_TITLE.to_owned(),
+                not_sent: true,
+            },
+        )
+    );
+    let body_saved = saved_text(&session, &body_place(7)).unwrap();
+    assert_eq!(
+        (body_saved.revision, body_saved.state),
+        (
+            UnsentRevision::new(1),
+            UnsentState::Draft {
+                body: NEW_BODY.to_owned(),
+                not_sent: true,
             },
         )
     );

@@ -7,7 +7,9 @@ use crate::facts::pull_request_content::{
     ThreadState,
 };
 use crate::facts::pull_requests::{NodeId, PullRequestFacts, ReviewedCommit};
-use crate::facts::unsent::{DraftId, UnsentKey, UnsentPlace, UnsentRevision, UnsentState};
+use crate::facts::unsent::{
+    DraftId, SaveOutcome, UnsentKey, UnsentPlace, UnsentRevision, UnsentState,
+};
 use crate::login::Login;
 use crate::repository::RepositoryName;
 use crate::store::Store;
@@ -871,9 +873,11 @@ fn an_accepted_new_thread_clears_its_revision_and_advances_last_seen() {
         .unwrap();
     let key = UnsentKey::new_thread(cpython(), 1, new_thread_target());
     let place = key.place.clone();
-    db.store
-        .save_unsent_text(key.clone(), Some("A note".to_owned()), rev(1))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(key.clone(), Some("A note".to_owned()), rev(1), rev(0))
+            .unwrap(),
+    );
 
     db.store
         .save_accepted_review_write(
@@ -946,12 +950,16 @@ fn an_accepted_write_preserves_newer_text_and_a_later_last_seen() {
         .unwrap();
     let key = UnsentKey::new_thread(cpython(), 1, new_thread_target());
     let place = key.place.clone();
-    db.store
-        .save_unsent_text(key.clone(), Some("older".to_owned()), rev(1))
-        .unwrap();
-    db.store
-        .save_unsent_text(key.clone(), Some("newer".to_owned()), rev(2))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(key.clone(), Some("older".to_owned()), rev(1), rev(0))
+            .unwrap(),
+    );
+    drop(
+        db.store
+            .save_unsent_text(key.clone(), Some("newer".to_owned()), rev(2), rev(1))
+            .unwrap(),
+    );
 
     db.store
         .save_accepted_review_write(
@@ -967,7 +975,6 @@ fn an_accepted_write_preserves_newer_text_and_a_later_last_seen() {
         Some(UnsentState::Draft {
             body: "newer".to_owned(),
             not_sent: false,
-            needs_placement: false,
         })
     );
     let activity = db.reader.work_facts(&cpython()).unwrap().activity;
@@ -1441,16 +1448,19 @@ fn an_accepted_submitted_edit_folds_the_comment_in_place_and_clears_its_revision
     let place = UnsentPlace::SubmittedEdit {
         comment: crate::facts::unsent::PostedId::new("PRRC_91"),
     };
-    db.store
-        .save_unsent_text(
-            UnsentKey {
-                repository: cpython(),
-                place: place.clone(),
-            },
-            Some("New text".to_owned()),
-            rev(1),
-        )
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(
+                UnsentKey {
+                    repository: cpython(),
+                    place: place.clone(),
+                },
+                Some("New text".to_owned()),
+                rev(1),
+                rev(0),
+            )
+            .unwrap(),
+    );
 
     let mut edited = returned_comment(91, Submission::Submitted, "New text");
     edited.posted = Some(crate::facts::unsent::PostedId::new("PRRC_91"));
@@ -1911,9 +1921,11 @@ fn a_submitted_review_save_moves_pending_threads_clears_the_summary_and_advances
         repository: cpython(),
         place: UnsentPlace::SubmitSummary { number: 1 },
     };
-    db.store
-        .save_unsent_text(key.clone(), Some("Summary".to_owned()), rev(1))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(key.clone(), Some("Summary".to_owned()), rev(1), rev(0))
+            .unwrap(),
+    );
     let mut facts = pr_facts(1);
     facts.latest_reviews = vec![LatestReview {
         author: Login::new("some-reviewer"),
@@ -2162,9 +2174,11 @@ fn a_submitted_save_older_than_the_held_facts_commits_nothing() {
         repository: cpython(),
         place: UnsentPlace::SubmitSummary { number: 1 },
     };
-    db.store
-        .save_unsent_text(key.clone(), Some("Summary".to_owned()), rev(1))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(key.clone(), Some("Summary".to_owned()), rev(1), rev(0))
+            .unwrap(),
+    );
     let mut held = pr_facts(1);
     held.updated_at = at_second(50);
     db.store.save_pull_requests(&cpython(), vec![held]).unwrap();
@@ -2215,7 +2229,6 @@ fn a_submitted_save_older_than_the_held_facts_commits_nothing() {
         Some(UnsentState::Draft {
             body: "Summary".to_owned(),
             not_sent: false,
-            needs_placement: false,
         })
     );
     db.close();
@@ -2919,9 +2932,17 @@ fn a_draft_edit_replaces_the_kept_comment_and_clears_only_its_revision() {
         repository: cpython(),
         place: place.clone(),
     };
-    db.store
-        .save_unsent_text(key.clone(), Some("Old body edited".to_owned()), rev(2))
-        .unwrap();
+    assert_eq!(
+        db.store
+            .save_unsent_text(
+                key.clone(),
+                Some("Old body edited".to_owned()),
+                rev(2),
+                rev(0),
+            )
+            .unwrap(),
+        SaveOutcome::Saved
+    );
     let saved = db
         .store
         .save_accepted_review_write(
@@ -3007,9 +3028,12 @@ fn a_draft_edit_keeps_a_newer_unsent_revision_and_an_opening_hidden_reason() {
         repository: cpython(),
         place: place.clone(),
     };
-    db.store
-        .save_unsent_text(key.clone(), Some("Newer edit".to_owned()), rev(3))
-        .unwrap();
+    assert_eq!(
+        db.store
+            .save_unsent_text(key.clone(), Some("Newer edit".to_owned()), rev(3), rev(0))
+            .unwrap(),
+        SaveOutcome::Saved
+    );
     let mut comment = draft_comment("PRRC_1", "Accepted body", Submission::Pending);
     comment.comment.hidden = Some(HiddenReason::Spam);
     let accepted = AcceptedReviewWrite::Edit {
@@ -3041,7 +3065,6 @@ fn a_draft_edit_keeps_a_newer_unsent_revision_and_an_opening_hidden_reason() {
         Some(UnsentState::Draft {
             body: "Newer edit".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }),
         "the accepted revision clears only its own text"
     );
@@ -3112,9 +3135,11 @@ fn an_accepted_comment_now_replaces_its_synthetic_thread_and_clears_the_pending_
         .unwrap();
     let key = UnsentKey::new_thread(cpython(), 1, new_thread_target());
     let place = key.place.clone();
-    db.store
-        .save_unsent_text(key.clone(), Some("A note".to_owned()), rev(1))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(key.clone(), Some("A note".to_owned()), rev(1), rev(0))
+            .unwrap(),
+    );
 
     let accepted = accepted_commented("comment:91");
     let AcceptedReviewWrite::Commented {
@@ -3163,9 +3188,11 @@ fn a_comment_now_save_older_than_the_held_facts_commits_nothing() {
         .unwrap();
     let key = UnsentKey::new_thread(cpython(), 1, new_thread_target());
     let place = key.place.clone();
-    db.store
-        .save_unsent_text(key.clone(), Some("A note".to_owned()), rev(1))
-        .unwrap();
+    drop(
+        db.store
+            .save_unsent_text(key.clone(), Some("A note".to_owned()), rev(1), rev(0))
+            .unwrap(),
+    );
 
     let mut accepted = accepted_commented("comment:91");
     if let AcceptedReviewWrite::Commented { submitted, .. } = &mut accepted {
@@ -3187,7 +3214,6 @@ fn a_comment_now_save_older_than_the_held_facts_commits_nothing() {
         Some(UnsentState::Draft {
             body: "A note".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }),
         "nothing commits, so the text stands"
     );

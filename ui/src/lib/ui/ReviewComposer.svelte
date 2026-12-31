@@ -47,9 +47,12 @@
   } = $props();
 
   const initial = untrack(() => target);
-  const original = untrack(() =>
-    initial.kind === "edit" || initial.kind === "submitted_edit" ? initial.original : "",
+  // Only an edit target seeds its draft, with the comment's text as it began. A new thread or a reply
+  // passes no seed, so its first edit takes revision 1 as every fresh composer does (#1346).
+  const seed = untrack(() =>
+    initial.kind === "edit" || initial.kind === "submitted_edit" ? initial.original : undefined,
   );
+  const original = seed ?? "";
   const id = untrack(() =>
     initial.kind === "reply"
       ? `reply:${diff.repository.toLowerCase()}#${String(diff.number)}:${initial.thread}`
@@ -92,17 +95,20 @@
       : target.kind === "edit"
         ? diff.unsentEdit(target.draft)
         : target.kind === "submitted_edit"
-          ? (diff.submittedEditUnsent?.(target.comment) ?? diff.unsentSubmitted(target.comment))
+          ? diff.unsentSubmitted(target.comment)
           : diff.unsentFor(target);
   const keep = (state: SavedUnsent) => {
     if (target.kind === "reply") diff.noteReplyUnsent(target.thread, state);
     else if (target.kind === "edit") diff.noteEditUnsent(target.draft, state);
     else if (target.kind === "submitted_edit") {
       diff.noteSubmittedUnsent(target.comment, state);
-      diff.noteSubmittedEditUnsent?.(target.comment, state);
-    } else diff.noteLineUnsent(target, state);
+    } else {
+      diff.noteLineUnsent(target, state);
+      // This composer took an edit, so a line click places its stranded text (#1331).
+      if (needsPlacement(state)) diff.noteStrandedEdit(target);
+    }
   };
-  const draft = new UnsentDraft(id, key, untrack(saved), keep, original);
+  const draft = new UnsentDraft(id, key, untrack(saved), keep, seed);
   const view = $derived(composerView(draft, repositoryState, diff.repository));
   const problem = $derived(
     target.kind === "edit"
@@ -157,10 +163,18 @@
   // on one, so the flush below can register under it without re-narrowing the live target.
   const home = untrack(() => (initial.kind === "line" || initial.kind === "file" ? initial : undefined));
   // A click on a commentable line places this stranded text there (#420): register the flush that saves
-  // the latest edit before the Store moves the text.
+  // the latest edit before the Store moves the text. Mounting claims this composer as the one a line
+  // click places (#1331), so opening or reading it counts as using it, before any edit.
   $effect(() => {
     if (!stranded) return undefined;
+    diff.noteStrandedEdit(home as NewThreadTarget);
     return diff.registerStrandedFlush(home as NewThreadTarget, () => draft.flushSave());
+  });
+  // A confirmed move can land on this composer's place while it stands open (#1384, #1401): settle
+  // the draft onto the state the Store holds there, dropping any during-flight edit and its save.
+  $effect(() => {
+    if (home === undefined) return undefined;
+    return diff.registerLandedSettle(home, (state) => draft.adoptLanded(state));
   });
   // A changed-lines refusal strands the text at once, without waiting for a read (#420): keep the text,
   // flag it locally, and give the inline composer up so the stranded one takes its place above the
@@ -171,7 +185,7 @@
     if (draft.status.kind !== "refused" || draft.status.message !== CHANGED_LINES) return;
     diff.strandLocally(target, {
       revision: draft.revision,
-      state: { kind: "draft", body: draft.body, not_sent: false, needs_placement: true },
+      state: { kind: "stranded", body: draft.body, not_sent: false },
     });
   }
   onDestroy(() => {
@@ -281,14 +295,16 @@
   onsecond={sendCommentNow}
   oncancel={cancel}
   oncleared={onclose}
+  onfocus={stranded ? () => diff.noteStrandedEdit(home as NewThreadTarget) : undefined}
 >
   {#if stranded}
     <p class="former">
       <s>{struck}</s>
       <span>{"· " + struckHead}</span>
     </p>
-    {#if diff.placementProblem !== undefined}
-      <p class="why" role="alert">{diff.placementProblem}</p>
+    {@const refused = diff.placementProblem(home)}
+    {#if refused !== undefined}
+      <p class="why" role="alert">{refused}</p>
     {/if}
   {/if}
 </CommentForm>

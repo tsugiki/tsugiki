@@ -9,7 +9,7 @@ fn a_rust_analyzer_in_a_toolchain_runs_with_that_toolchain() {
     fs::create_dir_all(root.join("lib").join("rustlib")).unwrap();
     fs::create_dir_all(root.join("bin")).unwrap();
 
-    let setup = setup(&root.join("bin").join("rust-analyzer.exe")).unwrap();
+    let setup = setup(&root.join("bin").join(format!("rust-analyzer{EXE_SUFFIX}"))).unwrap();
 
     let named = |name: &str| {
         (setup.env.iter())
@@ -35,10 +35,10 @@ fn a_rust_analyzer_in_a_toolchain_runs_with_that_toolchain() {
 fn a_rust_analyzer_outside_a_toolchain_doesn_t_start() {
     let root = temp_path("rust-analyzer-alone");
     fs::create_dir_all(root.join("bin")).unwrap();
-    let program = root.join("bin").join("rust-analyzer.exe");
+    let program = root.join("bin").join(format!("rust-analyzer{EXE_SUFFIX}"));
 
     let refused = setup(&program).map(|_setup| ());
-    let at_root = sysroot(Path::new("rust-analyzer.exe"));
+    let at_root = sysroot(Path::new(&format!("rust-analyzer{EXE_SUFFIX}")));
 
     let message = format!(
         "{} isn't inside a Rust toolchain. Pick the rust-analyzer that `rustup which rust-analyzer` names.",

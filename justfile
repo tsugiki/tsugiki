@@ -53,9 +53,14 @@ prepare-release version:
 release:
     node scripts/tag-release.ts
 
-# List the open tickets of the earliest open milestone, each under its blockers, ready for an agent first
-next:
-    node scripts/next.ts
+# List the open tickets of the earliest open milestone, each under its blockers, ready for an agent first;
+# `just next 0.3.13` lists that milestone's instead, by title or number
+next milestone="":
+    node scripts/next.ts {{ if milestone == "" { "" } else { quote(milestone) } }}
+
+# Make <blocker> block <ticket> in GitHub's issue dependencies, unless it does already: `just block 1340 1339`
+block ticket blocker:
+    node scripts/block.ts {{quote(ticket)}} {{quote(blocker)}}
 
 # Draw the open tickets below each ticket named as a tree of blockers (all with none named), or --up above
 tree *tickets:
@@ -98,7 +103,7 @@ rust_gates := rust_test_gates + " deny machete"
 # Like CI, it skips the Rust gates on a branch that changes only `ui/` and docs, and the Playwright specs on
 # one that changes only scripts and docs
 check:
-    @node scripts/gate-run.ts check lint doc-width dupes svelte-check vitest {{rust_gates}} release-check e2e{{native_exit}}
+    @node scripts/gate-run.ts check lint doc-width dupes filesize svelte-check vitest {{rust_gates}} release-check e2e{{native_exit}}
 
 # The per-ticket gates a ticket runs before it enters the milestone branch (#1339): it compiles, the touched
 # crates' tests and touched Vitest files pass — that part is the builder's own run, with `just test-crate`
@@ -121,8 +126,9 @@ preflight:
 
 # `just ship` runs it before each push. Each of these failed CI on its own often enough to be worth seconds.
 # typos runs through pre-commit, which CONTRIBUTING.md says how to install. Its first run downloads the hook.
-# Run the gates that take seconds: Rust and Prettier formatting, line width, copied code and spelling
-quick: rustfmt prettier doc-width dupes typos
+# Run the gates that take seconds: Rust and Prettier formatting, line width, copied code, file size and
+# spelling
+quick: rustfmt prettier doc-width dupes filesize typos
 
 # Check the formatting, lint with ESLint, and run the pre-commit hooks on the workflows and the spelling
 lint:
@@ -143,6 +149,11 @@ doc-width:
 # Fail when two files hold the same block of code, unless scripts/copies.ts lets the repeat stay
 dupes:
     npm run dupes{{native_exit}}
+
+# Fail when a production file runs past 2,000 lines or a test file past 3,000, unless scripts/file-size.ts
+# exempts it, and warn past 1,000 lines
+filesize:
+    npm run filesize{{native_exit}}
 
 # It goes through pre-commit, as CI's `pre-commit` job does, so both run the typos that
 # `.pre-commit-config.yaml` pins, with `_typos.toml`.
@@ -230,6 +241,14 @@ record-discard-review:
 # Record an edit of a draft in the fixture PR's Pending review
 record-edit-draft:
     npm run record -- edit-draft
+
+# Record an edit of a posted Conversation comment on the fixture PR
+record-edit-posted:
+    npm run record -- edit-posted
+
+# Record an edit of a submitted review comment on the fixture PR
+record-edit-submitted:
+    npm run record -- edit-submitted
 
 # Record an edit of the fixture PR's title and description, putting them back after
 record-edit-item:

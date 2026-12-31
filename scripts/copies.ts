@@ -103,8 +103,8 @@ export const ALLOWED: readonly Allowed[] = [
   },
   {
     files: ["crates/core/src/session/tests/review_thread.rs", "crates/core/src/session/tests/submit.rs"],
-    tokens: [61, 65],
-    why: "Restart tests for a thread write and a Submit drive the same stall and recovery, and each checks its own write kind's record and verdict (#732, #402); a direct Comment checks its requests as a reply checks its own (#1308); a refused thread write and a refused Submit each keep their text and write marks (#420 grew both by the placement flag).",
+    tokens: [65],
+    why: "Restart tests for a thread write and a Submit drive the same stall and recovery, and each checks its own write kind's record and verdict (#732, #402); a direct Comment checks its requests as a reply checks its own (#1308); a refused thread write and a refused Submit each keep their text and write marks.",
   },
   {
     files: ["crates/core/src/session/tests/comment_now.rs", "crates/core/src/session/tests/submit.rs"],
@@ -113,7 +113,7 @@ export const ALLOWED: readonly Allowed[] = [
   },
   {
     files: ["crates/core/src/session/tests/comment_now.rs", "crates/core/src/session/tests/review_thread.rs"],
-    tokens: [60, 61, 62, 63, 66, 67, 68, 71, 75, 86, 88, 93, 98, 103, 124, 157],
+    tokens: [60, 61, 62, 63, 64, 66, 67, 68, 71, 75, 86, 88, 93, 98, 103, 124, 157],
     why: "A Comment now reply and a Pending review reply each seed the same submitted thread, draft the same reply and read back the same way (#419, #409); a stalled Comment now check and a stalled thread check each restart locked and resume without a second mutation (#419); a refused Comment now and a refused thread write each keep their text and write marks.",
   },
   {
@@ -142,6 +142,11 @@ export const ALLOWED: readonly Allowed[] = [
     why: "Each test file mocks the commands its subject calls, which #831 keeps in the file.",
   },
   {
+    files: ["ui/src/lib/state/definition-peek.svelte.ts", "ui/src/lib/state/pr-files.svelte.ts"],
+    tokens: [65],
+    why: "The tab's delegates forward the peek's scroll position and shown peek to the component that reads them (#1358).",
+  },
+  {
     files: ["ui/src/lib/ui/FilesTab.test.ts", "ui/src/lib/ui/PrDetail.test.ts"],
     tokens: [64],
     why: "Each test file mocks the commands its subject calls, which #831 keeps in the file.",
@@ -163,7 +168,7 @@ export const ALLOWED: readonly Allowed[] = [
   },
   {
     files: ["crates/core/src/session/tests/draft.rs", "crates/core/src/session/tests/posted.rs"],
-    tokens: [62, 66, 67, 68, 71, 79, 80, 91, 97, 109, 137, 166],
+    tokens: [66, 67, 68, 71, 79, 80, 91, 97, 109, 133, 162],
     why: "A posted or submitted edit and a draft edit each seed the comment, send once, and check the saved write, its requests and the read-back the same way (#1327, #417); each unknown outcome reads back by node ID and each refusal keeps its text the same way.",
   },
   {
@@ -178,11 +183,6 @@ export const ALLOWED: readonly Allowed[] = [
     files: ["crates/core/src/store/pull_request_content/tests.rs", "crates/core/src/store/tests.rs"],
     tokens: [60],
     why: "Each test file builds a thread whose first comment says “Why?”; the new posted field pushed both literals over the threshold (#1327).",
-  },
-  {
-    files: ["crates/core/src/session/tests/posted.rs", "crates/core/src/session/tests/review_thread.rs"],
-    tokens: [65],
-    why: "Each test installs a store refusal over seeded facts, starts a write session, sends once, and checks the kept Checking text and the requests (#1327).",
   },
   {
     files: ["ui/src/lib/ui/Conversation.test.ts", "ui/src/lib/ui/IssueDetail.test.ts"],
@@ -200,19 +200,34 @@ export const ALLOWED: readonly Allowed[] = [
     why: "Each test opens Edit beside the title of an editable item, types a new title and checks its own mock; each drives its own number and fixture (#1328).",
   },
   {
-    files: ["ui/src/lib/state/pr-view.svelte.test.ts", "ui/src/lib/ui/PrDetail.test.ts"],
-    tokens: [58],
-    why: "Each test builds a thread whose opening comment says “Old text”; the new posted field pushed the state test's literal over the threshold (#1327).",
-  },
-  {
     files: ["ui/src/lib/ui/Conversation.test.ts", "ui/src/lib/ui/PrDetail.test.ts"],
-    tokens: [62, 64, 70, 77],
-    why: "Each test opens Edit on the viewer's own submitted comment and types a new body; each checks its own mock (#1327).",
+    tokens: [55, 59, 62, 64, 67, 77],
+    why: "Each test opens Edit on the viewer's own submitted comment and types a new body; each checks its own mock (#1327). Each adds the steps the refresh cases name: typing, refreshing past a changed or deleted comment, and finding Save refused with its reason and Discard (#1345).",
   },
   {
     files: ["ui/src/lib/ui/IssueDetail.test.ts", "ui/src/lib/ui/PrDetail.test.ts"],
     tokens: [90],
     why: "Each test opens Edit on the viewer's own posted comment and types a new body; each checks its own number and mock (#1327).",
+  },
+  {
+    files: ["scripts/block.test.ts", "scripts/print-tree.test.ts"],
+    tokens: [54],
+    why: "Each entry-script test mocks run.ts the same way in its own file, which #831 keeps in the file; each then drives its own script.",
+  },
+  {
+    files: ["scripts/print-tree.test.ts", "scripts/print-waves.test.ts"],
+    tokens: [74],
+    why: "Each entry-script test resets its modules and silences the console the same way in its own file; each then drives its own script.",
+  },
+  {
+    files: ["scripts/gate-summary.test.ts", "scripts/next.test.ts"],
+    tokens: [59, 75],
+    why: "Each test doubles and resets every side-effecting run.ts export the same way in its own file, which #831 keeps in the file; gate-summary then drives its scope logic and next drives its entry script.",
+  },
+  {
+    files: ["scripts/gate-summary.test.ts", "scripts/releasing.test.ts"],
+    tokens: [100, 168],
+    why: "Each test doubles and resets every side-effecting run.ts export the same way in its own file, which #831 keeps in the file; gate-summary then drives its scope logic and releasing drives its base decisions.",
   },
 ];
 

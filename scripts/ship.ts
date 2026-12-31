@@ -12,14 +12,16 @@
 import { readFileSync, writeFileSync } from "node:fs";
 
 import { loggedCommand } from "./logged-command.ts";
-import { baseFromPr, branchRefusal, failureLogPath, failureSummary, shipArgs, shipTarget } from "./pr.ts";
 import {
-  baseConfigKey,
-  branchBase,
-  milestoneBranchExists,
-  openMilestones,
-  shipRefusal,
-} from "./releasing.ts";
+  branchRefusal,
+  failureLogPath,
+  failureSummary,
+  openPrFromList,
+  openPrListArgs,
+  shipArgs,
+  shipTarget,
+} from "./pr.ts";
+import { baseConfigKey, milestoneBranchExists, openMilestones, shipBase, shipRefusal } from "./releasing.ts";
 import { attempt, run, stop } from "./run.ts";
 
 const args = shipArgs(process.argv.slice(2));
@@ -37,25 +39,43 @@ if (release) {
   const why = shipRefusal(branch, readFileSync("Cargo.toml", "utf8"), readFileSync("CHANGELOG.md", "utf8"));
   if (why !== undefined) stop(why);
 }
-// Where the PR goes: an open PR's base, when the branch already has one, so re-shipping never moves it;
+// Where the PR goes: an open PR's base, when the branch already has one, so re-shipping never moves it —
+// unless `--main` or `--release` asked for `main` and the PR targets something else, which `shipBase`
+// refuses below (#1395), or the lookup itself failed while the flag asked for `main`, which it refuses
+// too (#1414);
 // else the base recorded on the branch when `just worktree` made it — so a `--main` hotfix branch ships
 // to `main` without `--main` being repeated — else the milestone branch for the release being built when
 // it exists, else `main`. A milestone branch ships its checkpoint PR to `main`, and a release branch
-// always ships to `main`, so neither asks GitHub for its base.
-const openPrBase = baseFromPr(
-  attempt("gh", "pr", "view", branch, "--json", "state,baseRefName", "--jq", "tojson") ?? "",
+// always ships to `main`, so neither asks GitHub for its base. `gh pr list` answers `[]` when the
+// branch has no open PR and fails the lookup otherwise, so the two never read alike; `openPrFromList`
+// parses the whole list and picks this branch's own PR, so no jq in this script decides what a failed
+// lookup means (#1414).
+const openPr = openPrFromList(attempt("gh", ...openPrListArgs(branch)), branch);
+// `shipBase` decides where the PR goes and what this run records on the branch, and asks for the recorded
+// base only when it needs one: with an open PR it takes the PR's base and records nothing — unless
+// `--main` or `--release` asked for `main`, which can't retarget that PR, so it refuses before the gates
+// run (#1395), or the lookup failed under the flag, which it refuses for the same reason (#1414).
+const decided = shipBase(
+  openPr,
+  () => attempt("git", "config", "--get", baseConfigKey(branch)),
+  openMilestones,
+  milestoneBranchExists,
+  branch,
+  release ? "--release" : main ? "--main" : undefined,
 );
-const recorded = attempt("git", "config", "--get", baseConfigKey(branch));
+if (decided.refusal !== undefined) stop(decided.refusal);
+const { base: decidedBase, toRecord } = decided;
 const { base, gates } = shipTarget({
   branch,
-  base: openPrBase ?? branchBase(recorded, openMilestones, milestoneBranchExists, branch, main || release),
+  base: decidedBase,
   release,
   check: asked === "check",
 });
-// Same rule for a branch made before the base was recorded: after this ship it is on the branch. An open
-// PR's base is skipped too, so an inferred base is never written over the one GitHub already holds.
-if (openPrBase === undefined && recorded !== base) {
-  run("git couldn't record the branch's base.", "git", "config", baseConfigKey(branch), base);
+// Same rule for a branch made before the base was recorded: after this ship it is on the branch, unless
+// `shipBase` leaves it off — for a failed lookup's fallback to `main` it does (#1392), so this run ships
+// to it and the next run decides again, now that credentials may work.
+if (toRecord !== undefined) {
+  run("git couldn't record the branch's base.", "git", "config", baseConfigKey(branch), toRecord);
 }
 const result = loggedCommand(`ship-${gates}`, "just", [gates], { stdin: "ignore" });
 const logPath = result.log;

@@ -377,7 +377,6 @@ fn not_found_reads_the_pr_again_reports_it_and_keeps_the_summary() {
         UnsentState::Draft {
             body: SUMMARY.to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -397,6 +396,74 @@ fn not_found_reads_the_pr_again_reports_it_and_keeps_the_summary() {
     let store = Store::open(&folders.database()).unwrap();
     assert_eq!(store.pending_comment_checks().unwrap().len(), 0);
     store.close();
+}
+
+#[test]
+fn a_submit_read_only_is_refused_before_transport_and_keeps_the_summary() {
+    let (folders, _folder) = seeded_submit("submit-read-only");
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    draft_summary(&folders, SUMMARY, 1);
+    let (session, asked) = chosen_read_only_session(folders.clone());
+
+    let problem = send_submit(
+        &session,
+        SubmitEvent::Comment,
+        (Some(SUMMARY), Some(1)),
+        sent_at,
+    )
+    .unwrap_err();
+
+    assert_chosen_read_only_refused(&problem, &asked);
+    let saved = saved_text(&session, &summary_place()).unwrap();
+    assert_eq!(
+        saved.state,
+        UnsentState::Draft {
+            body: SUMMARY.to_owned(),
+            not_sent: false,
+        }
+    );
+    session.stop(PLENTY);
+    let store = Store::open(&folders.database()).unwrap();
+    assert_eq!(store.pending_comment_checks().unwrap().len(), 0);
+    store.close();
+}
+
+#[test]
+fn a_not_found_direct_submit_is_a_plain_refusal_with_no_pr_reread() {
+    let (folders, _folder) = seeded_direct("direct-not-found", vec![]);
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    draft_summary(&folders, SUMMARY, 1);
+    let gone = erring(
+        json!({ "addPullRequestReview": { "pullRequestReview": Value::Null } }),
+        ("NOT_FOUND", "Could not find pullRequest"),
+        json!(["addPullRequestReview", "pullRequestReview"]),
+    );
+    let (session, _changes, asked) = write_session(folders, vec![signed_in(), gone]);
+
+    let problem = send_submit_new(
+        &session,
+        SubmitEvent::Comment,
+        (Some(SUMMARY), Some(1)),
+        sent_at,
+    )
+    .unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::NotFound);
+    assert_eq!(problem.message, "GitHub said: Could not find pullRequest");
+    let saved = saved_text(&session, &summary_place()).unwrap();
+    assert_eq!(
+        saved.state,
+        UnsentState::Draft {
+            body: SUMMARY.to_owned(),
+            not_sent: false,
+        }
+    );
+    assert_eq!(
+        asked_operations(&asked),
+        ["Viewer", "AddPullRequestReview"],
+        "a new review has no Pending review to lose, so the PR is not read again"
+    );
+    session.stop(PLENTY);
 }
 
 #[test]
@@ -427,7 +494,6 @@ fn a_refused_submit_keeps_the_summary_and_sends_nothing_more() {
         UnsentState::Draft {
             body: SUMMARY.to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -586,7 +652,6 @@ fn an_unknown_submit_is_read_back_by_the_reviews_state_and_never_sent_twice() {
             UnsentState::Draft {
                 body: SUMMARY.to_owned(),
                 not_sent: true,
-                needs_placement: false,
             },
             "{name}"
         );
@@ -724,7 +789,6 @@ fn a_submit_without_a_read_pending_review_is_refused_before_transport() {
         UnsentState::Draft {
             body: SUMMARY.to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     session.stop(PLENTY);
@@ -761,7 +825,6 @@ fn a_submit_for_a_review_other_than_the_one_read_is_refused_before_transport() {
         UnsentState::Draft {
             body: SUMMARY.to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     session.stop(PLENTY);
@@ -796,7 +859,6 @@ fn success_preserves_a_newer_summary_edit() {
         UnsentState::Draft {
             body: "Edited after".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     session.stop(PLENTY);
@@ -982,7 +1044,6 @@ fn replays_the_submit_recordings_and_the_not_found_fixture() {
         UnsentState::Draft {
             body: SUMMARY.to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert!(changes.try_recv().is_err());
@@ -1335,7 +1396,6 @@ fn a_confirmed_read_back_without_the_prs_facts_settles_unlocked_and_sends_nothin
         UnsentState::Draft {
             body: SUMMARY.to_owned(),
             not_sent: true,
-            needs_placement: false,
         },
         "the settled check leaves the summary editable"
     );
@@ -2106,7 +2166,6 @@ fn a_direct_submit_is_refused_when_a_refresh_revealed_a_pending_review() {
         UnsentState::Draft {
             body: SUMMARY.to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     session.stop(PLENTY);
@@ -2145,7 +2204,6 @@ fn a_direct_submit_is_refused_when_a_kept_pending_draft_has_no_review_id() {
         UnsentState::Draft {
             body: SUMMARY.to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     session.stop(PLENTY);
@@ -2179,7 +2237,6 @@ fn a_refused_direct_submit_keeps_the_summary_and_sends_nothing_more() {
         UnsentState::Draft {
             body: SUMMARY.to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -2287,7 +2344,6 @@ fn an_unknown_direct_submit_is_read_back_after_its_baseline_and_never_sent_twice
         UnsentState::Draft {
             body: SUMMARY.to_owned(),
             not_sent: true,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -2300,6 +2356,183 @@ fn an_unknown_direct_submit_is_read_back_after_its_baseline_and_never_sent_twice
         "one mutation, and the older match confirms nothing"
     );
     session.stop(PLENTY);
+}
+
+#[test]
+fn a_confirmed_direct_read_back_whose_pr_read_names_no_head_keeps_the_stored_head() {
+    let (folders, _folder) = seeded_direct("direct-readback-no-head", vec![]);
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    draft_summary(&folders, SUMMARY, 1);
+    request_octocat_facts(&folders);
+    let (session, _changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            Err(Unreachable::WriteOutcomeUnknown),
+            read_back_new_answer(
+                &[(DIRECT, 78, "octocat", "COMMENTED", SUMMARY)],
+                &[],
+                &[("octocat", "COMMENTED")],
+            ),
+            pull_request_answer(
+                pr_content(&json!({
+                    "headRefOid": "not-a-sha",
+                    "reviews": { "totalCount": 1, "nodes": [{
+                        "id": DIRECT,
+                        "fullDatabaseId": "78",
+                        "author": { "login": "octocat" },
+                        "state": "COMMENTED",
+                        "submittedAt": "2026-11-04T10:00:00Z",
+                        "bodyHTML": "<p>Looks good overall.</p>",
+                        "isMinimized": false,
+                        "commit": { "oid": RETURNED_HEAD_LIKE },
+                    }] },
+                })),
+                RATE_LIMIT,
+            ),
+        ],
+    );
+
+    send_submit_new(
+        &session,
+        SubmitEvent::Comment,
+        (Some(SUMMARY), Some(1)),
+        sent_at,
+    )
+    .unwrap();
+
+    assert_eq!(
+        saved_text(&session, &summary_place()).unwrap().state,
+        UnsentState::Empty,
+        "the confirmed Submit clears the summary"
+    );
+    let facts = store_facts(&session);
+    assert_eq!(
+        facts.head.as_ref().map(crate::facts::CommitSha::as_str),
+        Some("1111111111111111111111111111111111111111"),
+        "a read naming no head leaves the stored head standing"
+    );
+    assert_eq!(
+        asked_operations(&asked),
+        [
+            "Viewer",
+            "AddPullRequestReview",
+            "ReadBackNewReview",
+            "FetchPullRequestContent"
+        ]
+    );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_submit_whose_read_back_review_query_fails_keeps_the_check_for_the_next_try() {
+    let (folders, _folder) = seeded_submit("submit-readback-fails");
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    draft_summary(&folders, SUMMARY, 1);
+    let kept = folders.clone();
+    let RefusedReadBackWrite {
+        session,
+        asked,
+        waiting,
+        changes: _changes,
+        send,
+    } = refused_read_back_write(folders, move |fetching, checking| {
+        fetching.submit_review(
+            (gcmon(), 8),
+            (
+                SubmitTarget::Pending {
+                    review: NodeId::new(PENDING.to_owned()),
+                },
+                SubmitEvent::Approve,
+                Some(SUMMARY.to_owned()),
+                Some(UnsentRevision::new(1)),
+                sent_at,
+            ),
+            Some(Box::new(move || checking.send(()).unwrap())),
+        )
+    });
+    waiting.recv_timeout(WAIT).unwrap();
+
+    assert_eq!(
+        saved_text(&session, &summary_place()).unwrap().state,
+        UnsentState::Checking {
+            body: SUMMARY.to_owned(),
+        },
+        "the failed read leaves the summary locked in Checking"
+    );
+    assert_eq!(
+        asked_operations(&asked),
+        ["Viewer", "SubmitPullRequestReview", "ReadBackReview"]
+    );
+    session.stop(PLENTY);
+    let problem = send.join().unwrap().unwrap_err();
+    assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
+
+    // The Sending record still stands, so a restart resumes the check.
+    assert_sending_record_kept(&kept);
+}
+
+#[test]
+fn a_submit_whose_confirmed_pr_read_fails_keeps_the_check_for_the_next_try() {
+    let (folders, _folder) = seeded_submit("submit-pr-read-fails");
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    draft_summary(&folders, SUMMARY, 1);
+    let kept = folders.clone();
+    // The review reads back confirmed, then the PR read behind it fails
+    // transiently: `save_submitted`'s `?` ends the check with that failure,
+    // and the queue keeps the Sending record locked for the next try.
+    let (session, _changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            Err(Unreachable::WriteOutcomeUnknown),
+            read_back_review_answer("APPROVED"),
+            replied(503, "Unavailable"),
+        ],
+    );
+    let fetching = session.fetching();
+    let (checking, waiting) = mpsc::channel();
+    let send = std::thread::spawn(move || {
+        fetching.submit_review(
+            (gcmon(), 8),
+            (
+                SubmitTarget::Pending {
+                    review: NodeId::new(PENDING.to_owned()),
+                },
+                SubmitEvent::Approve,
+                Some(SUMMARY.to_owned()),
+                Some(UnsentRevision::new(1)),
+                sent_at,
+            ),
+            Some(Box::new(move || checking.send(()).unwrap())),
+        )
+    });
+    waiting.recv_timeout(WAIT).unwrap();
+
+    assert_eq!(
+        saved_text(&session, &summary_place()).unwrap().state,
+        UnsentState::Checking {
+            body: SUMMARY.to_owned(),
+        },
+        "the failed PR read leaves the summary locked in Checking"
+    );
+    assert_eq!(
+        asked_operations(&asked),
+        [
+            "Viewer",
+            "SubmitPullRequestReview",
+            "ReadBackReview",
+            "FetchPullRequestContent"
+        ]
+    );
+    session.stop(PLENTY);
+    assert_eq!(
+        send.join().unwrap().unwrap_err().kind,
+        ErrorKind::WriteOutcomeUnknown
+    );
+
+    // The Sending record still stands, so a restart resumes the check.
+    assert_sending_record_kept(&kept);
 }
 
 #[test]
@@ -2387,7 +2620,6 @@ fn a_direct_submit_without_a_read_conversation_is_refused_before_transport() {
         UnsentState::Draft {
             body: SUMMARY.to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     session.stop(PLENTY);
@@ -2418,7 +2650,6 @@ fn a_direct_submit_whose_baseline_review_has_no_id_is_refused_before_transport()
         UnsentState::Draft {
             body: SUMMARY.to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     session.stop(PLENTY);

@@ -5,7 +5,10 @@ import type { SavedUnsent } from "$lib/data/bindings";
  * (#413). */
 export function hasText(saved: SavedUnsent | null | undefined): boolean {
   if (saved == null) return false;
-  return saved.state.kind === "checking" || (saved.state.kind === "draft" && saved.state.body !== "");
+  return (
+    saved.state.kind === "checking" ||
+    ((saved.state.kind === "draft" || saved.state.kind === "stranded") && saved.state.body !== "")
+  );
 }
 
 /** A comment's body with GitHub's line endings and trailing spaces, as the core compares them (#417,
@@ -21,7 +24,7 @@ export const normalizedDraft = (text: string) =>
 /** Whether `saved` is Unsent text whose lines changed in a newer push, waiting for the user to place it
  * again (#420). */
 export function needsPlacement(saved: SavedUnsent | null | undefined): boolean {
-  return saved?.state.kind === "draft" && saved.state.needs_placement === true;
+  return saved?.state.kind === "stranded";
 }
 
 /** The core's words for a send refused because the selected lines changed in a newer push (#420). The

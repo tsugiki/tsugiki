@@ -9,7 +9,7 @@ import {
   type SavedPostedUnsent,
   type SavedUnsent,
 } from "$lib/data/bindings";
-import { SvelteMap } from "svelte/reactivity";
+import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { hasText, normalizedDraft } from "./unsent-text";
 import { ask, problemIn } from "./answer";
 import { hud, type ItemKind } from "./hud.svelte";
@@ -18,6 +18,24 @@ export type { ReadFailure };
 
 /** What a command answers, as the generated bindings type it. */
 type Result<T, E> = { status: "ok"; data: T } | { status: "error"; error: E };
+
+/** Whether a note at `revision` is no newer than the one a read retired, so it cannot resurrect
+ * the retired text (#1410). A genuinely newer edit after the drop saves normally. */
+function beats(retired: number | undefined, revision: number): boolean {
+  return retired !== undefined && revision <= retired;
+}
+
+/** Whether a read from `before` to `next` drops the entry that outranked a local note at a place
+ * (#1410): the entry stood in `before`, is gone in `next`, and the local note is older than it. */
+export function retirePlace(
+  local: SavedUnsent | undefined,
+  before: SavedUnsent | null | undefined,
+  next: SavedUnsent | null | undefined,
+): { retired: true; outranked: number } | { retired: false } {
+  if (local === undefined || before == null || next != null) return { retired: false };
+  if (local.revision >= before.revision) return { retired: false };
+  return { retired: true, outranked: before.revision };
+}
 
 /** A command that tells the core what the user did with an item. */
 type ItemMove = (repository: string, number: number) => Promise<Result<null, { message: string }>>;
@@ -38,8 +56,24 @@ export class DetailState<
     unsent_body?: SavedUnsent | null;
   },
 > {
+  #view = $state<View | null>();
+
   /** Undefined until the core answers, and null if Tsugiki doesn't hold this item. */
-  view = $state<View | null>();
+  get view(): View | null | undefined {
+    return this.#view;
+  }
+
+  /** A read that drops the entry that outranked a local note retires that note with it (#1410): the
+   * confirmed state says the text is gone, so the superseded note does not resurface once the entry
+   * that outranked it goes. */
+  set view(next: View | null | undefined) {
+    const before = this.#view;
+    this.#view = next;
+    if (before !== undefined && before !== next) {
+      this.#retireDropped(before, next);
+      this.retiredRead(before, next);
+    }
+  }
   error = $state<string>();
   /** The reason the last read from GitHub failed. Nothing, until one fails, and nothing again once a later
    * read saves an item Tsugiki didn't hold. A view that holds what the item says shows that instead. */
@@ -128,6 +162,12 @@ export class DetailState<
    * back (#1327). One entry per edited comment. The PR view carries it, so both tabs read it without
    * the Files diff loaded. */
   #submittedEdits = new SvelteMap<string, SavedPostedUnsent>();
+  /** The revision at which a read retired a superseded posted edit's note, per comment (#1410).
+   * Clearing it when a newer note lands is what keeps it singular: a place retires only while a
+   * stored note stands there, and the only way a note comes to stand there again is past this guard,
+   * which clears the tombstone first. A second retirement therefore never finds an old tombstone
+   * behind the new one, so it stores the dropped entry's revision outright. */
+  #postedRetired = new SvelteMap<string, number>();
 
   /** The saved state of the edit of posted `comment`, as the view last read or a composer last saved it
    * (#1327). */
@@ -145,11 +185,16 @@ export class DetailState<
     return remote;
   }
 
-  /** Keeps the saved state a posted-edit composer handed over before a read brings it back (#1327). */
+  /** Keeps the saved state a posted-edit composer handed over before a read brings it back (#1327).
+   * The guard compares against the merged state this reader answers with — note and read alike — so
+   * a note older than either never replaces the newer one (#1383). A read that drops the entry that
+   * outranked the note retires the note with it, so it does not resurface (#1410). */
   notePostedEditUnsent(comment: string, saved: SavedUnsent) {
-    const held = this.#postedEdits.get(comment);
-    if (held !== undefined && saved.revision < held.saved.revision) return;
+    const held = this.#postedAt(comment);
+    if (held !== undefined && saved.revision < held.revision) return;
+    if (beats(this.#postedRetired.get(comment), saved.revision)) return;
     this.#postedEdits.set(comment, { comment, saved });
+    this.#postedRetired.delete(comment);
   }
 
   /** Whether a posted comment edit of this item holds Unsent text (#1327). */
@@ -188,11 +233,23 @@ export class DetailState<
     return view?.unsent_submitted_edits?.find((entry) => entry.comment === comment)?.saved;
   }
 
-  /** Keeps the saved state a submitted-edit composer handed over before a read brings it back (#1327). */
+  /** Keeps the saved state a submitted-edit composer handed over before a read brings it back (#1327).
+   * The guard compares against the merged state this reader answers with — note and read alike — so
+   * a note older than either never replaces the newer one (#1347). */
   noteSubmittedEditUnsent(comment: string, saved: SavedUnsent) {
-    const held = this.#submittedEdits.get(comment);
-    if (held !== undefined && saved.revision < held.saved.revision) return;
+    const held = this.#submittedAt(comment);
+    if (held !== undefined && saved.revision < held.revision) return;
     this.#submittedEdits.set(comment, { comment, saved });
+  }
+
+  /** The comments whose submitted edits this view holds a saved state for, from its reads and its
+   * notes alike (#1347). One enumeration for this view's count and the Files tab's alike. */
+  submittedEditComments(): string[] {
+    const remote = this.view?.unsent_submitted_edits ?? [];
+    const comments = new SvelteSet<string>();
+    for (const entry of remote) comments.add(entry.comment);
+    for (const entry of this.#submittedEdits.values()) comments.add(entry.comment);
+    return [...comments];
   }
 
   /** Saving submitted `comment`'s edit from `original` is unsafe once the Conversation no longer
@@ -232,20 +289,19 @@ export class DetailState<
 
   /** Whether a submitted comment edit of this item holds Unsent text (#1327). */
   get hasSubmittedEditText(): boolean {
-    const view = this.view;
-    const remote = view != null && "unsent_submitted_edits" in view ? view.unsent_submitted_edits : [];
-    const edited: { comment: string }[] = [...remote, ...this.#submittedEdits.values()];
-    return edited.some(
-      (entry, at) =>
-        edited.findIndex((one) => one.comment === entry.comment) === at &&
-        hasText(this.#submittedAt(entry.comment)),
-    );
+    return this.submittedEditComments().some((comment) => hasText(this.#submittedAt(comment)));
   }
 
   /** The title edit the composer last handed over, kept until a read brings it back (#1328). */
   #itemTitleSaved: SavedUnsent | undefined;
   /** The description edit the composer last handed over, kept until a read brings it back (#1328). */
   #itemBodySaved: SavedUnsent | undefined;
+  /** The revision at which a read retired a superseded title or body note (#1410). Clearing each
+   * when a newer note lands is what keeps it singular, as with posted edits: a place retires only
+   * while a stored note stands there, and a note comes to stand there again only past the guard,
+   * which clears the tombstone first, so a second retirement never finds an old one behind it. */
+  #titleRetired: number | undefined;
+  #bodyRetired: number | undefined;
 
   /** The saved state of the title edit, as the view last read or a composer last saved it (#1328). */
   itemTitleUnsent(): SavedUnsent | undefined {
@@ -268,17 +324,27 @@ export class DetailState<
     return remote;
   }
 
-  /** Keeps the saved state a title-edit composer handed over before a read brings it back (#1328). */
+  /** Keeps the saved state a title-edit composer handed over before a read brings it back (#1328).
+   * The guard compares against the merged state this reader answers with, as posted edits do
+   * (#1383). A read that drops the entry that outranked the note retires the note with it (#1410). */
   noteItemTitleUnsent(saved: SavedUnsent) {
-    if (this.#itemTitleSaved !== undefined && saved.revision < this.#itemTitleSaved.revision) return;
+    const held = this.itemTitleUnsent();
+    if (held !== undefined && saved.revision < held.revision) return;
+    if (beats(this.#titleRetired, saved.revision)) return;
     this.#itemTitleSaved = saved;
+    this.#titleRetired = undefined;
   }
 
   /** Keeps the saved state a description-edit composer handed over before a read brings it back
-   * (#1328). */
+   * (#1328). The guard compares against the merged state this reader answers with, as posted
+   * edits do (#1383). A read that drops the entry that outranked the note retires the note with
+   * it (#1410). */
   noteItemBodyUnsent(saved: SavedUnsent) {
-    if (this.#itemBodySaved !== undefined && saved.revision < this.#itemBodySaved.revision) return;
+    const held = this.itemBodyUnsent();
+    if (held !== undefined && saved.revision < held.revision) return;
+    if (beats(this.#bodyRetired, saved.revision)) return;
     this.#itemBodySaved = saved;
+    this.#bodyRetired = undefined;
   }
 
   /** Whether a title or description edit of this item holds Unsent text (#1328). */
@@ -317,6 +383,67 @@ export class DetailState<
 
   /** Hears each answer the core gives, once `view` holds it, for a view to pass on what it reads. */
   protected heard?(view: View | null): void;
+
+  /** Retires the local notes a read from `before` to `next` superseded by dropping their entries
+   * (#1410): a posted-edit, title or body note the dropped entry outranked goes with it. One rule
+   * for every place: the local note holds only while it is at least the dropped entry's revision. */
+  #retireDropped(before: View | null, next: View | null | undefined) {
+    if (before === null) return;
+    for (const [comment, entry] of this.#postedEdits) {
+      const dropped = before.unsent_posted_edits?.find((one) => one.comment === comment)?.saved;
+      const kept = next?.unsent_posted_edits?.find((one) => one.comment === comment)?.saved;
+      const posted = retirePlace(entry.saved, dropped, kept);
+      if (posted.retired) {
+        this.#postedEdits.delete(comment);
+        this.#postedRetired.set(comment, posted.outranked);
+      }
+    }
+    const title = retirePlace(this.#itemTitleSaved, before.unsent_title, next?.unsent_title);
+    if (title.retired) {
+      this.#itemTitleSaved = undefined;
+      this.#titleRetired = title.outranked;
+    }
+    const body = retirePlace(this.#itemBodySaved, before.unsent_body, next?.unsent_body);
+    if (body.retired) {
+      this.#itemBodySaved = undefined;
+      this.#bodyRetired = body.outranked;
+    }
+  }
+
+  /** The revision at which this detail's own one place retired, for a subclass that keeps one
+   * (#1410), kept so a note no newer than it cannot resurrect the retired text. Clearing it when
+   * a newer note lands is what keeps it singular, as with the other places: the place retires only
+   * while a stored note stands there, and a note comes to stand there again only past the guard,
+   * which clears the tombstone first. */
+  #placeRetired: number | undefined;
+
+  /** Whether an older note against a retired place may stand: only one newer than the revision
+   * the read that retired the place carried (#1410). */
+  protected retiredPlace(revision: number): boolean {
+    return beats(this.#placeRetired, revision);
+  }
+
+  /** Retires this detail's own one place when a read drops the entry that outranked its note
+   * (#1410), keeping the dropped entry's revision so an older note cannot resurrect the text. */
+  protected retireOwnPlace(revision: number): void {
+    this.#placeRetired = revision;
+  }
+
+  /** Clears this detail's own place's retirement once a newer note stands there (#1410), so the
+   * place carries no stale tombstone for the rest of the view's life. As with the other places'
+   * clears, it is what keeps the tombstone singular: a note stands there again only past the
+   * guard, which clears first, so the next retirement stores its revision outright. */
+  protected clearOwnRetired(): void {
+    this.#placeRetired = undefined;
+  }
+
+  /** Sees each read that replaces the view, after the posted-edit, title and body notes a read
+   * drops have been retired (#1410). A subclass retires a place of its own here, as the PR view
+   * retires its Submit summary. */
+  protected retiredRead(before: View | null, next: View | null | undefined): void {
+    void before;
+    void next;
+  }
 
   /** Tells the core the user did `move` with this item, once it has opened it. A refusal shows nothing: the
    * user asked for none of this, and the view still holds what it read. */

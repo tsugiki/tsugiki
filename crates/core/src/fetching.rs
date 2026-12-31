@@ -43,6 +43,9 @@ use crate::workbench::Asked;
 
 mod review_lines;
 pub(crate) use review_lines::PreparedNewThread;
+// Re-exported so the one spelling is crate::fetching::ReturnedPlacement everywhere,
+// matching check_returned_review_thread's return below; review_lines itself stays private.
+pub(crate) use review_lines::ReturnedPlacement;
 use review_lines::ReviewLines;
 
 pub(crate) const NOT_CONNECTED: &str =
@@ -535,6 +538,8 @@ pub struct Fetching {
     headless: Headless,
     review_lines: Option<ReviewLines>,
     unsent_marker: Option<UnsentWriter>,
+    #[cfg(test)]
+    after_prepare: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 /// The reason the session's last read of a PR's Conversation since launch left the PR with no head.
@@ -589,7 +594,17 @@ impl Fetching {
             headless,
             review_lines: None,
             unsent_marker: None,
+            #[cfg(test)]
+            after_prepare: None,
         }
+    }
+
+    /// Runs `hook` after a new review thread is prepared and before it is queued, so a test can move the
+    /// stored head between the two without racing the session's start-up ask.
+    #[cfg(test)]
+    pub(crate) fn after_prepare(mut self, hook: impl Fn() + Send + Sync + 'static) -> Self {
+        self.after_prepare = Some(Arc::new(hook));
+        self
     }
 
     /// Adds the Store and Mirror folders that map a new review thread's line to a newer head and check its
@@ -991,7 +1006,13 @@ impl Fetching {
             &item_for_mapping,
             target.clone(),
         ) {
-            Ok(prepared) => prepared,
+            Ok(prepared) => {
+                #[cfg(test)]
+                if let Some(hook) = &self.after_prepare {
+                    hook();
+                }
+                prepared
+            }
             Err(refusal) => {
                 if refusal.strands() {
                     self.mark_stranded(
@@ -1018,13 +1039,35 @@ impl Fetching {
     }
 
     /// Refuses a new review thread whose selected head moved in the Store since `Fetching` prepared it
-    /// (#401).
+    /// (#401). A head that moved is a changed refusal (#1331), and the caller strands the Unsent text
+    /// at its old anchor (#420) before this answers, as `send_review_thread` strands a mapped refusal.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the item, its anchor and mapped target, and the Unsent revision a moved head strands"
+    )]
     pub(crate) fn check_review_thread_head(
         &self,
         item: &Item,
+        anchor: &NewThreadTarget,
+        revision: UnsentRevision,
         target: &NewThreadTarget,
     ) -> Result<(), Error> {
-        review_lines::check_head(self.review_lines.as_ref(), item, target)
+        match review_lines::check_head(self.review_lines.as_ref(), item, target) {
+            Ok(()) => Ok(()),
+            Err(refusal) => {
+                if refusal.strands() {
+                    self.mark_stranded(
+                        &UnsentKey::new_thread(
+                            item.repository.clone(),
+                            item.number,
+                            anchor.clone(),
+                        ),
+                        revision,
+                    );
+                }
+                Err(refusal.error())
+            }
+        }
     }
 
     /// The line check to save on a new review thread after GitHub accepted it (#401).
@@ -1041,7 +1084,7 @@ impl Fetching {
         placed: &ThreadLine,
         store: &StoreHandle,
         changes: Announced<Change>,
-    ) -> review_lines::ReturnedPlacement {
+    ) -> ReturnedPlacement {
         review_lines::check_returned(
             self.review_lines.as_ref(),
             &self.mirrors,

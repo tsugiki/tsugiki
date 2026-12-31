@@ -1,6 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { commands, events, type FailedRead, type SavedUnsent } from "$lib/data/bindings";
-import { diffFile, diffThread, done, ok, readyFiles, workbenchRow } from "$lib/testing/fixtures";
+import {
+  conversationThread,
+  diffFile,
+  diffThread,
+  done,
+  ok,
+  ownOpeningComment,
+  readyFiles,
+  reviewedThread,
+  workbenchRow,
+} from "$lib/testing/fixtures";
 import { hud } from "./hud.svelte";
 import { PanesState } from "./panes.svelte";
 import { PrViewState, type PrView } from "./pr-view.svelte";
@@ -257,7 +267,7 @@ describe("PrViewState", () => {
       ...view,
       unsent: {
         revision: 1,
-        state: { kind: "draft", body: "Still typing", not_sent: false, needs_placement: false },
+        state: { kind: "draft", body: "Still typing", not_sent: false },
       },
     };
     const conversation = state.hasUnsentText;
@@ -268,7 +278,7 @@ describe("PrViewState", () => {
           target: { kind: "file", path: "Lib/ast.py" },
           saved: {
             revision: 1,
-            state: { kind: "draft", body: "A thread", not_sent: false, needs_placement: false },
+            state: { kind: "draft", body: "A thread", not_sent: false },
           },
         },
       ],
@@ -283,7 +293,7 @@ describe("PrViewState", () => {
             thread: "T1",
             saved: {
               revision: 1,
-              state: { kind: "draft", body: "A reply", not_sent: false, needs_placement: false },
+              state: { kind: "draft", body: "A reply", not_sent: false },
             },
           },
         ],
@@ -298,7 +308,7 @@ describe("PrViewState", () => {
           draft: "PRRC_1",
           saved: {
             revision: 1,
-            state: { kind: "draft", body: "An edit", not_sent: false, needs_placement: false },
+            state: { kind: "draft", body: "An edit", not_sent: false },
           },
         },
       ],
@@ -316,7 +326,7 @@ describe("PrViewState", () => {
     const state = new PrViewState("python/cpython", 11, undefined, new PanesState());
     const at = (revision: number, body: string): SavedUnsent => ({
       revision,
-      state: { kind: "draft", body, not_sent: false, needs_placement: false },
+      state: { kind: "draft", body, not_sent: false },
     });
     const remote = at(2, "From the read");
     state.view = { ...view, unsent_submit: remote };
@@ -333,6 +343,8 @@ describe("PrViewState", () => {
     state.view = { ...view, unsent_submit: at(4, "A newer read") };
     const readNewer = state.submitUnsent;
 
+    // The read that drops the entry that outranked the form's note retires it with the entry, so
+    // the older local text does not resurface (#1410).
     state.view = { ...view, unsent_submit: null };
     const onlyLocal = state.submitUnsent;
     const cleared = new PrViewState("python/cpython", 12, undefined, new PanesState());
@@ -353,12 +365,77 @@ describe("PrViewState", () => {
       true,
       at(3, "From the form"),
       at(4, "A newer read"),
-      at(3, "From the form"),
+      undefined,
     ]);
     expect(cleared.submitUnsent).toBeUndefined();
     expect(cleared.hasUnsentText).toBe(false);
     state.stop();
     cleared.stop();
+  });
+
+  it("never stores a Submit note older than the read's entry when no local note is held", () => {
+    const at = (revision: number, body: string): SavedUnsent => ({
+      revision,
+      state: { kind: "draft", body, not_sent: false },
+    });
+    // A stale note older than the read's entry, with no local note held, is never stored either, so
+    // it cannot resurface as Unsent text when a later read drops that entry (#1398).
+    const stale = new PrViewState("python/cpython", 13, undefined, new PanesState());
+    const readRev = at(6, "From the read");
+    stale.view = { ...view, unsent_submit: readRev };
+    stale.noteSubmitUnsent(at(4, "Stale note"));
+    expect(stale.submitUnsent).toEqual(readRev);
+    stale.view = { ...view, unsent_submit: null };
+    expect(stale.submitUnsent).toBeUndefined();
+    expect(stale.hasUnsentText).toBe(false);
+    stale.stop();
+  });
+
+  it("stores a Submit note at the read's own revision when no local note is held", () => {
+    const at = (revision: number, body: string): SavedUnsent => ({
+      revision,
+      state: { kind: "draft", body, not_sent: false },
+    });
+    // A note at the read's own revision, with no local note held, is stored and wins the tie once
+    // the read's entry goes: the guard drops only strictly older notes (#1398).
+    const tied = new PrViewState("python/cpython", 14, undefined, new PanesState());
+    tied.view = { ...view, unsent_submit: at(6, "From the read") };
+    tied.noteSubmitUnsent(at(6, "Same revision"));
+    expect(tied.submitUnsent).toEqual(at(6, "Same revision"));
+    tied.view = { ...view, unsent_submit: null };
+    expect(tied.submitUnsent).toEqual(at(6, "Same revision"));
+    expect(tied.hasUnsentText).toBe(true);
+    tied.stop();
+  });
+
+  it("retires a Submit note stored before any read once a later read drops the entry that outranked it", () => {
+    const at = (revision: number, body: string): SavedUnsent => ({
+      revision,
+      state: { kind: "draft", body, not_sent: false },
+    });
+    const state = new PrViewState("python/cpython", 15, undefined, new PanesState());
+    // A note handed over before the first read: no view yet, so the reader answers with it alone.
+    state.noteSubmitUnsent(at(2, "Before any read"));
+    expect(state.submitUnsent).toEqual(at(2, "Before any read"));
+    expect(state.hasUnsentText).toBe(true);
+
+    // A read carrying a newer entry outranks it; the note stays stored but outranked.
+    state.view = { ...view, unsent_submit: at(5, "From the read") };
+    expect(state.submitUnsent).toEqual(at(5, "From the read"));
+
+    // A still later read drops that entry: the outranked note goes with it, and stays gone even
+    // for a note at the dropped entry's own revision (#1410).
+    state.view = { ...view, unsent_submit: null };
+    expect(state.submitUnsent).toBeUndefined();
+    expect(state.hasUnsentText).toBe(false);
+    state.noteSubmitUnsent(at(5, "Resurrection attempt"));
+    expect(state.submitUnsent).toBeUndefined();
+
+    // A genuinely newer edit after the drop saves normally.
+    state.noteSubmitUnsent(at(6, "Edited after the drop"));
+    expect(state.submitUnsent).toEqual(at(6, "Edited after the drop"));
+    expect(state.hasUnsentText).toBe(true);
+    state.stop();
   });
 
   it("asks both the Conversation and Files view again after one store change", async () => {
@@ -384,18 +461,7 @@ describe("PrViewState", () => {
             submitted_at: "2026-11-04T10:00:00Z",
             body_html: "",
             hidden: null,
-            threads: [
-              {
-                id: "T1",
-                path: "Lib/ast.py",
-                subject: { kind: "line", side: "RIGHT", line: 12, original: 12, start: null },
-                opening: { kind: "words", words: "Why?" },
-                replies: 0,
-                resolution,
-                anchor: "current",
-                action,
-              },
-            ],
+            threads: [conversationThread({ opening: { kind: "words", words: "Why?" }, resolution, action })],
           },
         ],
         earlier_reviews: 0,
@@ -530,7 +596,7 @@ describe("PrViewState", () => {
     const draft = (revision: number, body: string) =>
       ({
         revision,
-        state: { kind: "draft", body, not_sent: false, needs_placement: false },
+        state: { kind: "draft", body, not_sent: false },
       }) as const;
     expect(state.hasPostedEditText).toBe(false);
     expect(state.hasSubmittedEditText).toBe(false);
@@ -569,6 +635,28 @@ describe("PrViewState", () => {
     state.stop();
   });
 
+  it("feeds each Files read's submitted edits to the one owner, so the seed reader sees the newer draft", async () => {
+    const state = new PrViewState("python/cpython", 11, undefined, new PanesState());
+    await state.load();
+    const draft = (revision: number, body: string) =>
+      ({
+        revision,
+        state: { kind: "draft", body, not_sent: false },
+      }) as const;
+    // The Detail note holds an older empty tombstone; the Files read holds the newer draft.
+    state.files.noteSubmittedUnsent("PRRC_1", { revision: 2, state: { kind: "empty" } });
+    // A later Files load feeds its read to the owner (#1347).
+    vi.mocked(commands.pullRequestFiles).mockResolvedValue(
+      ok(readyFiles(0, { unsent_submitted_edits: [{ comment: "PRRC_1", saved: draft(3, "From Files") }] })),
+    );
+    await state.files.ask();
+    // The seed path — the Conversation badge and the composer — answers from the owner alone.
+    expect(state.submittedEditUnsent("PRRC_1")).toEqual(draft(3, "From Files"));
+    expect(state.files.unsentSubmitted("PRRC_1")).toEqual(draft(3, "From Files"));
+    expect(state.hasSubmittedEditText).toBe(true);
+    state.stop();
+  });
+
   it("says whether a submitted edit is safe from the Conversation alone, before the diff loads", async () => {
     const state = new PrViewState("python/cpython", 11, undefined, new PanesState());
     expect(state.submittedEditProblem("PRRC_9", "Old text")).toBeUndefined();
@@ -577,20 +665,9 @@ describe("PrViewState", () => {
     // The read so far holds no content: nothing to answer with yet.
     expect(state.submittedEditProblem("PRRC_9", "Old text")).toBeUndefined();
 
-    const opening = (body: string, submission: "submitted" | "pending" = "submitted") => ({
-      id: 91,
-      author: "octocat",
-      created_at: "2026-11-04T10:00:00Z",
-      body,
-      body_html: `<p>${body}</p>`,
-      hidden: null,
-      submission,
-      draft: null,
-      posted: "PRRC_9",
-    });
     type Content = NonNullable<Extract<PrView, { content: unknown }>["content"]>;
     const withReviews = (content: Content) => ({ ...state.view!, content });
-    const content = (reviews: ReturnType<typeof review>[]): Content => ({
+    const content = (reviews: Content["reviews"]): Content => ({
       body: "",
       can_edit: false,
       body_html: "",
@@ -602,38 +679,29 @@ describe("PrViewState", () => {
       reviews,
       earlier_reviews: 0,
     });
-    const review = (openingComment: ReturnType<typeof opening> | null) => ({
-      id: 2,
-      author: "octocat",
-      state: "COMMENTED" as const,
-      commit: "0123abcdef",
-      submitted_at: "2026-11-04T10:00:00Z",
-      body: "",
-      can_edit: false,
-      body_html: "",
-      hidden: null,
-      threads: [
-        {
-          id: "T1",
-          path: "Lib/ast.py",
-          subject: { kind: "line" as const, side: "RIGHT" as const, line: 12, original: 12, start: null },
-          opening: { kind: "words" as const, words: "Old text" },
-          ...(openingComment === null ? {} : { opening_comment: openingComment }),
-          replies: 0,
-          resolution: "open" as const,
-          anchor: "current" as const,
-          action: null,
-        },
-      ],
-    });
+    const review = (
+      body: string,
+      submission: "submitted" | "pending" = "submitted",
+    ): Content["reviews"][number] =>
+      reviewedThread(ownOpeningComment({ body, body_html: `<p>${body}</p>`, submission }));
 
     // The Conversation holds the comment with the captured text: safe on both surfaces.
-    state.view = withReviews(content([review(opening("Old text"))]));
+    state.view = withReviews(content([review("Old text")]));
     expect(state.submittedEditProblem("PRRC_9", "Old text")).toBeUndefined();
     expect(state.files.submittedEditProblem("PRRC_9", "Old text")).toBeUndefined();
 
-    // It holds another body now, so the edit is unsafe and keeps its text with the reason (#1327).
-    state.view = withReviews(content([review(opening("Changed on GitHub"))]));
+    // It holds another body now, so the edit is unsafe and keeps its text with the reason (#1327). The
+    // thread's words stay the captured text, so only its comment body can refuse the save.
+    state.view = withReviews(
+      content([
+        reviewedThread(
+          ownOpeningComment({ body: "Changed on GitHub", body_html: "<p>Changed on GitHub</p>" }),
+          {
+            words: "Old text",
+          },
+        ),
+      ]),
+    );
     expect(state.submittedEditProblem("PRRC_9", "Old text")).toBe(
       "This comment has changed on GitHub since you opened it. Your edit is kept; reopen the PR to see the change.",
     );
@@ -642,7 +710,7 @@ describe("PrViewState", () => {
     );
 
     // It no longer holds the comment as submitted at all.
-    state.view = withReviews(content([review(opening("Old text", "pending"))]));
+    state.view = withReviews(content([review("Old text", "pending")]));
     expect(state.submittedEditProblem("PRRC_9", "Old text")).toBe(
       "This comment is no longer in the PR. Your edit is kept; reopen the PR to see it.",
     );
@@ -666,7 +734,7 @@ describe("PrViewState", () => {
           comment: "PRRC_9",
           saved: {
             revision: 1,
-            state: { kind: "draft", body: "Saved edit", not_sent: false, needs_placement: false },
+            state: { kind: "draft", body: "Saved edit", not_sent: false },
           },
         },
       ],

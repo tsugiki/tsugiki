@@ -143,7 +143,9 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   commit struck through, then “These lines changed in the newer push. Click a line number to place it
   again.” Sending stays disabled. Cancel hides the composer for this tab; the text stays saved. The
   composer shows above the diff when the former file is gone from it, so the user can still recover the
-  text. A click on a commentable line of the current diff places the text on that single line, at the
+  text. The stranded draft's own line number shows as plain text, not a comment button (#1366): a click
+  there places nothing and opens no second composer, as on github.com a line with no action stays plain.
+  A click on another commentable line of the current diff places the text on that single line, at the
   current head and by the usual side rules, unified and side by side. Tsugiki saves the active edit
   first, then one Store transaction checks that the source still holds that revision waiting for
   placement and that the destination holds no Unsent text and no pending write, writes the text at the
@@ -213,7 +215,17 @@ Part of [what v1 does](../scope.md). Terms in **bold** are defined in [CONTEXT.m
   composer with the Read-only reason, “Copy and open on GitHub”, and “Discard”.
 - Edit on the user's own posted comment opens the composer at the comment's place, filled with its raw
   Markdown, and captures that text as the edit began: a Conversation comment on an Issue or a PR, and a
-  submitted review comment in a thread. Save sends `updateIssueComment` for a Conversation comment and
+  submitted review comment in a thread. In a mounted PR or Issue pane, while a still-shown
+  Conversation comment's edit is open no action row stands under it, and while a still-shown
+  submitted review comment's edit is open no action row stands under its thread row; a refresh
+  that drops the comment keeps its composer above the Conversation instead. A thread holding
+  the open
+  submitted edit does not fold, nor does its file collapse under it. Opening the edit shows its
+  thread — turning to its file and opening it when they are not on show, the open standing after
+  the edit closes — and closing the
+  edit before the diff comes calls that off. While another page shows one file at a time, the tab
+  renders the edit itself above the diff. Save sends
+  `updateIssueComment` for a Conversation comment and
   `updatePullRequestReviewComment` for a submitted review comment, each named by the comment's GitHub node
   ID, and `Ctrl+Enter` sends too. Another author's comment shows no Edit. Unsent text for the edit is keyed
   by the Repository and the comment's node ID, restores after closing the composer, navigation or reload,

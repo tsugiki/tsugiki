@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { IssueViewState, type IssueView } from "$lib/state/issue-view.svelte";
 import { settingsAsk } from "$lib/state/settings-ask.svelte";
 import type { TreeEntry } from "$lib/state/workbench.svelte";
-import { done, ok, refused, workbenchRow } from "$lib/testing/fixtures";
+import { done, ok, refused, saved, workbenchRow } from "$lib/testing/fixtures";
 import { headerButtons } from "$lib/testing/helpers";
 import { stampOf } from "./time";
 import IssueDetail from "./IssueDetail.svelte";
@@ -201,7 +201,7 @@ it("shows the comment and close in the Issue's Conversation after the core saves
       },
     ],
   };
-  core.saveUnsentText.mockResolvedValue(done);
+  core.saveUnsentText.mockResolvedValue(saved);
   const submittedAt = NOW.toISOString();
   core.postComment.mockImplementationOnce(() => {
     core.issue.mockResolvedValue(ok({ ...view, content: withComment }));
@@ -256,7 +256,7 @@ it("edits the viewer's own posted comment in the Issue's Conversation", async ()
     viewer: "octocat",
     content: { ...view.content!, comments: [own] },
   });
-  core.saveUnsentText.mockResolvedValue(done);
+  core.saveUnsentText.mockResolvedValue(saved);
   core.updatePostedComment.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
 
   await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
@@ -884,7 +884,7 @@ const editableView = (body: string): IssueView => ({
 
 it("offers Edit beside the title only when the viewer may edit the Issue, and saves the new title", async () => {
   core.updateItem.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
-  core.saveUnsentText.mockResolvedValue(done);
+  core.saveUnsentText.mockResolvedValue(saved);
   await shown(editableView("The raw description"));
 
   expect(screen.queryByRole("form", { name: "Edit title" })).toBeNull();
@@ -921,7 +921,7 @@ it("offers Edit beside the title only when the viewer may edit the Issue, and sa
 
 it("offers Edit beside the description, and saves Unsent text through the pane as it is typed", async () => {
   core.updateItem.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
-  core.saveUnsentText.mockResolvedValue(done);
+  core.saveUnsentText.mockResolvedValue(saved);
   await shown(editableView("The raw description"));
 
   const heading = screen.getByRole("heading", { name: "Description Edit" });
@@ -954,7 +954,7 @@ it("offers Edit beside the description, and saves Unsent text through the pane a
 
 it("keeps the title edit open, over an empty description, when a refresh brings no content", async () => {
   core.updateItem.mockResolvedValue(ok("2026-11-04T10:00:00Z"));
-  core.saveUnsentText.mockResolvedValue(done);
+  core.saveUnsentText.mockResolvedValue(saved);
   const state = await shown(editableView("The raw description"));
 
   const heading = screen.getByRole("heading", { level: 2 });
@@ -977,7 +977,7 @@ it("offers no title Edit on an Issue another author opened that the viewer may n
 });
 
 it("keeps Save disabled with a reason while the title is empty, and saves Unsent text offline", async () => {
-  core.saveUnsentText.mockResolvedValue(done);
+  core.saveUnsentText.mockResolvedValue(saved);
   const state = new IssueViewState("python/cpython", 7);
   core.issue.mockResolvedValue(ok(editableView("The raw description")));
   await state.load();
@@ -1023,14 +1023,14 @@ it("keeps Save disabled with a reason while the title is empty, and saves Unsent
 });
 
 it("shows no title or description Edit on a Read-only Repository, and opens saved text with Copy and Discard", async () => {
-  core.saveUnsentText.mockResolvedValue(done);
+  core.saveUnsentText.mockResolvedValue(saved);
   const state = new IssueViewState("python/cpython", 7);
   core.issue.mockResolvedValue(
     ok({
       ...editableView("The raw description"),
       unsent_title: {
         revision: 1,
-        state: { kind: "draft", body: "Saved title", not_sent: false, needs_placement: false },
+        state: { kind: "draft", body: "Saved title", not_sent: false },
       },
     }),
   );
@@ -1067,7 +1067,7 @@ it("shows no title or description Edit on a Read-only Repository, and opens save
 });
 
 it("links the title to GitHub on a Read-only Repository with no saved edit text", async () => {
-  core.saveUnsentText.mockResolvedValue(done);
+  core.saveUnsentText.mockResolvedValue(saved);
   const state = new IssueViewState("python/cpython", 7);
   core.issue.mockResolvedValue(ok(editableView("The raw description")));
   await state.load();

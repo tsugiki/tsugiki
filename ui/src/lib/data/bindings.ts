@@ -375,7 +375,7 @@ export const commands = {
 	 *  Saves or clears a composer's Unsent text straight on the Store thread, bypassing the session thread
 	 *  (#394).
 	 */
-	saveUnsentText: (key: UnsentKey_Deserialize, body: string | null, revision: UnsentRevision) => typedError<null, Error_Serialize>(__TAURI_INVOKE("save_unsent_text", { key, body, revision })),
+	saveUnsentText: (key: UnsentKey_Deserialize, body: string | null, revision: UnsentRevision, basedOn: UnsentRevision) => typedError<SaveOutcome, Error_Serialize>(__TAURI_INVOKE("save_unsent_text", { key, body, revision, basedOn })),
 	/**
 	 *  Moves a stranded new review thread's Unsent text to the place the user clicked, straight on the Store
 	 *  thread (#420). Returns the destination revision the text landed at.
@@ -4399,6 +4399,23 @@ export type Review_Serialize = {
 /**  Whether a result GitHub found is an Issue or a PR. GitHub numbers both from one sequence. */
 export type RowKind = "issue" | "pull_request";
 
+/**
+ *  The outcome of a conditional Unsent save (#1400). The text landed at its revision, or the Store's
+ *  stored revision no longer equalled the save's base and the Store kept its own state. The kept state
+ *  carries the state that stands at the place, for the caller to adopt. A save from before a move
+ *  lands here at its source: it writes nothing.
+ */
+export type SaveOutcome = 
+/**  The save applied at its revision. */
+{ kind: "saved" } | 
+/**
+ *  The stored revision no longer equalled the save's base, so nothing was written and the kept
+ *  state stands.
+ */
+{
+	kind: "kept",
+} & SavedUnsent;
+
 /**  Persisted follow-up close state exposed on Issue and PR view models (#397). */
 export type SavedCommentClose = SavedCommentClose_Serialize | SavedCommentClose_Deserialize;
 
@@ -4678,7 +4695,7 @@ export type ServerProblem_Deserialize =
 { kind: "stopped"; code?: number | null; stderr_tail: string } | 
 /**
  *  clangd's own headers, such as `stddef.h`, aren't in `lib\clang\<N>\include` beside its folder, as
- *  when only `clangd.exe` was unpacked from its archive.
+ *  when only the `clangd` program (with `.exe` on Windows) was unpacked from its archive.
  */
 { kind: "built_in_headers_missing" } | 
 /**
@@ -4707,7 +4724,7 @@ export type ServerProblem_Serialize =
 { kind: "stopped"; code: number | null; stderr_tail: string } | 
 /**
  *  clangd's own headers, such as `stddef.h`, aren't in `lib\clang\<N>\include` beside its folder, as
- *  when only `clangd.exe` was unpacked from its archive.
+ *  when only the `clangd` program (with `.exe` on Windows) was unpacked from its archive.
  */
 { kind: "built_in_headers_missing" } | 
 /**
@@ -5735,12 +5752,15 @@ export type UnsentState =
 /**  Editable Unsent text saved in the Store. */
 { kind: "draft"; body: string; 
 /**  True when a read-back for this revision finished and found no matching comment on GitHub. */
-not_sent: boolean; 
+not_sent: boolean } | 
 /**
- *  True when the line this text anchors to changed in a newer push, so the text keeps its old
- *  anchor until the user places it again (#420). Only a new review thread carries it.
+ *  A new review thread's Unsent text whose line changed in a newer push, so the text keeps its old
+ *  anchor until the user places it again (#420). Only a new review thread can strand, so only it
+ *  reads back this way.
  */
-needs_placement: boolean } | 
+{ kind: "stranded"; body: string; 
+/**  True when a read-back for this revision finished and found no matching comment on GitHub. */
+not_sent: boolean } | 
 /**  A send for this revision had an uncertain outcome and waits for read-back to confirm or clear it. */
 { kind: "checking"; body: string };
 

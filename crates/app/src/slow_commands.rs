@@ -26,7 +26,7 @@ use tsugiki_core::facts::pull_request_content::{
     NewThreadTarget, SendMode, ThreadAction, ThreadId, ViewedAction,
 };
 use tsugiki_core::facts::pull_requests::{NodeId, SubmitEvent, SubmitTarget};
-use tsugiki_core::facts::unsent::{DraftId, PostedId, UnsentKey, UnsentRevision};
+use tsugiki_core::facts::unsent::{DraftId, PostedId, SaveOutcome, UnsentKey, UnsentRevision};
 use tsugiki_core::filters::{FilterName, FilterQuery};
 use tsugiki_core::highlight::Span;
 use tsugiki_core::mirror::CloneRefusal;
@@ -93,15 +93,20 @@ pub(crate) struct CommentInput {
 
 /// Saves or clears a composer's Unsent text straight on the Store thread, bypassing the session thread
 /// (#394).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "key, body, revision and its base are the save itself, plus Tauri's State; no sixth argument is coming"
+)]
 #[tauri::command(async)]
 #[specta::specta]
 pub(crate) fn save_unsent_text(
     key: UnsentKey,
     body: Option<String>,
     revision: UnsentRevision,
+    based_on: UnsentRevision,
     calls: State<'_, Calls>,
-) -> Result<(), Error> {
-    calls.save_unsent_text(key, body, revision)
+) -> Result<SaveOutcome, Error> {
+    calls.save_unsent_text(key, body, revision, based_on)
 }
 
 /// Moves a stranded new review thread's Unsent text to the place the user clicked, straight on the Store

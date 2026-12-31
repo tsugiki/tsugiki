@@ -85,6 +85,16 @@ fn main() {
         println!("Recorded to {}", fixtures.display());
         return;
     }
+    if writes.as_deref() == Some("edit-posted") {
+        record_edit_posted(&fixtures, &scout);
+        println!("Recorded to {}", fixtures.display());
+        return;
+    }
+    if writes.as_deref() == Some("edit-submitted") {
+        record_edit_submitted(&fixtures, &scout);
+        println!("Recorded to {}", fixtures.display());
+        return;
+    }
     if writes.as_deref() == Some("edit-item") {
         record_edit_item(&fixtures, &scout);
         println!("Recorded to {}", fixtures.display());
@@ -369,6 +379,68 @@ fn record_edit_draft(fixtures: &Path, scout: &GitHub) {
         Err(problem) => {
             println!(
                 "Skipped edit-draft: {}. Add a draft to the fixture PR's Pending review first.",
+                problem.message
+            );
+        }
+    }
+}
+
+/// Records an edit of a posted Conversation comment on the fixture PR (#1327, #1329). Each run edits
+/// the viewer's first Conversation comment among the last 30 the read returned to "Fixture edited
+/// comment."; the maintainer runs it once, and deleting the comment's text afterwards is on
+/// github.com.
+fn record_edit_posted(fixtures: &Path, scout: &GitHub) {
+    let viewer = scout.viewer().expect("ask GitHub who the user is");
+    let recorder = Recorder::writes_only(
+        Box::new(Https::new()),
+        fixtures.join("pr-1173").join("edit-posted"),
+        viewer.login.as_str(),
+    );
+    let github = GitHub::new(
+        Box::new(recorder),
+        read_token(TokenFrom::LIVE).expect("read the token"),
+    );
+    let scratch = tsugiki_test_git::temp_path("scratchpad/record-edit-posted");
+    std::fs::create_dir_all(&scratch).expect("create the recording scratch folder");
+    match tsugiki_core::session::write::record_fixture_edit_posted(
+        &github,
+        &scratch.join("tsugiki.db"),
+    ) {
+        Ok(()) => println!("Recorded edit-posted"),
+        Err(problem) => {
+            println!(
+                "Skipped edit-posted: {}. Post a Conversation comment on the fixture PR first.",
+                problem.message
+            );
+        }
+    }
+}
+
+/// Records an edit of a submitted review comment on the fixture PR (#1327, #1329). Each run edits
+/// the viewer's first submitted review comment among the last 100 Reviews and last 100 threads the
+/// read returned to "Fixture edited submitted comment."; the maintainer runs it once, and deleting
+/// the comment's text afterwards is on github.com.
+fn record_edit_submitted(fixtures: &Path, scout: &GitHub) {
+    let viewer = scout.viewer().expect("ask GitHub who the user is");
+    let recorder = Recorder::writes_only(
+        Box::new(Https::new()),
+        fixtures.join("pr-1173").join("edit-submitted"),
+        viewer.login.as_str(),
+    );
+    let github = GitHub::new(
+        Box::new(recorder),
+        read_token(TokenFrom::LIVE).expect("read the token"),
+    );
+    let scratch = tsugiki_test_git::temp_path("scratchpad/record-edit-submitted");
+    std::fs::create_dir_all(&scratch).expect("create the recording scratch folder");
+    match tsugiki_core::session::write::record_fixture_edit_submitted(
+        &github,
+        &scratch.join("tsugiki.db"),
+    ) {
+        Ok(()) => println!("Recorded edit-submitted"),
+        Err(problem) => {
+            println!(
+                "Skipped edit-submitted: {}. Submit a review comment on the fixture PR first.",
                 problem.message
             );
         }

@@ -10,7 +10,9 @@ import {
   workspaceVersion,
   workspaceVersionLine,
 } from "./release-notes.ts";
-import { attempt, gh, git } from "./run.ts";
+import { previewLine } from "./log-preview.ts";
+import type { OpenPrLookup } from "./pr.ts";
+import { attempt, ghGraphqlPages, git, messageOf } from "./run.ts";
 
 /** The clone's branch, whether it has changes, and the commits of HEAD and `origin/main`. */
 export interface Tree {
@@ -115,6 +117,20 @@ export function currentMilestone<T extends MilestoneSummary>(milestones: readonl
 }
 
 /**
+ * The milestone `arg` names, by title or by number, or `undefined`. A title wins over a number, so a
+ * milestone titled `2` is found before the milestone numbered 2.
+ */
+export function findMilestone<T extends { number: number; title: string }>(
+  milestones: readonly T[],
+  arg: string,
+): T | undefined {
+  return (
+    milestones.find((milestone) => milestone.title === arg) ??
+    milestones.find((milestone) => String(milestone.number) === arg)
+  );
+}
+
+/**
  * The version of the release being built: `currentMilestone`'s title, or `undefined` when none has open
  * tickets, or the earliest title isn't a version.
  */
@@ -144,26 +160,59 @@ export function milestoneBase(
 }
 
 /**
+ * Says on stderr that the milestone lookup failed, with its error, so a fallback built on it is never silent:
+ * the caller names the base it fell back to, or that a failed `branchDiffBase` leaves it with none. `#1381`.
+ * The error is its first non-empty line, capped by `previewLine` to one readable line, since a `gh` failure
+ * can carry the whole query and command behind it; an empty cause reads as `unknown error` rather than empty
+ * parentheses. Printing never defeats the fallback: a throw here is swallowed so the caller still returns
+ * its base.
+ */
+function milestoneFallbackNotice(cause: unknown, fallback: string): void {
+  try {
+    const lines = messageOf(cause)
+      .split("\n")
+      .map((line) => line.replace(/\r$/, ""));
+    const first = lines.find((line) => line.trim() !== "")?.trim() ?? "unknown error";
+    console.error(`Couldn't decide the milestone base (${previewLine(first, 160)}), so ${fallback}.`);
+  } catch {
+    // The notice is best-effort: the fallback it announces matters more than the line itself.
+  }
+}
+
+/** A base decision: the branch a ticket starts from and ships to, and whether it may be recorded as the
+ * branch's permanent base. A lookup that failed falls back to `main` for that run only. Recording that
+ * fallback would pin one run's guess on every later run (#1392). */
+export interface MilestoneBase {
+  base: string;
+  record: boolean;
+}
+
+/**
  * The branch a ticket branch starts from and ships to, for the branch it runs on: the milestone branch for
  * the release being built when it exists on GitHub, else `main`. From a milestone branch it is `main`, from
  * a release branch `main`, and `--main` asks for `main`; none of those ask GitHub. `fetch` and `exists`
  * ask GitHub and git; tests pass their own. A lookup that fails — no network, no `gh` credentials —
- * targets `main`, as it did before the milestone branch existed.
+ * targets `main`, as it did before the milestone branch existed, and says so on stderr; that fallback is
+ * not recordable, so the next run with working credentials decides again (#1392).
  */
 export function milestoneBaseFor(
   fetch: () => readonly MilestoneSummary[],
   exists: (version: string) => boolean,
   branch: string,
   askMain: boolean,
-): string {
+): MilestoneBase {
   if (askMain || isMilestoneBranch(branch) || isReleaseBranch(branch)) {
-    return "main";
+    return { base: "main", record: true };
   }
   try {
     const version = currentMilestoneVersion(fetch());
-    return milestoneBase(version, version !== undefined && exists(version), askMain, branch);
-  } catch {
-    return "main";
+    return {
+      base: milestoneBase(version, version !== undefined && exists(version), askMain, branch),
+      record: true,
+    };
+  } catch (cause) {
+    milestoneFallbackNotice(cause, "this targets main");
+    return { base: "main", record: false };
   }
 }
 
@@ -182,8 +231,8 @@ export function baseConfigKey(branch: string): string {
  * `main` on `main`, a milestone branch, a release branch or a detached HEAD; else the base recorded on the
  * branch when `just worktree` made it; else the milestone branch for the release being built when it
  * exists; else `main`. `undefined` when the milestone lookup fails, so the reader doesn't diff against
- * `main` and read the milestone's commits as the branch's own. `fetch` and `exists` ask GitHub and git;
- * tests pass their own.
+ * `main` and read the milestone's commits as the branch's own, and says so on stderr. `fetch` and `exists`
+ * ask GitHub and git; tests pass their own.
  */
 export function branchDiffBase(
   branch: string,
@@ -200,7 +249,8 @@ export function branchDiffBase(
     }
     const version = currentMilestoneVersion(fetch());
     return milestoneBase(version, version !== undefined && exists(version), false, branch);
-  } catch {
+  } catch (cause) {
+    milestoneFallbackNotice(cause, "this has no diff base");
     return undefined;
   }
 }
@@ -208,7 +258,8 @@ export function branchDiffBase(
 /**
  * The base `branch` ships to: the one recorded on it when `just worktree` made it, else
  * `milestoneBaseFor`'s decision. `recorded` reads git config; tests pass their own. `--main` asks for
- * `main` ahead of the record, so an explicit ask always wins.
+ * `main` ahead of the record. An explicit ask is recorded as the branch's base, as a recorded base already
+ * is; `record: false` marks the failed-lookup fallback, which `just ship` must not write down (#1392).
  */
 export function branchBase(
   recorded: string | undefined,
@@ -216,46 +267,137 @@ export function branchBase(
   exists: (version: string) => boolean,
   branch: string,
   askMain: boolean,
-): string {
+): MilestoneBase {
   if (askMain) {
-    return "main";
+    return { base: "main", record: true };
   }
   if (recorded !== undefined && recorded !== "") {
-    return recorded;
+    return { base: recorded, record: true };
   }
   return milestoneBaseFor(fetch, exists, branch, askMain);
 }
 
 /**
+ * The base to write under `baseConfigKey(branch)` after a decision, or `undefined` to write nothing. Both
+ * recording sites — `just worktree` making the branch and `just ship` settling a branch made before the
+ * record existed — ask here, so the failed-lookup fallback stays unrecorded at both (#1392). It is also
+ * left off when the branch already holds this base, so `just ship` writes a decision once. An empty
+ * `alreadyRecorded` — a config key present but blank — holds no base, as `branchBase` reads it.
+ */
+export function baseToRecord(
+  decision: MilestoneBase,
+  alreadyRecorded: string | undefined,
+): string | undefined {
+  if (!decision.record) {
+    return undefined;
+  }
+  return alreadyRecorded === decision.base ? undefined : decision.base;
+}
+
+/**
+ * What `just ship` ships to and records, or why it stops. A push can't retarget an open PR, so `--main`
+ * and `--release` — `askMain` — can't retarget one either: when the branch already has an open PR whose
+ * base isn't `main`, the run stops with that base named rather than silently shipping to it (#1395).
+ * `askMain` carries the flag for that arm's message: `--release` has no ship-without-the-flag remedy,
+ * so it names retargeting the branch's PR on GitHub as the only way, where `--main` can simply be dropped.
+ */
+export type ShipBase =
+  | {
+      base: string;
+      toRecord: string | undefined;
+      refusal?: undefined;
+    }
+  | {
+      base?: undefined;
+      toRecord?: undefined;
+      refusal: string;
+    };
+
+/**
+ * The base `branch` ships to and the base to record on it, or the reason `just ship` stops: an open PR's
+ * base when the branch has one, so re-shipping never moves it and nothing is recorded over the base
+ * GitHub holds — but a refusal when `--main` or `--release` asked for `main` and that base isn't `main`,
+ * since a push can't retarget the PR and the flag must not silently do nothing (#1395); a refusal too
+ * when the open-PR lookup failed and the flag asked for `main`, since proceeding as if there were no PR
+ * would silently update one the flag can't retarget (#1414). Without the flag both lookups fall through
+ * to `branchBase`'s decision as before. `openPr` is that lookup's outcome. `askMain` is the flag
+ * `just ship` was given — `--main`, `--release`, or neither — and only the refusal arms read which one
+ * it was, for the remedy they name. `recorded` is the base already on the
+ * branch, read lazily so the open-PR path never asks GitHub for a decision it discards — on a failed
+ * lookup that would print a fallback notice for a base this run never ships to. `just ship` keeps the
+ * whole choice here, tested, rather than in its script body.
+ */
+export function shipBase(
+  openPr: OpenPrLookup,
+  recorded: () => string | undefined,
+  fetch: () => readonly MilestoneSummary[],
+  exists: (version: string) => boolean,
+  branch: string,
+  askMain: "--main" | "--release" | undefined,
+): ShipBase {
+  if (openPr.lookupFailed && askMain !== undefined) {
+    return {
+      refusal:
+        `${askMain} needs to know whether ${branch} already has an open PR, and gh couldn't read it: ` +
+        `stop here and retry once gh works again (#1414).`,
+    };
+  }
+  if (openPr.found) {
+    if (askMain !== undefined && openPr.base !== "main") {
+      return {
+        refusal:
+          `${askMain} can't retarget ${branch}'s open PR to main, and a push can't either: ` +
+          `the PR still targets ${openPr.base}, so stop here and retarget it on GitHub` +
+          (askMain === "--release" ? "." : ", or ship without the flag."),
+      };
+    }
+    return { base: openPr.base, toRecord: undefined };
+  }
+  const already = recorded();
+  const decision = branchBase(already, fetch, exists, branch, askMain !== undefined);
+  return { base: decision.base, toRecord: baseToRecord(decision, already) };
+}
+
+/** An open milestone with its number, for the calls that name a milestone by number. */
+export interface OpenMilestone extends MilestoneSummary {
+  number: number;
+}
+
+/**
  * The open milestones GitHub answered, as `milestoneBaseFor` reads them. The count is open issues only,
  * as `just next` reads it: GitHub's REST `open_issues` counts open pull requests too, and a milestone
- * holding none but PRs is not the release being built.
+ * holding none but PRs is not the release being built. Every page is read, a page of 100 at a time: a
+ * repository with more than 100 open milestones would otherwise hide the earliest one with open tickets
+ * past the first page. `gh` fills only a cursor named `$endCursor`, so the connection is paged that way.
  */
-export function openMilestones(): MilestoneSummary[] {
-  const query = `query($owner: String!, $name: String!) {
+export function openMilestones(): OpenMilestone[] {
+  const query = `query($owner: String!, $name: String!, $endCursor: String) {
   repository(owner: $owner, name: $name) {
-    milestones(first: 100, states: OPEN) {
+    milestones(first: 100, states: OPEN, after: $endCursor) {
       nodes {
+        number
         title
         issues(states: OPEN) { totalCount }
       }
+      pageInfo { hasNextPage endCursor }
     }
   }
 }`;
-  const reply = JSON.parse(
-    gh("api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-f", `query=${query}`),
-  ) as {
+  const pages = ghGraphqlPages<{
     data: {
       repository: {
-        milestones: { nodes: { title: string; issues: { totalCount: number } }[] };
+        milestones: { nodes: { number: number; title: string; issues: { totalCount: number } }[] };
       };
     };
-  };
-  return reply.data.repository.milestones.nodes.map((milestone) => ({
-    title: milestone.title,
-    open: true,
-    openIssues: milestone.issues.totalCount,
-  }));
+  }>(query);
+  return pages.flatMap((page) =>
+    page.data.repository.milestones.nodes.map((milestone) => ({
+      number: milestone.number,
+      title: milestone.title,
+      open: true,
+      openIssues: milestone.issues.totalCount,
+    })),
+  );
 }
 
 /**

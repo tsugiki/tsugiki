@@ -9,8 +9,8 @@ use super::comment::{accepted, candidate, read_back, start_watched};
 use super::*;
 use crate::facts::issue_content::CommentId;
 use crate::facts::unsent::{
-    CloseAction, SavedCommentClose, SavedUnsent, UnsentKey, UnsentPlace, UnsentRevision,
-    UnsentState,
+    CloseAction, SaveOutcome, SavedCommentClose, SavedUnsent, UnsentKey, UnsentPlace,
+    UnsentRevision, UnsentState,
 };
 use crate::fetching::WriteAction;
 use crate::github::{Selection, Write};
@@ -158,14 +158,17 @@ fn transport_sees_sending_committed_before_mutation_and_refusal_clears_it() {
         HOURLY,
     );
     let key = UnsentKey::conversation(gcmon(), 7);
-    session
-        .unsent_writer()
-        .save_unsent_text(
-            key,
-            Some("Before transport".to_owned()),
-            UnsentRevision::new(4),
-        )
-        .unwrap();
+    drop(
+        session
+            .unsent_writer()
+            .save_unsent_text(
+                key,
+                Some("Before transport".to_owned()),
+                UnsentRevision::new(4),
+                UnsentRevision::new(3),
+            )
+            .unwrap(),
+    );
 
     let refused = session
         .fetching()
@@ -203,7 +206,6 @@ fn transport_sees_sending_committed_before_mutation_and_refusal_clears_it() {
             state: UnsentState::Draft {
                 body: "Before transport".to_owned(),
                 not_sent: false,
-                needs_placement: false,
             },
         })
     );
@@ -251,13 +253,17 @@ fn transport_sees_sending_committed_before_mutation_and_refusal_clears_it() {
 fn failed_sending_store_commit_keeps_text_and_produces_zero_mutations() {
     let (folders, _folder) = seeded_for_writes("recovery-failed-commit");
     let store = Store::open(&folders.database()).unwrap();
-    store
-        .save_unsent_text(
-            UnsentKey::conversation(gcmon(), 7),
-            Some("Keep me".to_owned()),
-            UnsentRevision::new(2),
-        )
-        .unwrap();
+    assert_eq!(
+        store
+            .save_unsent_text(
+                UnsentKey::conversation(gcmon(), 7),
+                Some("Keep me".to_owned()),
+                UnsentRevision::new(2),
+                UnsentRevision::new(0),
+            )
+            .unwrap(),
+        SaveOutcome::Saved
+    );
     crate::store::testing::refuse_sending(&store);
     store.close();
 
@@ -284,7 +290,6 @@ fn failed_sending_store_commit_keeps_text_and_produces_zero_mutations() {
             state: UnsentState::Draft {
                 body: "Keep me".to_owned(),
                 not_sent: false,
-                needs_placement: false,
             },
         })
     );
@@ -343,14 +348,17 @@ fn run_crashing_send(folders: &Folders, stage: CrashStage, sent_at: OffsetDateTi
         reaching(access(transport1)),
         HOURLY,
     );
-    session1
-        .unsent_writer()
-        .save_unsent_text(
-            UnsentKey::conversation(gcmon(), 7),
-            Some("Crash draft".to_owned()),
-            UnsentRevision::new(3),
-        )
-        .unwrap();
+    drop(
+        session1
+            .unsent_writer()
+            .save_unsent_text(
+                UnsentKey::conversation(gcmon(), 7),
+                Some("Crash draft".to_owned()),
+                UnsentRevision::new(3),
+                UnsentRevision::new(2),
+            )
+            .unwrap(),
+    );
     let err = session1
         .fetching()
         .send_comment(
@@ -408,7 +416,6 @@ fn assert_stage_outcome(session: &Session, verdict: RecoveryVerdict, sent_at: Of
                     state: UnsentState::Draft {
                         body: "Crash draft".to_owned(),
                         not_sent: true,
-                        needs_placement: false,
                     },
                 })
             );
@@ -796,7 +803,6 @@ fn refused_or_unconfirmed_comment_and_close_leaves_item_open() {
             state: UnsentState::Draft {
                 body: "Lost dup".to_owned(),
                 not_sent: true,
-                needs_placement: false,
             },
         })
     );

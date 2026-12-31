@@ -7,11 +7,15 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use super::read_back::{
+    ActiveWrite, CheckOutcome as ReadBackOutcome, PendingFollowUpClose, stand_latest_review,
+};
 use super::*;
 use crate::facts::CommitSha;
 use crate::facts::checks::{Check, CheckOutcome, PrChecks};
 use crate::facts::pull_request_content::{Viewed, ViewedSnapshot};
 use crate::facts::pull_requests::CiState;
+use crate::fetching::WriteWait;
 use crate::github::pull_request_content::ChecksRead;
 use crate::github::testing::{
     RATE_LIMIT, Scripted, files_page, filter_page, github, pull_request_missing,
@@ -468,7 +472,7 @@ fn pending_comment_checks_skip_other_places_and_report_store_errors() {
         },
     };
     let checked = pending
-        .check(super::ActiveWrite {
+        .check(ActiveWrite {
             parts: ThreadParts {
                 board: &mut board,
                 store: &stopped,
@@ -482,7 +486,7 @@ fn pending_comment_checks_skip_other_places_and_report_store_errors() {
             reader: &db.reader,
         })
         .unwrap();
-    let super::CheckOutcome::Done { result, .. } = checked else {
+    let ReadBackOutcome::Done { result, .. } = checked else {
         panic!("the comment check should finish");
     };
     assert_eq!(result.unwrap_err().message, "Not sent");

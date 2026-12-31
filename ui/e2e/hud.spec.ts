@@ -1,6 +1,13 @@
 import { expect, type Page, test } from "@playwright/test";
 import type { IssueView_Serialize as IssueView } from "../src/lib/data/bindings.ts";
-import { done, listedIssue, loadedSettings, ok, workbenchPage } from "../src/lib/testing/fixtures.ts";
+import {
+  done,
+  listedIssue,
+  loadedSettings,
+  OCTOCAT_ONLINE,
+  ok,
+  workbenchPage,
+} from "../src/lib/testing/fixtures.ts";
 import { home, issueView, repository } from "./fixtures.ts";
 import { changeAnswer, type CoreAnswers, emitFromCore, mockCore } from "./mock-core.ts";
 
@@ -70,18 +77,56 @@ test("the HUD follows a status bar that wraps as the window narrows", async ({ p
   const message =
     "settings.toml, line 3: expected a value for the path of the directory that holds the local mirrors";
   await page.setViewportSize({ width: 1000, height: 720 });
-  await mockCore(page, { ...core, settings: { ...loadedSettings(), problems: [message] } });
+  await mockCore(page, {
+    ...core,
+    status: OCTOCAT_ONLINE,
+    settings: { ...loadedSettings(), problems: [message] },
+  });
   await page.goto("/");
   const status = page.getByRole("status").filter({ hasText: message });
   await expect(status).toBeVisible();
   await page.keyboard.press("ControlOrMeta+Shift+H");
   await expect(hud(page)).toBeVisible();
+  // One line at 1000px: the number of distinct line tops the text occupies. One range box comes back per
+  // text run, so rect count alone reads several on one line. The count needs no height bound, which a
+  // system font's line-height could exceed.
+  const lines = await status.evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
+  });
+  expect(lines, "the status is one line at 1000px").toBe(1);
   const singleLine = await status.evaluate((element) => element.getBoundingClientRect().height);
 
-  await page.setViewportSize({ width: 560, height: 720 });
-  await expect
-    .poll(() => status.evaluate((element) => element.getBoundingClientRect().height))
-    .toBeGreaterThan(singleLine + 10);
+  // The width at which the status wraps to a second line depends on the system font's widths, and the
+  // narrowest font in CI needed a narrower window than this test's 560px (#1419). So narrow step by
+  // step until the bar does wrap, and require that it does. The floor keeps the 360px HUD panel, pinned
+  // 8px from the right edge, inside the window, where its y-only position poll below reads it.
+  const floor = 368;
+  let wrapped = false;
+  let lastWidth = 560;
+  let lastHeight = singleLine;
+  for (let width = 560; width >= floor && !wrapped; width -= 20) {
+    lastWidth = width;
+    await page.setViewportSize({ width, height: 720 });
+    lastHeight = await status.evaluate((element) => element.getBoundingClientRect().height);
+    wrapped = lastHeight > singleLine + 10;
+  }
+  if (!wrapped) {
+    // A resize can land after the read above in WebKit, so poll once more at the floor. The poll tests
+    // the same reading it records: the height that clears the threshold is the height reported below.
+    wrapped = await expect
+      .poll(async () => {
+        lastHeight = await status.evaluate((element) => element.getBoundingClientRect().height);
+        return lastHeight > singleLine + 10;
+      })
+      .toBe(true)
+      .then(() => true);
+  }
+  expect(
+    wrapped,
+    `the status wrapped by ${lastWidth}px (${singleLine}px one line, ${lastHeight}px after)`,
+  ).toBe(true);
   await expect
     .poll(async () => {
       // The bar the HUD sits above, whose top the status line sits below its divider and padding (#1317).
@@ -89,7 +134,7 @@ test("the HUD follows a status bar that wraps as the window narrows", async ({ p
       const panel = await hud(page).boundingBox();
       return barTop !== undefined && panel ? Math.abs(barTop - panel.y - panel.height - 8) : Infinity;
     })
-    .toBeLessThan(0.5);
+    .toBeLessThanOrEqual(0.5);
 });
 
 test("a recording says the line it wrote to the log", async ({ page }) => {

@@ -20,6 +20,8 @@ import type {
   PrFiles_Serialize as PrFiles,
   PrView_Serialize as PrView,
   RepositoryCheck_Serialize as RepositoryCheck,
+  Review_Serialize as Review,
+  ThreadLine_Serialize as ThreadLine,
   RepositorySettings_Serialize as RepositorySettings,
   Settings_Serialize as Settings,
   ShowMuted,
@@ -45,6 +47,9 @@ export const ok = <T>(data: T) => ({ status: "ok" as const, data });
 
 /** The answer of a command that only says it's done. */
 export const done = ok(null);
+
+/** The answer of a conditional Unsent save the Store applied (#1400). */
+export const saved = ok({ kind: "saved" } as const);
 
 /** A command's answer that it failed, saying `message`. */
 export const refused = (message: string) => ({
@@ -267,6 +272,24 @@ export const readyFiles = (rows: number, more: Partial<Omit<ReadyFiles, "state">
   ...more,
 });
 
+/** A stranded new-thread draft on a file no longer in the diff, as a read still carries it (#420, #1336):
+ * its target at the former head, and its text waiting for placement. */
+export const strandedGone = {
+  target: { kind: "line", path: "gone.txt", side: "RIGHT", line: 9, start: null, head: "def5678" } as const,
+  saved: { revision: 1, state: { kind: "stranded", body: "Recovered words", not_sent: false } } as const,
+};
+
+/** The first line of NEWS at the head the ready fixtures carry (#1336), the target many stranded tests
+ * strand a draft on. */
+export const newsTarget = {
+  kind: "line",
+  path: "NEWS",
+  side: "RIGHT",
+  line: 1,
+  start: null,
+  head: "abc",
+} as const;
+
 /** A NEWS entry for the Library section, which names gh-1 and links PEP 8, with each piece in it, unless
  * `more` says otherwise. */
 export const newsEntry = (more: Partial<NewsEntry> = {}): NewsEntry => ({
@@ -377,6 +400,77 @@ export const reviewComment = (
   draft: null,
   ...more,
 });
+
+/** `more` with its undefined-valued keys dropped, so an explicit undefined never overwrites a default. */
+const given = <T extends object>(more: Partial<T>): Partial<T> =>
+  Object.fromEntries(Object.entries(more).filter(([, value]) => value !== undefined)) as Partial<T>;
+
+/** The viewer's own submitted comment opening a review thread, with what `more` says instead. */
+export const ownOpeningComment = (
+  more: Partial<NonNullable<ThreadLine["opening_comment"]>> = {},
+): NonNullable<ThreadLine["opening_comment"]> => ({
+  id: 91,
+  author: "octocat",
+  created_at: "2026-11-04T10:00:00Z",
+  body: "Old text",
+  body_html: "<p>Old text</p>",
+  hidden: null,
+  submission: "submitted",
+  draft: null,
+  posted: "PRRC_9",
+  ...given(more),
+});
+
+/** One thread line on `Lib/ast.py` line 12, with what `more` says instead. */
+export const conversationThread = (
+  more: Partial<Review["threads"][number]> = {},
+): Review["threads"][number] => ({
+  id: "T1",
+  path: "Lib/ast.py",
+  subject: { kind: "line", side: "RIGHT", line: 12, original: 12, start: null },
+  opening: { kind: "words", words: "Old text" },
+  replies: 0,
+  resolution: "open",
+  anchor: "current",
+  action: null,
+  ...given(more),
+});
+
+/** A Review by some-reviewer at `0123abc`, with no threads, with what `more` says instead. */
+export const reviewOf = (more: Partial<Review> = {}): Review => ({
+  id: null,
+  author: "some-reviewer",
+  state: "COMMENTED",
+  commit: "0123abcdef",
+  submitted_at: "2026-11-04T10:00:00Z",
+  body_html: "",
+  hidden: null,
+  threads: [],
+  ...given(more),
+});
+
+/** A Review by octocat holding one thread on `Lib/ast.py` line 12, opened by `opening`, with what `more`
+ * says instead of the Review beside its thread. The thread's opening words are `more.words`, or its first
+ * comment's body: pass `words` to say a snippet the core cut short. `more` names no threads, so the built
+ * thread always stands. */
+export const reviewedThread = (
+  opening: NonNullable<ThreadLine["opening_comment"]>,
+  more: { words?: string } & Omit<Partial<Review>, "threads"> = {},
+): Review => {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- Dropping a threads a caller smuggled in.
+  const { words, threads: _threads, ...review } = more as { words?: string } & Partial<Review>;
+  return reviewOf({
+    id: 2,
+    author: "octocat",
+    ...given(review),
+    threads: [
+      conversationThread({
+        opening: { kind: "words", words: words ?? opening.body },
+        opening_comment: opening,
+      }),
+    ],
+  });
+};
 
 /** The core's answer to a search of the diff, which found `matches`, each a row and where in it the text
  * starts and ends. */

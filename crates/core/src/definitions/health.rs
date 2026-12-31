@@ -40,7 +40,7 @@ pub enum ServerProblem {
         stderr_tail: String,
     },
     /// clangd's own headers, such as `stddef.h`, aren't in `lib\clang\<N>\include` beside its folder, as
-    /// when only `clangd.exe` was unpacked from its archive.
+    /// when only the `clangd` program (with `.exe` on Windows) was unpacked from its archive.
     BuiltInHeadersMissing,
     /// clangd can't find `header`, which a file includes in angle brackets and the Repository doesn't hold:
     /// a header of the system's, such as `stdlib.h`, which on Windows comes with the MSVC build tools.

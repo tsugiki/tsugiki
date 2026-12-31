@@ -11,7 +11,8 @@ use crate::facts::pull_request_content::{
 };
 use crate::facts::pull_requests::NodeId;
 use crate::facts::unsent::{
-    DraftId, PendingCommentCheck, PendingWriteTarget, UnsentKey, UnsentPlace, UnsentState,
+    DraftId, PendingCommentCheck, PendingWriteTarget, SaveOutcome, UnsentKey, UnsentPlace,
+    UnsentState,
 };
 use crate::github::testing::{erring, written_comment};
 use crate::github::{Reply, Unreachable};
@@ -70,9 +71,17 @@ fn draft_text(folders: &Folders, draft: &str, body: &str, revision: i64) {
             draft: DraftId::new(draft),
         },
     };
-    store
-        .save_unsent_text(key, Some(body.to_owned()), UnsentRevision::new(revision))
-        .unwrap();
+    assert_eq!(
+        store
+            .save_unsent_text(
+                key,
+                Some(body.to_owned()),
+                UnsentRevision::new(revision),
+                UnsentRevision::new(0),
+            )
+            .unwrap(),
+        SaveOutcome::Saved
+    );
     store.close();
 }
 
@@ -484,7 +493,6 @@ fn an_edit_read_back_that_finds_another_text_or_no_draft_keeps_the_unsent_edit()
                 UnsentState::Draft {
                     body: EDITED.to_owned(),
                     not_sent: true,
-                    needs_placement: false,
                 },
             ),
             "{name}: the edit stays available, marked not sent"
@@ -541,7 +549,6 @@ fn a_not_found_edit_reads_the_pr_again_and_keeps_the_unsent_text() {
         UnsentState::Draft {
             body: EDITED.to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     expect_written_change(&changes);
@@ -575,13 +582,24 @@ fn a_refused_edit_keeps_the_unsent_text_editable() {
         UnsentState::Draft {
             body: EDITED.to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(
         asked_operations(&asked),
         ["Viewer", "UpdatePullRequestReviewComment"]
     );
+    session.stop(PLENTY);
+}
+
+#[test]
+fn a_draft_edit_in_a_read_only_repository_is_refused_before_transport() {
+    let (folders, _folder) = seeded_draft("draft-read-only");
+    draft_text(&folders, DRAFT, EDITED, 1);
+    let (session, asked) = chosen_read_only_session(folders);
+
+    let problem = send_edit(&session, DRAFT, ORIGINAL, EDITED, 1, hours_ago(1)).unwrap_err();
+
+    assert_chosen_read_only_refused(&problem, &asked);
     session.stop(PLENTY);
 }
 
@@ -1049,4 +1067,65 @@ fn delete_checks_the_fresh_draft_and_clears_a_refused_write() {
         assert!(saved_text(&session, &UnsentPlace::DraftDelete { number: 8, draft }).is_none());
         session.stop(PLENTY);
     }
+}
+
+#[test]
+fn a_delete_whose_still_pending_clear_fails_keeps_the_check_for_the_next_try() {
+    let (folders, _folder) = seeded_draft("delete-clear-fails");
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    draft_text(&folders, DRAFT, EDITED, 1);
+    let kept = folders.clone();
+    // The store refuses the clear the still-pending read-back asks for, as a
+    // damaged database would: the `?` ends the check with that failure, the
+    // queue keeps the Sending record locked, and the send reports only that
+    // its outcome was lost.
+    let store = Store::open(&folders.database()).unwrap();
+    crate::store::testing::refuse_check_delete(&store);
+    store.close();
+    // The delete's reply is lost, and the read-back finds the draft still
+    // Pending on GitHub, as the refused-write case above asks it.
+    let (session, _changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            read_back_answer(DRAFT, PENDING, "PENDING", "PENDING", ORIGINAL),
+            Err(Unreachable::WriteOutcomeUnknown),
+            answer(
+                json!({"nodes":[{"__typename":"PullRequest","id":"PR_8"},
+              {"__typename":"PullRequestReviewComment","id":DRAFT,"commentState":"PENDING",
+               "pullRequestReview":{"id":PENDING,"state":"PENDING"}},
+              {"__typename":"PullRequestReview","id":PENDING,"state":"PENDING"}]}),
+                RATE_LIMIT,
+            ),
+        ],
+    );
+    let (checking, waiting) = mpsc::channel();
+    let fetching = session.fetching();
+    let sending = std::thread::spawn(move || {
+        fetching.delete_draft(
+            (gcmon(), 8),
+            (DraftId::new(DRAFT), ORIGINAL.to_owned(), sent_at),
+            Some(Box::new(move || checking.send(()).unwrap())),
+        )
+    });
+    waiting.recv_timeout(WAIT).unwrap();
+
+    assert_eq!(
+        asked_operations(&asked),
+        [
+            "Viewer",
+            "ReadBackReviewComment",
+            "DeletePullRequestReviewComment",
+            "ReadDeletedDraft"
+        ],
+        "the refused clear follows the still-pending read-back"
+    );
+    session.stop(PLENTY);
+    assert_eq!(
+        sending.join().unwrap().unwrap_err().kind,
+        ErrorKind::WriteOutcomeUnknown
+    );
+
+    // The Sending record still stands, so a restart resumes the check.
+    assert_sending_record_kept(&kept);
 }

@@ -12,7 +12,7 @@ Two sets of gates run (#1339, superseding the per-PR scope of ADR 0009's checks)
   Vitest files pass, then `just quick`, `just lint`, `just typecheck`, `just stale-bindings` and
   `just dupes`.
 - At the milestone's midpoint and before it merges to `main`: `just rust-coverage`, `just vitest`, the full
-  Playwright suite, macOS CI, and smoke when the release needs it.
+  Playwright suite, macOS CI, the Linux leg (#1340), and smoke when the release needs it.
 
 CI splits the same way. A ticket PR against the milestone branch runs no heavy job — no coverage gate, no
 full Vitest, no Playwright. A PR to `main`, or a push to the milestone branch, runs them all. Keeping `main`

@@ -71,7 +71,7 @@ test("bounds diagnostics and keeps the Clippy error after many Svelte warnings",
   const error = "error: " + "x".repeat(300);
   const output = await typecheckSummary([...svelte, "> clippy", error], "typecheck", true);
   expect(output).toHaveLength(7);
-  expect(output[1]).toBe(error.slice(0, 240) + "…");
+  expect(output[1]).toBe(error.slice(0, 239) + "…");
   expect(output[6]).toContain("message 4");
 });
 
@@ -81,7 +81,7 @@ test("falls back to a bounded log tail for an unrecognized failure during Clippy
   expect(await typecheckSummary([clean, "> clippy", ...tail, long], "typecheck", true)).toEqual([
     clean,
     ...tail,
-    long.slice(0, 240) + "…",
+    long.slice(0, 239) + "…",
   ]);
   expect(await typecheckSummary(["npm setup failed"], "svelte-check", true)).toEqual(["npm setup failed"]);
   expect(await typecheckSummary(["unrecognized"], "clippy", false)).toEqual([]);

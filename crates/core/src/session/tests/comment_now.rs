@@ -462,7 +462,6 @@ fn a_comment_now_with_a_pending_review_sends_nothing_and_keeps_its_text() {
         UnsentState::Draft {
             body: "Looks good".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(asked_operations(&asked), ["Viewer"]);
@@ -544,7 +543,6 @@ fn a_null_comment_now_answer_reads_back_instead_of_refusing() {
         UnsentState::Draft {
             body: "Looks good".to_owned(),
             not_sent: true,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -734,6 +732,319 @@ fn a_lost_comment_now_reply_is_read_back_and_saved_without_sending_again() {
     reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
 )]
 #[test]
+fn a_lost_comment_now_whose_confirmed_save_fails_reports_the_failed_save_and_keeps_the_text() {
+    let (folders, _folder) = seeded_pr("comment-now-save-fails", vec![], vec![]);
+    let (earlier, flagged, sent_at) = mark_for_write_tests(&folders);
+    request_octocat_facts(&folders);
+    let target = crate::facts::pull_request_content::NewThreadTarget::Line {
+        path: PATH.to_owned(),
+        side: crate::facts::pull_request_content::Side::Right,
+        line: 12,
+        start: None,
+        head: head_sha(),
+    };
+    let place = new_thread_place(&target);
+    draft_new_thread(&folders, &target, "Looks good", 1);
+    let candidate = commented_thread_candidate(
+        "PRRT_recovered",
+        commented_candidate(
+            "71",
+            CandidateComment {
+                body: "Looks good",
+                author: "octocat",
+                created_at: after_send(),
+                review: COMMENT_NOW_REVIEW,
+                review_database: "78",
+            },
+        ),
+        COMMENT_NOW_REVIEW,
+    );
+    let (session, _changes, asked) = write_session_refusing_review_writes(
+        folders,
+        vec![
+            signed_in(),
+            Err(Unreachable::WriteOutcomeUnknown),
+            crate::github::testing::read_back_threads_page(&[candidate], None),
+            read_back_review_answer_for(COMMENT_NOW_REVIEW, "COMMENTED"),
+            read_back_pr_answer(),
+        ],
+    );
+
+    let problem = send_new_thread_in(
+        &session,
+        &target,
+        ("Looks good", 1),
+        SendMode::CommentNow,
+        sent_at,
+    )
+    .unwrap_err();
+
+    assert_eq!(problem.kind, ErrorKind::WriteOutcomeUnknown);
+    assert!(
+        problem
+            .message
+            .starts_with("GitHub accepted the review comment, but Tsugiki couldn't save it."),
+        "the failed save is named: {}",
+        problem.message
+    );
+    let saved = saved_text(&session, &place).unwrap();
+    assert_eq!(saved.revision, UnsentRevision::new(1));
+    assert_eq!(
+        saved.state,
+        UnsentState::Checking {
+            body: "Looks good".to_owned(),
+        },
+        "the failed save leaves the check locked, ready to resume"
+    );
+    assert_eq!(
+        gcmon_write_marks(&session),
+        (Some(earlier), true, Some(earlier), Some(flagged))
+    );
+    assert_eq!(
+        asked_operations(&asked),
+        [
+            "Viewer",
+            "AddPullRequestReview",
+            "ReadBackCommentedThread",
+            "ReadBackReview",
+            "FetchPullRequestContent"
+        ]
+    );
+    session.stop(PLENTY);
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
+#[test]
+fn a_lost_comment_now_whose_found_review_read_fails_keeps_the_check_for_the_next_try() {
+    let (folders, _folder) = seeded_pr("comment-now-found-review-fails", vec![], vec![]);
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    request_octocat_facts(&folders);
+    let target = crate::facts::pull_request_content::NewThreadTarget::Line {
+        path: PATH.to_owned(),
+        side: crate::facts::pull_request_content::Side::Right,
+        line: 12,
+        start: None,
+        head: head_sha(),
+    };
+    let place = new_thread_place(&target);
+    draft_new_thread(&folders, &target, "Looks good", 1);
+    let candidate = commented_thread_candidate(
+        "PRRT_recovered",
+        commented_candidate(
+            "71",
+            CandidateComment {
+                body: "Looks good",
+                author: "octocat",
+                created_at: after_send(),
+                review: COMMENT_NOW_REVIEW,
+                review_database: "78",
+            },
+        ),
+        COMMENT_NOW_REVIEW,
+    );
+    // The found-review read fails transiently once: the confirmed settlement's
+    // `?` ends the check with that failure, the queue keeps the Sending record
+    // locked for the next try, and the send still reports only that its
+    // outcome was lost. The session is stopped on the checking callback, as a
+    // stalled read-back is, before the retry can ask anything more.
+    let kept = folders.clone();
+    let (session1, _changes1, asked1) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            Err(Unreachable::WriteOutcomeUnknown),
+            crate::github::testing::read_back_threads_page(
+                &[commented_thread_candidate(
+                    "PRRT_recovered",
+                    commented_candidate(
+                        "71",
+                        CandidateComment {
+                            body: "Looks good",
+                            author: "octocat",
+                            created_at: after_send(),
+                            review: COMMENT_NOW_REVIEW,
+                            review_database: "78",
+                        },
+                    ),
+                    COMMENT_NOW_REVIEW,
+                )],
+                None,
+            ),
+            replied(503, "Unavailable"),
+        ],
+    );
+    let fetching1 = session1.fetching();
+    let (checking, waiting) = mpsc::channel();
+    let sending = std::thread::spawn(move || {
+        fetching1.send_review_thread(
+            (gcmon(), 8),
+            (
+                target,
+                "Looks good".to_owned(),
+                UnsentRevision::new(1),
+                SendMode::CommentNow,
+                sent_at,
+            ),
+            Some(Box::new(move || checking.send(()).unwrap())),
+        )
+    });
+    waiting.recv_timeout(WAIT).unwrap();
+
+    assert_eq!(
+        saved_text(&session1, &place).unwrap().state,
+        UnsentState::Checking {
+            body: "Looks good".to_owned(),
+        },
+        "the failed found-review read leaves the comment locked in Checking"
+    );
+    assert_eq!(
+        asked_operations(&asked1),
+        [
+            "Viewer",
+            "AddPullRequestReview",
+            "ReadBackCommentedThread",
+            "ReadBackReview"
+        ]
+    );
+    session1.stop(PLENTY);
+    assert_eq!(
+        sending.join().unwrap().unwrap_err().kind,
+        ErrorKind::WriteOutcomeUnknown
+    );
+
+    assert_sending_record_kept(&kept);
+    let (session, changed, asked) = start_watched(
+        kept,
+        vec![
+            signed_in(),
+            crate::github::testing::read_back_threads_page(&[candidate], None),
+            read_back_review_answer_for(COMMENT_NOW_REVIEW, "COMMENTED"),
+            read_back_pr_answer(),
+            commented_content(),
+        ],
+    );
+    assert_locked(&session, &place, "Looks good", 1);
+    session.fetching().refresh();
+    assert_eq!(changed.recv_timeout(WAIT).unwrap().items, vec![8]);
+    let saved = saved_text(&session, &place).unwrap();
+    assert_eq!(
+        saved.state,
+        UnsentState::Empty,
+        "the resumed read-back confirms and saves the recovered thread"
+    );
+    assert_eq!(
+        asked_operations(&asked),
+        [
+            "ReadBackCommentedThread",
+            "ReadBackReview",
+            "FetchPullRequestContent"
+        ],
+        "the restart resumes the locked check without sending again"
+    );
+    session.stop(PLENTY);
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
+#[test]
+fn a_lost_comment_now_whose_pr_read_after_the_found_review_fails_keeps_the_check_for_the_next_try()
+{
+    let (folders, _folder) = seeded_pr("comment-now-pr-read-fails", vec![], vec![]);
+    let (_, _, sent_at) = mark_for_write_tests(&folders);
+    request_octocat_facts(&folders);
+    let target = crate::facts::pull_request_content::NewThreadTarget::Line {
+        path: PATH.to_owned(),
+        side: crate::facts::pull_request_content::Side::Right,
+        line: 12,
+        start: None,
+        head: head_sha(),
+    };
+    let place = new_thread_place(&target);
+    draft_new_thread(&folders, &target, "Looks good", 1);
+    let kept = folders.clone();
+    // The thread is found and its Review reads back confirmed, then the PR read
+    // behind the settlement fails transiently: the settlement's `?` ends the
+    // check with that failure, and the queue keeps the Sending record locked.
+    let (session, _changes, asked) = write_session(
+        folders,
+        vec![
+            signed_in(),
+            Err(Unreachable::WriteOutcomeUnknown),
+            crate::github::testing::read_back_threads_page(
+                &[commented_thread_candidate(
+                    "PRRT_recovered",
+                    commented_candidate(
+                        "71",
+                        CandidateComment {
+                            body: "Looks good",
+                            author: "octocat",
+                            created_at: after_send(),
+                            review: COMMENT_NOW_REVIEW,
+                            review_database: "78",
+                        },
+                    ),
+                    COMMENT_NOW_REVIEW,
+                )],
+                None,
+            ),
+            read_back_review_answer_for(COMMENT_NOW_REVIEW, "COMMENTED"),
+            replied(503, "Unavailable"),
+        ],
+    );
+    let fetching = session.fetching();
+    let (checking, waiting) = mpsc::channel();
+    let sending = std::thread::spawn(move || {
+        fetching.send_review_thread(
+            (gcmon(), 8),
+            (
+                target,
+                "Looks good".to_owned(),
+                UnsentRevision::new(1),
+                SendMode::CommentNow,
+                sent_at,
+            ),
+            Some(Box::new(move || checking.send(()).unwrap())),
+        )
+    });
+    waiting.recv_timeout(WAIT).unwrap();
+
+    assert_eq!(
+        saved_text(&session, &place).unwrap().state,
+        UnsentState::Checking {
+            body: "Looks good".to_owned(),
+        },
+        "the failed PR read leaves the comment locked in Checking"
+    );
+    assert_eq!(
+        asked_operations(&asked),
+        [
+            "Viewer",
+            "AddPullRequestReview",
+            "ReadBackCommentedThread",
+            "ReadBackReview",
+            "FetchPullRequestContent"
+        ]
+    );
+    session.stop(PLENTY);
+    assert_eq!(
+        sending.join().unwrap().unwrap_err().kind,
+        ErrorKind::WriteOutcomeUnknown
+    );
+
+    // The Sending record still stands, so a restart resumes the check.
+    assert_sending_record_kept(&kept);
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario runs end to end, so its setup, steps, and checks stay together"
+)]
+#[test]
 fn a_lost_comment_now_does_not_match_an_older_comment() {
     let prior = Review {
         id: Some(ReviewId::new(77)),
@@ -798,7 +1109,6 @@ fn a_lost_comment_now_does_not_match_an_older_comment() {
         UnsentState::Draft {
             body: "Looks good".to_owned(),
             not_sent: true,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -883,7 +1193,6 @@ fn a_lost_comment_now_without_a_prior_review_does_not_match_an_intervening_one()
         UnsentState::Draft {
             body: "Looks good".to_owned(),
             not_sent: true,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -1195,7 +1504,6 @@ fn a_lost_comment_now_reply_that_is_nowhere_keeps_its_text() {
         UnsentState::Draft {
             body: "Thanks".to_owned(),
             not_sent: true,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -1273,7 +1581,6 @@ fn a_comment_now_review_read_back_that_git_hub_no_longer_returns_keeps_its_text(
         UnsentState::Draft {
             body: "Looks good".to_owned(),
             not_sent: true,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -1357,7 +1664,6 @@ fn a_comment_now_read_back_with_no_stored_facts_keeps_its_text() {
         UnsentState::Draft {
             body: "Looks good".to_owned(),
             not_sent: true,
-            needs_placement: false,
         }
     );
     assert_eq!(
@@ -1503,7 +1809,6 @@ fn a_comment_now_with_a_kept_pending_draft_and_no_review_id_sends_nothing() {
         UnsentState::Draft {
             body: "Looks good".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(asked_operations(&asked), ["Viewer"]);
@@ -1553,7 +1858,6 @@ fn a_comment_now_without_a_read_of_the_pr_sends_nothing() {
         UnsentState::Draft {
             body: "Looks good".to_owned(),
             not_sent: false,
-            needs_placement: false,
         }
     );
     assert_eq!(asked_operations(&asked), ["Viewer"]);

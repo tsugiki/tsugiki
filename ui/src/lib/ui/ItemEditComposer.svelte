@@ -104,8 +104,6 @@
 
   async function send() {
     if (!allowed) return;
-    if (titleDraft.revision === 0) titleDraft.revision = 1;
-    if (bodyDraft.revision === 0) bodyDraft.revision = 1;
     await Promise.all([titleDraft.flushSave(), bodyDraft.flushSave()]);
     const data = await formDraft.send(true, (_submitted, _revision, onChecking) =>
       updateItem(

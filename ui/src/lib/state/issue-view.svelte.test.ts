@@ -333,16 +333,16 @@ describe("IssueViewState", () => {
 
     state.noteUnsent({
       revision: 3,
-      state: { kind: "draft", body: "Local edit", not_sent: false, needs_placement: false },
+      state: { kind: "draft", body: "Local edit", not_sent: false },
     });
     // An older local note is ignored.
     state.noteUnsent({
       revision: 2,
-      state: { kind: "draft", body: "Stale note", not_sent: false, needs_placement: false },
+      state: { kind: "draft", body: "Stale note", not_sent: false },
     });
     expect(state.view?.unsent).toEqual({
       revision: 3,
-      state: { kind: "draft", body: "Local edit", not_sent: false, needs_placement: false },
+      state: { kind: "draft", body: "Local edit", not_sent: false },
     });
 
     // A read returning an older revision preserves the newer local Unsent text.
@@ -351,7 +351,7 @@ describe("IssueViewState", () => {
         ...view("Updated"),
         unsent: {
           revision: 2,
-          state: { kind: "draft", body: "Older", not_sent: false, needs_placement: false },
+          state: { kind: "draft", body: "Older", not_sent: false },
         },
       }),
     );
@@ -361,7 +361,7 @@ describe("IssueViewState", () => {
     });
     expect(state.view?.unsent).toEqual({
       revision: 3,
-      state: { kind: "draft", body: "Local edit", not_sent: false, needs_placement: false },
+      state: { kind: "draft", body: "Local edit", not_sent: false },
     });
 
     // A read returning a newer revision replaces it.
@@ -384,7 +384,7 @@ describe("IssueViewState", () => {
     const draft = (revision: number, body: string) =>
       ({
         revision,
-        state: { kind: "draft", body, not_sent: false, needs_placement: false },
+        state: { kind: "draft", body, not_sent: false },
       }) as const;
     state.notePostedEditUnsent("IC_1", draft(2, "Local edit"));
     expect(state.postedEditUnsent("IC_1")).toEqual(draft(2, "Local edit"));
@@ -419,6 +419,121 @@ describe("IssueViewState", () => {
     state.notePostedEditUnsent("IC_1", { revision: 5, state: { kind: "empty" } });
     expect(state.postedEditUnsent("IC_1")).toEqual({ revision: 5, state: { kind: "empty" } });
     expect(state.hasPostedEditText).toBe(false);
+
+    // A note older than the read's entry, for a comment with no local note held, is never
+    // stored either, so it cannot resurface when a later read drops that entry (#1383).
+    state.view = {
+      ...state.view!,
+      unsent_posted_edits: [{ comment: "IC_2", saved: draft(6, "From the read") }],
+    };
+    state.notePostedEditUnsent("IC_2", draft(4, "Stale note"));
+    expect(state.postedEditUnsent("IC_2")).toEqual(draft(6, "From the read"));
+    state.view = { ...state.view!, unsent_posted_edits: [] };
+    expect(state.postedEditUnsent("IC_2")).toBeUndefined();
+    expect(state.postedEditUnsent("IC_1")).toEqual({ revision: 5, state: { kind: "empty" } });
+    expect(state.hasPostedEditText).toBe(false);
+
+    // A note at the read's own revision, with no local note held, is stored and wins the
+    // tie once the read's entry goes: the guard drops only strictly older notes (#1383).
+    state.view = {
+      ...state.view!,
+      unsent_posted_edits: [{ comment: "IC_3", saved: draft(6, "From the read") }],
+    };
+    state.notePostedEditUnsent("IC_3", draft(6, "Same revision"));
+    expect(state.postedEditUnsent("IC_3")).toEqual(draft(6, "Same revision"));
+    state.view = { ...state.view!, unsent_posted_edits: [] };
+    expect(state.postedEditUnsent("IC_3")).toEqual(draft(6, "Same revision"));
+    state.stop();
+  });
+
+  it("retires a posted-edit note stored before any read once a later read drops the entry that outranked it", async () => {
+    catchChanged();
+    const state = new IssueViewState("python/cpython", 7);
+
+    const draft = (revision: number, body: string) =>
+      ({
+        revision,
+        state: { kind: "draft", body, not_sent: false },
+      }) as const;
+    // A note handed over before the first read: no view yet, so the reader answers with it alone.
+    state.notePostedEditUnsent("IC_1", draft(2, "Before any read"));
+    expect(state.postedEditUnsent("IC_1")).toEqual(draft(2, "Before any read"));
+    expect(state.hasPostedEditText).toBe(true);
+
+    // A read carrying a newer entry outranks it; the note stays stored but outranked.
+    state.view = {
+      ...view("First"),
+      unsent_posted_edits: [{ comment: "IC_1", saved: draft(5, "From the read") }],
+    };
+    expect(state.postedEditUnsent("IC_1")).toEqual(draft(5, "From the read"));
+
+    // A still later read drops that entry: the outranked note goes with it, and stays gone even
+    // for a note at the dropped entry's own revision (#1410).
+    state.view = { ...state.view!, unsent_posted_edits: [] };
+    expect(state.postedEditUnsent("IC_1")).toBeUndefined();
+    expect(state.hasPostedEditText).toBe(false);
+    state.notePostedEditUnsent("IC_1", draft(5, "Resurrection attempt"));
+    expect(state.postedEditUnsent("IC_1")).toBeUndefined();
+
+    // A genuinely newer edit after the drop saves normally.
+    state.notePostedEditUnsent("IC_1", draft(6, "Edited after the drop"));
+    expect(state.postedEditUnsent("IC_1")).toEqual(draft(6, "Edited after the drop"));
+    expect(state.hasPostedEditText).toBe(true);
+
+    // Another comment's note the dropped entry never outranked is untouched.
+    state.notePostedEditUnsent("IC_2", draft(2, "Kept"));
+    state.view = {
+      ...state.view!,
+      unsent_posted_edits: [{ comment: "IC_2", saved: draft(1, "Older read") }],
+    };
+    expect(state.postedEditUnsent("IC_2")).toEqual(draft(2, "Kept"));
+    state.view = { ...state.view!, unsent_posted_edits: [] };
+    expect(state.postedEditUnsent("IC_2")).toEqual(draft(2, "Kept"));
+    state.stop();
+  });
+
+  it("retires title and body notes stored before any read once a later read drops the entry that outranked it", async () => {
+    catchChanged();
+    const state = new IssueViewState("python/cpython", 7);
+
+    const draft = (revision: number, body: string) =>
+      ({
+        revision,
+        state: { kind: "draft", body, not_sent: false },
+      }) as const;
+    // Notes handed over before the first read: no view yet, so the readers answer with them alone.
+    state.noteItemTitleUnsent(draft(2, "Title before any read"));
+    state.noteItemBodyUnsent(draft(2, "Body before any read"));
+    expect(state.itemTitleUnsent()).toEqual(draft(2, "Title before any read"));
+    expect(state.itemBodyUnsent()).toEqual(draft(2, "Body before any read"));
+    expect(state.hasItemEditText).toBe(true);
+
+    // A read carrying newer entries outranks both; the notes stay stored but outranked.
+    state.view = {
+      ...view("First"),
+      unsent_title: draft(5, "Title from the read"),
+      unsent_body: draft(5, "Body from the read"),
+    };
+    expect(state.itemTitleUnsent()).toEqual(draft(5, "Title from the read"));
+    expect(state.itemBodyUnsent()).toEqual(draft(5, "Body from the read"));
+
+    // A still later read drops those entries: the outranked notes go with them, and stay gone
+    // even for notes at the dropped entries' own revisions (#1410).
+    state.view = { ...state.view!, unsent_title: null, unsent_body: null };
+    expect(state.itemTitleUnsent()).toBeUndefined();
+    expect(state.itemBodyUnsent()).toBeUndefined();
+    expect(state.hasItemEditText).toBe(false);
+    state.noteItemTitleUnsent(draft(5, "Title resurrection attempt"));
+    state.noteItemBodyUnsent(draft(5, "Body resurrection attempt"));
+    expect(state.itemTitleUnsent()).toBeUndefined();
+    expect(state.itemBodyUnsent()).toBeUndefined();
+
+    // Genuinely newer edits after the drop save normally.
+    state.noteItemTitleUnsent(draft(6, "Title edited after the drop"));
+    state.noteItemBodyUnsent(draft(6, "Body edited after the drop"));
+    expect(state.itemTitleUnsent()).toEqual(draft(6, "Title edited after the drop"));
+    expect(state.itemBodyUnsent()).toEqual(draft(6, "Body edited after the drop"));
+    expect(state.hasItemEditText).toBe(true);
     state.stop();
   });
 
@@ -430,7 +545,7 @@ describe("IssueViewState", () => {
     const draft = (revision: number, body: string) =>
       ({
         revision,
-        state: { kind: "draft", body, not_sent: false, needs_placement: false },
+        state: { kind: "draft", body, not_sent: false },
       }) as const;
     state.noteItemTitleUnsent(draft(2, "Local title"));
     expect(state.itemTitleUnsent()).toEqual(draft(2, "Local title"));
@@ -449,15 +564,53 @@ describe("IssueViewState", () => {
     state.noteItemBodyUnsent({ revision: 3, state: { kind: "empty" } });
     expect(state.hasItemEditText).toBe(false);
 
-    // A read carrying a newer revision wins over the local note; a read with none keeps it.
+    // A read carrying a newer revision wins over the local note, and a read that drops that
+    // entry retires the outranked local note with it (#1410).
     state.noteItemTitleUnsent(draft(4, "Newer local"));
     state.view = { ...state.view!, unsent_title: draft(3, "From the read") };
     expect(state.itemTitleUnsent()).toEqual(draft(4, "Newer local"));
     state.view = { ...state.view!, unsent_title: draft(5, "From the read") };
     expect(state.itemTitleUnsent()).toEqual(draft(5, "From the read"));
     state.view = { ...state.view!, unsent_title: null };
-    expect(state.itemTitleUnsent()).toEqual(draft(4, "Newer local"));
+    expect(state.itemTitleUnsent()).toBeUndefined();
     expect(state.itemBodyUnsent()).toEqual({ revision: 3, state: { kind: "empty" } });
+
+    // A note newer than the local note but older than the read's place is never stored, so
+    // nothing resurfaces when a later read drops that place (#1383, #1410).
+    state.view = { ...state.view!, unsent_title: draft(7, "From the read") };
+    state.noteItemTitleUnsent(draft(5, "Stale note"));
+    state.view = { ...state.view!, unsent_title: null };
+    expect(state.itemTitleUnsent()).toBeUndefined();
+
+    state.view = { ...state.view!, unsent_body: draft(5, "From the read") };
+    state.noteItemBodyUnsent(draft(4, "Stale note"));
+    state.view = { ...state.view!, unsent_body: null };
+    // The rev5 read outranked the body's rev3 cleared note, so dropping rev5 retired that note
+    // with it (#1410).
+    expect(state.itemBodyUnsent()).toBeUndefined();
+    state.noteItemBodyUnsent({ revision: 6, state: { kind: "empty" } });
+    expect(state.itemBodyUnsent()).toEqual({ revision: 6, state: { kind: "empty" } });
+
+    // A genuinely newer edit after the drop saves normally (#1410).
+    state.noteItemTitleUnsent(draft(8, "Edited after the drop"));
+    expect(state.itemTitleUnsent()).toEqual(draft(8, "Edited after the drop"));
+
+    // A note at the read's own revision, with no newer local note held, is stored and wins
+    // the tie once the read's place goes (#1383).
+    const tide = new IssueViewState("python/cpython", 7);
+    await tide.load();
+    tide.view = { ...tide.view!, unsent_title: draft(6, "From the read") };
+    tide.noteItemTitleUnsent(draft(6, "Same revision"));
+    expect(tide.itemTitleUnsent()).toEqual(draft(6, "Same revision"));
+    tide.view = { ...tide.view!, unsent_title: null };
+    expect(tide.itemTitleUnsent()).toEqual(draft(6, "Same revision"));
+
+    tide.view = { ...tide.view!, unsent_body: draft(6, "From the read") };
+    tide.noteItemBodyUnsent(draft(6, "Same revision"));
+    expect(tide.itemBodyUnsent()).toEqual(draft(6, "Same revision"));
+    tide.view = { ...tide.view!, unsent_body: null };
+    expect(tide.itemBodyUnsent()).toEqual(draft(6, "Same revision"));
+    tide.stop();
     state.stop();
   });
 });

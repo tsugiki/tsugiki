@@ -13,6 +13,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 import { loggedCommand } from "./logged-command.ts";
 import {
+  afterPush,
   branchRefusal,
   failureLogPath,
   failureSummary,
@@ -103,18 +104,15 @@ run(
   "origin",
   branch,
 );
-const open = attempt(
-  "gh",
-  "pr",
-  "view",
-  branch,
-  "--json",
-  "url,state",
-  "--jq",
-  'select(.state == "OPEN") | .url',
-);
-if (open !== undefined && open !== "") {
-  console.log(`Pushed to ${open}`);
+// A list-based lookup after the push: `[]` means genuinely no PR, while gh failing is a failed read
+// that must not become a create attempt (#1427).
+const afterPr = openPrFromList(attempt("gh", ...openPrListArgs(branch)), branch);
+const outcome = afterPush(afterPr, branch);
+if (outcome.action === "stop") {
+  stop(outcome.refusal);
+}
+if (outcome.action === "updated") {
+  console.log(`Pushed to ${outcome.url}`);
 } else {
   // The milestone branch may exist on GitHub without this clone ever having fetched it. `ls-remote`
   // found it but the local ref is missing, so fetch the base before reading commits against it.

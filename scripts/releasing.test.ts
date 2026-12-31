@@ -428,6 +428,7 @@ describe("baseToRecord", () => {
 });
 
 describe("shipBase", () => {
+  const PR_URL = "https://github.com/tsugiki/tsugiki/pull/1";
   const fetch = (): MilestoneSummary[] => [{ title: "0.3.13", open: true, openIssues: 8 }];
   const exists = (version: string): boolean => version === "0.3.13";
   const neverFetch = (): MilestoneSummary[] => {
@@ -440,7 +441,7 @@ describe("shipBase", () => {
     });
     expect(
       shipBase(
-        { found: true, base: "milestone/0.3.13", lookupFailed: false },
+        { found: true, base: "milestone/0.3.13", url: PR_URL, lookupFailed: false },
         recorded,
         neverFetch,
         exists,
@@ -605,7 +606,7 @@ describe("shipBase", () => {
       throw new Error("asked git config");
     });
     const refused = shipBase(
-      { found: true, base: "milestone/0.3.13", lookupFailed: false },
+      { found: true, base: "milestone/0.3.13", url: PR_URL, lookupFailed: false },
       recorded,
       neverFetch,
       exists,
@@ -626,7 +627,7 @@ describe("shipBase", () => {
       throw new Error("asked git config");
     });
     const refused = shipBase(
-      { found: true, base: "milestone/0.3.13", lookupFailed: false },
+      { found: true, base: "milestone/0.3.13", url: PR_URL, lookupFailed: false },
       recorded,
       neverFetch,
       exists,
@@ -653,7 +654,7 @@ describe("shipBase", () => {
       });
       expect(
         shipBase(
-          { found: true, base: "main", lookupFailed: false },
+          { found: true, base: "main", url: PR_URL, lookupFailed: false },
           recorded,
           neverFetch,
           exists,

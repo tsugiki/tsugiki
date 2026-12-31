@@ -286,7 +286,7 @@ jobs:
       - run: npm run rust-coverage
       # Also when the gate fails: that's when the uncovered lines are worth seeing.
       - if: ${{ !cancelled() }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: target/coverage/lcov.info
@@ -319,7 +319,7 @@ jobs:
         run: npm run ${{ matrix.check }}
       # Also when the gate fails: that's when the uncovered lines are worth seeing.
       - if: ${{ !cancelled() && matrix.check == 'vitest' && needs.changes.outputs.heavy == 'true' }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: .temp/vitest-coverage/lcov.info
@@ -426,7 +426,7 @@ jobs:
         run: npm run rust-coverage
       # Also when a gate fails: that's when the uncovered lines are worth seeing.
       - if: ${{ !cancelled() && env.RUST_STEPS == 'true' && env.HEAVY_STEPS == 'true' }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: target/coverage/lcov.info
@@ -437,7 +437,7 @@ jobs:
         if: ${{ !cancelled() && env.UI_STEPS == 'true' && env.HEAVY_STEPS == 'true' }}
         run: npm run vitest
       - if: ${{ !cancelled() && env.UI_STEPS == 'true' && env.HEAVY_STEPS == 'true' }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: .temp/vitest-coverage/lcov.info
@@ -511,7 +511,7 @@ jobs:
         run: npm run rust-coverage
       # Also when a gate fails: that's when the uncovered lines are worth seeing.
       - if: ${{ !cancelled() && env.RUST_STEPS == 'true' && env.HEAVY_STEPS == 'true' }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: target/coverage/lcov.info
@@ -522,7 +522,7 @@ jobs:
         if: ${{ !cancelled() && env.UI_STEPS == 'true' && env.HEAVY_STEPS == 'true' }}
         run: npm run vitest
       - if: ${{ !cancelled() && env.UI_STEPS == 'true' && env.HEAVY_STEPS == 'true' }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: .temp/vitest-coverage/lcov.info

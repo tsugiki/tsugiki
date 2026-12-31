@@ -1178,9 +1178,10 @@ impl Store {
         revision: UnsentRevision,
         based_on: UnsentRevision,
     ) -> Result<SaveOutcome, Error> {
-        let saved = self.call(move |connection| {
+        let save = move |connection: &mut Connection| {
             unsent::save(connection, &key, body.as_deref(), revision, based_on)
-        })?;
+        };
+        let saved = self.call(save)?;
         saved.map_err(saying(CANT_WRITE))
     }
 
@@ -2886,9 +2887,10 @@ impl UnsentWriter {
         revision: UnsentRevision,
         based_on: UnsentRevision,
     ) -> Result<SaveOutcome, Error> {
-        let saved = self.call(move |connection| {
+        let save = move |connection: &mut Connection| {
             unsent::save(connection, &key, body.as_deref(), revision, based_on)
-        })?;
+        };
+        let saved = self.call(save)?;
         saved.map_err(saying(CANT_WRITE))
     }
 

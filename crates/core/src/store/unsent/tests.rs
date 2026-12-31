@@ -2286,6 +2286,35 @@ fn restoring_onto_a_place_with_a_pending_check_conflicts_explicitly() {
 }
 
 #[test]
+fn restoring_onto_a_place_that_holds_unsent_text_conflicts_without_overwriting_it() {
+    let db = OpenStore::new("unsent-restore-occupied");
+    let key = UnsentKey::conversation(cpython(), 24);
+
+    assert_eq!(
+        db.store
+            .save_unsent_text(key.clone(), Some("Kept words".to_owned()), rev(1), rev(0))
+            .unwrap(),
+        SaveOutcome::Saved
+    );
+
+    let refused = db
+        .unsent_writer
+        .restore_text(key.clone(), "Restored words".to_owned());
+    assert_eq!(refused.unwrap_err().kind, crate::error::ErrorKind::Conflict);
+    assert_eq!(
+        read_place(&db, &key),
+        Some(SavedUnsent {
+            revision: rev(1),
+            state: UnsentState::Draft {
+                body: "Kept words".to_owned(),
+                not_sent: false,
+            },
+        })
+    );
+    db.close();
+}
+
+#[test]
 fn restoring_onto_a_place_at_the_largest_revision_conflicts_without_landing() {
     let db = OpenStore::new("unsent-restore-max-revision");
     let key = UnsentKey::conversation(cpython(), 24);

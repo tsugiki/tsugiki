@@ -538,6 +538,8 @@ pub struct Fetching {
     headless: Headless,
     review_lines: Option<ReviewLines>,
     unsent_marker: Option<UnsentWriter>,
+    #[cfg(test)]
+    after_prepare: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 /// The reason the session's last read of a PR's Conversation since launch left the PR with no head.
@@ -592,7 +594,17 @@ impl Fetching {
             headless,
             review_lines: None,
             unsent_marker: None,
+            #[cfg(test)]
+            after_prepare: None,
         }
+    }
+
+    /// Runs `hook` after a new review thread is prepared and before it is queued, so a test can move the
+    /// stored head between the two without racing the session's start-up ask.
+    #[cfg(test)]
+    pub(crate) fn after_prepare(mut self, hook: impl Fn() + Send + Sync + 'static) -> Self {
+        self.after_prepare = Some(Arc::new(hook));
+        self
     }
 
     /// Adds the Store and Mirror folders that map a new review thread's line to a newer head and check its
@@ -994,7 +1006,13 @@ impl Fetching {
             &item_for_mapping,
             target.clone(),
         ) {
-            Ok(prepared) => prepared,
+            Ok(prepared) => {
+                #[cfg(test)]
+                if let Some(hook) = &self.after_prepare {
+                    hook();
+                }
+                prepared
+            }
             Err(refusal) => {
                 if refusal.strands() {
                     self.mark_stranded(

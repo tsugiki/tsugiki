@@ -161,7 +161,7 @@ jobs:
           key: ${{ matrix.check }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - if: ${{ matrix.check == 'stale-bindings' }}
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: ${{ env.NEXTEST_TOOL }}
           fallback: none
@@ -189,7 +189,7 @@ jobs:
           persist-credentials: false
       - name: Install the Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: ${{ matrix.tool }}
           fallback: none
@@ -275,7 +275,7 @@ jobs:
           node-version-file: .node-version
       - name: Install the Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: ${{ env.LLVM_COV_TOOL }}, ${{ env.NEXTEST_TOOL }}
           fallback: none
@@ -406,7 +406,7 @@ jobs:
           libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev libssl-dev build-essential
           pkg-config unzip
       - if: ${{ env.RUST_STEPS == 'true' }}
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: ${{ env.LLVM_COV_TOOL }}, ${{ env.NEXTEST_TOOL }}
           fallback: none
@@ -491,7 +491,7 @@ jobs:
         if: ${{ env.RUST_STEPS == 'true' }}
         run: rustup toolchain install
       - if: ${{ env.RUST_STEPS == 'true' }}
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: ${{ env.LLVM_COV_TOOL }}, ${{ env.NEXTEST_TOOL }}
           fallback: none

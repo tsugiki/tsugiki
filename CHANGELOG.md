@@ -7,6 +7,48 @@ release's body, and fails without it
 
 ## WIP
 
+## Version 0.3.13 (2027-01-01)
+
+Post review comments without opening a Pending review, edit comments, titles and descriptions, and place an
+unsent review comment again after its lines change.
+
+### Added
+
+- With no Pending review, the Files tab's line, range and reply composers show Comment now beside Start a
+  review. It sends the comment at once, and `Ctrl+Shift+Enter` sends it. If a Pending review appears before
+  it sends, Tsugiki keeps the text and switches to Add to review.
+- Submit the Review tab's form without a Pending review. Approve needs no summary; Comment and Request
+  changes need one. If a refresh reveals a Pending review before sending, Tsugiki stops and shows the review
+  instead.
+- If a push changes the lines an unsent line or range comment targets, sending stops and Tsugiki moves the
+  text above its file's threads, or above the diff when the file is gone, with the former lines and short
+  commit struck through. Click a line number in the current diff to place the text there, then Send. The
+  text survives reopening the tab and restarting Tsugiki.
+- Edit your own posted comments: a Conversation comment on an Issue or PR, and a submitted review comment
+  in a thread. Edit opens the comment in place with its raw Markdown, and Save changes it on GitHub. Unsent
+  edits survive navigation and restarts, and edits made offline are kept as Unsent text. Another author's
+  comment shows no Edit, and on a Read-only Repository comments and items offer only Open on GitHub to
+  edit.
+- Edit the title and description of an Issue or PR you may change. Edit beside either opens both fields,
+  with the description's raw Markdown, and Save sends what changed. A new title shows in the Issue list,
+  Quick Open and the view, and an empty title blocks Save.
+
+### Fixed
+
+- The status bar's top divider stays straight with the countdown ring, its parts stay centered when a status
+  wraps onto two lines, and Offline tints the whole bar.
+- An unsent edit or comment saved during a refresh no longer reappears after a later read drops the comment
+  it replaced. A delayed save no longer overwrites text Tsugiki moved to a new line, or restores text at the
+  line it moved from.
+
+### Database
+
+0.3.13 upgrades the database and keeps a backup as `tsugiki.db.v64.bak` when upgrading from 0.3.12, or
+`tsugiki.db.v<N>.bak` for the starting schema of an earlier release. The upgraded file requires 0.3.13 or
+later. To go back, close Tsugiki and replace `tsugiki.db` with the backup.
+
+The existing cache stays in place and needs no full resync.
+
 ## Version 0.3.12 (2026-12-23)
 
 Write and submit a GitHub review from Tsugiki. The rail's Review tab lists your Pending review's drafts.

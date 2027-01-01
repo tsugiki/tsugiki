@@ -2268,8 +2268,13 @@ fn restoring_onto_a_place_with_a_pending_check_conflicts_explicitly() {
 
     let refused = db
         .unsent_writer
-        .restore_text(key.clone(), "Restored words".to_owned());
-    assert_eq!(refused.unwrap_err().kind, crate::error::ErrorKind::Conflict);
+        .restore_text(key.clone(), "Restored words".to_owned())
+        .unwrap_err();
+    assert_eq!(refused.kind, crate::error::ErrorKind::Conflict);
+    assert_eq!(
+        refused.message,
+        "The original place already has Unsent text. Your deleted draft is available to copy."
+    );
     assert_eq!(db.store.pending_comment_checks().unwrap().len(), 1);
 
     // Once the check resolves unmatched, the restore lands on the empty place.
@@ -2299,8 +2304,13 @@ fn restoring_onto_a_place_that_holds_unsent_text_conflicts_without_overwriting_i
 
     let refused = db
         .unsent_writer
-        .restore_text(key.clone(), "Restored words".to_owned());
-    assert_eq!(refused.unwrap_err().kind, crate::error::ErrorKind::Conflict);
+        .restore_text(key.clone(), "Restored words".to_owned())
+        .unwrap_err();
+    assert_eq!(refused.kind, crate::error::ErrorKind::Conflict);
+    assert_eq!(
+        refused.message,
+        "The original place already has Unsent text. Your deleted draft is available to copy."
+    );
     assert_eq!(
         read_place(&db, &key),
         Some(SavedUnsent {
@@ -2330,8 +2340,13 @@ fn restoring_onto_a_place_at_the_largest_revision_conflicts_without_landing() {
     );
     let refused = db
         .unsent_writer
-        .restore_text(key.clone(), "Restored words".to_owned());
-    assert_eq!(refused.unwrap_err().kind, crate::error::ErrorKind::Conflict);
+        .restore_text(key.clone(), "Restored words".to_owned())
+        .unwrap_err();
+    assert_eq!(refused.kind, crate::error::ErrorKind::Conflict);
+    assert_eq!(
+        refused.message,
+        "The original place has reached its edit limit. Your deleted draft is available to copy."
+    );
     assert_eq!(
         read_place(&db, &key),
         Some(SavedUnsent {

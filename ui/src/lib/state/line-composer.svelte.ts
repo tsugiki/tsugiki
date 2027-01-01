@@ -482,9 +482,11 @@ export class LineComposer {
       const key = newThreadKey(entry.target);
       const before = this.unsentFor(entry.target)?.revision;
       await this.#flushStranded.get(key)?.();
-      const current = this.unsentFor(entry.target) as SavedUnsent;
+      const current = this.unsentFor(entry.target);
       // Cleared (or started checking) text has nothing to place: the stranded composer gives way.
-      if (current.state.kind !== "draft" && current.state.kind !== "stranded") return;
+      // A read that dropped the place while the flush ran leaves nothing to place there either (#1425).
+      if (current === undefined || (current.state.kind !== "draft" && current.state.kind !== "stranded"))
+        return;
       // The flush was overtaken: dismissed, or edited past the saved state the flush started from.
       // Send no move then; the next click places the text as it now stands. A flush that saved an
       // edit lands at the composer's current revision, the pass case here.

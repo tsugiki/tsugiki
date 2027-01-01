@@ -231,6 +231,9 @@ const movedToKey = {
   target: movedTo,
 } as const;
 
+/** The line placement tests move stranded text to when it isn't the stranded draft's own. */
+const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
+
 /** A move the test releases when the flight is over: `placing` runs it, `land(landed)` answers it. */
 const flight = (files: PrFilesState) => {
   let land!: (answer: { status: "ok"; data: number }) => void;
@@ -1158,7 +1161,6 @@ it("keeps a dismissed read-origin draft's line plain after a read omits its entr
 
 it("places nothing when the flush finds the stranded text cleared, and flushes only its own composer", async () => {
   const target = newsTarget;
-  const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
   const files = await loaded(
     readyFiles(1, {
       files: [diffFile("NEWS", 0)],
@@ -1188,10 +1190,33 @@ it("places nothing when the flush finds the stranded text cleared, and flushes o
   expect(files.composer).toBeUndefined();
 });
 
+it("places nothing when a read drops the stranded place while the flush runs", async () => {
+  const target = newsTarget;
+  const files = await loaded(
+    readyFiles(1, {
+      files: [diffFile("NEWS", 0)],
+      unsent: [
+        {
+          target,
+          saved: { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } },
+        },
+      ],
+    }),
+  );
+  files.registerStrandedFlush(target, async () => {
+    files.view = readyFiles(0);
+  });
+
+  await files.placeStranded(files.stranded[0]!, elsewhere, 0);
+
+  expect(core.moveUnsentText).not.toHaveBeenCalled();
+  expect(files.composer).toBeUndefined();
+});
+
 it("keys a refused placement's reason to the stranded composer it refused, and clears it with that composer (#1334)", async () => {
   const first = newsTarget;
   const second = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
-  const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 5, start: null, head: "abc" } as const;
+  const otherLine = { kind: "line", path: "NEWS", side: "RIGHT", line: 5, start: null, head: "abc" } as const;
   const files = await loaded(
     readyFiles(1, {
       files: [diffFile("NEWS", 0)],
@@ -1209,7 +1234,7 @@ it("keys a refused placement's reason to the stranded composer it refused, and c
   );
   core.moveUnsentText.mockResolvedValue(refused("That line already holds a draft."));
 
-  await files.placeStranded(files.stranded[0]!, elsewhere, 0);
+  await files.placeStranded(files.stranded[0]!, otherLine, 0);
 
   // The refusal belongs to the first stranded composer alone; the second's shows none.
   expect(core.moveUnsentText).toHaveBeenCalledTimes(1);
@@ -1225,7 +1250,7 @@ it("keys a refused placement's reason to the stranded composer it refused, and c
   core.moveUnsentText.mockResolvedValue(refused("That line already holds a draft."));
   await files.placeStranded(
     { target: second, saved: { revision: 1, state: { kind: "stranded", body: "Second", not_sent: false } } },
-    elsewhere,
+    otherLine,
     0,
   );
   expect(files.placementProblem(second)).toBe("That line already holds a draft.");
@@ -1273,7 +1298,6 @@ it("holds no placement refusal for no new-thread composer at all", async () => {
 
 it("places nothing when its flush is overtaken by an edit past the saved revision", async () => {
   const target = newsTarget;
-  const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
   const files = await loaded(
     readyFiles(1, {
       files: [diffFile("NEWS", 0)],
@@ -1341,7 +1365,6 @@ it("opens no inline composer for a target a read strands under the open composer
 
   // Placing the text on the line below lands it there and opens its composer: the destination is
   // no longer stranded once the move strands nothing, so the inline composer may stand (#1333).
-  const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
   core.moveUnsentText.mockResolvedValue(ok(3));
   await files.placeStranded(files.stranded[0]!, elsewhere, 2);
   expect(files.unsentFor(elsewhere)?.state).toEqual({ kind: "draft", body: "Words", not_sent: false });
@@ -1572,7 +1595,6 @@ it("takes the moved text over a checking state at the landing at the destination
 
 it("takes the tombstone over a checking state at its revision at the source (#1401)", async () => {
   const target = newsTarget;
-  const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
   const files = await loaded(
     readyFiles(1, {
       files: [diffFile("NEWS", 0)],
@@ -1616,7 +1638,6 @@ it("takes the tombstone over a checking state at its revision at the source (#14
 
 it("takes the move's tombstone over an edit handed over during the flight (#1384)", async () => {
   const target = newsTarget;
-  const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
   const files = await loaded(
     readyFiles(1, {
       files: [diffFile("NEWS", 0)],
@@ -1724,7 +1745,6 @@ it("opens no inline composer at a destination a newer read still strands (#1401)
 
 it("settles a stranded draft edited once during the flight, and saves nothing back (#1384)", async () => {
   const target = newsTarget;
-  const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
   const files = await loaded(
     readyFiles(1, {
       files: [diffFile("NEWS", 0)],
@@ -1795,7 +1815,6 @@ it("settles a stranded draft edited once during the flight, and saves nothing ba
 
 it("leaves a checking state held at the source unsuperseded by the move's tombstone (#1384)", async () => {
   const target = newsTarget;
-  const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
   const files = await loaded(
     readyFiles(1, {
       files: [diffFile("NEWS", 0)],
@@ -1822,7 +1841,6 @@ it("leaves a checking state held at the source unsuperseded by the move's tombst
 
 it("keeps a stored placement refusal when a ready read still strands its place (#1334)", async () => {
   const target = newsTarget;
-  const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
   const files = await loaded(
     readyFiles(1, {
       files: [diffFile("NEWS", 0)],
@@ -1853,7 +1871,6 @@ it("keeps a stored placement refusal when a ready read still strands its place (
 
 it("drops a stored placement refusal when a ready read no longer holds its place at all (#1334)", async () => {
   const target = newsTarget;
-  const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
   const files = await loaded(
     readyFiles(1, {
       files: [diffFile("NEWS", 0)],
@@ -1876,7 +1893,6 @@ it("drops a stored placement refusal when a ready read no longer holds its place
 
 it("clears a refused placement's reason on a successful placement, and opens the composer at the new place (#1334)", async () => {
   const target = newsTarget;
-  const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
   const files = await loaded(
     readyFiles(1, {
       files: [diffFile("NEWS", 0)],
@@ -1898,7 +1914,6 @@ it("clears a refused placement's reason on a successful placement, and opens the
 
 it("drops a placement's answer when its composer is dismissed while the move is in flight (#1334)", async () => {
   const target = newsTarget;
-  const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
   const files = await loaded(
     readyFiles(1, {
       files: [diffFile("NEWS", 0)],
@@ -1925,7 +1940,6 @@ it("drops a placement's answer when its composer is dismissed while the move is 
 
 it("syncs the tab after a dismissal during the move, but opens no destination composer (#1334)", async () => {
   const target = newsTarget;
-  const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
   const files = await loaded(
     readyFiles(1, {
       files: [diffFile("NEWS", 0)],
@@ -1958,7 +1972,6 @@ it("syncs the tab after a dismissal during the move, but opens no destination co
 
 it("inherits no placement refusal once a read or a cleared note ends the stranding (#1334)", async () => {
   const target = newsTarget;
-  const elsewhere = { kind: "line", path: "NEWS", side: "RIGHT", line: 2, start: null, head: "abc" } as const;
   const saved = { revision: 1, state: { kind: "stranded", body: "Words", not_sent: false } } as const;
   const files = await loaded(readyFiles(1, { files: [diffFile("NEWS", 0)], unsent: [{ target, saved }] }));
   core.moveUnsentText.mockResolvedValue(refused("That line already holds a draft."));
@@ -3260,6 +3273,87 @@ it("keeps draft-edit Unsent text keyed by draft and counts it among the tab's Un
   bare.view = { state: "fetching" };
   bare.noteEditUnsent("PRRC_1", { ...draft, revision: 1 });
   expect(bare.unsentEdit("PRRC_1")).toEqual(empty);
+});
+
+it("retires a line-composer note stored before any read when a later read drops the entry that outranked it", () => {
+  const target = newsTarget;
+  const at = (revision: number, body: string) =>
+    ({ revision, state: { kind: "draft", body, not_sent: false } }) as const;
+  const files = bareFiles(11, timer());
+  files.noteLineUnsent(target, at(2, "Before any read"));
+  expect(files.unsentFor(target)).toEqual(at(2, "Before any read"));
+  expect(files.hasUnsentText).toBe(true);
+
+  // A read carrying a newer entry outranks it; the note stays stored but outranked.
+  files.view = readyFiles(0, { unsent: [{ target, saved: at(5, "From the read") }] });
+  expect(files.unsentFor(target)).toEqual(at(5, "From the read"));
+  expect(files.hasUnsentText).toBe(true);
+  // A read still carrying the entry leaves the outranked note stored.
+  files.view = readyFiles(0, { unsent: [{ target, saved: at(5, "From the read") }] });
+  expect(files.unsentFor(target)).toEqual(at(5, "From the read"));
+
+  // A still later read drops that entry: the outranked note goes with it, and stays gone even
+  // for a note at the dropped entry's own revision (#1425).
+  files.view = readyFiles(0);
+  expect(files.unsentFor(target)).toBeUndefined();
+  expect(files.hasUnsentText).toBe(false);
+  files.noteLineUnsent(target, at(5, "Resurrection attempt"));
+  expect(files.unsentFor(target)).toBeUndefined();
+
+  // A genuinely newer edit after the drop saves normally.
+  files.noteLineUnsent(target, at(6, "Edited after the drop"));
+  expect(files.unsentFor(target)).toEqual(at(6, "Edited after the drop"));
+  expect(files.hasUnsentText).toBe(true);
+});
+
+it("retires a reply note stored before any read when a later read drops the entry that outranked it", () => {
+  const at = (revision: number, body: string) =>
+    ({ revision, state: { kind: "draft", body, not_sent: false } }) as const;
+  const files = bareFiles(11, timer());
+  files.noteReplyUnsent("T1", at(2, "Before any read"));
+  expect(files.unsentReply("T1")).toEqual(at(2, "Before any read"));
+  expect(files.hasUnsentText).toBe(true);
+
+  files.view = readyFiles(0, { unsent_replies: [{ thread: "T1", saved: at(5, "From the read") }] });
+  expect(files.unsentReply("T1")).toEqual(at(5, "From the read"));
+  expect(files.hasUnsentText).toBe(true);
+  files.view = readyFiles(0, { unsent_replies: [{ thread: "T1", saved: at(5, "From the read") }] });
+  expect(files.unsentReply("T1")).toEqual(at(5, "From the read"));
+
+  files.view = readyFiles(0);
+  expect(files.unsentReply("T1")).toBeUndefined();
+  expect(files.hasUnsentText).toBe(false);
+  files.noteReplyUnsent("T1", at(5, "Resurrection attempt"));
+  expect(files.unsentReply("T1")).toBeUndefined();
+
+  files.noteReplyUnsent("T1", at(6, "Edited after the drop"));
+  expect(files.unsentReply("T1")).toEqual(at(6, "Edited after the drop"));
+  expect(files.hasUnsentText).toBe(true);
+});
+
+it("retires a draft-edit note stored before any read when a later read drops the entry that outranked it", () => {
+  const at = (revision: number, body: string) =>
+    ({ revision, state: { kind: "draft", body, not_sent: false } }) as const;
+  const files = bareFiles(11, timer());
+  files.noteEditUnsent("PRRC_1", at(2, "Before any read"));
+  expect(files.unsentEdit("PRRC_1")).toEqual(at(2, "Before any read"));
+  expect(files.hasUnsentText).toBe(true);
+
+  files.view = readyFiles(0, { unsent_edits: [{ draft: "PRRC_1", saved: at(5, "From the read") }] });
+  expect(files.unsentEdit("PRRC_1")).toEqual(at(5, "From the read"));
+  expect(files.hasUnsentText).toBe(true);
+  files.view = readyFiles(0, { unsent_edits: [{ draft: "PRRC_1", saved: at(5, "From the read") }] });
+  expect(files.unsentEdit("PRRC_1")).toEqual(at(5, "From the read"));
+
+  files.view = readyFiles(0);
+  expect(files.unsentEdit("PRRC_1")).toBeUndefined();
+  expect(files.hasUnsentText).toBe(false);
+  files.noteEditUnsent("PRRC_1", at(5, "Resurrection attempt"));
+  expect(files.unsentEdit("PRRC_1")).toBeUndefined();
+
+  files.noteEditUnsent("PRRC_1", at(6, "Edited after the drop"));
+  expect(files.unsentEdit("PRRC_1")).toEqual(at(6, "Edited after the drop"));
+  expect(files.hasUnsentText).toBe(true);
 });
 
 it("keeps submitted-edit Unsent text keyed by comment and counts it among the tab's Unsent text", async () => {

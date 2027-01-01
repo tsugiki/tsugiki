@@ -113,16 +113,16 @@ export const PR_FIELDS = Object.keys(PR_FIELD_SET).join(",");
  * when it couldn't read the branch's PR (#1414).
  */
 export type OpenPrLookup =
-  | { found: true; base: string; lookupFailed: false }
+  | { found: true; base: string; url: string; lookupFailed: false }
   | { found: false; lookupFailed: false }
   | { found: false; lookupFailed: true };
 
 /**
- * The fields `just ship`'s lookup asks `gh pr list` for — state, baseRefName, headRefName and
- * isCrossRepository. The selection in `openPrFromList` reads every field listed, so the args and the
- * parse stay in this file and one test pins them together (#1414).
+ * The fields `just ship`'s lookup asks `gh pr list` for — state, baseRefName, headRefName,
+ * isCrossRepository and url. The selection in `openPrFromList` reads every field listed, so the args
+ * and the parse stay in this file and one test pins them together (#1414).
  */
-export const OPEN_PR_FIELDS = "state,baseRefName,headRefName,isCrossRepository";
+export const OPEN_PR_FIELDS = "state,baseRefName,headRefName,isCrossRepository,url";
 
 /**
  * The `gh pr list` args that list `branch`'s open PR candidates; `just ship` runs them with `attempt`.
@@ -138,11 +138,11 @@ export function openPrListArgs(branch: string): string[] {
  * `openPrListArgs(branch)`. `undefined` is that lookup failing — no credentials or no network.
  * Anything else that isn't a well-formed list of this branch's own open PRs is a failed lookup too:
  * gh answering garbage on stdout must not read as "no open PR" (#1414). Every entry is validated
- * first — an object with a string `state` and `headRefName` and a boolean `isCrossRepository` — so
- * a malformed entry anywhere fails the lookup rather than being skipped as another branch's PR.
- * A same-head PR from a fork (`isCrossRepository`) is not this branch's PR, so it never counts.
- * When this branch has open PRs to more than one base, the earliest-listed own PR's base wins —
- * gh lists newest first, so the newest PR's base — the same PR a push updates.
+ * first — an object with a string `state`, `headRefName` and `url` and a boolean
+ * `isCrossRepository` — so a malformed entry anywhere fails the lookup rather than being skipped as
+ * another branch's PR. A same-head PR from a fork (`isCrossRepository`) is not this branch's PR, so it
+ * never counts. When this branch has open PRs to more than one base, the earliest-listed own PR's base
+ * wins — gh lists newest first, so the newest PR's base — the same PR a push updates.
  */
 export function openPrFromList(output: string | undefined, branch: string): OpenPrLookup {
   if (output === undefined) {
@@ -163,7 +163,8 @@ export function openPrFromList(output: string | undefined, branch: string): Open
       typeof entry === "object" &&
       typeof (entry as { state?: unknown }).state === "string" &&
       typeof (entry as { headRefName?: unknown }).headRefName === "string" &&
-      typeof (entry as { isCrossRepository?: unknown }).isCrossRepository === "boolean",
+      typeof (entry as { isCrossRepository?: unknown }).isCrossRepository === "boolean" &&
+      typeof (entry as { url?: unknown }).url === "string",
   );
   if (!wellFormed) {
     return { found: false, lookupFailed: true };
@@ -178,9 +179,35 @@ export function openPrFromList(output: string | undefined, branch: string): Open
     return { found: false, lookupFailed: false };
   }
   const base = (own as { baseRefName?: unknown }).baseRefName;
-  return typeof base === "string" && base !== ""
-    ? { found: true, base, lookupFailed: false }
+  const url = (own as { url?: unknown }).url;
+  return typeof base === "string" && base !== "" && typeof url === "string" && url !== ""
+    ? { found: true, base, url, lookupFailed: false }
     : { found: false, lookupFailed: true };
+}
+
+/** What `just ship` does after its push, from the open-PR lookup it ran after pushing. */
+export type AfterPush =
+  { action: "updated"; url: string } | { action: "create" } | { action: "stop"; refusal: string };
+
+/**
+ * What `just ship` does once its push landed, from the open-PR lookup (`openPr`) made then: report the
+ * open PR the push updated, create one when the branch genuinely has none, or stop with the unreadable
+ * PR and the landed push named when gh couldn't tell (#1427). A failed lookup must never read as "no
+ * open PR", which would report a failed create after the push already updated one.
+ */
+export function afterPush(openPr: OpenPrLookup, branch: string): AfterPush {
+  if (openPr.lookupFailed) {
+    return {
+      action: "stop",
+      refusal:
+        `The push landed, but gh couldn't read whether ${branch} has an open PR: ` +
+        "stop here and retry once gh works again.",
+    };
+  }
+  if (openPr.found) {
+    return { action: "updated", url: openPr.url };
+  }
+  return { action: "create" };
 }
 
 /**

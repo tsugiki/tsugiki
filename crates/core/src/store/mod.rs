@@ -2830,6 +2830,14 @@ impl StoreHandle {
     }
 }
 
+/// Why Undo's restore wrote nothing at the original place.
+enum RestoreRefusal {
+    /// The place already holds Unsent text or an uncertain send.
+    Occupied,
+    /// The place was free, but its saved revision left no newer revision for the restored text (#1421).
+    SaveRefused,
+}
+
 /// Sends Unsent text saves straight to the Store thread without routing through the session thread (#394).
 /// Holds only a weak handle so `Store::close` can end the thread without waiting on callers.
 #[derive(Clone, Debug)]
@@ -2846,21 +2854,30 @@ impl UnsentWriter {
             // explicitly, since no save may land over the text it is checking (#1400).
             let held = unsent::saved_row(connection, &key.repository, &key.place)?;
             if held.as_ref().is_some_and(|(body, _)| body.is_some()) {
-                return Ok(None);
+                return Ok(Err(RestoreRefusal::Occupied));
             }
             if unsent::has_pending_check(connection, &key.repository, &key.place)? {
-                return Ok(None);
+                return Ok(Err(RestoreRefusal::Occupied));
             }
             let based_on = held.map_or(UnsentRevision::new(0), |(_, revision)| revision);
             let revision = UnsentRevision::new(based_on.get().saturating_add(1));
             match unsent::save(connection, &key, Some(&body), revision, based_on)? {
-                SaveOutcome::Saved => Ok(Some(revision)),
-                SaveOutcome::Kept(_) => Ok(None),
+                SaveOutcome::Saved => Ok(Ok(revision)),
+                SaveOutcome::Kept(_) => Ok(Err(RestoreRefusal::SaveRefused)),
             }
         };
-        let saved = self.call(restore)?;
-        saved.map_err(saying(CANT_WRITE))?.ok_or_else(|| Error::new(ErrorKind::Conflict,
-            "The original place already has Unsent text. Your deleted draft is available to copy."))
+        let saved = self.call(restore)?.map_err(saying(CANT_WRITE))?;
+        match saved {
+            Ok(revision) => Ok(revision),
+            Err(RestoreRefusal::Occupied) => Err(Error::new(
+                ErrorKind::Conflict,
+                "The original place already has Unsent text. Your deleted draft is available to copy.",
+            )),
+            Err(RestoreRefusal::SaveRefused) => Err(Error::new(
+                ErrorKind::Conflict,
+                "The original place has reached its edit limit. Your deleted draft is available to copy.",
+            )),
+        }
     }
 
     /// Marks a new review thread's Unsent text at `revision` as waiting for placement (#420).

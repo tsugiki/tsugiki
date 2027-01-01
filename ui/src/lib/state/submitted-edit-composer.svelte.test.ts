@@ -20,6 +20,7 @@ const own = (): DiffThread["comments"][number] =>
 /** An owner that holds no submitted-edit Unsent text, and so offers no Edit in a Read-only Repository. */
 const bareOwner = (): SubmittedEditOwner => ({
   noteSubmittedEditUnsent: () => {},
+  readSubmittedEdits: () => {},
   submittedEditUnsent: () => undefined,
   submittedEditComments: () => [],
   submittedEditProblem: () => undefined,
@@ -72,6 +73,7 @@ describe("SubmittedEditComposer", () => {
   it("offers Edit in a Read-only Repository for a comment with saved submitted text", () => {
     const owner: SubmittedEditOwner = {
       noteSubmittedEditUnsent: () => {},
+      readSubmittedEdits: () => {},
       submittedEditUnsent: () => filled,
       submittedEditComments: () => ["PRRC_9"],
       submittedEditProblem: () => undefined,

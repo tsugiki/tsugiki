@@ -47,9 +47,22 @@ export class DraftEditComposer {
    * before it. */
   #editSavedAt(draft: string): SavedUnsent | undefined {
     const view = this.#host.view;
-    const remote =
-      view?.state === "ready" ? view.unsent_edits.find((entry) => entry.draft === draft)?.saved : undefined;
+    const remote = view?.state === "ready" ? this.#remote(draft, view) : undefined;
     return this.#places.at(draft, remote);
+  }
+
+  /** The read's saved state of the edit of `draft`. */
+  #remote(draft: string, view: ReadyFiles): SavedUnsent | undefined {
+    return view.unsent_edits.find((entry) => entry.draft === draft)?.saved;
+  }
+
+  /** Retires notes a ready read from `before` to `next` left outranked by dropping their entries
+   * (#1425). */
+  retireDropped(before: ReadyFiles, next: ReadyFiles): void {
+    this.#places.retireDropped(
+      (draft) => this.#remote(draft, before),
+      (draft) => this.#remote(draft, next),
+    );
   }
 
   /** Whether any read or noted draft edit holds Unsent text. */

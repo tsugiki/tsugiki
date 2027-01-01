@@ -9,6 +9,7 @@ import {
   ownOpeningComment,
   readyFiles,
   reviewedThread,
+  unsentDraft,
   workbenchRow,
 } from "$lib/testing/fixtures";
 import { hud } from "./hud.svelte";
@@ -754,6 +755,51 @@ describe("PrViewState", () => {
     await state.files.ask();
     expect(state.submittedEditUnsent("PRRC_1")).toBeUndefined();
     expect(state.hasSubmittedEditText).toBe(false);
+    state.stop();
+  });
+
+  it("answers a submitted edit from the newer PR view read when a Files read hands an older one", async () => {
+    const state = new PrViewState("python/cpython", 11, undefined, new PanesState());
+    await state.load();
+    state.view = {
+      ...view,
+      unsent_submitted_edits: [{ comment: "PRRC_1", saved: unsentDraft(5, "From the view") }],
+    };
+    vi.mocked(commands.pullRequestFiles).mockResolvedValue(
+      ok(
+        readyFiles(0, {
+          unsent_submitted_edits: [{ comment: "PRRC_1", saved: unsentDraft(3, "From Files") }],
+        }),
+      ),
+    );
+    await state.files.ask();
+
+    expect(state.submittedEditUnsent("PRRC_1")).toEqual(unsentDraft(5, "From the view"));
+    expect(state.files.unsentSubmitted("PRRC_1")).toEqual(unsentDraft(5, "From the view"));
+    state.stop();
+  });
+
+  it("keeps the newer Files-fed submitted edit when a later Files read carries an older revision", async () => {
+    const state = new PrViewState("python/cpython", 11, undefined, new PanesState());
+    await state.load();
+    vi.mocked(commands.pullRequestFiles).mockResolvedValue(
+      ok(readyFiles(0, { unsent_submitted_edits: [{ comment: "PRRC_1", saved: unsentDraft(5, "Newer") }] })),
+    );
+    await state.files.ask();
+    expect(state.submittedEditUnsent("PRRC_1")).toEqual(unsentDraft(5, "Newer"));
+
+    vi.mocked(commands.pullRequestFiles).mockResolvedValue(
+      ok(readyFiles(0, { unsent_submitted_edits: [{ comment: "PRRC_1", saved: unsentDraft(3, "Older") }] })),
+    );
+    await state.files.ask();
+    expect(state.submittedEditUnsent("PRRC_1")).toEqual(unsentDraft(5, "Newer"));
+    expect(state.files.unsentSubmitted("PRRC_1")).toEqual(unsentDraft(5, "Newer"));
+
+    vi.mocked(commands.pullRequestFiles).mockResolvedValue(
+      ok(readyFiles(0, { unsent_submitted_edits: [{ comment: "PRRC_1", saved: unsentDraft(6, "Newest") }] })),
+    );
+    await state.files.ask();
+    expect(state.submittedEditUnsent("PRRC_1")).toEqual(unsentDraft(6, "Newest"));
     state.stop();
   });
 

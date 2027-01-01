@@ -21,6 +21,7 @@ import type {
   PrView_Serialize as PrView,
   RepositoryCheck_Serialize as RepositoryCheck,
   Review_Serialize as Review,
+  SavedUnsent,
   ThreadLine_Serialize as ThreadLine,
   RepositorySettings_Serialize as RepositorySettings,
   Settings_Serialize as Settings,
@@ -50,6 +51,12 @@ export const done = ok(null);
 
 /** The answer of a conditional Unsent save the Store applied (#1400). */
 export const saved = ok({ kind: "saved" } as const);
+
+/** A saved draft of `body` at `revision`, as Unsent text reads. */
+export const unsentDraft = (revision: number, body: string): SavedUnsent => ({
+  revision,
+  state: { kind: "draft", body, not_sent: false },
+});
 
 /** A command's answer that it failed, saying `message`. */
 export const refused = (message: string) => ({
